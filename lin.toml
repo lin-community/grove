@@ -3,8 +3,8 @@ name = "grove"
 version = "0.1.0"
 lin = ">=0.19.3"
 entry = "src"
-description = "Pure-Lin batteries-included standard extension kit: HTTP/HTTPS client, unified config, CLI toolkit, image processing, datetime, HTML, and templates."
-description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件：开箱即用的 HTTP/HTTPS 客户端、统一配置加载、CLI 工具箱、图像处理、日期时间、HTML 解析与模板引擎。"
+description = "Pure-Lin batteries-included standard extension kit: HTTP/HTTPS client, unified config, CLI toolkit, image processing, datetime, HTML, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities."
+description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件：开箱即用的 HTTP/HTTPS 客户端、统一配置加载、CLI 工具箱、图像处理、日期时间、HTML 解析、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具。"
 license = "Apache-2.0"
 
 [dependencies]

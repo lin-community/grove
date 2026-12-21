@@ -188,6 +188,73 @@ fun T_PatchZipName(archiveBytes: List[U8], oldName: String, newName: String) -> 
 	out
 }
 
+fun T_CopyBytes(data: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	for b in data {
+		out.Push(b)
+	}
+	out
+}
+
+fun T_ReadU32LE(data: List[U8], off: I64) -> I64 {
+	let b0 = data[off] as I64
+	let b1 = data[off + 1] as I64
+	let b2 = data[off + 2] as I64
+	let b3 = data[off + 3] as I64
+	b0 | b1 << 8 | b2 << 16 | b3 << 24
+}
+
+fun T_WriteU32LEAt(data: List[U8], off: I64, v: I64) {
+	data[off] = (v & 0xFF) as U8
+	data[off + 1] = (v >> 8 & 0xFF) as U8
+	data[off + 2] = (v >> 16 & 0xFF) as U8
+	data[off + 3] = (v >> 24 & 0xFF) as U8
+}
+
+fun T_FindCentralEntryPos(data: List[U8], name: String) -> I64 {
+	let nameB = T_StrBytes(name)
+	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x01 as U8, 0x02 as U8]
+	var pos = T_FindBytes(data, sig, 0)
+	for pos >= 0 {
+		let nameLen = data[pos + 28] as I64 | data[pos + 29] as I64 << 8
+		if nameLen == nameB.Len() {
+			var matched = true
+			var k: I64 = 0
+			for k < nameLen {
+				if data[pos + 46 + k] != nameB[k] {
+					matched = false
+					break
+				}
+				k += 1
+			}
+			if matched { return pos }
+		}
+		pos = T_FindBytes(data, sig, pos + 4)
+	}
+	-1
+}
+
+fun T_PatchZipEncrypted(archiveBytes: List[U8], name: String) -> List[U8] {
+	let out = T_CopyBytes(archiveBytes)
+	let pos = T_FindCentralEntryPos(out, name)
+	if pos < 0 { return out }
+	let lfhOff = T_ReadU32LE(out, pos + 42)
+	if lfhOff >= 0 && lfhOff + 7 < out.Len() {
+		out[lfhOff + 6] = out[lfhOff + 6] | 1 as U8
+	}
+	out[pos + 8] = out[pos + 8] | 1 as U8
+	out
+}
+
+fun T_PatchZipLocalU32(archiveBytes: List[U8], relOff: I64, value: I64) -> List[U8] {
+	let out = T_CopyBytes(archiveBytes)
+	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x03 as U8, 0x04 as U8]
+	let lfh = T_FindBytes(out, sig, 0)
+	if lfh < 0 { return out }
+	T_WriteU32LEAt(out, lfh + relOff, value)
+	out
+}
+
 fun T_PatchZipSymlink(archiveBytes: List[U8], name: String) -> List[U8] {
 	let out: List[U8] = []
 	for b in archiveBytes {
@@ -483,4 +550,118 @@ fun TestArchiveGzipAndAutoDetect(t: ^testing.Test) {
 
 	let errAuto = T_ExpectBytesErr(t, PackBytes([], .Auto), "pack auto")
 	t.Equal(errAuto.kind, err.GroveErrorKind.InvalidInput, "pack auto kind")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestArchiveAutoDetectsLargeTarGzAndRawGz(t: ^testing.Test) {
+	let payload = T_MakeBytes(12_000, 19)
+	let entries: List[ArchiveEntry] = [ArchiveEntry{ path: "large.bin"; data: payload }, ArchiveEntry{ path: "nested/note.txt"; data: T_StrBytes("over 4k tar.gz") }]
+	let tarGz = T_ExpectBytes(t, PackBytes(entries, .TarGz), "pack large tar.gz")
+	t.Assert(payload.Len() > 10_000, "fixture payload exceeds 10 KiB")
+	t.Assert(DetectFormat(tarGz, "") == ArchiveFormat.TarGz, "large tar.gz content detection")
+	t.Assert(DetectFormat(tarGz, "bundle.tgz") == ArchiveFormat.TarGz, "large tgz hint detection")
+	let names = T_ExpectPaths(t, ListEntries(tarGz, .Auto), "large tar.gz auto list")
+	t.Equal(names.Len(), 2, "large tar.gz list count")
+	t.Assert(T_ContainsName(names, "large.bin"), "large tar.gz list large.bin")
+	t.Assert(T_ContainsName(names, "nested/note.txt"), "large tar.gz list nested/note.txt")
+	let unpacked = T_ExpectEntries(t, UnpackBytes(tarGz, .Auto, ExtractOptions.Default()), "large tar.gz auto unpack")
+	t.Equal(unpacked.Len(), 2, "large tar.gz unpack count")
+	match T_FindEntry(unpacked, "large.bin") {
+		.Some(e) => t.Assert(T_BytesEqual(e.data, payload), "large tar.gz payload bytes")
+		.None => t.Fail("large tar.gz missing large.bin")
+	}
+	match T_FindEntry(unpacked, "nested/note.txt") {
+		.Some(e) => t.Assert(T_BytesEqual(e.data, T_StrBytes("over 4k tar.gz")), "large tar.gz note bytes")
+		.None => t.Fail("large tar.gz missing nested/note.txt")
+	}
+
+	let rawGz = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "note.bin"; data: payload }], .Gz), "pack large raw gz")
+	t.Assert(DetectFormat(rawGz, "") == ArchiveFormat.Gz, "large raw gz content detection")
+	let rawNames = T_ExpectPaths(t, ListEntries(rawGz, .Auto), "large raw gz auto list")
+	t.Equal(rawNames.Len(), 1, "large raw gz list count")
+	t.Equal(rawNames[0], "note.bin", "large raw gz list name")
+	let rawUnpacked = T_ExpectEntries(t, UnpackBytes(rawGz, .Auto, ExtractOptions.Default()), "large raw gz auto unpack")
+	t.Equal(rawUnpacked.Len(), 1, "large raw gz unpack count")
+	t.Equal(rawUnpacked[0].path, "note.bin", "large raw gz unpack name")
+	t.Assert(T_BytesEqual(rawUnpacked[0].data, payload), "large raw gz unpack bytes")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestArchivePackDirEnforcesCumulativeBudget(t: ^testing.Test) {
+	let root = t.TempDir()
+	let src = root + "/src"
+	T_WriteBytes(t, src + "/a.bin", T_MakeBytes(60, 1))
+	T_WriteBytes(t, src + "/sub/b.bin", T_MakeBytes(60, 2))
+
+	let empty1: List[ArchiveEntry] = []
+	var state1 = DirWalkState{ entries: empty1; totalBytes: 0 }
+	let r1 = PackDirWalkBudget(src, "", 0, 64, 100, var state1)
+	match r1 {
+		.Ok(_) => t.Fail("PackDirWalkBudget should reject cumulative total over budget")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "pack_dir cumulative total kind")
+	}
+	t.Assert(state1.totalBytes <= 100, "pack_dir walker must not exceed total budget")
+	t.Assert(state1.entries.Len() <= 1, "pack_dir walker must stop at budget")
+
+	let empty2: List[ArchiveEntry] = []
+	var state2 = DirWalkState{ entries: empty2; totalBytes: 0 }
+	let r2 = PackDirWalkBudget(src, "", 0, 64, 50, var state2)
+	match r2 {
+		.Ok(_) => t.Fail("PackDirWalkBudget should reject file over remaining budget")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "pack_dir remaining budget kind")
+	}
+	t.Equal(state2.totalBytes, 0, "pack_dir failed read must not count bytes")
+
+	let empty3: List[ArchiveEntry] = []
+	var state3 = DirWalkState{ entries: empty3; totalBytes: 0 }
+	let r3 = PackDirWalkBudget(src, "", 0, 64, 120, var state3)
+	match r3 {
+		.Ok(_) => {
+			t.Equal(state3.entries.Len(), 2, "pack_dir exact budget entry count")
+			t.Equal(state3.totalBytes, 120, "pack_dir exact budget total bytes")
+		}
+		.Err(e) => t.Fail("PackDirWalkBudget exact budget failed: " + e.ToString())
+	}
+	T_RemoveTempDir(t, root)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestArchiveZipRejectsEncryptedAndHeaderSmuggling(t: ^testing.Test) {
+	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "secret.txt"; data: T_StrBytes("secret payload") }], .Zip), "base zip")
+	let encrypted = T_PatchZipEncrypted(base, "secret.txt")
+	let eEnc = T_ExpectEntriesErr(t, UnpackBytes(encrypted, .Auto, ExtractOptions.Default()), "encrypted zip unpack")
+	t.Equal(eEnc.kind, err.GroveErrorKind.Unsupported, "encrypted zip unpack kind")
+	let eEncList = T_ExpectPathsErr(t, ListEntries(encrypted, .Zip), "encrypted zip list")
+	t.Equal(eEncList.kind, err.GroveErrorKind.Unsupported, "encrypted zip list kind")
+
+	let badCrc = T_PatchZipLocalU32(base, 14, 0)
+	let eCrc = T_ExpectEntriesErr(t, UnpackBytes(badCrc, .Zip, ExtractOptions.Default()), "zip local crc mismatch")
+	t.Equal(eCrc.kind, err.GroveErrorKind.Parse, "zip local crc mismatch kind")
+
+	let badComp = T_PatchZipLocalU32(base, 18, 0)
+	let eComp = T_ExpectEntriesErr(t, UnpackBytes(badComp, .Zip, ExtractOptions.Default()), "zip local compressed size mismatch")
+	t.Equal(eComp.kind, err.GroveErrorKind.Parse, "zip local compressed size mismatch kind")
+
+	let badUncomp = T_PatchZipLocalU32(base, 22, 0)
+	let eUncomp = T_ExpectEntriesErr(t, UnpackBytes(badUncomp, .Zip, ExtractOptions.Default()), "zip local uncompressed size mismatch")
+	t.Equal(eUncomp.kind, err.GroveErrorKind.Parse, "zip local uncompressed size mismatch kind")
+	let eUncompList = T_ExpectPathsErr(t, ListEntries(badUncomp, .Zip), "zip local uncompressed mismatch list")
+	t.Equal(eUncompList.kind, err.GroveErrorKind.Parse, "zip local uncompressed mismatch list kind")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestArchiveRejectsAllowSymlinksAndGzZeroEntries(t: ^testing.Test) {
+	let zip = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip), "base zip allowSymlinks")
+	let eAllow = T_ExpectEntriesErr(t, UnpackBytes(zip, .Auto, ExtractOptions{ allowSymlinks: true }), "allowSymlinks true")
+	t.Equal(eAllow.kind, err.GroveErrorKind.Unsupported, "allowSymlinks true kind")
+
+	let gz = GzipBytes(T_MakeBytes(64, 3))
+	let eGz = T_ExpectEntriesErr(t, UnpackBytes(gz, .Gz, ExtractOptions{ maxEntries: 0 }), "raw gz maxEntries 0 explicit")
+	t.Equal(eGz.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 explicit kind")
+	let eGzAuto = T_ExpectEntriesErr(t, UnpackBytes(gz, .Auto, ExtractOptions{ maxEntries: 0 }), "raw gz maxEntries 0 auto")
+	t.Equal(eGzAuto.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 auto kind")
 }

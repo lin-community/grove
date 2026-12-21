@@ -120,6 +120,16 @@ fun T_ExpectStringErrKind(t: ^testing.Test, r: String ! err.GroveError, kind: er
 	}
 }
 
+fun T_ExpectStringErr(t: ^testing.Test, r: String ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
 fun T_EncryptOk(t: ^testing.Test, key: List[U8], pt: List[U8], aad: List[U8], label: String) -> List[U8] {
 	match Encrypt(key, pt, aad) {
 		.Ok(ct) => ct
@@ -362,6 +372,14 @@ fun TestEncryptTextAndDecryptText(t: ^testing.Test) {
 	T_ExpectStringErrKind(t, DecryptText(key, "not base64!!!"), err.GroveErrorKind.InvalidInput, "invalid base64 chars")
 	T_ExpectStringErrKind(t, DecryptText(key, ""), err.GroveErrorKind.InvalidInput, "empty token")
 	T_ExpectStringErrKind(t, DecryptText(T_Key32(8), token), err.GroveErrorKind.InvalidInput, "wrong key")
+	let eBadBase64 = T_ExpectStringErr(t, DecryptText(key, "not base64!!!"), "invalid base64 detail")
+	t.Equal(eBadBase64.kind, err.GroveErrorKind.InvalidInput, "invalid base64 detail kind")
+	t.Equal(eBadBase64.op, "crypto.decrypt_text", "invalid base64 op")
+	t.Equal(eBadBase64.message, "decryption failed", "invalid base64 must use unified decryption failure")
+	let eTampered = T_ExpectStringErr(t, DecryptText(key, T_TamperFirstChar(token)), "tampered token detail")
+	t.Equal(eTampered.kind, err.GroveErrorKind.InvalidInput, "tampered token detail kind")
+	t.Equal(eTampered.op, "crypto.decrypt_text", "tampered token op")
+	t.Equal(eTampered.message, eBadBase64.message, "tampered and invalid base64 messages must be uniform")
 	T_ExpectStringErrKind(t, DecryptText(T_KeyLen(16, 1), token), err.GroveErrorKind.InvalidInput, "wrong key length")
 	T_ExpectStringErrKind(t, EncryptText(T_KeyLen(16, 1), "x"), err.GroveErrorKind.InvalidInput, "encrypt wrong key length")
 }
