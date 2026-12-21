@@ -702,3 +702,100 @@ fun TestConfigEmptyKeysAndValueVariants(t: ^testing.Test) {
 	}
 	T_AssertStrListEq(t, T_StrList(t, cfg, "arr_val"), ["1", "two", "true"], "arr_val strings")
 }
+
+@Test
+fun TestConfigDotenvMultilineQuotedValues(t: ^testing.Test) {
+	let cfg = T_Parse(t, "KEY=\"line1\nline2\"\nNEXT=ok\n", .Dotenv)
+	t.Equal(T_Str(t, cfg, "KEY"), "line1\nline2")
+	t.Equal(T_Str(t, cfg, "NEXT"), "ok")
+
+	let escaped = T_Parse(t, "ESC=\"a\\\"b\nline2\"\n", .Dotenv)
+	t.Equal(T_Str(t, escaped, "ESC"), "a\"b\nline2")
+
+	let single = T_Parse(t, "SINGLE='s1\ns2'\n", .Dotenv)
+	t.Equal(T_Str(t, single, "SINGLE"), "s1\ns2")
+
+	let commentInside = T_Parse(t, "C=\"# not a comment\nstill value\"\n", .Dotenv)
+	t.Equal(T_Str(t, commentInside, "C"), "# not a comment\nstill value")
+
+	let unclosedDouble = T_ExpectParseErr(t, "A=\"line1\nline2\n", .Dotenv, "unclosed multiline double quote")
+	t.Equal(unclosedDouble.kind, err.GroveErrorKind.Parse)
+	let unclosedSingle = T_ExpectParseErr(t, "A='line1\nline2\n", .Dotenv, "unclosed multiline single quote")
+	t.Equal(unclosedSingle.kind, err.GroveErrorKind.Parse)
+	let missingEq = T_ExpectParseErr(t, "A=\"ok\"\nNOEQUALS\n", .Dotenv, "missing equals after multiline value")
+	t.Equal(missingEq.kind, err.GroveErrorKind.Parse)
+}
+
+@Test
+fun TestConfigDotenvLeadingUtf8BomAccepted(t: ^testing.Test) {
+	let src = "﻿NAME=grove\nPORT=8080\n"
+	let cfg = T_Parse(t, src, .Dotenv)
+	t.Equal(T_Str(t, cfg, "NAME"), "grove")
+	t.Equal(T_Int(t, cfg, "PORT"), 8080)
+	T_AssertStrListEq(t, cfg.Keys(), ["NAME", "PORT"], "bom keys")
+}
+
+@Test
+fun TestConfigEnvPathDepthLimitSkipsTooDeepPath(t: ^testing.Test) {
+	var tooDeepDotted = ""
+	var tooDeepEnv = "APP_"
+	var i = 0
+	for i < limits.DEFAULT_MAX_DEPTH + 1 {
+		if i > 0 {
+			tooDeepDotted = tooDeepDotted + "."
+			tooDeepEnv = tooDeepEnv + "__"
+		}
+		tooDeepDotted = tooDeepDotted + "d"
+		tooDeepEnv = tooDeepEnv + "D"
+		i += 1
+	}
+	var envMap: Map[String, String] = [:]
+	envMap.Set(tooDeepEnv, "1")
+	envMap.Set("APP_OK", "yes")
+	let cfg = Config.Empty().WithEnvMap("APP_", envMap)
+	t.Assert(!cfg.Has("d"), "too-deep env path must not create root key")
+	t.Equal(T_Str(t, cfg, "ok"), "yes")
+	t.Equal(cfg.Keys().Len(), 1)
+
+	var atLimitDotted = ""
+	var atLimitEnv = "APP_"
+	i = 0
+	for i < limits.DEFAULT_MAX_DEPTH {
+		if i > 0 {
+			atLimitDotted = atLimitDotted + "."
+			atLimitEnv = atLimitEnv + "__"
+		}
+		atLimitDotted = atLimitDotted + "d"
+		atLimitEnv = atLimitEnv + "D"
+		i += 1
+	}
+	var atLimitMap: Map[String, String] = [:]
+	atLimitMap.Set(atLimitEnv, "2")
+	let atLimitCfg = Config.Empty().WithEnvMap("APP_", atLimitMap)
+	t.Equal(T_Int(t, atLimitCfg, atLimitDotted), 2)
+}
+
+@When(BuildTarget.HAS_PROCESS)
+@Test
+fun TestConfigEnvKeysPathDepthLimitSkipsTooDeepPath(t: ^testing.Test) {
+	let prefix = "GROVE_G2_DEEP_KEYS_TEST_"
+	var tooDeepDotted = ""
+	var tooDeepEnvName = prefix
+	var i = 0
+	for i < limits.DEFAULT_MAX_DEPTH + 1 {
+		if i > 0 {
+			tooDeepDotted = tooDeepDotted + "."
+			tooDeepEnvName = tooDeepEnvName + "__"
+		}
+		tooDeepDotted = tooDeepDotted + "d"
+		tooDeepEnvName = tooDeepEnvName + "D"
+		i += 1
+	}
+	T_UnsetEnv(tooDeepEnvName)
+	T_SetEnv(t, tooDeepEnvName, "1")
+	let paths: List[String] = [tooDeepDotted]
+	let cfg = Config.Empty().WithEnvKeys(prefix, paths)
+	t.Assert(!cfg.Has("d"), "too-deep env key path must not create root key")
+	t.Equal(cfg.Keys().Len(), 0)
+	T_UnsetEnv(tooDeepEnvName)
+}

@@ -67,70 +67,252 @@ fun IsValidEnvKey(key: String) -> Bool {
 	true
 }
 
-fun HasClosingDoubleQuote(v: String) -> Bool {
-	var i = 1
-	for i < v.Len() {
-		let b = v.ByteAt(i)
-		if b == b'\\' {
-			i += 2
+struct DotenvNormalized {
+	src: String
+	singleNewlineSentinel: String
+}
+
+fun StripUtf8Bom(src: String) -> String {
+	if src.Len() >= 3 && src.ByteAt(0) == 0xEF as U8 && src.ByteAt(1) == 0xBB as U8 && src.ByteAt(2) == 0xBF as U8 {
+		return src.Slice(3, src.Len())
+	}
+	src
+}
+
+fun IsHorizontalWsByte(b: U8) -> Bool {
+	b == b' ' || b == b'\t'
+}
+
+fun FindLineEndIncludingNewline(src: String, start: I64) -> I64 {
+	var i = start
+	let n = src.Len()
+	for i < n && src.ByteAt(i) != b'\n' {
+		i += 1
+	}
+	if i < n {
+		i += 1
+	}
+	i
+}
+
+fun ChooseDotenvSentinel(src: String) -> String {
+	var token = "__GROVE_DOTENV_SINGLE_NL__"
+	var counter: I64 = 0
+	for src.IndexOf(token) >= 0 {
+		counter += 1
+		token = "__GROVE_DOTENV_SINGLE_NL_" + counter.ToString() + "__"
+	}
+	token
+}
+
+// Validates strict dotenv syntax across physical lines and rewrites multiline
+// quoted values into the single-line form understood by dotenv 0.1.2.
+fun NormalizeAndValidateDotenv(input: String) -> DotenvNormalized ! err.GroveError {
+	let src = StripUtf8Bom(input)
+	let sentinel = ChooseDotenvSentinel(src)
+	let sb = StringBuilder.New()
+	let n = src.Len()
+	var pos: I64 = 0
+	var lineNum: I64 = 1
+	for pos < n {
+		var p = pos
+		for p < n && IsHorizontalWsByte(src.ByteAt(p)) {
+			p += 1
+		}
+		if p >= n {
+			sb.Append(src.Slice(pos, n))
+			pos = n
 			continue
 		}
-		if b == b'"' { return true }
-		i += 1
-	}
-	false
-}
-
-fun HasClosingSingleQuote(v: String) -> Bool {
-	var i = 1
-	for i < v.Len() {
-		if v.ByteAt(i) == b'\'' { return true }
-		i += 1
-	}
-	false
-}
-
-fun ValidateDotenvLine(rawLine: String, lineNum: I64) -> Unit ! err.GroveError {
-	var line = rawLine.Trim()
-	if line.Len() == 0 || line.ByteAt(0) == b'#' { return .Ok(.()) }
-	if line.StartsWith("export ") || line.StartsWith("export\t") {
-		line = line.Slice(7, line.Len()).Trim()
-	}
-	if line.Len() == 0 {
-		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": empty export line"))
-	}
-	let eq = line.IndexOf("=")
-	if eq < 0 {
-		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": missing '='"))
-	}
-	let key = line.Slice(0, eq).Trim()
-	if !IsValidEnvKey(key) {
-		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": invalid variable name: " + key))
-	}
-	let valueRaw = line.Slice(eq + 1, line.Len()).Trim()
-	if valueRaw.Len() > 0 {
-		let first = valueRaw.ByteAt(0)
-		if first == b'"' && !HasClosingDoubleQuote(valueRaw) {
-			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": unterminated double-quoted value"))
+		let firstLineByte = src.ByteAt(p)
+		if firstLineByte == b'\n' {
+			sb.Append(src.Slice(pos, p + 1))
+			pos = p + 1
+			lineNum += 1
+			continue
 		}
-		if first == b'\'' && !HasClosingSingleQuote(valueRaw) {
-			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": unterminated single-quoted value"))
+		if firstLineByte == b'\r' && (p + 1 >= n || src.ByteAt(p + 1) == b'\n') {
+			let end = if p + 1 < n { p + 2 } else { p + 1 }
+			sb.Append(src.Slice(pos, end))
+			pos = end
+			lineNum += 1
+			continue
 		}
+		if firstLineByte == b'#' {
+			let end = FindLineEndIncludingNewline(src, p)
+			sb.Append(src.Slice(pos, end))
+			if end > p && src.ByteAt(end - 1) == b'\n' {
+				lineNum += 1
+			}
+			pos = end
+			continue
+		}
+
+		let assignStart = pos
+		var hadExport = false
+		if p + 6 <= n && src.Slice(p, p + 6) == "export" && p + 6 < n && IsHorizontalWsByte(src.ByteAt(p + 6)) {
+			hadExport = true
+			p += 7
+			for p < n && IsHorizontalWsByte(src.ByteAt(p)) {
+				p += 1
+			}
+		}
+		if hadExport && (p >= n || src.ByteAt(p) == b'\n' || src.ByteAt(p) == b'\r' && (p + 1 >= n || src.ByteAt(p + 1) == b'\n')) {
+			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": empty export line"))
+		}
+
+		let keyStart = p
+		var eq: I64 = -1
+		for p < n {
+			let b = src.ByteAt(p)
+			if b == b'=' {
+				eq = p
+				break
+			}
+			if b == b'\n' { break }
+			p += 1
+		}
+		if eq < 0 {
+			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": missing '='"))
+		}
+		let key = src.Slice(keyStart, eq).Trim()
+		if !IsValidEnvKey(key) {
+			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": invalid variable name: " + key))
+		}
+
+		var vpos = eq + 1
+		for vpos < n && IsHorizontalWsByte(src.ByteAt(vpos)) {
+			vpos += 1
+		}
+		if vpos >= n || src.ByteAt(vpos) == b'\n' || src.ByteAt(vpos) == b'\r' && (vpos + 1 >= n || src.ByteAt(vpos + 1) == b'\n') {
+			let end = FindLineEndIncludingNewline(src, vpos)
+			sb.Append(src.Slice(assignStart, end))
+			if end > assignStart && src.ByteAt(end - 1) == b'\n' {
+				lineNum += 1
+			}
+			pos = end
+			continue
+		}
+
+		let firstValueByte = src.ByteAt(vpos)
+		if firstValueByte == b'"' {
+			let quoteLine = lineNum
+			sb.Append(src.Slice(assignStart, vpos + 1))
+			var q = vpos + 1
+			var closed = false
+			for q < n {
+				let b = src.ByteAt(q)
+				if b == b'\\' && q + 1 < n {
+					let next = src.ByteAt(q + 1)
+					if next == b'\n' {
+						// Preserve an escaped raw newline as backslash + LF.
+						sb.AppendByte(b'\\')
+						sb.AppendByte(b'\\')
+						sb.AppendByte(b'\\')
+						sb.AppendByte(b'n')
+						q += 2
+						lineNum += 1
+						continue
+					}
+					sb.AppendByte(b)
+					sb.AppendByte(next)
+					q += 2
+					continue
+				}
+				if b == b'"' {
+					sb.AppendByte(b)
+					q += 1
+					closed = true
+					break
+				}
+				if b == b'\n' {
+					sb.AppendByte(b'\\')
+					sb.AppendByte(b'n')
+					q += 1
+					lineNum += 1
+					continue
+				}
+				sb.AppendByte(b)
+				q += 1
+			}
+			if !closed {
+				return .Err(ParseError("dotenv: line " + quoteLine.ToString() + ": unterminated double-quoted value"))
+			}
+			let end = FindLineEndIncludingNewline(src, q)
+			sb.Append(src.Slice(q, end))
+			if end > q && src.ByteAt(end - 1) == b'\n' {
+				lineNum += 1
+			}
+			pos = end
+			continue
+		}
+
+		if firstValueByte == b'\'' {
+			let quoteLine = lineNum
+			sb.Append(src.Slice(assignStart, vpos + 1))
+			var q = vpos + 1
+			var closed = false
+			for q < n {
+				let b = src.ByteAt(q)
+				if b == b'\'' {
+					sb.AppendByte(b)
+					q += 1
+					closed = true
+					break
+				}
+				if b == b'\n' {
+					sb.Append(sentinel)
+					q += 1
+					lineNum += 1
+					continue
+				}
+				sb.AppendByte(b)
+				q += 1
+			}
+			if !closed {
+				return .Err(ParseError("dotenv: line " + quoteLine.ToString() + ": unterminated single-quoted value"))
+			}
+			let end = FindLineEndIncludingNewline(src, q)
+			sb.Append(src.Slice(q, end))
+			if end > q && src.ByteAt(end - 1) == b'\n' {
+				lineNum += 1
+			}
+			pos = end
+			continue
+		}
+
+		let end = FindLineEndIncludingNewline(src, p)
+		sb.Append(src.Slice(assignStart, end))
+		if end > assignStart && src.ByteAt(end - 1) == b'\n' {
+			lineNum += 1
+		}
+		pos = end
 	}
-	.Ok(.())
+	.Ok(DotenvNormalized{ src: sb.Build(); singleNewlineSentinel: sentinel })
 }
 
 fun ParseDotenvStrict(src: String) -> Map[String, String] ! err.GroveError {
 	if !src.IsValidUtf8() {
 		return .Err(ParseError("dotenv: input is not valid UTF-8"))
 	}
-	let lines = src.Split("\n")
-	var i = 0
-	for i < lines.Len() {
-		try ValidateDotenvLine(lines[i], i + 1)
-		i += 1
+	let normalized = try NormalizeAndValidateDotenv(src)
+	// WORKAROUND(lin): registry dotenv 0.1.2 has no ParseStrict and parses line-by-line;
+	// switch back to dotenv.ParseStrict once dotenv 0.1.4 is published.
+	let parsed = dotenv.Parse(normalized.src)
+	if normalized.src.IndexOf(normalized.singleNewlineSentinel) >= 0 {
+		let restored: Map[String, String] = [:]
+		let keys = parsed.Keys()
+		var i = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			if let .Some(v) = parsed.Get(k) {
+				restored.Set(k, v.Replace(normalized.singleNewlineSentinel, "\n"))
+			}
+			i += 1
+		}
+		return .Ok(restored)
 	}
-	.Ok(dotenv.Parse(src))
+	.Ok(parsed)
 }
 
 fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {

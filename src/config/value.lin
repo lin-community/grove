@@ -256,6 +256,8 @@ fun EnvNameForPath(prefix: String, segments: List[String], sep: String) -> Strin
 }
 
 fun SetPathValue(root: ConfigValue, segs: List[String], idx: I64, val: ConfigValue) -> ConfigValue {
+	// Skip writes whose path exceeds the global nesting limit (WithEnvMap/WithEnvKeys cannot return an error).
+	if segs.Len() > limits.DEFAULT_MAX_DEPTH { return root }
 	if idx >= segs.Len() { return val }
 	let seg = segs[idx]
 	var out: Map[String, ^ConfigValue] = [:]
