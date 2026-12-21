@@ -1,0 +1,250 @@
+# grove 0.1.0 — AI Quick Reference (llms.txt)
+
+> Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, and templates, with one error model and safe default limits.
+
+- Package: `lin-community/grove` `0.1.0`; requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`).
+- Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`.
+- Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`.
+- Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl`).
+
+## grove.err — unified error model
+`import grove.err`
+```lin
+pub enum GroveErrorKind { InvalidInput InvalidConfig NotFound Parse LimitExceeded Io Network Timeout Tls Http Unsupported Internal }
+pub struct GroveError { pub kind: GroveErrorKind; pub op: String; pub message: String }
+pub fun GroveError.New(kind: GroveErrorKind, op: String, message: String) -> GroveError
+pub fun GroveError.Wrap(kind: GroveErrorKind, op: String, context: String, cause: String) -> GroveError
+pub fun GroveError.KindName(self) -> String; pub fun GroveError.ToString(self) -> String
+// ToString: "grove.<op> [<Kind>]: <message>" (or "grove [<Kind>]: <message>" when op == "")
+```
+
+## grove.limits — safety limits + bounded reader
+`import grove.limits`
+```lin
+// Defaults: maxBytes=67_108_864 (64 MiB), maxHeaderBytes=65_536, maxDepth=128, maxImageDim=8_192, maxImagePixels=16_777_216, connectTimeoutMs=10_000, ioTimeoutMs=30_000, maxRedirects=10 (consts DEFAULT_* mirror these).
+pub struct Limits { pub maxBytes: I64 = DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = DEFAULT_MAX_HEADER_BYTES; pub maxDepth: I64 = DEFAULT_MAX_DEPTH; pub maxImageDim: I64 = DEFAULT_MAX_IMAGE_DIM; pub maxImagePixels: I64 = DEFAULT_MAX_IMAGE_PIXELS; pub connectTimeoutMs: I64 = DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = DEFAULT_IO_TIMEOUT_MS; pub maxRedirects: I64 = DEFAULT_MAX_REDIRECTS }
+pub fun Limits.Default() -> Limits; pub fun Limits.Validate(self) -> Unit ! err.GroveError
+pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // HAS_FS; 32 KiB chunks, closes on every path
+```
+
+## grove.http — HTTP/1.1 + TLS 1.3 client
+`import grove.http` (`@file:When(BuildTarget.HAS_NET)`)
+```lin
+pub struct Headers { /* private */ }
+pub fun Headers.New() -> Headers; pub fun Headers.Set(var self, name: String, value: String); pub fun Headers.Add(var self, name: String, value: String)
+pub fun Headers.Get(self, name: String) -> ?String; pub fun Headers.GetAll(self, name: String) -> List[String]; pub fun Headers.Has(self, name: String) -> Bool; pub fun Headers.Remove(var self, name: String); pub fun Headers.Entries(self) -> List[struct(String, String)]
+pub struct MultipartPart { pub name: String; pub filename: String = ""; pub contentType: String = "application/octet-stream"; pub data: List[U8] = [] }
+pub struct ClientOptions { pub baseUrl: String = ""; pub userAgent: String = "grove-http/0.1.0"; pub connectTimeoutMs: I64 = limits.DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = limits.DEFAULT_IO_TIMEOUT_MS; pub maxResponseBytes: I64 = limits.DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = limits.DEFAULT_MAX_HEADER_BYTES; pub maxRedirects: I64 = limits.DEFAULT_MAX_REDIRECTS; pub autoDecompress: Bool = true; pub followRedirects: Bool = true; pub enableCookies: Bool = false; pub maxRetries: I64 = 0; pub retryBaseDelayMs: I64 = 100; pub customRootCasPem: String = ""; pub insecureSkipVerify: Bool = false }
+pub fun ClientOptions.Default() -> ClientOptions
+pub struct Client { /* private */ }; pub struct RequestBuilder { /* private */ }
+pub fun Client.Default() -> Client; pub fun Client.New(opts: ClientOptions) -> Client ! err.GroveError; pub fun Client.Request(self, method: String, rawUrl: String) -> RequestBuilder
+pub fun Client.Get(self, rawUrl: String) -> Response ! err.GroveError; pub fun Client.PostJson(self, rawUrl: String, jsonBody: String) -> Response ! err.GroveError
+pub fun Client.PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError; pub fun Client.Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Client.Delete(self, rawUrl: String) -> Response ! err.GroveError
+pub fun RequestBuilder.Header(self, name: String, value: String) -> RequestBuilder; pub fun RequestBuilder.BearerAuth(self, token: String) -> RequestBuilder; pub fun RequestBuilder.BasicAuth(self, user: String, pass: String) -> RequestBuilder
+pub fun RequestBuilder.Query(self, key: String, value: String) -> RequestBuilder; pub fun RequestBuilder.TextBody(self, text: String) -> RequestBuilder; pub fun RequestBuilder.JsonBody(self, jsonText: String) -> RequestBuilder
+pub fun RequestBuilder.FormBody(self, fields: Map[String, String]) -> RequestBuilder; pub fun RequestBuilder.BytesBody(self, contentType: String, data: List[U8]) -> RequestBuilder
+pub fun RequestBuilder.Multipart(self, parts: List[MultipartPart]) -> RequestBuilder; pub fun RequestBuilder.TimeoutMs(self, ms: I64) -> RequestBuilder; pub fun RequestBuilder.Send(self) -> Response ! err.GroveError
+pub struct Response { pub status: I64 = 0; pub statusText: String = ""; pub headers: Headers = Headers.New(); pub body: List[U8] = []; pub finalUrl: String = "" }
+pub fun Response.Ok(self) -> Bool; pub fun Response.Header(self, name: String) -> ?String; pub fun Response.Text(self) -> String
+pub fun Response.Bytes(self) -> List[U8]; pub fun Response.Json(self) -> json.JsonValue ! err.GroveError; pub fun Response.EnsureOk(self) -> Response ! err.GroveError
+pub fun Get(rawUrl: String) -> Response ! err.GroveError; pub fun PostJson(rawUrl: String, jsonBody: String) -> Response ! err.GroveError; pub fun PostForm(rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError
+pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Delete(rawUrl: String) -> Response ! err.GroveError; pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError
+```
+
+## grove.config — unified TOML/YAML/JSON/.env config
+`import grove.config`
+```lin
+pub enum ConfigFormat { Auto Toml Yaml Json Dotenv }
+pub enum ConfigValue { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^ConfigValue]) Obj(Map[String, ^ConfigValue]) }
+pub struct Config { /* private */ }
+pub fun Config.Empty() -> Config; pub fun Config.Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
+pub fun Config.Load(filePath: String) -> Config ! err.GroveError; pub fun Config.LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Config.LoadWith(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError  // HAS_FS
+pub fun Config.LoadFiles(paths: List[String]) -> Config ! err.GroveError; pub fun Config.LoadOptional(filePath: String) -> Config ! err.GroveError  // HAS_FS
+pub fun Config.Merge(self, overlay: Config) -> Config; pub fun Config.WithEnvMap(self, prefix: String, envMap: Map[String, String]) -> Config
+pub fun Config.WithEnv(self, prefix: String) -> Config; pub fun Config.WithEnvKeys(self, prefix: String, dottedPaths: List[String]) -> Config  // HAS_PROCESS
+pub fun Config.Has(self, path: String) -> Bool; pub fun Config.Get(self, path: String) -> ?ConfigValue; pub fun Config.Keys(self) -> List[String]; pub fun Config.Str(self, path: String) -> String ! err.GroveError; pub fun Config.StrOr(self, path: String, fallback: String) -> String
+pub fun Config.Int(self, path: String) -> I64 ! err.GroveError; pub fun Config.IntOr(self, path: String, fallback: I64) -> I64
+pub fun Config.Float(self, path: String) -> F64 ! err.GroveError; pub fun Config.FloatOr(self, path: String, fallback: F64) -> F64
+pub fun Config.Bool(self, path: String) -> Bool ! err.GroveError; pub fun Config.BoolOr(self, path: String, fallback: Bool) -> Bool
+pub fun Config.StrList(self, path: String) -> List[String] ! err.GroveError; pub fun Config.Sub(self, path: String) -> Config ! err.GroveError
+pub fun Load(filePath: String) -> Config ! err.GroveError; pub fun LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
+```
+
+## grove.cli — declarative CLI parser + terminal UI
+`import grove.cli`
+```lin
+pub enum FlagKind { Bool Str Int Float }
+pub struct FlagSpec { pub name: String; pub short: String = ""; pub kind: FlagKind = .Str; pub defaultVal: String = ""; pub required: Bool = false; pub help: String = "" }
+pub struct ArgSpec { pub name: String; pub required: Bool = true; pub defaultVal: String = ""; pub help: String = "" }
+pub struct Command { /* private */ }; pub struct Matches { /* private */ }; pub struct App { /* private */ }
+pub fun Command.New(name: String, about: String) -> Command; pub fun Command.Flag(self, spec: FlagSpec) -> Command; pub fun Command.Arg(self, spec: ArgSpec) -> Command
+pub fun App.New(name: String, version: String, about: String) -> App; pub fun App.Flag(self, spec: FlagSpec) -> App; pub fun App.Arg(self, spec: ArgSpec) -> App; pub fun App.Subcommand(self, cmd: Command) -> App
+pub fun App.HelpText(self) -> String; pub fun App.SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError; pub fun App.ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError; pub fun App.Parse(self) -> Matches ! err.GroveError
+pub fun Matches.Subcommand(self) -> ?String; pub fun Matches.HelpRequested(self) -> Bool; pub fun Matches.VersionRequested(self) -> Bool; pub fun Matches.Str(self, name: String) -> String ! err.GroveError; pub fun Matches.StrOr(self, name: String, fallback: String) -> String; pub fun Matches.Int(self, name: String) -> I64 ! err.GroveError; pub fun Matches.IntOr(self, name: String, fallback: I64) -> I64
+pub fun Matches.Float(self, name: String) -> F64 ! err.GroveError; pub fun Matches.FloatOr(self, name: String, fallback: F64) -> F64; pub fun Matches.Bool(self, name: String) -> Bool; pub fun Matches.Arg(self, name: String) -> String ! err.GroveError; pub fun Matches.Rest(self) -> List[String]
+pub fun Success(msg: String) -> String; pub fun Warn(msg: String) -> String; pub fun Error(msg: String) -> String; pub fun Info(msg: String) -> String; pub fun Muted(msg: String) -> String; pub fun Bold(msg: String) -> String
+pub fun RenderTable(headers: List[String], rows: List[List[String]]) -> String; pub fun RenderSimpleTable(headers: List[String], rows: List[List[String]]) -> String; pub fun NewBar(total: I64, label: String) -> progress.Bar; pub fun NewSpinner(msg: String) -> progress.Spinner
+pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) -> String ! err.GroveError where R: io.Reader, W: io.Writer
+pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer
+pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w: W) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer
+```
+
+## grove.img — RGBA8 image processing
+`import grove.img` (no font dependency; no `LoadFont`/`MeasureText`/`DrawText` in 0.1.0)
+```lin
+pub enum Format { Auto Png Jpeg Webp }; pub enum Filter { Nearest Bilinear }
+pub struct Color { pub r: U8; pub g: U8; pub b: U8; pub a: U8 }
+pub fun Color.Rgb(r: U8, g: U8, b: U8) -> Color; pub fun Color.Rgba(r: U8, g: U8, b: U8, a: U8) -> Color; pub fun Color.FromHex(hex: String) -> Color ! err.GroveError
+pub fun Color.Black() -> Color; pub fun Color.White() -> Color; pub fun Color.Red() -> Color; pub fun Color.Green() -> Color; pub fun Color.Blue() -> Color; pub fun Color.Transparent() -> Color
+pub fun Color.Equals(self, other: Color) -> Bool; pub fun Color.ToString(self) -> String; pub struct Image { /* private */ }
+pub fun Image.New(width: I64, height: I64, bg: Color) -> Image ! err.GroveError; pub fun Image.NewWithLimits(width: I64, height: I64, bg: Color, lim: limits.Limits) -> Image ! err.GroveError; pub fun Image.FromRgba(width: I64, height: I64, pixels: List[U8]) -> Image ! err.GroveError
+pub fun Image.Width(self) -> I64; pub fun Image.Height(self) -> I64; pub fun Image.Pixels(self) -> List[U8]; pub fun Image.GetPixel(self, x: I64, y: I64) -> ?Color; pub fun Image.SetPixel(var self, x: I64, y: I64, c: Color); pub fun Image.BlendPixel(var self, x: I64, y: I64, c: Color)
+pub fun Image.Crop(self, x: I64, y: I64, w: I64, h: I64) -> Image ! err.GroveError; pub fun Image.Resize(self, w: I64, h: I64) -> Image ! err.GroveError; pub fun Image.ResizeWith(self, w: I64, h: I64, filter: Filter) -> Image ! err.GroveError
+pub fun Image.FlipH(self) -> Image; pub fun Image.FlipV(self) -> Image; pub fun Image.Rotate90(self) -> Image; pub fun Image.Grayscale(self) -> Image; pub fun Image.Overlay(self, src: Image, dstX: I64, dstY: I64) -> Image
+pub fun Image.FillRect(self, x: I64, y: I64, w: I64, h: I64, c: Color) -> Image; pub fun Image.DrawRect(self, x: I64, y: I64, w: I64, h: I64, thickness: I64, c: Color) -> Image
+pub fun Image.DrawLine(self, x0: I64, y0: I64, x1: I64, y1: I64, c: Color) -> Image; pub fun Image.DrawCircle(self, cx: I64, cy: I64, radius: I64, c: Color) -> Image
+pub fun Image.Encode(self, fmt: Format) -> List[U8] ! err.GroveError; pub fun Image.EncodeJpeg(self, quality: I64) -> List[U8] ! err.GroveError; pub fun Image.Save(self, filePath: String) -> Unit ! err.GroveError  // Save: HAS_FS
+pub fun DetectFormat(data: List[U8]) -> Format; pub fun DecodeWith(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError; pub fun Decode(data: List[U8]) -> Image ! err.GroveError
+pub fun Open(filePath: String) -> Image ! err.GroveError; pub fun OpenWith(filePath: String, lim: limits.Limits) -> Image ! err.GroveError  // HAS_FS
+```
+
+## grove.datetime — calendar, offsets, RFC 3339
+`import grove.datetime`
+```lin
+pub enum Weekday { Mon Tue Wed Thu Fri Sat Sun }
+pub struct Date { pub year: I64; pub month: I64; pub day: I64 }; pub struct Time { pub hour: I64; pub minute: I64; pub second: I64; pub nanos: I32 }
+pub struct Span { pub seconds: I64; pub nanos: I32 }; pub struct Offset { pub seconds: I32 }
+pub fun IsLeapYear(year: I64) -> Bool; pub fun DaysInMonth(year: I64, month: I64) -> I64; pub fun IsValidDate(year: I64, month: I64, day: I64) -> Bool; pub fun IsValidTime(hour: I64, minute: I64, second: I64, nanos: I32) -> Bool
+pub fun Date.New(year: I64, month: I64, day: I64) -> Date ! err.GroveError; pub fun Date.IsValid(self) -> Bool; pub fun Date.Weekday(self) -> Weekday; pub fun Date.DaysInMonth(self) -> I64; pub fun Date.AddDays(self, n: I64) -> Date
+pub fun Time.New(hour: I64, minute: I64, second: I64, nanos: I32) -> Time ! err.GroveError; pub fun Time.IsValid(self) -> Bool
+pub fun Span.Zero() -> Span; pub fun Span.FromSeconds(seconds: I64) -> Span; pub fun Span.FromMillis(ms: I64) -> Span; pub fun Span.Between(start: DateTime, end: DateTime) -> Span; pub fun Span.IsZero(self) -> Bool; pub fun Span.AsSeconds(self) -> I64; pub fun Span.AsMillis(self) -> I64; pub fun Span.Abs(self) -> Span
+pub fun Offset.Utc() -> Offset; pub fun Offset.Hours(h: I64) -> Offset ! err.GroveError; pub fun Offset.HoursMinutes(h: I64, m: I64) -> Offset ! err.GroveError; pub fun Offset.Parse(s: String) -> Offset ! err.GroveError; pub fun Offset.Format(self) -> String; pub fun Offset.Eq(self, other: Offset) -> Bool
+pub struct DateTime { /* private */ }
+pub fun DateTime.NowUtc() -> DateTime; pub fun DateTime.NowWithOffset(offset: Offset) -> DateTime; pub fun DateTime.FromUnixSeconds(sec: I64) -> DateTime; pub fun DateTime.FromUnixMillis(ms: I64) -> DateTime
+pub fun DateTime.FromParts(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64, offset: Offset) -> DateTime ! err.GroveError; pub fun DateTime.ParseRfc3339(s: String) -> DateTime ! err.GroveError; pub fun DateTime.ParseDate(s: String) -> DateTime ! err.GroveError; pub fun DateTime.ParseFormat(s: String, pattern: String) -> DateTime ! err.GroveError
+pub fun DateTime.UnixSeconds(self) -> I64; pub fun DateTime.UnixMillis(self) -> I64; pub fun DateTime.Nanosecond(self) -> I32; pub fun DateTime.Millisecond(self) -> I64; pub fun DateTime.Year(self) -> I64; pub fun DateTime.Month(self) -> I64; pub fun DateTime.Day(self) -> I64; pub fun DateTime.Hour(self) -> I64; pub fun DateTime.Minute(self) -> I64; pub fun DateTime.Second(self) -> I64
+pub fun DateTime.Weekday(self) -> Weekday; pub fun DateTime.Offset(self) -> Offset; pub fun DateTime.WithOffset(self, offset: Offset) -> DateTime; pub fun DateTime.ToUtc(self) -> DateTime
+pub fun DateTime.AddSeconds(self, n: I64) -> DateTime; pub fun DateTime.AddMinutes(self, n: I64) -> DateTime; pub fun DateTime.AddHours(self, n: I64) -> DateTime; pub fun DateTime.AddDays(self, n: I64) -> DateTime; pub fun DateTime.AddMonths(self, n: I64) -> DateTime; pub fun DateTime.AddYears(self, n: I64) -> DateTime
+pub fun DateTime.StartOfDay(self) -> DateTime; pub fun DateTime.EndOfDay(self) -> DateTime; pub fun DateTime.DiffSeconds(self, other: DateTime) -> I64; pub fun DateTime.IsBefore(self, other: DateTime) -> Bool; pub fun DateTime.IsAfter(self, other: DateTime) -> Bool
+pub fun DateTime.FormatRfc3339(self) -> String; pub fun DateTime.FormatDate(self) -> String; pub fun DateTime.Format(self, pattern: String) -> String; pub fun DateTime.Humanize(self, reference: DateTime) -> String; pub fun DateTime.Eq(self, other: DateTime) -> Bool; pub fun DateTime.Cmp(self, other: DateTime) -> Ordering
+```
+Format directives: `%Y %m %d %H %M %S %f %z %Z %a %A %b %B %%`. `Date`/`Time`/`Span` types are defined in `grove.datetime` (re-exported from `civil.lin`).
+
+## grove.html — tolerant HTML parser, DOM, CSS selectors
+`import grove.html`
+```lin
+pub struct Document { /* private */ }; pub struct Element { /* private */ }
+pub fun Escape(text: String) -> String; pub fun Unescape(text: String) -> String
+pub fun Parse(html: String) -> Document ! err.GroveError; pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
+pub fun Document.Root(self) -> Element; pub fun Document.Title(self) -> String; pub fun Document.Text(self) -> String
+pub fun Document.Select(self, selector: String) -> List[Element] ! err.GroveError; pub fun Document.SelectOne(self, selector: String) -> ?Element ! err.GroveError
+pub fun Element.Tag(self) -> String; pub fun Element.Attr(self, name: String) -> ?String; pub fun Element.AttrOr(self, name: String, fallback: String) -> String; pub fun Element.Attrs(self) -> Map[String, String]
+pub fun Element.Id(self) -> String; pub fun Element.Classes(self) -> List[String]; pub fun Element.HasClass(self, cls: String) -> Bool
+pub fun Element.Text(self) -> String; pub fun Element.TrimmedText(self) -> String; pub fun Element.InnerHtml(self) -> String; pub fun Element.OuterHtml(self) -> String
+pub fun Element.Children(self) -> List[Element]; pub fun Element.Parent(self) -> ?Element; pub fun Element.Select(self, selector: String) -> List[Element] ! err.GroveError; pub fun Element.SelectOne(self, selector: String) -> ?Element ! err.GroveError
+```
+Selectors: `tag`, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `[attr^=v]`, `[attr$=v]`, `[attr*=v]`, descendant/`>`/`+`/`~`, comma groups.
+
+## grove.tmpl — template engine
+`import grove.tmpl`
+```lin
+pub enum Value { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^Value]) Obj(Map[String, ^Value]) }
+pub struct Context { /* private */ }; pub struct Template { /* private */ }
+pub struct RenderOptions { pub autoEscapeHtml: Bool = true; pub strictUndefined: Bool = false; pub limits: limits.Limits = limits.Limits.Default() }
+pub fun Context.New() -> Context; pub fun Context.SetStr(var self, key: String, val: String); pub fun Context.SetInt(var self, key: String, val: I64); pub fun Context.SetFloat(var self, key: String, val: F64); pub fun Context.SetBool(var self, key: String, val: Bool)
+pub fun Context.SetValue(var self, key: String, val: Value); pub fun Context.SetList(var self, key: String, items: List[Value]); pub fun Context.SetMap(var self, key: String, obj: Map[String, Value])
+pub fun RenderOptions.Default() -> RenderOptions
+pub fun Template.Compile(src: String) -> Template ! err.GroveError; pub fun Template.CompileWith(src: String, lim: limits.Limits) -> Template ! err.GroveError
+pub fun Template.Render(self, ctx: Context) -> String ! err.GroveError; pub fun Template.RenderText(self, ctx: Context) -> String ! err.GroveError; pub fun Template.RenderWith(self, ctx: Context, opts: RenderOptions) -> String ! err.GroveError
+pub fun Render(src: String, ctx: Context) -> String ! err.GroveError; pub fun RenderText(src: String, ctx: Context) -> String ! err.GroveError
+```
+Syntax: `{{ expr }}` (auto-escaped; `| safe`), `{% if c %}...{% elif c2 %}...{% else %}...{% endif %}`, `{% for x in arr %}...{% else %}...{% endfor %}` (arrays only; `loop.index/index0/first/last/length`), `{# comment #}`, trim with `-` (`{{- -}}`, `{%- -%}`). Paths `a.b.0`; ops `== != < <= > >= and or not && || !`; filters `upper lower trim length default(x) join(sep) replace(old,new) escape safe`.
+
+## Recipes (10–15 lines each)
+
+### 1. HTTP GET + EnsureOk
+```lin
+import grove.err
+import grove.http
+
+pub fun Main() -> I64 ! err.GroveError {
+	let resp = try http.Get("https://example.com/")
+	let ok = try resp.EnsureOk()
+	let body = ok.Text()
+	Println(body)
+	.Ok(0)
+}
+```
+
+### 2. Config load + env override + typed accessors
+```lin
+import grove.config
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	let cfg = try config.Load("app.toml")
+	let c = cfg.WithEnv("APP_")
+	let host = c.StrOr("server.host", "127.0.0.1")
+	Println(host + ":" + I64ToString(c.IntOr("server.port", 8080)))
+	.Ok(0)
+}
+```
+
+### 3. CLI app with flag, positional, and help
+```lin
+import grove.cli
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	var app = cli.App.New("greet", "0.1.0", "Greet someone")
+	app = app.Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" })
+	app = app.Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
+	let m = try app.ParseArgs(["--loud", "grove"])
+	let name = m.Arg("name") ?? "world"
+	Println(cli.Success(if m.Bool("loud") { cli.Bold(name) } else { name }))
+	.Ok(0)
+}
+```
+
+### 4. Image create, shapes, overlay, save
+```lin
+import grove.err
+import grove.img
+
+pub fun Main() -> I64 ! err.GroveError {
+	let im = try img.Image.New(128, 128, img.Color.White())
+	let bg = im.FillRect(16, 16, 96, 96, img.Color.Red())
+	let out = bg.DrawCircle(64, 64, 32, img.Color.Blue()).Overlay(bg, 8, 8)
+	try out.Save("out.png")
+	Println("saved out.png")
+	.Ok(0)
+}
+```
+
+### 5. HTML parse/select + template + datetime
+```lin
+import grove.datetime
+import grove.err
+import grove.html
+import grove.tmpl
+
+pub fun Main() -> I64 ! err.GroveError {
+	let doc = try html.Parse("<title>Grove</title><p class=\"msg\">Hi</p>")
+	let sel = try doc.SelectOne("p.msg")
+	var ctx = tmpl.Context.New()
+	ctx.SetStr("title", doc.Title())
+	ctx.SetStr("when", datetime.DateTime.NowUtc().Format("%Y-%m-%d %H:%M"))
+	ctx.SetStr("who", (sel ?? doc.Root()).Text())
+	Println(try tmpl.RenderText("{{ title }} @ {{ when }}: {{ who | upper }}", ctx))
+	.Ok(0)
+}
+```
+
+## Known Limitations (0.1.0)
+
+- `grove.img` text drawing (`LoadFont`, `MeasureText`, `DrawText`) is deferred to `0.1.1` after `lin-community/font` index registration (`linlang-dev/packages#37`); `0.1.0` has no font dependency. Shapes only.
+- `grove.http` is HTTP/1.1 + TLS 1.3 only: no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`).
+- `grove.config.WithEnv` only overrides existing leaf paths (Lin 0.19.x `std.os` has no `Environ()`); use `WithEnvKeys`/`WithEnvMap` for new keys. `LoadFiles` uses default limits.
+- `grove.html` is a tolerant parser, not a full HTML5 tree builder; `grove.datetime` uses fixed offsets only (`0001..9999`, no tzdb/DST); `grove.tmpl` has no inheritance/include/macros or map iteration.
+- Lin 0.19.x: `lin test --no-cache .` does not recurse into submodule test dirs; run per `src/<mod>`. Baseline is Lin `0.19.x` (`>=0.19.3`, verified on `0.19.4`), not 0.20-dev APIs.
