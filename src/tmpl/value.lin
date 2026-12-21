@@ -1,0 +1,288 @@
+//! Core template value model, render context, render options, and value helpers.
+
+import grove.limits
+import std.strings
+
+/// A dynamically typed template value.
+pub enum Value {
+	Null
+	Bool(Bool)
+	Int(I64)
+	Float(F64)
+	Str(String)
+	Arr(List[^Value])
+	Obj(Map[String, ^Value])
+}
+
+/// Variable container passed to template rendering.
+pub struct Context {
+	vars: Map[String, Value]
+}
+
+def Context {
+	/// Creates an empty context.
+	pub fun New() -> Context {
+		let vars: Map[String, Value] = [:]
+		Context{ vars: vars }
+	}
+
+	/// Sets `key` to a string value.
+	pub fun SetStr(var self, key: String, val: String) {
+		self.vars.Set(key, .Str(val))
+	}
+
+	/// Sets `key` to an integer value.
+	pub fun SetInt(var self, key: String, val: I64) {
+		self.vars.Set(key, .Int(val))
+	}
+
+	/// Sets `key` to a float value.
+	pub fun SetFloat(var self, key: String, val: F64) {
+		self.vars.Set(key, .Float(val))
+	}
+
+	/// Sets `key` to a boolean value.
+	pub fun SetBool(var self, key: String, val: Bool) {
+		self.vars.Set(key, .Bool(val))
+	}
+
+	/// Sets `key` to an arbitrary `Value`.
+	pub fun SetValue(var self, key: String, val: Value) {
+		self.vars.Set(key, val)
+	}
+
+	/// Sets `key` to an array value, copying each element into a GC-managed node.
+	pub fun SetList(var self, key: String, items: List[Value]) {
+		let arr: List[^Value] = []
+		var i: I64 = 0
+		for i < items.Len() {
+			arr.Push(box items[i])
+			i += 1
+		}
+		self.vars.Set(key, .Arr(arr))
+	}
+
+	/// Sets `key` to an object value, copying each entry into a GC-managed node.
+	pub fun SetMap(var self, key: String, obj: Map[String, Value]) {
+		let out: Map[String, ^Value] = [:]
+		let ks = obj.Keys()
+		var i: I64 = 0
+		for i < ks.Len() {
+			let k = ks[i]
+			if let .Some(v) = obj.Get(k) {
+				out.Set(k, box v)
+			}
+			i += 1
+		}
+		self.vars.Set(key, .Obj(out))
+	}
+}
+
+/// Options controlling escaping, undefined handling, and safety limits.
+pub struct RenderOptions {
+	pub autoEscapeHtml: Bool = true
+	pub strictUndefined: Bool = false
+	pub limits: limits.Limits = limits.Limits.Default()
+}
+
+def RenderOptions {
+	/// Returns the default options (HTML auto-escape enabled, non-strict undefined).
+	pub fun Default() -> RenderOptions {
+		RenderOptions{}
+	}
+}
+
+fun ValueTypeName(v: Value) -> String {
+	match v {
+		.Null => "null"
+		.Bool(_) => "bool"
+		.Int(_) => "int"
+		.Float(_) => "float"
+		.Str(_) => "string"
+		.Arr(_) => "array"
+		.Obj(_) => "object"
+	}
+}
+
+/// Template truthiness: false/null/0/empty string/empty array/empty object are false.
+fun ValueTruthy(v: Value) -> Bool {
+	match v {
+		.Null => false
+		.Bool(b) => b
+		.Int(n) => n != 0
+		.Float(f) => f != 0.0
+		.Str(s) => s.Len() > 0
+		.Arr(items) => items.Len() > 0
+		.Obj(m) => m.Len() > 0
+	}
+}
+
+fun ValueLen(v: Value) -> I64 {
+	match v {
+		.Str(s) => s.Len()
+		.Arr(items) => items.Len()
+		.Obj(m) => m.Len()
+		.Null => 0
+		.Bool(_) => ValueToString(v).Len()
+		.Int(_) => ValueToString(v).Len()
+		.Float(_) => ValueToString(v).Len()
+	}
+}
+
+fun ValueToStringDepth(v: Value, depth: I64) -> String {
+	if depth > 8 { return "..." }
+	match v {
+		.Null => ""
+		.Bool(b) => b.ToString()
+		.Int(n) => n.ToString()
+		.Float(f) => f.ToString()
+		.Str(s) => s
+		.Arr(items) => {
+			let sb = StringBuilder.New()
+			sb.Append("[")
+			var i: I64 = 0
+			for i < items.Len() {
+				if i > 0 {
+					sb.Append(", ")
+				}
+				sb.Append(ValueToStringDepth(*items[i], depth + 1))
+				i += 1
+			}
+			sb.Append("]")
+			sb.Build()
+		}
+		.Obj(m) => {
+			var ks = m.Keys()
+			ks.Sort()
+			let sb = StringBuilder.New()
+			sb.Append("{")
+			var i: I64 = 0
+			for i < ks.Len() {
+				if i > 0 {
+					sb.Append(", ")
+				}
+				let k = ks[i]
+				sb.Append(k)
+				sb.Append(": ")
+				if let .Some(child) = m.Get(k) {
+					sb.Append(ValueToStringDepth(*child, depth + 1))
+				}
+				i += 1
+			}
+			sb.Append("}")
+			sb.Build()
+		}
+	}
+}
+
+/// Converts a value to its template output string representation.
+fun ValueToString(v: Value) -> String {
+	ValueToStringDepth(v, 0)
+}
+
+fun ValueEqualDepth(a: Value, b: Value, depth: I64) -> Bool {
+	if depth > 16 { return false }
+	match a {
+		.Null => match b {
+			.Null => true
+			_ => false
+		}
+		.Bool(x) => match b {
+			.Bool(y) => x == y
+			_ => false
+		}
+		.Int(x) => match b {
+			.Int(y) => x == y
+			.Float(y) => x as F64 == y
+			_ => false
+		}
+		.Float(x) => match b {
+			.Float(y) => x == y
+			.Int(y) => x == y as F64
+			_ => false
+		}
+		.Str(x) => match b {
+			.Str(y) => x == y
+			_ => false
+		}
+		.Arr(xs) => match b {
+			.Arr(ys) => {
+				if xs.Len() != ys.Len() { return false }
+				var i: I64 = 0
+				for i < xs.Len() {
+					if !ValueEqualDepth(*xs[i], *ys[i], depth + 1) { return false }
+					i += 1
+				}
+				true
+			}
+			_ => false
+		}
+		.Obj(xm) => match b {
+			.Obj(ym) => {
+				if xm.Len() != ym.Len() { return false }
+				let ks = xm.Keys()
+				var i: I64 = 0
+				for i < ks.Len() {
+					let k = ks[i]
+					let xv = match xm.Get(k) {
+						.Some(x) => *x
+						.None => return false
+					}
+					let yv = match ym.Get(k) {
+						.Some(y) => *y
+						.None => return false
+					}
+					if !ValueEqualDepth(xv, yv, depth + 1) { return false }
+					i += 1
+				}
+				true
+			}
+			_ => false
+		}
+	}
+}
+
+/// Compares two values with `==` semantics, including cross int/float numeric equality.
+fun ValueEqual(a: Value, b: Value) -> Bool {
+	ValueEqualDepth(a, b, 0)
+}
+
+/// HTML-escapes `& < > " '` into entities.
+fun HtmlEscape(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'&' {
+			sb.Append("&amp;")
+		} else if b == b'<' {
+			sb.Append("&lt;")
+		} else if b == b'>' {
+			sb.Append("&gt;")
+		} else if b == b'"' {
+			sb.Append("&quot;")
+		} else if b == b'\'' {
+			sb.Append("&#39;")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Compares two strings lexicographically by UTF-8 bytes.
+fun StringCompare(a: String, b: String) -> I64 {
+	let n = if a.Len() < b.Len() { a.Len() } else { b.Len() }
+	var i: I64 = 0
+	for i < n {
+		let x = a.ByteAt(i) as I64
+		let y = b.ByteAt(i) as I64
+		if x < y { return -1 }
+		if x > y { return 1 }
+		i += 1
+	}
+	if a.Len() < b.Len() { return -1 }
+	if a.Len() > b.Len() { return 1 }
+	0
+}

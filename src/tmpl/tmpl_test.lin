@@ -1,0 +1,320 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import grove.limits
+import std.testing
+
+fun T_Compile(t: ^testing.Test, src: String, label: String) -> Template {
+	match Template.Compile(src) {
+		.Ok(tmpl) => tmpl
+		.Err(e) => {
+			t.Fail(label + ": compile failed: " + e.ToString())
+			Template{ nodes: []; lim: limits.Limits.Default() }
+		}
+	}
+}
+
+fun T_Render(t: ^testing.Test, src: String, ctx: Context, label: String) -> String {
+	match Render(src, ctx) {
+		.Ok(out) => out
+		.Err(e) => {
+			t.Fail(label + ": render failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_RenderText(t: ^testing.Test, src: String, ctx: Context, label: String) -> String {
+	match RenderText(src, ctx) {
+		.Ok(out) => out
+		.Err(e) => {
+			t.Fail(label + ": render text failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_CompileErr(t: ^testing.Test, src: String, label: String) -> err.GroveError {
+	match Template.Compile(src) {
+		.Ok(_) => {
+			t.Fail(label + ": expected compile error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_RenderErr(t: ^testing.Test, r: String ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(out) => {
+			t.Fail(label + ": expected render error but got '" + out + "'")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+@Test
+fun TestTmplAutoEscapeHtmlAndSafeFilter(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("evil", "<script>alert('x'&\"y\")</script>")
+	ctx.SetStr("tag", "<b>hi</b>")
+	let escaped = T_Render(t, "{{ evil }}", ctx, "auto escape")
+	t.Equal(escaped, "&lt;script&gt;alert(&#39;x&#39;&amp;&quot;y&quot;)&lt;/script&gt;", "html entities escaped")
+	let safeOut = T_Render(t, "{{ evil | safe }}", ctx, "safe filter")
+	t.Equal(safeOut, "<script>alert('x'&\"y\")</script>", "safe bypasses escaping")
+	let textOut = T_RenderText(t, "{{ evil }}", ctx, "render text")
+	t.Equal(textOut, "<script>alert('x'&\"y\")</script>", "RenderText does not escape")
+	let textEscaped = T_RenderText(t, "{{ evil | escape }}", ctx, "render text escape filter")
+	t.Equal(textEscaped, "&lt;script&gt;alert(&#39;x&#39;&amp;&quot;y&quot;)&lt;/script&gt;", "escape filter works in text mode")
+	let escapedOnce = T_Render(t, "{{ tag | escape }}", ctx, "escape filter no double escape")
+	t.Equal(escapedOnce, "&lt;b&gt;hi&lt;/b&gt;", "escape filter result is marked safe")
+	let opts = RenderOptions{ autoEscapeHtml: false }
+	let tmpl = T_Compile(t, "{{ evil }}", "no autoescape template")
+	match tmpl.RenderWith(ctx, opts) {
+		.Ok(out) => t.Equal(out, "<script>alert('x'&\"y\")</script>", "RenderWith autoEscapeHtml=false")
+		.Err(e) => t.Fail("RenderWith failed: " + e.ToString())
+	}
+	let safeChain = T_Render(t, "{{ tag | safe | upper }}", ctx, "safe chain")
+	t.Equal(safeChain, "<B>HI</B>", "safe survives string filters")
+}
+
+@Test
+fun TestTmplIfElifElseAndBooleanLogic(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetInt("age", 20)
+	ctx.SetBool("admin", false)
+	ctx.SetStr("name", "bob")
+	ctx.SetInt("zero", 0)
+	ctx.SetFloat("fzero", 0.0)
+	ctx.SetStr("empty", "")
+	ctx.SetList("emptyList", [])
+	ctx.SetMap("emptyMap", [:])
+	ctx.SetValue("nothing", .Null)
+
+	t.Equal(T_Render(t, "{% if age >= 18 && name == \"bob\" %}adult{% else %}minor{% endif %}", ctx, "if &&"), "adult", "numeric/string comparison &&")
+	t.Equal(T_Render(t, "{% if admin %}admin{% elif age == 20 %}twenty{% else %}other{% endif %}", ctx, "elif"), "twenty", "elif branch")
+	t.Equal(T_Render(t, "{% if admin || age < 10 %}yes{% else %}no{% endif %}", ctx, "||"), "no", "or false")
+	t.Equal(T_Render(t, "{% if admin or age == 20 %}yes{% else %}no{% endif %}", ctx, "or"), "yes", "word or true")
+	t.Equal(T_Render(t, "{% if !admin and not empty %}ok{% endif %}", ctx, "not"), "ok", "not/! with truthiness")
+	t.Equal(T_Render(t, "{% if (age == 20 || admin) && name != \"alice\" %}paren{% endif %}", ctx, "paren"), "paren", "parentheses and precedence")
+	t.Equal(T_Render(t, "{% if age > 10 && age <= 20 && age != 19 %}range{% endif %}", ctx, "range ops"), "range", "ordering operators")
+	t.Equal(T_Render(t, "{% if zero %}T{% else %}F{% endif %}", ctx, "zero"), "F", "int 0 falsy")
+	t.Equal(T_Render(t, "{% if fzero %}T{% else %}F{% endif %}", ctx, "fzero"), "F", "float 0.0 falsy")
+	t.Equal(T_Render(t, "{% if empty %}T{% else %}F{% endif %}", ctx, "empty str"), "F", "empty string falsy")
+	t.Equal(T_Render(t, "{% if emptyList %}T{% else %}F{% endif %}", ctx, "empty arr"), "F", "empty array falsy")
+	t.Equal(T_Render(t, "{% if emptyMap %}T{% else %}F{% endif %}", ctx, "empty obj"), "F", "empty object falsy")
+	t.Equal(T_Render(t, "{% if nothing %}T{% else %}F{% endif %}", ctx, "null"), "F", "null falsy")
+	t.Equal(T_Render(t, "{% if nothing == null %}isnull{% endif %}", ctx, "null literal"), "isnull", "null equality")
+	t.Equal(T_Render(t, "{% if true %}yes{% else %}no{% endif %}", ctx, "bool literal"), "yes", "true literal")
+	t.Equal(T_Render(t, "{% if name == \"alice\" %}a{% elif name == \"bob\" %}b{% else %}c{% endif %}", ctx, "multi elif"), "b", "second condition branch")
+}
+
+@Test
+fun TestTmplForLoopWithLoopVarsAndEmptyElse(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetList("items", [.Str("a"), .Str("b"), .Str("c")])
+	ctx.SetList("empty", [])
+	let src = "{% for item in items %}{{ loop.index }}:{{ loop.index0 }}:{{ item }}:{{ loop.first }}:{{ loop.last }}:{{ loop.length }};{% endfor %}"
+	t.Equal(T_Render(t, src, ctx, "loop vars"), "1:0:a:true:false:3;2:1:b:false:false:3;3:2:c:false:true:3;", "loop metadata")
+	t.Equal(T_Render(t, "{% for item in empty %}{{ item }}{% else %}none{% endfor %}", ctx, "empty else"), "none", "else branch for empty array")
+	t.Equal(T_Render(t, "{% for item in missing %}{{ item }}{% else %}none{% endfor %}", ctx, "missing else"), "none", "non-strict missing iterable triggers else")
+	let nested = "{% for o in outer %}{% for i in items %}{{ o }}{{ i }}{% endfor %}[{{ loop.index }}]{% endfor %}"
+	ctx.SetList("outer", [.Str("x"), .Str("y")])
+	t.Equal(T_Render(t, nested, ctx, "nested loops"), "xaxbxc[1]yaybyc[2]", "nested loop keeps outer loop metadata")
+}
+
+@Test
+fun TestTmplFiltersChainingAndDefault(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("name", "  alice  ")
+	ctx.SetList("items", [.Str("a"), .Str("b"), .Str("c")])
+	t.Equal(T_Render(t, "{{ name | trim | upper }}", ctx, "trim upper"), "ALICE", "chained trim+upper")
+	t.Equal(T_Render(t, "{{ name | trim | lower }}", ctx, "trim lower"), "alice", "chained trim+lower")
+	t.Equal(T_Render(t, "{{ \"hello\" | length }}", ctx, "string length"), "5", "length on string")
+	t.Equal(T_Render(t, "{{ items | length }}", ctx, "array length"), "3", "length on array")
+	t.Equal(T_Render(t, "{{ title | default(\"Untitled\") }}", ctx, "default missing"), "Untitled", "default on missing variable")
+	var nullCtx = Context.New()
+	nullCtx.SetValue("title", .Null)
+	t.Equal(T_Render(t, "{{ title | default(\"Untitled\") }}", nullCtx, "default null"), "Untitled", "default on null")
+	ctx.SetStr("title", "Hello")
+	t.Equal(T_Render(t, "{{ title | default(\"Untitled\") }}", ctx, "default present"), "Hello", "default keeps present value")
+	t.Equal(T_Render(t, "{{ missing | default(\"untitled\") | upper }}", ctx, "default chain"), "UNTITLED", "default then upper")
+	t.Equal(T_Render(t, "{{ items | join(\", \") }}", ctx, "join"), "a, b, c", "join array")
+	t.Equal(T_Render(t, "{{ \"a-b-c\" | replace(\"-\", \":\") }}", ctx, "replace"), "a:b:c", "replace all")
+	t.Equal(T_Render(t, "{{ \"  x-y  \" | trim | replace(\"-\", \"_\") | upper }}", ctx, "replace chain"), "X_Y", "multi filter chain")
+	t.Equal(T_Render(t, "{% if items | length == 3 %}three{% endif %}", ctx, "filter in condition"), "three", "filter result in comparison")
+	t.Equal(T_Render(t, "{{ missing | default(\"fallback\") }}", ctx, "default on missing"), "fallback", "default missing again")
+}
+
+@Test
+fun TestTmplWhitespaceTrimAndComments(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("name", "Bob")
+	ctx.SetBool("show", true)
+	t.Equal(T_Render(t, "A{# comment #}B", ctx, "comment"), "AB", "comments removed")
+	t.Equal(T_Render(t, "A  {#- c -#}  B", ctx, "comment trim"), "AB", "comment trim markers")
+	t.Equal(T_Render(t, "Hello {{- name -}} !", ctx, "var trim"), "HelloBob!", "interpolation trim markers")
+	t.Equal(T_Render(t, "{%- if show -%} yes {%- endif -%}", ctx, "block trim"), "yes", "block trim markers")
+	t.Equal(T_Render(t, "line1\n  {%- if show -%}\n  X\n  {%- endif -%}\nline2", ctx, "newline trim"), "line1Xline2", "trim across newlines")
+	t.Equal(T_Render(t, "a{# {{ x }} {% if %} #}b", ctx, "comment content"), "ab", "comment ignores delimiters")
+	t.Equal(T_Render(t, "{% if show %}yes{% endif %}", ctx, "untrimmed"), "yes", "untrimmed block keeps no extra text")
+}
+
+@Test
+fun TestTmplStrictUndefinedAndSyntaxErrors(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("name", "bob")
+	t.Equal(T_Render(t, "{{ missing }}", ctx, "non strict"), "", "non-strict undefined renders empty")
+	let strictOpts = RenderOptions{ strictUndefined: true }
+	let tmpl = T_Compile(t, "{{ missing }}", "strict template")
+	let e1 = T_RenderErr(t, tmpl.RenderWith(ctx, strictOpts), "strict missing")
+	t.Equal(e1.kind, err.GroveErrorKind.NotFound, "strict missing kind")
+	let nestedTmpl = T_Compile(t, "{{ user.name }}", "strict nested template")
+	let e2 = T_RenderErr(t, nestedTmpl.RenderWith(ctx, strictOpts), "strict nested missing")
+	t.Equal(e2.kind, err.GroveErrorKind.NotFound, "strict nested missing kind")
+	let missingListTmpl = T_Compile(t, "{% for item in items %}{{ item }}{% endfor %}", "strict loop template")
+	let e3 = T_RenderErr(t, missingListTmpl.RenderWith(ctx, strictOpts), "strict loop iterable")
+	t.Equal(e3.kind, err.GroveErrorKind.NotFound, "strict loop missing kind")
+
+	let eUnterminatedVar = T_CompileErr(t, "{{ name", "unterminated var")
+	t.Equal(eUnterminatedVar.kind, err.GroveErrorKind.Parse, "unterminated var kind")
+	let eUnterminatedBlock = T_CompileErr(t, "{% if true %}x", "unclosed if")
+	t.Equal(eUnterminatedBlock.kind, err.GroveErrorKind.Parse, "unclosed if kind")
+	let eMismatch = T_CompileErr(t, "{% if true %}{% endfor %}", "mismatched endfor")
+	t.Equal(eMismatch.kind, err.GroveErrorKind.Parse, "mismatched endfor kind")
+	let eFilter = T_CompileErr(t, "{{ name | bogus }}", "unknown filter")
+	t.Equal(eFilter.kind, err.GroveErrorKind.Parse, "unknown filter kind")
+	let eArity = T_CompileErr(t, "{{ name | upper(\"x\") }}", "filter arity")
+	t.Equal(eArity.kind, err.GroveErrorKind.Parse, "filter arity kind")
+	let eFor = T_CompileErr(t, "{% for %}", "malformed for")
+	t.Equal(eFor.kind, err.GroveErrorKind.Parse, "malformed for kind")
+	let eElse = T_CompileErr(t, "{% else %}", "stray else")
+	t.Equal(eElse.kind, err.GroveErrorKind.Parse, "stray else kind")
+	let eComment = T_CompileErr(t, "{# comment", "unterminated comment")
+	t.Equal(eComment.kind, err.GroveErrorKind.Parse, "unterminated comment kind")
+	let eParen = T_CompileErr(t, "{% if (true %}x{% endif %}", "missing paren")
+	t.Equal(eParen.kind, err.GroveErrorKind.Parse, "missing paren kind")
+}
+
+@Test
+fun TestTmplOutputByteLimitAndNestingDepthEnforced(t: ^testing.Test) {
+	var ctx = Context.New()
+	let items: List[Value] = []
+	var i: I64 = 0
+	for i < 2000 {
+		items.Push(.Str("abcdefghij"))
+		i += 1
+	}
+	ctx.SetList("items", items)
+	let outLim = limits.Limits{ maxBytes: 256 }
+	let loopSrc = "{% for item in items %}{{ item }}{% endfor %}"
+	let loopTmpl = match Template.CompileWith(loopSrc, outLim) {
+		.Ok(tmpl) => tmpl
+		.Err(e) => {
+			t.Fail("compile loop template failed: " + e.ToString())
+			Template{ nodes: []; lim: limits.Limits.Default() }
+		}
+	}
+	let e1 = T_RenderErr(t, loopTmpl.Render(ctx), "output byte limit")
+	t.Equal(e1.kind, err.GroveErrorKind.LimitExceeded, "large loop output limit kind")
+	let defaultTmpl = T_Compile(t, loopSrc, "loop default compile")
+	let opts = RenderOptions{ limits: outLim }
+	let e2 = T_RenderErr(t, defaultTmpl.RenderWith(ctx, opts), "render options byte limit")
+	t.Equal(e2.kind, err.GroveErrorKind.LimitExceeded, "RenderWith output limit kind")
+
+	let exactLim = limits.Limits{ maxBytes: 3 }
+	let exactTmpl = match Template.CompileWith("abc", exactLim) {
+		.Ok(tmpl) => tmpl
+		.Err(e) => {
+			t.Fail("compile exact template failed: " + e.ToString())
+			Template{ nodes: []; lim: limits.Limits.Default() }
+		}
+	}
+	match exactTmpl.Render(ctx) {
+		.Ok(out) => t.Equal(out, "abc", "exact maxBytes output")
+		.Err(e) => t.Fail("exact maxBytes failed: " + e.ToString())
+	}
+	let overTmpl = match Template.CompileWith("abcd", exactLim) {
+		.Ok(tmpl) => tmpl
+		.Err(e) => {
+			t.Fail("compile over template failed: " + e.ToString())
+			Template{ nodes: []; lim: limits.Limits.Default() }
+		}
+	}
+	let eOver = T_RenderErr(t, overTmpl.Render(ctx), "over maxBytes")
+	t.Equal(eOver.kind, err.GroveErrorKind.LimitExceeded, "over maxBytes kind")
+
+	let sb = StringBuilder.New()
+	i = 0
+	for i < 200 {
+		sb.Append("{% if true %}")
+		i += 1
+	}
+	sb.Append("x")
+	i = 0
+	for i < 200 {
+		sb.Append("{% endif %}")
+		i += 1
+	}
+	let nestedSrc = sb.Build()
+	match Template.Compile(nestedSrc) {
+		.Ok(_) => t.Fail("200 nested if should hit default maxDepth")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "nesting depth limit kind")
+	}
+	let shallowLim = limits.Limits{ maxDepth: 4 }
+	let shallowSb = StringBuilder.New()
+	i = 0
+	for i < 5 {
+		shallowSb.Append("{% if true %}")
+		i += 1
+	}
+	shallowSb.Append("y")
+	i = 0
+	for i < 5 {
+		shallowSb.Append("{% endif %}")
+		i += 1
+	}
+	match Template.CompileWith(shallowSb.Build(), shallowLim) {
+		.Ok(_) => t.Fail("5 nested if should hit maxDepth 4")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "custom maxDepth limit kind")
+	}
+}
+
+@Test
+fun TestTmplCompiledTemplateReusableAndContextUpdates(t: ^testing.Test) {
+	let tmpl = T_Compile(t, "Hello {{ name }}!", "reusable template")
+	var ctx = Context.New()
+	ctx.SetStr("name", "Alice")
+	match tmpl.Render(ctx) {
+		.Ok(out) => t.Equal(out, "Hello Alice!", "first render")
+		.Err(e) => t.Fail("first render failed: " + e.ToString())
+	}
+	ctx.SetStr("name", "Bob")
+	match tmpl.Render(ctx) {
+		.Ok(out) => t.Equal(out, "Hello Bob!", "second render after context update")
+		.Err(e) => t.Fail("second render failed: " + e.ToString())
+	}
+	match tmpl.RenderText(ctx) {
+		.Ok(out) => t.Equal(out, "Hello Bob!", "render text reuse")
+		.Err(e) => t.Fail("render text failed: " + e.ToString())
+	}
+}
+
+@Test
+fun TestTmplDottedIndexPathsAndContextTypes(t: ^testing.Test) {
+	var ctx = Context.New()
+	var user: Map[String, Value] = [:]
+	user.Set("name", .Str("Alice"))
+	user.Set("age", .Int(30))
+	ctx.SetMap("user", user)
+	ctx.SetList("items", [.Str("first"), .Str("second")])
+	ctx.SetFloat("pi", 3.5)
+	ctx.SetBool("ok", true)
+	ctx.SetInt("n", -7)
+	t.Equal(T_Render(t, "{{ user.name }} {{ user.age }}", ctx, "dotted object"), "Alice 30", "dotted object path")
+	t.Equal(T_Render(t, "{{ items.0 }} {{ items.1 }}", ctx, "index array"), "first second", "array index path")
+	t.Equal(T_Render(t, "{{ items.9 }}", ctx, "out of range index"), "", "non-strict missing index renders empty")
+	t.Equal(T_Render(t, "{{ pi }} {{ ok }} {{ n }}", ctx, "scalar types"), "3.5 true -7", "float/bool/int rendering")
+	t.Equal(T_Render(t, "{% if user.age == 30 && items.0 == \"first\" %}yes{% endif %}", ctx, "paths in condition"), "yes", "paths in condition")
+}

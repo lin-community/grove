@@ -1,0 +1,418 @@
+//! Template evaluator: walks the compiled AST and renders with safety limits.
+
+import grove.err
+import grove.limits
+import std.strings
+
+struct EvalResult {
+	value: Value
+	safe: Bool
+}
+
+fun TmplRenderError(msg: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, "tmpl.render", msg)
+}
+
+fun TmplUndefinedError(path: String) -> err.GroveError {
+	err.GroveError.New(.NotFound, "tmpl.render", "undefined variable: " + path)
+}
+
+fun ParseIndexSegment(seg: String) -> ?I64 {
+	if seg.Len() == 0 { return .None }
+	var i: I64 = 0
+	for i < seg.Len() {
+		let b = seg.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		i += 1
+	}
+	I64.Parse(seg)
+}
+
+fun PathDisplay(root: String, segs: List[String]) -> String {
+	let sb = StringBuilder.New()
+	sb.Append(root)
+	var i: I64 = 0
+	for i < segs.Len() {
+		sb.Append(".")
+		sb.Append(segs[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ResolvePath(rootVal: Value, segs: List[String], path: String, strict: Bool) -> Value ! err.GroveError {
+	var cur = rootVal
+	var missing = false
+	var i: I64 = 0
+	for i < segs.Len() {
+		if missing { break }
+		let seg = segs[i]
+		match cur {
+			.Obj(m) => {
+				if let .Some(child) = m.Get(seg) {
+					cur = *child
+				} else {
+					missing = true
+				}
+			}
+			.Arr(items) => {
+				match ParseIndexSegment(seg) {
+					.Some(idx) => {
+						if idx >= 0 && idx < items.Len() {
+							cur = *items[idx]
+						} else {
+							missing = true
+						}
+					}
+					.None => {
+						missing = true
+					}
+				}
+			}
+			_ => {
+				missing = true
+			}
+		}
+		i += 1
+	}
+	if missing {
+		if strict { return .Err(TmplUndefinedError(path)) }
+		return .Ok(.Null)
+	}
+	.Ok(cur)
+}
+
+fun EvalPath(ctx: Context, locals: Map[String, Value], root: String, segs: List[String], strict: Bool) -> Value ! err.GroveError {
+	let path = PathDisplay(root, segs)
+	let localOpt = locals.Get(root)
+	match localOpt {
+		.Some(v) => {
+			return ResolvePath(v, segs, path, strict)
+		}
+		.None => {
+			let ctxOpt = ctx.vars.Get(root)
+			match ctxOpt {
+				.Some(v) => {
+					return ResolvePath(v, segs, path, strict)
+				}
+				.None => {
+					if strict { return .Err(TmplUndefinedError(path)) }
+					return .Ok(.Null)
+				}
+			}
+		}
+	}
+}
+
+fun CmpI64(a: I64, b: I64) -> I64 {
+	if a < b {
+		-1
+	} else if a > b {
+		1
+	} else {
+		0
+	}
+}
+
+fun CmpF64(a: F64, b: F64) -> I64 {
+	if a < b {
+		-1
+	} else if a > b {
+		1
+	} else {
+		0
+	}
+}
+
+fun ValueCompare(a: Value, b: Value) -> ?I64 {
+	match a {
+		.Int(x) => match b {
+			.Int(y) => .Some(CmpI64(x, y))
+			.Float(y) => .Some(CmpF64(x as F64, y))
+			_ => .None
+		}
+		.Float(x) => match b {
+			.Float(y) => .Some(CmpF64(x, y))
+			.Int(y) => .Some(CmpF64(x, y as F64))
+			_ => .None
+		}
+		.Str(x) => match b {
+			.Str(y) => .Some(StringCompare(x, y))
+			_ => .None
+		}
+		_ => .None
+	}
+}
+
+fun CopyLocals(src: Map[String, Value]) -> Map[String, Value] {
+	let out: Map[String, Value] = [:]
+	let ks = src.Keys()
+	var i: I64 = 0
+	for i < ks.Len() {
+		let k = ks[i]
+		if let .Some(v) = src.Get(k) {
+			out.Set(k, v)
+		}
+		i += 1
+	}
+	out
+}
+
+fun EvalExpr(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+	match *expr {
+		.Lit(v) => .Ok(EvalResult{ value: v; safe: false })
+		.Path(root, segs) => {
+			let v = try EvalPath(ctx, locals, root, segs, strict)
+			.Ok(EvalResult{ value: v; safe: false })
+		}
+		.Filter(base, name, args) => {
+			EvalFilter(base, name, args, ctx, locals, strict)
+		}
+		.Binary(op, left, right) => {
+			EvalBinary(op, left, right, ctx, locals, strict)
+		}
+		.Unary(op, operand) => {
+			EvalUnary(op, operand, ctx, locals, strict)
+		}
+	}
+}
+
+fun EvalUnary(op: UnaryOp, operand: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+	let res = try EvalExpr(operand, ctx, locals, strict)
+	match op {
+		.Not => .Ok(EvalResult{ value: .Bool(!ValueTruthy(res.value)); safe: false })
+		.Neg => {
+			match res.value {
+				.Int(n) => .Ok(EvalResult{ value: .Int(-n); safe: false })
+				.Float(f) => .Ok(EvalResult{ value: .Float(-f); safe: false })
+				_ => .Err(TmplRenderError("unary '-' requires a numeric value"))
+			}
+		}
+	}
+}
+
+fun EvalBinary(op: BinOp, left: ^Expr, right: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+	match op {
+		.And => {
+			let lv = try EvalExpr(left, ctx, locals, strict)
+			if !ValueTruthy(lv.value) {
+				return .Ok(EvalResult{ value: .Bool(false); safe: false })
+			}
+			let rv = try EvalExpr(right, ctx, locals, strict)
+			.Ok(EvalResult{ value: .Bool(ValueTruthy(rv.value)); safe: false })
+		}
+		.Or => {
+			let lv = try EvalExpr(left, ctx, locals, strict)
+			if ValueTruthy(lv.value) {
+				return .Ok(EvalResult{ value: .Bool(true); safe: false })
+			}
+			let rv = try EvalExpr(right, ctx, locals, strict)
+			.Ok(EvalResult{ value: .Bool(ValueTruthy(rv.value)); safe: false })
+		}
+		_ => {
+			let lv = try EvalExpr(left, ctx, locals, strict)
+			let rv = try EvalExpr(right, ctx, locals, strict)
+			let result = match op {
+				.Eq => ValueEqual(lv.value, rv.value)
+				.Ne => !ValueEqual(lv.value, rv.value)
+				.Lt => {
+					match ValueCompare(lv.value, rv.value) {
+						.Some(c) => c < 0
+						.None => false
+					}
+				}
+				.Le => {
+					match ValueCompare(lv.value, rv.value) {
+						.Some(c) => c <= 0
+						.None => false
+					}
+				}
+				.Gt => {
+					match ValueCompare(lv.value, rv.value) {
+						.Some(c) => c > 0
+						.None => false
+					}
+				}
+				.Ge => {
+					match ValueCompare(lv.value, rv.value) {
+						.Some(c) => c >= 0
+						.None => false
+					}
+				}
+				.And => false
+				.Or => false
+			}
+			.Ok(EvalResult{ value: .Bool(result); safe: false })
+		}
+	}
+}
+
+fun EvalStringArg(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> String ! err.GroveError {
+	let res = try EvalExpr(expr, ctx, locals, strict)
+	.Ok(ValueToString(res.value))
+}
+
+fun EvalFilter(base: ^Expr, name: String, args: List[^Expr], ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+	let b = try EvalExpr(base, ctx, locals, strict)
+	if name == "upper" {
+		let s = ValueToString(b.value).ToUpper()
+		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+	}
+	if name == "lower" {
+		let s = ValueToString(b.value).ToLower()
+		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+	}
+	if name == "trim" {
+		let s = ValueToString(b.value).Trim()
+		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+	}
+	if name == "length" {
+		let n = ValueLen(b.value)
+		return .Ok(EvalResult{ value: .Int(n); safe: false })
+	}
+	if name == "default" {
+		let isNull = match b.value {
+			.Null => true
+			_ => false
+		}
+		if !isNull { return .Ok(b) }
+		if args.Len() != 1 {
+			return .Err(TmplRenderError("filter 'default' expects 1 argument"))
+		}
+		let fallback = try EvalExpr(args[0], ctx, locals, strict)
+		return .Ok(fallback)
+	}
+	if name == "join" {
+		if args.Len() != 1 {
+			return .Err(TmplRenderError("filter 'join' expects 1 argument"))
+		}
+		let sep = try EvalStringArg(args[0], ctx, locals, strict)
+		match b.value {
+			.Arr(items) => {
+				let sb = StringBuilder.New()
+				var i: I64 = 0
+				for i < items.Len() {
+					if i > 0 {
+						sb.Append(sep)
+					}
+					sb.Append(ValueToString(*items[i]))
+					i += 1
+				}
+				return .Ok(EvalResult{ value: .Str(sb.Build()); safe: b.safe })
+			}
+			.Null => return .Ok(EvalResult{ value: .Str(""); safe: b.safe })
+			_ => return .Ok(EvalResult{ value: .Str(ValueToString(b.value)); safe: b.safe })
+		}
+	}
+	if name == "replace" {
+		if args.Len() != 2 {
+			return .Err(TmplRenderError("filter 'replace' expects 2 arguments"))
+		}
+		let oldStr = try EvalStringArg(args[0], ctx, locals, strict)
+		let newStr = try EvalStringArg(args[1], ctx, locals, strict)
+		let s = ValueToString(b.value).Replace(oldStr, newStr)
+		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+	}
+	if name == "escape" {
+		let s = HtmlEscape(ValueToString(b.value))
+		return .Ok(EvalResult{ value: .Str(s); safe: true })
+	}
+	if name == "safe" { return .Ok(EvalResult{ value: b.value; safe: true }) }
+	.Err(TmplRenderError("unknown filter: " + name))
+}
+
+fun AppendOutput(out: StringBuilder, text: String, maxBytes: I64) -> Unit ! err.GroveError {
+	if text.Len() == 0 { return .Ok(.()) }
+	let remaining = maxBytes - out.Len()
+	if text.Len() > remaining {
+		return .Err(err.GroveError.New(.LimitExceeded, "tmpl.render", "rendered output exceeds maxBytes limit of " + maxBytes.ToString()))
+	}
+	out.Append(text)
+	.Ok(.())
+}
+
+fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], opts: RenderOptions, maxBytes: I64, out: StringBuilder) -> Unit ! err.GroveError {
+	var i: I64 = 0
+	for i < nodes.Len() {
+		match *nodes[i] {
+			.Text(text) => {
+				try AppendOutput(out, text, maxBytes)
+			}
+			.Interp(expr) => {
+				let res = try EvalExpr(expr, ctx, locals, opts.strictUndefined)
+				let raw = ValueToString(res.value)
+				let text = if opts.autoEscapeHtml && !res.safe { HtmlEscape(raw) } else { raw }
+				try AppendOutput(out, text, maxBytes)
+			}
+			.If(branches, elseBody) => {
+				var matched = false
+				var bi: I64 = 0
+				for bi < branches.Len() {
+					let branch = *branches[bi]
+					let condRes = try EvalExpr(branch.cond, ctx, locals, opts.strictUndefined)
+					if ValueTruthy(condRes.value) {
+						try RenderNodes(branch.body, ctx, locals, opts, maxBytes, out)
+						matched = true
+						break
+					}
+					bi += 1
+				}
+				if !matched {
+					try RenderNodes(elseBody, ctx, locals, opts, maxBytes, out)
+				}
+			}
+			.For(varName, iterExpr, body, elseBody) => {
+				let iterRes = try EvalExpr(iterExpr, ctx, locals, opts.strictUndefined)
+				let isArr = match iterRes.value {
+					.Arr(_) => true
+					_ => false
+				}
+				if !isArr {
+					try RenderNodes(elseBody, ctx, locals, opts, maxBytes, out)
+				} else {
+					let items = match iterRes.value {
+						.Arr(xs) => xs
+						_ => {
+							let empty: List[^Value] = []
+							empty
+						}
+					}
+					if items.Len() == 0 {
+						try RenderNodes(elseBody, ctx, locals, opts, maxBytes, out)
+					} else {
+						var idx: I64 = 0
+						for idx < items.Len() {
+							let itemVal = *items[idx]
+							let loopObj: Map[String, ^Value] = [:]
+							let vIndex = Value.Int(idx + 1)
+							let vIndex0 = Value.Int(idx)
+							let vFirst = Value.Bool(idx == 0)
+							let vLast = Value.Bool(idx + 1 == items.Len())
+							let vLen = Value.Int(items.Len())
+							loopObj.Set("index", box vIndex)
+							loopObj.Set("index0", box vIndex0)
+							loopObj.Set("first", box vFirst)
+							loopObj.Set("last", box vLast)
+							loopObj.Set("length", box vLen)
+							let loopVal = Value.Obj(loopObj)
+							let child = CopyLocals(locals)
+							child.Set(varName, itemVal)
+							child.Set("loop", loopVal)
+							try RenderNodes(body, ctx, child, opts, maxBytes, out)
+							idx += 1
+						}
+					}
+				}
+			}
+		}
+		i += 1
+	}
+	.Ok(.())
+}
+
+fun RenderTemplate(nodes: List[^Node], ctx: Context, opts: RenderOptions, maxBytes: I64) -> String ! err.GroveError {
+	let out = StringBuilder.New()
+	let locals: Map[String, Value] = [:]
+	try RenderNodes(nodes, ctx, locals, opts, maxBytes, out)
+	.Ok(out.Build())
+}
