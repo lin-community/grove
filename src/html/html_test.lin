@@ -321,3 +321,65 @@ fun TestHtmlAttributesTraversalAndCaseNormalization(t: ^testing.Test) {
 	t.Assert(doc.Text().IndexOf("My Page") >= 0, "Document.Text should contain title text")
 	t.Assert(doc.Text().IndexOf("hitext") >= 0, "Document.Text should contain body text")
 }
+
+@Test
+fun TestHtmlZeroNumericEntityBecomesReplacementChar(t: ^testing.Test) {
+	let expected = match Char.FromCode(0xFFFD) {
+		.Some(c) => c.ToString()
+		.None => ""
+	}
+	t.Equal(Unescape("a&#0;b"), "a" + expected + "b", "decimal NUL entity")
+	t.Equal(Unescape("a&#x0;b"), "a" + expected + "b", "hex NUL entity")
+	t.Equal(Unescape("&#x00;" + "&#000;"), expected + expected, "zero-padded NUL entities")
+	let doc = T_Parse(t, "<p>&#0;&#x0;</p>")
+	t.Equal(T_Select(t, doc, "p")[0].Text(), expected + expected, "parsed NUL entities replaced")
+}
+
+@Test
+fun TestHtmlEmptyAttrSubstringSelectorsDoNotMatch(t: ^testing.Test) {
+	let doc = T_Parse(t, "<div data-x=\"abc\"></div><div data-empty=\"\"></div>")
+	t.Equal(T_Select(t, doc, "[data-x^=\"\"]").Len(), 0, "prefix empty value")
+	t.Equal(T_Select(t, doc, "[data-x$=\"\"]").Len(), 0, "suffix empty value")
+	t.Equal(T_Select(t, doc, "[data-x*=\"\"]").Len(), 0, "contains empty value")
+	t.Equal(T_Select(t, doc, "[data-x=\"\"]").Len(), 0, "equal empty value")
+	t.Equal(T_Select(t, doc, "[data-x]").Len(), 1, "exists still matches")
+	t.Equal(T_Select(t, doc, "[data-empty=\"\"]").Len(), 1, "equal empty attr matches empty")
+	t.Equal(T_Select(t, doc, "[data-empty^=\"\"]").Len(), 0, "prefix empty attr rejected")
+	t.Equal(T_Select(t, doc, "[data-empty$=\"\"]").Len(), 0, "suffix empty attr rejected")
+	t.Equal(T_Select(t, doc, "[data-empty*=\"\"]").Len(), 0, "contains empty attr rejected")
+}
+
+@Test
+fun TestHtmlSelectorDeduplicationAvoidsExponentialBacktracking(t: ^testing.Test) {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < 60 {
+		sb.Append("<div>")
+		i += 1
+	}
+	sb.Append("x")
+	i = 0
+	for i < 60 {
+		sb.Append("</div>")
+		i += 1
+	}
+	let nestedDoc = T_Parse(t, sb.Build())
+	let nestedSel = "span div div div div div div div div"
+	match nestedDoc.Select(nestedSel) {
+		.Ok(xs) => t.Equal(xs.Len(), 0, "nested selector should not match")
+		.Err(e) => t.Fail("nested selector failed: " + e.ToString())
+	}
+
+	let sb2 = StringBuilder.New()
+	i = 0
+	for i < 60 {
+		sb2.Append("<div>x</div>")
+		i += 1
+	}
+	let siblingDoc = T_Parse(t, sb2.Build())
+	let siblingSel = "span ~ div ~ div ~ div ~ div ~ div ~ div ~ div ~ div"
+	match siblingDoc.Select(siblingSel) {
+		.Ok(xs) => t.Equal(xs.Len(), 0, "sibling selector should not match")
+		.Err(e) => t.Fail("sibling selector failed: " + e.ToString())
+	}
+}

@@ -232,8 +232,13 @@ fun ParsePrimary(var ep: EParser) -> Expr ! err.GroveError {
 
 fun ParseFilterExpr(var ep: EParser) -> Expr ! err.GroveError {
 	var base = try ParsePrimary(var ep)
+	var chainLen: I64 = 0
 	for true {
 		if !EPIsPipeAt(ep.toks, ep.pos) { break }
+		chainLen += 1
+		if chainLen > ep.maxDepth {
+			return .Err(TmplLimitError("filter chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
+		}
 		ep.pos += 1
 		if ep.pos >= ep.toks.Len() {
 			return .Err(TmplParseError("expected filter name after '|'"))
@@ -290,9 +295,14 @@ fun ParseNot(var ep: EParser) -> Expr ! err.GroveError {
 
 fun ParseAnd(var ep: EParser) -> Expr ! err.GroveError {
 	var left = try ParseNot(var ep)
+	var chainLen: I64 = 0
 	for true {
 		let isAnd = EPIsOpAt(ep.toks, ep.pos, "&&") || EPIsIdentAt(ep.toks, ep.pos, "and")
 		if !isAnd { break }
+		chainLen += 1
+		if chainLen > ep.maxDepth {
+			return .Err(TmplLimitError("logical 'and' chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
+		}
 		ep.pos += 1
 		let right = try ParseNot(var ep)
 		let next = Expr.Binary(.And, box left, box right)
@@ -303,9 +313,14 @@ fun ParseAnd(var ep: EParser) -> Expr ! err.GroveError {
 
 fun ParseOr(var ep: EParser) -> Expr ! err.GroveError {
 	var left = try ParseAnd(var ep)
+	var chainLen: I64 = 0
 	for true {
 		let isOr = EPIsOpAt(ep.toks, ep.pos, "||") || EPIsIdentAt(ep.toks, ep.pos, "or")
 		if !isOr { break }
+		chainLen += 1
+		if chainLen > ep.maxDepth {
+			return .Err(TmplLimitError("logical 'or' chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
+		}
 		ep.pos += 1
 		let right = try ParseAnd(var ep)
 		let next = Expr.Binary(.Or, box left, box right)
@@ -367,6 +382,9 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 					_ => return .Err(TmplParseError("block tag must start with a keyword"))
 				}
 				if kw == "elif" || kw == "else" || kw == "endif" || kw == "endfor" {
+					if (kw == "endif" || kw == "endfor") && etoks.Len() != 1 {
+						return .Err(TmplParseError("'" + kw + "' tag takes no arguments"))
+					}
 					return .Ok(BlockResult{ nodes: nodes; term: kw })
 				}
 				if kw == "if" {
@@ -494,6 +512,9 @@ def Template {
 		match lim.Validate() {
 			.Ok(_) => .()
 			.Err(e) => return .Err(e)
+		}
+		if src.Len() > lim.maxBytes {
+			return .Err(TmplLimitError("template source exceeds maxBytes limit of " + lim.maxBytes.ToString()))
 		}
 		let toks = try LexTemplate(src)
 		var p = Parser{ tokens: toks; pos: 0 }

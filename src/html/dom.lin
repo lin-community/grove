@@ -110,6 +110,7 @@ fun DecodeEntityName(ent: String) -> ?Char {
 			}
 			k += 1
 		}
+		if v == 0 { return Char.FromCode(0xFFFD) }
 		return Char.FromCode(v)
 	}
 	var v: I64 = 0
@@ -121,6 +122,7 @@ fun DecodeEntityName(ent: String) -> ?Char {
 		if v > 0x10FFFF { return .None }
 		k += 1
 	}
+	if v == 0 { return Char.FromCode(0xFFFD) }
 	Char.FromCode(v)
 }
 

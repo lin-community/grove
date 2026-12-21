@@ -158,7 +158,7 @@ fun CopyLocals(src: Map[String, Value]) -> Map[String, Value] {
 	out
 }
 
-fun EvalExpr(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+fun EvalExpr(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool, maxBytes: I64) -> EvalResult ! err.GroveError {
 	match *expr {
 		.Lit(v) => .Ok(EvalResult{ value: v; safe: false })
 		.Path(root, segs) => {
@@ -166,19 +166,19 @@ fun EvalExpr(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool
 			.Ok(EvalResult{ value: v; safe: false })
 		}
 		.Filter(base, name, args) => {
-			EvalFilter(base, name, args, ctx, locals, strict)
+			EvalFilter(base, name, args, ctx, locals, strict, maxBytes)
 		}
 		.Binary(op, left, right) => {
-			EvalBinary(op, left, right, ctx, locals, strict)
+			EvalBinary(op, left, right, ctx, locals, strict, maxBytes)
 		}
 		.Unary(op, operand) => {
-			EvalUnary(op, operand, ctx, locals, strict)
+			EvalUnary(op, operand, ctx, locals, strict, maxBytes)
 		}
 	}
 }
 
-fun EvalUnary(op: UnaryOp, operand: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
-	let res = try EvalExpr(operand, ctx, locals, strict)
+fun EvalUnary(op: UnaryOp, operand: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool, maxBytes: I64) -> EvalResult ! err.GroveError {
+	let res = try EvalExpr(operand, ctx, locals, strict, maxBytes)
 	match op {
 		.Not => .Ok(EvalResult{ value: .Bool(!ValueTruthy(res.value)); safe: false })
 		.Neg => {
@@ -191,27 +191,27 @@ fun EvalUnary(op: UnaryOp, operand: ^Expr, ctx: Context, locals: Map[String, Val
 	}
 }
 
-fun EvalBinary(op: BinOp, left: ^Expr, right: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
+fun EvalBinary(op: BinOp, left: ^Expr, right: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool, maxBytes: I64) -> EvalResult ! err.GroveError {
 	match op {
 		.And => {
-			let lv = try EvalExpr(left, ctx, locals, strict)
+			let lv = try EvalExpr(left, ctx, locals, strict, maxBytes)
 			if !ValueTruthy(lv.value) {
 				return .Ok(EvalResult{ value: .Bool(false); safe: false })
 			}
-			let rv = try EvalExpr(right, ctx, locals, strict)
+			let rv = try EvalExpr(right, ctx, locals, strict, maxBytes)
 			.Ok(EvalResult{ value: .Bool(ValueTruthy(rv.value)); safe: false })
 		}
 		.Or => {
-			let lv = try EvalExpr(left, ctx, locals, strict)
+			let lv = try EvalExpr(left, ctx, locals, strict, maxBytes)
 			if ValueTruthy(lv.value) {
 				return .Ok(EvalResult{ value: .Bool(true); safe: false })
 			}
-			let rv = try EvalExpr(right, ctx, locals, strict)
+			let rv = try EvalExpr(right, ctx, locals, strict, maxBytes)
 			.Ok(EvalResult{ value: .Bool(ValueTruthy(rv.value)); safe: false })
 		}
 		_ => {
-			let lv = try EvalExpr(left, ctx, locals, strict)
-			let rv = try EvalExpr(right, ctx, locals, strict)
+			let lv = try EvalExpr(left, ctx, locals, strict, maxBytes)
+			let rv = try EvalExpr(right, ctx, locals, strict, maxBytes)
 			let result = match op {
 				.Eq => ValueEqual(lv.value, rv.value)
 				.Ne => !ValueEqual(lv.value, rv.value)
@@ -247,24 +247,71 @@ fun EvalBinary(op: BinOp, left: ^Expr, right: ^Expr, ctx: Context, locals: Map[S
 	}
 }
 
-fun EvalStringArg(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool) -> String ! err.GroveError {
-	let res = try EvalExpr(expr, ctx, locals, strict)
+fun EvalStringArg(expr: ^Expr, ctx: Context, locals: Map[String, Value], strict: Bool, maxBytes: I64) -> String ! err.GroveError {
+	let res = try EvalExpr(expr, ctx, locals, strict, maxBytes)
 	.Ok(ValueToString(res.value))
 }
 
-fun EvalFilter(base: ^Expr, name: String, args: List[^Expr], ctx: Context, locals: Map[String, Value], strict: Bool) -> EvalResult ! err.GroveError {
-	let b = try EvalExpr(base, ctx, locals, strict)
+fun FilterLimitError(maxBytes: I64) -> err.GroveError {
+	err.GroveError.New(.LimitExceeded, "tmpl.render", "filter result exceeds maxBytes limit of " + maxBytes.ToString())
+}
+
+fun AppendFilterPiece(sb: StringBuilder, text: String, maxBytes: I64) -> Unit ! err.GroveError {
+	if text.Len() > maxBytes - sb.Len() { return .Err(FilterLimitError(maxBytes)) }
+	sb.Append(text)
+	.Ok(.())
+}
+
+fun ReplaceBounded(s: String, oldStr: String, newStr: String, maxBytes: I64) -> String ! err.GroveError {
+	if oldStr.Len() == 0 {
+		if s.Len() > maxBytes { return .Err(FilterLimitError(maxBytes)) }
+		return .Ok(s)
+	}
+	let first = s.IndexOf(oldStr)
+	if first < 0 {
+		if s.Len() > maxBytes { return .Err(FilterLimitError(maxBytes)) }
+		return .Ok(s)
+	}
+	let sb = StringBuilder.New()
+	try AppendFilterPiece(sb, s.Slice(0, first), maxBytes)
+	try AppendFilterPiece(sb, newStr, maxBytes)
+	var start = first + oldStr.Len()
+	for start <= s.Len() {
+		let rem = s.Slice(start, s.Len())
+		let idx = rem.IndexOf(oldStr)
+		if idx < 0 {
+			try AppendFilterPiece(sb, rem, maxBytes)
+			break
+		}
+		try AppendFilterPiece(sb, rem.Slice(0, idx), maxBytes)
+		try AppendFilterPiece(sb, newStr, maxBytes)
+		start += idx + oldStr.Len()
+	}
+	.Ok(sb.Build())
+}
+
+fun EvalFilter(base: ^Expr, name: String, args: List[^Expr], ctx: Context, locals: Map[String, Value], strict: Bool, maxBytes: I64) -> EvalResult ! err.GroveError {
+	var b = EvalResult{ value: .Null; safe: false }
+	let baseRes = EvalExpr(base, ctx, locals, strict, maxBytes)
+	match baseRes {
+		.Ok(res) => {
+			b = res
+		}
+		.Err(e) => {
+			if !(name == "default" && e.kind == .NotFound) { return .Err(e) }
+		}
+	}
 	if name == "upper" {
 		let s = ValueToString(b.value).ToUpper()
-		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "lower" {
 		let s = ValueToString(b.value).ToLower()
-		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "trim" {
 		let s = ValueToString(b.value).Trim()
-		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "length" {
 		let n = ValueLen(b.value)
@@ -275,43 +322,47 @@ fun EvalFilter(base: ^Expr, name: String, args: List[^Expr], ctx: Context, local
 			.Null => true
 			_ => false
 		}
-		if !isNull { return .Ok(b) }
+		if !isNull { return .Ok(EvalResult{ value: b.value; safe: false }) }
 		if args.Len() != 1 {
 			return .Err(TmplRenderError("filter 'default' expects 1 argument"))
 		}
-		let fallback = try EvalExpr(args[0], ctx, locals, strict)
-		return .Ok(fallback)
+		let fallback = try EvalExpr(args[0], ctx, locals, strict, maxBytes)
+		return .Ok(EvalResult{ value: fallback.value; safe: false })
 	}
 	if name == "join" {
 		if args.Len() != 1 {
 			return .Err(TmplRenderError("filter 'join' expects 1 argument"))
 		}
-		let sep = try EvalStringArg(args[0], ctx, locals, strict)
+		let sep = try EvalStringArg(args[0], ctx, locals, strict, maxBytes)
 		match b.value {
 			.Arr(items) => {
 				let sb = StringBuilder.New()
 				var i: I64 = 0
 				for i < items.Len() {
 					if i > 0 {
-						sb.Append(sep)
+						try AppendFilterPiece(sb, sep, maxBytes)
 					}
-					sb.Append(ValueToString(*items[i]))
+					try AppendFilterPiece(sb, ValueToString(*items[i]), maxBytes)
 					i += 1
 				}
-				return .Ok(EvalResult{ value: .Str(sb.Build()); safe: b.safe })
+				return .Ok(EvalResult{ value: .Str(sb.Build()); safe: false })
 			}
-			.Null => return .Ok(EvalResult{ value: .Str(""); safe: b.safe })
-			_ => return .Ok(EvalResult{ value: .Str(ValueToString(b.value)); safe: b.safe })
+			.Null => return .Ok(EvalResult{ value: .Str(""); safe: false })
+			_ => {
+				let joined = ValueToString(b.value)
+				if joined.Len() > maxBytes { return .Err(FilterLimitError(maxBytes)) }
+				return .Ok(EvalResult{ value: .Str(joined); safe: false })
+			}
 		}
 	}
 	if name == "replace" {
 		if args.Len() != 2 {
 			return .Err(TmplRenderError("filter 'replace' expects 2 arguments"))
 		}
-		let oldStr = try EvalStringArg(args[0], ctx, locals, strict)
-		let newStr = try EvalStringArg(args[1], ctx, locals, strict)
-		let s = ValueToString(b.value).Replace(oldStr, newStr)
-		return .Ok(EvalResult{ value: .Str(s); safe: b.safe })
+		let oldStr = try EvalStringArg(args[0], ctx, locals, strict, maxBytes)
+		let newStr = try EvalStringArg(args[1], ctx, locals, strict, maxBytes)
+		let s = try ReplaceBounded(ValueToString(b.value), oldStr, newStr, maxBytes)
+		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "escape" {
 		let s = HtmlEscape(ValueToString(b.value))
@@ -339,7 +390,7 @@ fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], op
 				try AppendOutput(out, text, maxBytes)
 			}
 			.Interp(expr) => {
-				let res = try EvalExpr(expr, ctx, locals, opts.strictUndefined)
+				let res = try EvalExpr(expr, ctx, locals, opts.strictUndefined, maxBytes)
 				let raw = ValueToString(res.value)
 				let text = if opts.autoEscapeHtml && !res.safe { HtmlEscape(raw) } else { raw }
 				try AppendOutput(out, text, maxBytes)
@@ -349,7 +400,7 @@ fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], op
 				var bi: I64 = 0
 				for bi < branches.Len() {
 					let branch = *branches[bi]
-					let condRes = try EvalExpr(branch.cond, ctx, locals, opts.strictUndefined)
+					let condRes = try EvalExpr(branch.cond, ctx, locals, opts.strictUndefined, maxBytes)
 					if ValueTruthy(condRes.value) {
 						try RenderNodes(branch.body, ctx, locals, opts, maxBytes, out)
 						matched = true
@@ -362,7 +413,7 @@ fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], op
 				}
 			}
 			.For(varName, iterExpr, body, elseBody) => {
-				let iterRes = try EvalExpr(iterExpr, ctx, locals, opts.strictUndefined)
+				let iterRes = try EvalExpr(iterExpr, ctx, locals, opts.strictUndefined, maxBytes)
 				let isArr = match iterRes.value {
 					.Arr(_) => true
 					_ => false

@@ -244,12 +244,20 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 		}
 		if b >= b'0' && b <= b'9' {
 			let start = i
+			let afterDot = if out.Len() > 0 {
+				match out[out.Len() - 1] {
+					.Dot => true
+					_ => false
+				}
+			} else {
+				false
+			}
 			for true {
 				if !(i < src.Len() && src.ByteAt(i) >= b'0' && src.ByteAt(i) <= b'9') { break }
 				i += 1
 			}
 			var isFloat = false
-			if i + 1 < src.Len() && src.ByteAt(i) == b'.' && src.ByteAt(i + 1) >= b'0' && src.ByteAt(i + 1) <= b'9' {
+			if !afterDot && i + 1 < src.Len() && src.ByteAt(i) == b'.' && src.ByteAt(i + 1) >= b'0' && src.ByteAt(i + 1) <= b'9' {
 				isFloat = true
 				i += 1
 				for true {
@@ -257,7 +265,7 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 					i += 1
 				}
 			}
-			if i < src.Len() && (src.ByteAt(i) == b'e' || src.ByteAt(i) == b'E') {
+			if !afterDot && i < src.Len() && (src.ByteAt(i) == b'e' || src.ByteAt(i) == b'E') {
 				var j = i + 1
 				if j < src.Len() && (src.ByteAt(j) == b'+' || src.ByteAt(j) == b'-') {
 					j += 1

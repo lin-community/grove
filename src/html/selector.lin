@@ -346,11 +346,24 @@ fun ParseSelector(selector: String) -> List[SelectorGroup] ! err.GroveError {
 
 fun MatchAttrValue(cond: AttrCond, actual: String) -> Bool {
 	match cond.op {
-		.Exists => true
-		.Equal => actual == cond.value
-		.Prefix => actual.StartsWith(cond.value)
-		.Suffix => actual.EndsWith(cond.value)
-		.Contains => actual.Contains(cond.value)
+		.Exists => {
+			return true
+		}
+		.Equal => {
+			return actual == cond.value
+		}
+		.Prefix => {
+			if cond.value.Len() == 0 { return false }
+			return actual.StartsWith(cond.value)
+		}
+		.Suffix => {
+			if cond.value.Len() == 0 { return false }
+			return actual.EndsWith(cond.value)
+		}
+		.Contains => {
+			if cond.value.Len() == 0 { return false }
+			return actual.Contains(cond.value)
+		}
 	}
 }
 
@@ -392,7 +405,10 @@ fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool
 	if steps.Len() == 0 { return false }
 	let last = steps.Len() - 1
 	if !MatchCompound(nodes, elemId, steps[last].compound) { return false }
+	let n = nodes.Len()
+	let visited: Map[I64, Bool] = [:]
 	let stack: List[MatchState] = []
+	visited.Set(last * n + elemId, true)
 	stack.Push(MatchState{ step: last; elem: elemId })
 	for stack.Len() > 0 {
 		let st = stack.Pop()
@@ -404,14 +420,22 @@ fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool
 			.Child => {
 				let p = nodes[st.elem].parent
 				if p > 0 && MatchCompound(nodes, p, c) {
-					stack.Push(MatchState{ step: prev; elem: p })
+					let key = prev * n + p
+					if !visited.Has(key) {
+						visited.Set(key, true)
+						stack.Push(MatchState{ step: prev; elem: p })
+					}
 				}
 			}
 			.Descendant => {
 				var p = nodes[st.elem].parent
 				for p > 0 {
 					if MatchCompound(nodes, p, c) {
-						stack.Push(MatchState{ step: prev; elem: p })
+						let key = prev * n + p
+						if !visited.Has(key) {
+							visited.Set(key, true)
+							stack.Push(MatchState{ step: prev; elem: p })
+						}
 					}
 					p = nodes[p].parent
 				}
@@ -419,14 +443,22 @@ fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool
 			.Adjacent => {
 				let s = nodes[st.elem].prevElement
 				if s > 0 && MatchCompound(nodes, s, c) {
-					stack.Push(MatchState{ step: prev; elem: s })
+					let key = prev * n + s
+					if !visited.Has(key) {
+						visited.Set(key, true)
+						stack.Push(MatchState{ step: prev; elem: s })
+					}
 				}
 			}
 			.Sibling => {
 				var s = nodes[st.elem].prevElement
 				for s > 0 {
 					if MatchCompound(nodes, s, c) {
-						stack.Push(MatchState{ step: prev; elem: s })
+						let key = prev * n + s
+						if !visited.Has(key) {
+							visited.Set(key, true)
+							stack.Push(MatchState{ step: prev; elem: s })
+						}
 					}
 					s = nodes[s].prevElement
 				}

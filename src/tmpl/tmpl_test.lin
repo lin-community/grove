@@ -76,7 +76,7 @@ fun TestTmplAutoEscapeHtmlAndSafeFilter(t: ^testing.Test) {
 		.Err(e) => t.Fail("RenderWith failed: " + e.ToString())
 	}
 	let safeChain = T_Render(t, "{{ tag | safe | upper }}", ctx, "safe chain")
-	t.Equal(safeChain, "<B>HI</B>", "safe survives string filters")
+	t.Equal(safeChain, "&lt;B&gt;HI&lt;/B&gt;", "transform filter after safe re-escapes")
 }
 
 @Test
@@ -235,14 +235,9 @@ fun TestTmplOutputByteLimitAndNestingDepthEnforced(t: ^testing.Test) {
 		.Ok(out) => t.Equal(out, "abc", "exact maxBytes output")
 		.Err(e) => t.Fail("exact maxBytes failed: " + e.ToString())
 	}
-	let overTmpl = match Template.CompileWith("abcd", exactLim) {
-		.Ok(tmpl) => tmpl
-		.Err(e) => {
-			t.Fail("compile over template failed: " + e.ToString())
-			Template{ nodes: []; lim: limits.Limits.Default() }
-		}
-	}
-	let eOver = T_RenderErr(t, overTmpl.Render(ctx), "over maxBytes")
+	let overTmpl = T_Compile(t, "abcd", "over maxBytes template")
+	let overOpts = RenderOptions{ limits: exactLim }
+	let eOver = T_RenderErr(t, overTmpl.RenderWith(ctx, overOpts), "over maxBytes")
 	t.Equal(eOver.kind, err.GroveErrorKind.LimitExceeded, "over maxBytes kind")
 
 	let sb = StringBuilder.New()
@@ -317,4 +312,134 @@ fun TestTmplDottedIndexPathsAndContextTypes(t: ^testing.Test) {
 	t.Equal(T_Render(t, "{{ items.9 }}", ctx, "out of range index"), "", "non-strict missing index renders empty")
 	t.Equal(T_Render(t, "{{ pi }} {{ ok }} {{ n }}", ctx, "scalar types"), "3.5 true -7", "float/bool/int rendering")
 	t.Equal(T_Render(t, "{% if user.age == 30 && items.0 == \"first\" %}yes{% endif %}", ctx, "paths in condition"), "yes", "paths in condition")
+}
+
+@Test
+fun TestTmplFilterSafePropagationXssRegression(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("a", "aXb")
+	ctx.SetStr("untrusted", "<img src=x onerror=1>")
+	ctx.SetList("items", [.Str("one"), .Str("two")])
+	let escapedPayload = "a&lt;img src=x onerror=1&gt;b"
+	t.Equal(T_Render(t, "{{ a | escape | replace(\"X\", untrusted) }}", ctx, "escape then replace"), escapedPayload, "replace after escape must re-escape")
+	t.Equal(T_Render(t, "{{ a | safe | replace(\"X\", untrusted) }}", ctx, "safe then replace"), escapedPayload, "replace after safe must re-escape")
+	t.Equal(T_Render(t, "{{ items | safe | join(untrusted) }}", ctx, "safe then join"), "one&lt;img src=x onerror=1&gt;two", "join after safe must re-escape")
+}
+
+@Test
+fun TestTmplFilterAndBooleanChainDepthEnforced(t: ^testing.Test) {
+	let sb = StringBuilder.New()
+	sb.Append("{{ name")
+	var i = 0
+	for i < 300 {
+		sb.Append(" | upper")
+		i += 1
+	}
+	sb.Append(" }}")
+	match Template.Compile(sb.Build()) {
+		.Ok(_) => t.Fail("300 filter chain should exceed maxDepth")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "filter chain limit kind")
+	}
+	let sb2 = StringBuilder.New()
+	sb2.Append("{% if true")
+	i = 0
+	for i < 300 {
+		sb2.Append(" && true")
+		i += 1
+	}
+	sb2.Append(" %}x{% endif %}")
+	match Template.Compile(sb2.Build()) {
+		.Ok(_) => t.Fail("300 && chain should exceed maxDepth")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "and chain limit kind")
+	}
+	var ctx = Context.New()
+	ctx.SetStr("name", "  bob  ")
+	t.Equal(T_Render(t, "{{ name | trim | upper }}", ctx, "short chain"), "BOB", "short chain still works")
+}
+
+@Test
+fun TestTmplSourceMaxBytesAndFilterExpansionLimits(t: ^testing.Test) {
+	let small = limits.Limits{ maxBytes: 5 }
+	match Template.CompileWith("hello!", small) {
+		.Ok(_) => t.Fail("source longer than maxBytes should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "source maxBytes kind")
+	}
+	match Template.CompileWith("hello", small) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("source equal to maxBytes should compile: " + e.ToString())
+	}
+	let replaceSrc = "{{ \"aaaaaaaaaa\" | replace(\"a\", \"aaaaaaaaaa\") | replace(\"a\", \"aaaaaaaaaa\") }}"
+	let replaceTmpl = T_Compile(t, replaceSrc, "replace expansion")
+	var ctx = Context.New()
+	let opts = RenderOptions{ limits: limits.Limits{ maxBytes: 100 } }
+	let eRep = T_RenderErr(t, replaceTmpl.RenderWith(ctx, opts), "replace expansion limit")
+	t.Equal(eRep.kind, err.GroveErrorKind.LimitExceeded, "replace expansion kind")
+
+	let items: List[Value] = []
+	var i = 0
+	for i < 100 {
+		items.Push(.Str("aaaaaaaaaa"))
+		i += 1
+	}
+	ctx.SetList("items", items)
+	let joinTmpl = T_Compile(t, "{{ items | join(\"--\") }}", "join expansion")
+	let eJoin = T_RenderErr(t, joinTmpl.RenderWith(ctx, opts), "join expansion limit")
+	t.Equal(eJoin.kind, err.GroveErrorKind.LimitExceeded, "join expansion kind")
+}
+
+@Test
+fun TestTmplNestedNumericIndexPath(t: ^testing.Test) {
+	var ctx = Context.New()
+	let inner: List[^Value] = []
+	inner.Push(box Value.Str("zero"))
+	inner.Push(box Value.Str("one"))
+	let matrix: List[^Value] = []
+	matrix.Push(box Value.Arr(inner))
+	matrix.Push(box Value.Int(9))
+	ctx.SetValue("matrix", .Arr(matrix))
+	t.Equal(T_Render(t, "{{ matrix.0.1 }}", ctx, "nested numeric index"), "one", "matrix.0.1")
+	t.Equal(T_Render(t, "{{ matrix.0.0 }}", ctx, "nested numeric index zero"), "zero", "matrix.0.0")
+	t.Equal(T_Render(t, "{{ matrix.1 }}", ctx, "sibling numeric index"), "9", "matrix.1")
+}
+
+@Test
+fun TestTmplStrictUndefinedDefaultFilterFallback(t: ^testing.Test) {
+	var ctx = Context.New()
+	ctx.SetStr("name", "bob")
+	let opts = RenderOptions{ strictUndefined: true }
+	let defTmpl = T_Compile(t, "{{ missing | default(\"fallback\") }}", "strict default")
+	match defTmpl.RenderWith(ctx, opts) {
+		.Ok(out) => t.Equal(out, "fallback", "default relaxes strict missing")
+		.Err(e) => t.Fail("strict default failed: " + e.ToString())
+	}
+	let chainTmpl = T_Compile(t, "{{ missing | default(\"fallback\") | upper }}", "strict default chain")
+	match chainTmpl.RenderWith(ctx, opts) {
+		.Ok(out) => t.Equal(out, "FALLBACK", "default chain works")
+		.Err(e) => t.Fail("strict default chain failed: " + e.ToString())
+	}
+	let presentTmpl = T_Compile(t, "{{ name | default(\"fallback\") }}", "strict present default")
+	match presentTmpl.RenderWith(ctx, opts) {
+		.Ok(out) => t.Equal(out, "bob", "present value kept")
+		.Err(e) => t.Fail("strict present default failed: " + e.ToString())
+	}
+	let nestedTmpl = T_Compile(t, "{{ missing.deep | default(\"d\") }}", "strict nested default")
+	match nestedTmpl.RenderWith(ctx, opts) {
+		.Ok(out) => t.Equal(out, "d", "nested missing default")
+		.Err(e) => t.Fail("strict nested default failed: " + e.ToString())
+	}
+	let upperTmpl = T_Compile(t, "{{ missing | upper }}", "strict non-default")
+	let errUpper = T_RenderErr(t, upperTmpl.RenderWith(ctx, opts), "strict missing upper")
+	t.Equal(errUpper.kind, err.GroveErrorKind.NotFound, "other filters still strict")
+}
+
+@Test
+fun TestTmplEndTagsRejectExtraTokens(t: ^testing.Test) {
+	let e1 = T_CompileErr(t, "{% if true %}x{% endif bogus %}", "endif extra")
+	t.Equal(e1.kind, err.GroveErrorKind.Parse, "endif extra kind")
+	let e2 = T_CompileErr(t, "{% for item in items %}x{% endfor bogus %}", "endfor extra")
+	t.Equal(e2.kind, err.GroveErrorKind.Parse, "endfor extra kind")
+	let e3 = T_CompileErr(t, "{% if true %}x{% else %}y{% endif extra %}", "else endif extra")
+	t.Equal(e3.kind, err.GroveErrorKind.Parse, "else endif extra kind")
+	let e4 = T_CompileErr(t, "{% for item in items %}x{% else %}y{% endfor extra %}", "for else endfor extra")
+	t.Equal(e4.kind, err.GroveErrorKind.Parse, "for else endfor extra kind")
 }
