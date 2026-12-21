@@ -943,3 +943,64 @@ fun TestLoopbackStreamingChunkedBody(t: ^testing.Test) {
 	listener.Close()
 	t.Assert(srvOk, "streaming chunked server failed")
 }
+
+@Test
+fun TestWireContentLengthOverflowRejected(t: ^testing.Test) {
+	var maxHeaders = Headers.New()
+	maxHeaders.Add("Content-Length", "9223372036854775807")
+	match ParseContentLength(maxHeaders) {
+		.Ok(v) => t.Equal(v, .Some(9223372036854775807))
+		.Err(e) => t.Fail("max Content-Length rejected: " + e.ToString())
+	}
+	var overflowHeaders = Headers.New()
+	overflowHeaders.Add("Content-Length", "9223372036854775808")
+	match ParseContentLength(overflowHeaders) {
+		.Ok(_) => t.Fail("overflowing Content-Length accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	var hugeHeaders = Headers.New()
+	hugeHeaders.Add("Content-Length", "999999999999999999999999")
+	match ParseContentLength(hugeHeaders) {
+		.Ok(_) => t.Fail("huge Content-Length accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+}
+
+@Test
+fun TestSecureCookieRetainedAcrossPlaintextResponse(t: ^testing.Test) {
+	let httpsUrl = match url.Parse("https://example.com/") {
+		.Ok(u) => u
+		.Err(e) => {
+			t.Fail("https url parse failed: " + e)
+			return
+		}
+	}
+	let httpUrl = match url.Parse("http://example.com/") {
+		.Ok(u) => u
+		.Err(e) => {
+			t.Fail("http url parse failed: " + e)
+			return
+		}
+	}
+	var jar: List[Cookie] = []
+	var httpsHeaders = Headers.New()
+	httpsHeaders.Add("Set-Cookie", "sid=secret; Path=/; Secure")
+	StoreResponseCookies(jar, httpsUrl, httpsHeaders)
+	t.Equal(jar.Len(), 1)
+	t.Equal(jar[0].value, "secret")
+	var plainSecureHeaders = Headers.New()
+	plainSecureHeaders.Add("Set-Cookie", "sid=plain; Path=/; Secure")
+	StoreResponseCookies(jar, httpUrl, plainSecureHeaders)
+	t.Equal(jar.Len(), 1)
+	t.Equal(jar[0].value, "secret")
+	t.Assert(jar[0].secure, "existing https Secure cookie must be retained")
+	var plainHeaders = Headers.New()
+	plainHeaders.Add("Set-Cookie", "prefs=light; Path=/")
+	StoreResponseCookies(jar, httpUrl, plainHeaders)
+	t.Equal(jar.Len(), 2)
+	var deleteHeaders = Headers.New()
+	deleteHeaders.Add("Set-Cookie", "prefs=; Path=/; Max-Age=0")
+	StoreResponseCookies(jar, httpUrl, deleteHeaders)
+	t.Equal(jar.Len(), 1)
+	t.Equal(jar[0].name, "sid")
+}

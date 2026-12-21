@@ -422,14 +422,10 @@ fun ParseContentLength(headers: Headers) -> ?I64 ! err.GroveError {
 				return .Err(err.GroveError.New(.Http, "http.response", "invalid Content-Length header"))
 			}
 			let d = (b - b'0') as I64
-			if n > 922337203685477580 {
-				n = 922337203685477580
-			}
-			// Saturate above 2^53; any value that large is far over practical limits.
-			n = n * 10 + d
-			if n < 0 {
+			if n > (9223372036854775807 - d) / 10 {
 				return .Err(err.GroveError.New(.LimitExceeded, "http.response", "Content-Length overflow"))
 			}
+			n = n * 10 + d
 			j += 1
 		}
 		if parsed < 0 {

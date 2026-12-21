@@ -463,7 +463,11 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 				cookiePath = reqPath.Slice(0, slash)
 			}
 		}
-		if expired || secure && !https {
+		if secure && !https {
+			// Reject Secure cookies from plaintext responses without touching the jar.
+			continue
+		}
+		if expired {
 			// Delete any matching stored cookie.
 			let kept: List[Cookie] = []
 			for c in jar {
