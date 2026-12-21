@@ -58,10 +58,10 @@ registry = "https://linlang-dev.github.io/packages"
 [[package]]
 name = "image"
 git = "https://github.com/lin-community/image.git"
-requested = "version:>=0.1.0"
-rev = "c1e977ae45f94eb471fba982e568968b0dac4eb5"
+requested = "version:>=0.1.1"
+rev = "d7b07aa6ebac5db49a2116d0bc166229dab2f5cf"
 pkg = "lin-community/image"
-version = "0.1.0"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -112,19 +112,19 @@ registry = "https://linlang-dev.github.io/packages"
 [[package]]
 name = "tls"
 git = "https://github.com/lin-community/tls.git"
-requested = "version:>=0.1.6"
-rev = "d5b1cbe0f83da6d6646c1fd407c4c242067c3e20"
+requested = "version:>=0.1.7"
+rev = "26f360a79f777b1fdbeb1a4a237187429261be80"
 pkg = "lin-community/tls"
-version = "0.1.6"
+version = "0.1.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "toml"
 git = "https://github.com/lin-community/toml.git"
-requested = "version:>=0.1.2"
-rev = "5a61bfb2f528a4d6ed3d460137fd56281b829a00"
+requested = "version:>=0.1.3"
+rev = "d8b821b311dd9c7d36cc5667a33599fa037842c4"
 pkg = "lin-community/toml"
-version = "0.1.2"
+version = "0.1.3"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

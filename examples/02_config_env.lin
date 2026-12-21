@@ -1,0 +1,24 @@
+//! Load optional TOML config, then apply APP_* environment overrides.
+import grove.config
+import std.strings
+
+fun Main() {
+	var env: Map[String, String] = [:]
+	env.Set("APP_SERVER__PORT", "9090")
+	env.Set("APP_SERVER__TLS", "true")
+	env.Set("APP_DB__DSN", "postgres://localhost/app")
+
+	let fileConfig = match config.Config.LoadOptional("grove.toml") {
+		.Ok(c) => c
+		.Err(e) => {
+			Println("config error: " + e.ToString())
+			return
+		}
+	}
+	// Existing file values keep their types; APP_SERVER__PORT maps to server.port.
+	let cfg = fileConfig.WithEnvMap("APP_", env)
+	Println("host=" + cfg.StrOr("server.host", "127.0.0.1"))
+	Println("port=" + cfg.IntOr("server.port", 8080).ToString())
+	Println("tls=" + cfg.BoolOr("server.tls", false).ToString())
+	Println("dsn=" + cfg.StrOr("db.dsn", "sqlite://app.db"))
+}

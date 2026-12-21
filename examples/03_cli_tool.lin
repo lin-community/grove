@@ -1,0 +1,23 @@
+//! Declarative CLI app with global flags, a subcommand, and automatic help.
+import grove.cli
+import std.strings
+
+fun Main() {
+	let app = cli.App.New("notes", "0.1.0", "Tiny notes CLI").Flag(cli.FlagSpec{ name: "verbose"; short: "v"; kind: .Bool }).Subcommand(cli.Command.New("add", "Add a note").Flag(cli.FlagSpec{ name: "tag"; help: "Note tag" }).Arg(cli.ArgSpec{ name: "text"; help: "Note text" }))
+	let matches = match app.Parse() {
+		.Ok(m) => m
+		.Err(e) => {
+			Println("error: " + e.ToString())
+			Println(app.HelpText())
+			return
+		}
+	}
+	if matches.HelpRequested() || matches.VersionRequested() {
+		Println(if matches.VersionRequested() { "notes 0.1.0" } else { app.HelpText() })
+		return
+	}
+	match matches.Subcommand() {
+		.Some(name) => Println("cmd=" + name + " tag=" + matches.StrOr("tag", "general") + " verbose=" + matches.Bool("verbose").ToString())
+		.None => Println("no subcommand; try --help")
+	}
+}

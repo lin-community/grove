@@ -1,0 +1,22 @@
+//! Call a JSON API with grove.http and inspect the decoded response body.
+import grove.err
+import grove.http
+import std.strings
+
+fun FetchStatus() -> String ! err.GroveError {
+	var opts = http.ClientOptions.Default()
+	opts.maxResponseBytes = 1_048_576
+	let client = try http.Client.New(opts)
+	let request = client.Request("GET", "https://example.com/api/status").Header("Accept", "application/json").Query("verbose", "1").TimeoutMs(5_000)
+	let resp = try request.Send()
+	let ok = try resp.EnsureOk()
+	let body = try ok.Json()
+	.Ok("status=" + ok.status.ToString() + " json=" + body.Stringify())
+}
+
+fun Main() {
+	match FetchStatus() {
+		.Ok(line) => Println(line)
+		.Err(e) => Println("request failed: " + e.ToString())
+	}
+}

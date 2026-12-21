@@ -1,0 +1,27 @@
+//! Create an RGBA canvas, draw shapes, transform it, and save a PNG file.
+import grove.img
+import std.strings
+
+fun Main() {
+	let canvas = match img.Image.New(256, 160, img.Color.Rgb(24, 26, 32)) {
+		.Ok(i) => i
+		.Err(e) => {
+			Println("create failed: " + e.ToString())
+			return
+		}
+	}
+	let accent = img.Color.Rgba(80, 200, 255, 220)
+	let drawn = canvas.FillRect(16, 16, 224, 128, img.Color.Rgb(40, 44, 52)).DrawRect(16, 16, 224, 128, 3, accent).DrawLine(24, 136, 232, 24, img.Color.Rgb(255, 190, 60)).DrawCircle(128, 80, 36, img.Color.Rgba(255, 99, 132, 200))
+	let small = match drawn.Resize(128, 80) {
+		.Ok(i) => i
+		.Err(e) => {
+			Println("resize failed: " + e.ToString())
+			return
+		}
+	}
+	let flipped = small.FlipH()
+	match flipped.Save("shapes.png") {
+		.Ok(_) => Println("saved shapes.png (" + flipped.Width().ToString() + "x" + flipped.Height().ToString() + ")")
+		.Err(e) => Println("save failed: " + e.ToString())
+	}
+}
