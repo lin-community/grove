@@ -1,0 +1,168 @@
+//! Core HTTP value types shared by the `grove.http` wire codec and client.
+
+import bytes as byteutil
+import grove.err
+import grove.limits
+import std.json
+import yaml
+
+/// Case-insensitive HTTP header collection preserving insertion order and multiple values.
+pub struct Headers {
+	entries: List[struct(String, String)] = []
+}
+
+def Headers {
+	/// Creates an empty header collection.
+	pub fun New() -> Headers {
+		let entries: List[struct(String, String)] = []
+		Headers{ entries: entries }
+	}
+
+	/// Sets `name` to `value`, replacing any existing values for that header name.
+	pub fun Set(var self, name: String, value: String) {
+		self.Remove(name)
+		let entry: struct(String, String) = .(name, value)
+		self.entries.Push(entry)
+	}
+
+	/// Appends `value` for `name`, keeping any existing values.
+	pub fun Add(var self, name: String, value: String) {
+		let entry: struct(String, String) = .(name, value)
+		self.entries.Push(entry)
+	}
+
+	/// Returns the first value for `name` (ASCII case-insensitive), or `.None`.
+	pub fun Get(self, name: String) -> ?String {
+		let target = byteutil.AsciiLower(name)
+		for e in self.entries {
+			if byteutil.AsciiLower(e.0) == target { return .Some(e.1) }
+		}
+		.None
+	}
+
+	/// Returns all values for `name` in insertion order (ASCII case-insensitive).
+	pub fun GetAll(self, name: String) -> List[String] {
+		let target = byteutil.AsciiLower(name)
+		let out: List[String] = []
+		for e in self.entries {
+			if byteutil.AsciiLower(e.0) == target {
+				out.Push(e.1)
+			}
+		}
+		out
+	}
+
+	/// Returns `true` when at least one value is stored for `name`.
+	pub fun Has(self, name: String) -> Bool {
+		let target = byteutil.AsciiLower(name)
+		for e in self.entries {
+			if byteutil.AsciiLower(e.0) == target { return true }
+		}
+		false
+	}
+
+	/// Removes every value stored for `name` (ASCII case-insensitive).
+	pub fun Remove(var self, name: String) {
+		let target = byteutil.AsciiLower(name)
+		let kept: List[struct(String, String)] = []
+		for e in self.entries {
+			if byteutil.AsciiLower(e.0) != target {
+				kept.Push(e)
+			}
+		}
+		self.entries = kept
+	}
+
+	/// Returns all header entries as `(name, value)` pairs in insertion order.
+	pub fun Entries(self) -> List[struct(String, String)] {
+		self.entries
+	}
+}
+
+fun CloneHeaders(headers: Headers) -> Headers {
+	let out = Headers.New()
+	for e in headers.entries {
+		out.entries.Push(e)
+	}
+	out
+}
+
+/// One part of a `multipart/form-data` request body.
+pub struct MultipartPart {
+	pub name: String
+	pub filename: String = ""
+	pub contentType: String = "application/octet-stream"
+	pub data: List[U8] = []
+}
+
+/// Configuration for a `grove.http` client.
+pub struct ClientOptions {
+	pub baseUrl: String = ""
+	pub userAgent: String = "grove-http/0.1.0"
+	pub connectTimeoutMs: I64 = limits.DEFAULT_CONNECT_TIMEOUT_MS
+	pub ioTimeoutMs: I64 = limits.DEFAULT_IO_TIMEOUT_MS
+	pub maxResponseBytes: I64 = limits.DEFAULT_MAX_BYTES
+	pub maxHeaderBytes: I64 = limits.DEFAULT_MAX_HEADER_BYTES
+	pub maxRedirects: I64 = limits.DEFAULT_MAX_REDIRECTS
+	pub autoDecompress: Bool = true
+	pub followRedirects: Bool = true
+	pub enableCookies: Bool = false
+	pub maxRetries: I64 = 0
+	pub retryBaseDelayMs: I64 = 100
+	pub customRootCasPem: String = ""
+	pub insecureSkipVerify: Bool = false
+}
+
+def ClientOptions {
+	/// Returns the default client options with conservative safety limits.
+	pub fun Default() -> ClientOptions {
+		ClientOptions{}
+	}
+}
+
+/// A fully buffered HTTP response.
+pub struct Response {
+	pub status: I64 = 0
+	pub statusText: String = ""
+	pub headers: Headers = Headers.New()
+	pub body: List[U8] = []
+	pub finalUrl: String = ""
+}
+
+def Response {
+	/// Returns `true` for 2xx responses.
+	pub fun Ok(self) -> Bool {
+		self.status >= 200 && self.status < 300
+	}
+
+	/// Looks up a response header case-insensitively.
+	pub fun Header(self, name: String) -> ?String {
+		self.headers.Get(name)
+	}
+
+	/// Returns the response body decoded as raw UTF-8/bytes text.
+	pub fun Text(self) -> String {
+		byteutil.ToStringBytes(self.body)
+	}
+
+	/// Returns a copy of the response body byteutil.
+	pub fun Bytes(self) -> List[U8] {
+		byteutil.CloneBytes(self.body)
+	}
+
+	/// Strictly parses the response body as RFC 8259 JSON via `yaml.FromJson`.
+	pub fun Json(self) -> json.JsonValue ! err.GroveError {
+		let text = self.Text()
+		match yaml.FromJson(text) {
+			.Ok(v) => .Ok(yaml.ToJsonValue(v))
+			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "http.json", "invalid JSON response body", e))
+		}
+	}
+
+	/// Returns `self` when the status is 2xx, otherwise an `.Http` error.
+	pub fun EnsureOk(self) -> Response ! err.GroveError {
+		if self.Ok() { return .Ok(self) }
+		let label = if self.statusText.Len() > 0 { I64ToString(self.status) + " " + self.statusText } else { I64ToString(self.status) }
+		.Err(err.GroveError.New(.Http, "http.ensure_ok", "HTTP request failed with status " + label))
+	}
+}

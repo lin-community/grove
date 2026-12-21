@@ -1,0 +1,830 @@
+//! Pure-Lin HTTP/1.1 and TLS 1.3 client (`Client`, `RequestBuilder`, and package-level helpers).
+
+@file:When(BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import grove.err
+import grove.limits
+import std.encoding
+import std.net
+import std.strings
+import std.time
+import tls
+import url
+
+struct Cookie {
+	name: String
+	value: String
+	domain: String
+	path: String
+	secure: Bool
+	hostOnly: Bool
+}
+
+/// A configured HTTP/HTTPS client with an in-memory Cookie Jar.
+pub struct Client {
+	opts: ClientOptions
+	cookies: List[Cookie]
+}
+
+/// Fluent per-request builder returned by `Client.Request`.
+pub struct RequestBuilder {
+	client: Client
+	method: String
+	rawUrl: String
+	headers: Headers
+	query: List[struct(String, String)]
+	body: List[U8]
+	hasBody: Bool
+	timeoutMs: I64
+	invalid: ?String
+}
+
+@When(BuildTarget.HAS_THREADS)
+fun SleepMs(ms: I64) {
+	if ms > 0 {
+		time.SleepMillis(ms)
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+fun SleepMs(ms: I64) {
+	if ms < 0 { return }
+}
+
+fun RetryDelayMs(baseMs: I64, attempt: I64) -> I64 {
+	if baseMs <= 0 { return 0 }
+	let mult = attempt + 1
+	if mult > 100 { return 10_000 }
+	let d = baseMs * mult
+	if d > 10_000 {
+		10_000
+	} else {
+		d
+	}
+}
+
+fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
+	if opts.connectTimeoutMs <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "connectTimeoutMs must be > 0"))
+	}
+	if opts.ioTimeoutMs <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "ioTimeoutMs must be > 0"))
+	}
+	if opts.maxResponseBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "maxResponseBytes must be > 0"))
+	}
+	if opts.maxHeaderBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "maxHeaderBytes must be > 0"))
+	}
+	if opts.maxRedirects < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "maxRedirects must be >= 0"))
+	}
+	if opts.maxRetries < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "maxRetries must be >= 0"))
+	}
+	if opts.retryBaseDelayMs < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "retryBaseDelayMs must be >= 0"))
+	}
+	if !ValidateHeaderValue(opts.userAgent) {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "userAgent contains invalid control bytes"))
+	}
+	if opts.baseUrl.Len() > 0 {
+		let base = match url.Parse(opts.baseUrl) {
+			.Ok(u) => u
+			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "invalid baseUrl: " + e))
+		}
+		if base.scheme != "http" && base.scheme != "https" {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "baseUrl must use http or https"))
+		}
+		if base.host.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "baseUrl must include a host"))
+		}
+	}
+	.Ok(.())
+}
+
+def Client {
+	/// Creates a default client (system root CAs, conservative limits, redirects enabled).
+	pub fun Default() -> Client {
+		let cookies: List[Cookie] = []
+		Client{ opts: ClientOptions.Default(); cookies: cookies }
+	}
+
+	/// Creates a client after validating `opts`.
+	pub fun New(opts: ClientOptions) -> Client ! err.GroveError {
+		match ValidateClientOptions(opts) {
+			.Ok(_) => .()
+			.Err(e) => return .Err(e)
+		}
+		let cookies: List[Cookie] = []
+		.Ok(Client{ opts: opts; cookies: cookies })
+	}
+
+	/// Starts a fluent request builder for `method` and `rawUrl`.
+	pub fun Request(self, method: String, rawUrl: String) -> RequestBuilder {
+		RequestBuilder{
+			client: self
+			method: byteutil.AsciiUpper(method.Trim())
+			rawUrl: rawUrl
+			headers: Headers.New()
+			query: []
+			body: []
+			hasBody: false
+			timeoutMs: 0
+			invalid: .None
+		}
+	}
+
+	/// Performs an HTTP(S) GET request.
+	pub fun Get(self, rawUrl: String) -> Response ! err.GroveError {
+		self.Request("GET", rawUrl).Send()
+	}
+
+	/// Performs an HTTP(S) POST with a JSON body (`application/json`).
+	pub fun PostJson(self, rawUrl: String, jsonBody: String) -> Response ! err.GroveError {
+		self.Request("POST", rawUrl).JsonBody(jsonBody).Send()
+	}
+
+	/// Performs an HTTP(S) POST with `application/x-www-form-urlencoded` form fields.
+	pub fun PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError {
+		self.Request("POST", rawUrl).FormBody(fields).Send()
+	}
+
+	/// Performs an HTTP(S) PUT with raw bytes and an explicit content type.
+	pub fun Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError {
+		self.Request("PUT", rawUrl).BytesBody(contentType, body).Send()
+	}
+
+	/// Performs an HTTP(S) DELETE request.
+	pub fun Delete(self, rawUrl: String) -> Response ! err.GroveError {
+		self.Request("DELETE", rawUrl).Send()
+	}
+}
+
+fun EncodeFormFields(fields: Map[String, String]) -> String {
+	var keys = fields.Keys()
+	keys.Sort()
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < keys.Len() {
+		let k = keys[i]
+		if i > 0 {
+			sb.AppendByte(b'&')
+		}
+		sb.Append(url.QueryEscape(k))
+		sb.AppendByte(b'=')
+		if let .Some(v) = fields.Get(k) {
+			sb.Append(url.QueryEscape(v))
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun IsSafeMultipartField(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\r' || b == b'\n' || b == 0 as U8 || b == b'"' { return false }
+		i += 1
+	}
+	true
+}
+
+fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) ! String {
+	if parts.Len() == 0 { return .Err("multipart requires at least one part") }
+	var boundary = "----GroveBoundary" + I64ToString(time.NowNanos())
+	var boundaryBytes = byteutil.FromStringBytes(boundary)
+	for p in parts {
+		if !IsSafeMultipartField(p.name) || p.name.Len() == 0 {
+			return .Err("multipart part has an invalid name")
+		}
+		if !IsSafeMultipartField(p.filename) {
+			return .Err("multipart part has an invalid filename")
+		}
+		if !ValidateHeaderValue(p.contentType) {
+			return .Err("multipart part has an invalid contentType")
+		}
+	}
+	// Ensure the generated boundary does not occur in any part payload.
+	var unique = false
+	var tries: I64 = 0
+	for tries < 8 && !unique {
+		unique = true
+		for p in parts {
+			if byteutil.FindBytes(p.data, boundaryBytes) >= 0 {
+				unique = false
+				break
+			}
+		}
+		if !unique {
+			boundary = boundary + "X"
+			boundaryBytes = byteutil.FromStringBytes(boundary)
+		}
+		tries += 1
+	}
+	if !unique { return .Err("multipart boundary collides with part data") }
+	let out: List[U8] = []
+	for p in parts {
+		let head = StringBuilder.New()
+		head.Append("--")
+		head.Append(boundary)
+		head.Append("\r\n")
+		head.Append("Content-Disposition: form-data; name=\"")
+		head.Append(p.name)
+		head.AppendByte(b'"')
+		if p.filename.Len() > 0 {
+			head.Append("; filename=\"")
+			head.Append(p.filename)
+			head.AppendByte(b'"')
+		}
+		head.Append("\r\n")
+		if p.contentType.Len() > 0 {
+			head.Append("Content-Type: ")
+			head.Append(p.contentType)
+			head.Append("\r\n")
+		}
+		head.Append("\r\n")
+		byteutil.AppendString(out, head.Build())
+		out.AppendAll(p.data)
+		byteutil.AppendString(out, "\r\n")
+	}
+	byteutil.AppendString(out, "--")
+	byteutil.AppendString(out, boundary)
+	byteutil.AppendString(out, "--\r\n")
+	.Ok(.(boundary, out))
+}
+
+def RequestBuilder {
+	/// Adds or replaces a request header (rejects CR/LF/NUL when sent).
+	pub fun Header(self, name: String, value: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		if !ValidateHeaderName(name) || !ValidateHeaderValue(value) {
+			b.invalid = .Some("invalid header name or value (CR/LF/NUL rejected)")
+		} else {
+			b.headers.Set(name, value)
+		}
+		b
+	}
+
+	/// Sets an `Authorization: Bearer <token>` header.
+	pub fun BearerAuth(self, token: String) -> RequestBuilder {
+		self.Header("Authorization", "Bearer " + token)
+	}
+
+	/// Sets an `Authorization: Basic <base64(user:pass)>` header.
+	pub fun BasicAuth(self, user: String, pass: String) -> RequestBuilder {
+		let token = encoding.Base64Encode(user + ":" + pass)
+		self.Header("Authorization", "Basic " + token)
+	}
+
+	/// Appends a percent-encoded query parameter.
+	pub fun Query(self, key: String, value: String) -> RequestBuilder {
+		var b = self
+		b.query = []
+		for q in self.query {
+			b.query.Push(q)
+		}
+		let pair: struct(String, String) = .(key, value)
+		b.query.Push(pair)
+		b
+	}
+
+	/// Sets a UTF-8 text body (`text/plain; charset=utf-8`).
+	pub fun TextBody(self, text: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "text/plain; charset=utf-8")
+		b.body = byteutil.FromStringBytes(text)
+		b.hasBody = true
+		b
+	}
+
+	/// Sets a JSON body (`application/json`).
+	pub fun JsonBody(self, jsonText: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "application/json")
+		b.body = byteutil.FromStringBytes(jsonText)
+		b.hasBody = true
+		b
+	}
+
+	/// Encodes `fields` as `application/x-www-form-urlencoded`.
+	pub fun FormBody(self, fields: Map[String, String]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "application/x-www-form-urlencoded")
+		let encoded = EncodeFormFields(fields)
+		b.body = byteutil.FromStringBytes(encoded)
+		b.hasBody = true
+		b
+	}
+
+	/// Sets raw binary `data` with `contentType`.
+	pub fun BytesBody(self, contentType: String, data: List[U8]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		if contentType.Len() > 0 {
+			if !ValidateHeaderValue(contentType) {
+				b.invalid = .Some("invalid contentType (CR/LF/NUL rejected)")
+			} else {
+				b.headers.Set("Content-Type", contentType)
+			}
+		}
+		b.body = byteutil.CloneBytes(data)
+		b.hasBody = true
+		b
+	}
+
+	/// Encodes `parts` as a `multipart/form-data` body with a generated boundary.
+	pub fun Multipart(self, parts: List[MultipartPart]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		match EncodeMultipartBody(parts) {
+			.Ok(enc) => {
+				b.headers.Set("Content-Type", "multipart/form-data; boundary=" + enc.0)
+				b.body = enc.1
+				b.hasBody = true
+			}
+			.Err(msg) => {
+				b.invalid = .Some(msg)
+			}
+		}
+		b
+	}
+
+	/// Overrides connect/read/write timeouts for this request (`ms > 0`).
+	pub fun TimeoutMs(self, ms: I64) -> RequestBuilder {
+		var b = self
+		b.timeoutMs = ms
+		if ms < 0 {
+			b.invalid = .Some("timeoutMs must be >= 0")
+		}
+		b
+	}
+
+	/// Executes the request, following redirects/retries and honoring configured limits.
+	pub fun Send(self) -> Response ! err.GroveError {
+		if let .Some(msg) = self.invalid {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", msg))
+		}
+		SendWithClient(self.client, self)
+	}
+}
+
+fun ParseOrResolveUrl(opts: ClientOptions, rawUrl: String) -> url.Url ! err.GroveError {
+	let parsed = match url.Parse(rawUrl) {
+		.Ok(u) => u
+		.Err(e) => return .Err(err.GroveError.New(.InvalidInput, "http.url", "invalid URL: " + e))
+	}
+	var u = parsed
+	if u.scheme.Len() == 0 {
+		if opts.baseUrl.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidInput, "http.url", "relative URL requires a baseUrl"))
+		}
+		let base = match url.Parse(opts.baseUrl) {
+			.Ok(b) => b
+			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.url", "invalid baseUrl: " + e))
+		}
+		if base.scheme != "http" && base.scheme != "https" {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.url", "baseUrl must use http or https"))
+		}
+		if base.host.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.url", "baseUrl must include a host"))
+		}
+		u = base.Resolve(parsed)
+	}
+	if u.scheme != "http" && u.scheme != "https" {
+		return .Err(err.GroveError.New(.Unsupported, "http.url", "unsupported URL scheme: " + u.scheme))
+	}
+	if u.host.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.url", "URL has no host"))
+	}
+	.Ok(u)
+}
+
+fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Headers) {
+	let host = byteutil.AsciiLower(requestUrl.host)
+	let https = requestUrl.scheme == "https"
+	let reqPath = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	for setCookie in headers.GetAll("Set-Cookie") {
+		let parts = setCookie.Split(";")
+		if parts.Len() == 0 { continue }
+		let first = parts[0].Trim()
+		let eq = first.IndexOf("=")
+		if eq <= 0 { continue }
+		let name = first.Slice(0, eq).Trim()
+		let value = first.Slice(eq + 1, first.Len()).Trim()
+		if name.Len() == 0 { continue }
+		if !ValidateHeaderValue(name) || !ValidateHeaderValue(value) { continue }
+
+		var domain = host
+		var hostOnly = true
+		var cookiePath = ""
+		var secure = false
+		var expired = false
+		var i: I64 = 1
+		for i < parts.Len() {
+			let attr = parts[i].Trim()
+			let attrLower = byteutil.AsciiLower(attr)
+			if attrLower.StartsWith("domain=") {
+				let d = attr.Slice(7, attr.Len()).Trim()
+				let dl = byteutil.AsciiLower(d)
+				let cleaned = if dl.StartsWith(".") { dl.Slice(1, dl.Len()) } else { dl }
+				if cleaned.Len() == 0 || host != cleaned && !host.EndsWith("." + cleaned) {
+					expired = true
+				} else {
+					domain = cleaned
+					hostOnly = false
+				}
+			} else if attrLower.StartsWith("path=") {
+				let p = attr.Slice(5, attr.Len()).Trim()
+				if p.Len() > 0 && p.ByteAt(0) == b'/' {
+					cookiePath = p
+				}
+			} else if attrLower == "secure" {
+				secure = true
+			} else if attrLower.StartsWith("max-age=") {
+				let mv = attr.Slice(8, attr.Len()).Trim()
+				if mv.StartsWith("-") || mv == "0" {
+					expired = true
+				}
+			}
+			i += 1
+		}
+		if cookiePath.Len() == 0 {
+			let slash = reqPath.LastIndexOf("/")
+			if slash <= 0 {
+				cookiePath = "/"
+			} else {
+				cookiePath = reqPath.Slice(0, slash)
+			}
+		}
+		if expired || secure && !https {
+			// Delete any matching stored cookie.
+			let kept: List[Cookie] = []
+			for c in jar {
+				if c.name == name && c.domain == domain && c.path == cookiePath { continue }
+				kept.Push(c)
+			}
+			jar.Clear()
+			jar.AppendAll(kept)
+			continue
+		}
+		let cookie = Cookie{
+			name: name
+			value: value
+			domain: domain
+			path: cookiePath
+			secure: secure
+			hostOnly: hostOnly
+		}
+		var replaced = false
+		var j: I64 = 0
+		for j < jar.Len() {
+			if jar[j].name == name && jar[j].domain == domain && jar[j].path == cookiePath {
+				jar.Set(j, cookie)
+				replaced = true
+				break
+			}
+			j += 1
+		}
+		if !replaced {
+			jar.Push(cookie)
+		}
+	}
+}
+
+fun BuildCookieHeader(jar: List[Cookie], requestUrl: url.Url) -> String {
+	let host = byteutil.AsciiLower(requestUrl.host)
+	let path = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	let https = requestUrl.scheme == "https"
+	let sb = StringBuilder.New()
+	for c in jar {
+		if c.secure && !https { continue }
+		let domainOk = if c.hostOnly { host == c.domain } else { host == c.domain || host.EndsWith("." + c.domain) }
+		if !domainOk { continue }
+		var pathOk = path == c.path
+		if !pathOk && path.StartsWith(c.path) {
+			if c.path.EndsWith("/") || path.Len() > c.path.Len() && path.ByteAt(c.path.Len()) == b'/' {
+				pathOk = true
+			}
+		}
+		if !pathOk { continue }
+		if sb.Len() > 0 {
+			sb.Append("; ")
+		}
+		sb.Append(c.name)
+		sb.AppendByte(b'=')
+		sb.Append(c.value)
+	}
+	sb.Build()
+}
+
+fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, baseHeaders: Headers, bodyLen: I64, hasBody: Bool) -> Headers ! err.GroveError {
+	var h = CloneHeaders(baseHeaders)
+	if !h.Has("Host") {
+		h.Set("Host", target.HostPort())
+	}
+	if !h.Has("User-Agent") && client.opts.userAgent.Len() > 0 {
+		h.Set("User-Agent", client.opts.userAgent)
+	}
+	if !h.Has("Connection") {
+		h.Set("Connection", "close")
+	}
+	if client.opts.autoDecompress && !h.Has("Accept-Encoding") {
+		h.Set("Accept-Encoding", "gzip")
+	}
+	if client.opts.enableCookies && !h.Has("Cookie") {
+		let ck = BuildCookieHeader(client.cookies, target)
+		if ck.Len() > 0 {
+			h.Set("Cookie", ck)
+		}
+	}
+	if h.Has("Transfer-Encoding") {
+		return .Err(err.GroveError.New(.InvalidInput, "http.request", "chunked request uploads are not supported"))
+	}
+	if hasBody {
+		if let .Some(cl) = h.Get("Content-Length") {
+			if cl.Trim() != I64ToString(bodyLen) {
+				return .Err(err.GroveError.New(.InvalidInput, "http.request", "Content-Length header does not match body length"))
+			}
+		}
+		h.Set("Content-Length", I64ToString(bodyLen))
+	} else {
+		if let .Some(cl) = h.Get("Content-Length") {
+			if cl.Trim() != "0" {
+				return .Err(err.GroveError.New(.InvalidInput, "http.request", "Content-Length header supplied without a body"))
+			}
+		} else if method == "POST" || method == "PUT" || method == "PATCH" {
+			h.Set("Content-Length", "0")
+		}
+	}
+	for e in h.Entries() {
+		if !ValidateHeaderName(e.0) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header name"))
+		}
+		if !ValidateHeaderValue(e.1) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header value (CR/LF/NUL rejected)"))
+		}
+	}
+	.Ok(h)
+}
+
+fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> HttpConn ! err.GroveError {
+	let host = parsed.host
+	let port = parsed.EffectivePort()
+	if port <= 0 || port > 65535 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.connect", "invalid port in URL"))
+	}
+	let ip = match net.ResolveHost(host) {
+		.Ok(v) => v
+		.Err(e) => return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": " + e))
+	}
+	var tcp = match net.TcpStream.ConnectTimeoutMs(ip, port, connectTimeoutMs) {
+		.Ok(s) => s
+		.Err(en) => {
+			let errMap = MapNetError("http.connect", en)
+			return .Err(errMap)
+		}
+	}
+	_ = tcp.SetNoDelay(true)
+	tcp.SetReadTimeoutMs(ioTimeoutMs)
+	tcp.SetWriteTimeoutMs(ioTimeoutMs)
+	if parsed.scheme == "http" { return .Ok(HttpConn.Plain(tcp)) }
+	if parsed.scheme == "https" {
+		var cfg = tls.TlsClientConfig.Default()
+		cfg.serverName = host
+		cfg.readTimeoutMs = ioTimeoutMs
+		cfg.writeTimeoutMs = ioTimeoutMs
+		cfg.insecureSkipVerify = opts.insecureSkipVerify
+		if opts.customRootCasPem.Len() > 0 {
+			match cfg.AddRootCaPem(opts.customRootCasPem) {
+				.Ok(_) => .()
+				.Err(e) => {
+					var t = tcp
+					t.Close()
+					return .Err(err.GroveError.Wrap(.Tls, "http.tls", "invalid custom root CA PEM", e))
+				}
+			}
+		}
+		match tls.TlsClient.Handshake(tcp, host, cfg) {
+			.Ok(stream) => return .Ok(HttpConn.Tls(stream))
+			.Err(msg) => {
+				var t = tcp
+				t.Close()
+				if IsTimeoutMessage(msg) {
+					return .Err(err.GroveError.New(.Timeout, "http.tls", msg))
+				}
+				return .Err(err.GroveError.New(.Tls, "http.tls", msg))
+			}
+		}
+	}
+	var t = tcp
+	t.Close()
+	.Err(err.GroveError.New(.Unsupported, "http.connect", "unsupported URL scheme: " + parsed.scheme))
+}
+
+fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
+	let c0 = match ConnectHttp(parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
+		.Ok(c) => c
+		.Err(e) => return .Err(e)
+	}
+	let conn = box c0
+	let target = parsed.RequestUri()
+	match SendHttpRequest(conn, method, target, outgoing, body) {
+		.Ok(_) => .()
+		.Err(e) => {
+			ConnClose(conn)
+			return .Err(e)
+		}
+	}
+	let result = ReadHttpResponse(conn, method, client.opts.maxHeaderBytes, client.opts.maxResponseBytes, client.opts.autoDecompress)
+	ConnClose(conn)
+	match result {
+		.Ok(resp) => .Ok(resp)
+		.Err(e) => .Err(e)
+	}
+}
+
+fun IsRedirectStatus(status: I64) -> Bool {
+	status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+}
+
+fun OriginKey(u: url.Url) -> String {
+	byteutil.AsciiLower(u.scheme) + "://" + byteutil.AsciiLower(u.host) + ":" + I64ToString(u.EffectivePort())
+}
+
+fun ClearBodyHeaders(var carried: Headers) {
+	carried.Remove("Content-Type")
+	carried.Remove("Content-Encoding")
+	carried.Remove("Transfer-Encoding")
+	carried.Remove("Content-Length")
+}
+
+fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.GroveError {
+	var currentUrl = match ParseOrResolveUrl(client.opts, builder.rawUrl) {
+		.Ok(u) => u
+		.Err(e) => return .Err(e)
+	}
+	// Merge builder query parameters into the request URL once.
+	if builder.query.Len() > 0 {
+		let qsb = StringBuilder.New()
+		if currentUrl.rawQuery.Len() > 0 {
+			qsb.Append(currentUrl.rawQuery)
+		}
+		for pair in builder.query {
+			if qsb.Len() > 0 {
+				qsb.AppendByte(b'&')
+			}
+			qsb.Append(url.QueryEscape(pair.0))
+			qsb.AppendByte(b'=')
+			qsb.Append(url.QueryEscape(pair.1))
+		}
+		currentUrl.rawQuery = qsb.Build()
+	}
+
+	var currentMethod = builder.method
+	var carried = CloneHeaders(builder.headers)
+	var body = byteutil.CloneBytes(builder.body)
+	var hasBody = builder.hasBody
+	var redirects: I64 = 0
+	let reqTimeout = builder.timeoutMs
+	if reqTimeout < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.request", "timeoutMs must be >= 0"))
+	}
+	let ioTimeoutMs = if reqTimeout > 0 { reqTimeout } else { client.opts.ioTimeoutMs }
+	let connectTimeoutMs = if reqTimeout > 0 && reqTimeout < client.opts.connectTimeoutMs { reqTimeout } else { client.opts.connectTimeoutMs }
+
+	for true {
+		let targetUri = currentUrl.RequestUri()
+		if currentMethod.Len() == 0 || !ValidateHeaderName(currentMethod) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid HTTP method"))
+		}
+		if !ValidateRequestTarget(targetUri) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid request target"))
+		}
+		let outgoing = match PrepareOutgoingHeaders(client, currentMethod, currentUrl, carried, if hasBody { body.Len() } else { 0 }, hasBody) {
+			.Ok(h) => h
+			.Err(e) => return .Err(e)
+		}
+		let idempotent = currentMethod == "GET" || currentMethod == "HEAD" || currentMethod == "OPTIONS"
+		var attempt: I64 = 0
+		var outcome = Response{}
+		for true {
+			match ExecuteOnce(client, currentMethod, currentUrl, outgoing, body, ioTimeoutMs, connectTimeoutMs) {
+				.Ok(resp) => {
+					if resp.status >= 500 && resp.status < 600 && idempotent && attempt < client.opts.maxRetries {
+						let delay = RetryDelayMs(client.opts.retryBaseDelayMs, attempt)
+						if delay > 0 {
+							SleepMs(delay)
+						}
+						attempt += 1
+						continue
+					}
+					outcome = resp
+					break
+				}
+				.Err(e) => {
+					if idempotent && attempt < client.opts.maxRetries {
+						let delay = RetryDelayMs(client.opts.retryBaseDelayMs, attempt)
+						if delay > 0 {
+							SleepMs(delay)
+						}
+						attempt += 1
+						continue
+					}
+					return .Err(e)
+				}
+			}
+		}
+
+		if client.opts.enableCookies {
+			StoreResponseCookies(client.cookies, currentUrl, outcome.headers)
+		}
+		let locOpt = outcome.headers.Get("Location")
+		if client.opts.followRedirects && IsRedirectStatus(outcome.status) && locOpt != .None {
+			if redirects >= client.opts.maxRedirects {
+				return .Err(err.GroveError.New(.Http, "http.redirect", "maximum redirects exceeded (" + I64ToString(client.opts.maxRedirects) + ")"))
+			}
+			let location = locOpt ?? ""
+			let ref = match url.Parse(location) {
+				.Ok(u) => u
+				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location header: " + e))
+			}
+			let nextUrl = currentUrl.Resolve(ref)
+			if nextUrl.scheme != "http" && nextUrl.scheme != "https" {
+				return .Err(err.GroveError.New(.Http, "http.redirect", "redirect to unsupported scheme: " + nextUrl.scheme))
+			}
+			if nextUrl.host.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "http.redirect", "redirect Location has no host"))
+			}
+			let crossOrigin = OriginKey(currentUrl) != OriginKey(nextUrl)
+			var nextMethod = currentMethod
+			var nextHasBody = hasBody
+			if outcome.status == 303 {
+				nextMethod = if currentMethod == "HEAD" { "HEAD" } else { "GET" }
+				nextHasBody = false
+			} else if outcome.status == 301 || outcome.status == 302 {
+				if currentMethod != "GET" && currentMethod != "HEAD" {
+					nextMethod = "GET"
+					nextHasBody = false
+				}
+			}
+			if !nextHasBody && hasBody {
+				ClearBodyHeaders(var carried)
+				body = []
+			}
+			if crossOrigin {
+				carried.Remove("Authorization")
+				carried.Remove("Cookie")
+			}
+			// Remove stale auto-computed Content-Length if method/body changed.
+			if nextMethod != currentMethod || nextHasBody != hasBody {
+				carried.Remove("Content-Length")
+			}
+			// User-supplied Host must be recomputed for a different authority.
+			if crossOrigin {
+				carried.Remove("Host")
+			}
+			currentUrl = nextUrl
+			currentMethod = nextMethod
+			hasBody = nextHasBody
+			redirects += 1
+			continue
+		}
+		outcome.finalUrl = currentUrl.ToString()
+		return .Ok(outcome)
+	}
+	.Err(err.GroveError.New(.Internal, "http.request", "unreachable"))
+}
+
+// --- Package-level convenience entry points ---
+
+/// Performs a default-client HTTP(S) GET request.
+pub fun Get(rawUrl: String) -> Response ! err.GroveError {
+	Client.Default().Get(rawUrl)
+}
+
+/// Performs a default-client HTTP(S) POST with a JSON body.
+pub fun PostJson(rawUrl: String, jsonBody: String) -> Response ! err.GroveError {
+	Client.Default().PostJson(rawUrl, jsonBody)
+}
+
+/// Performs a default-client HTTP(S) POST with form fields.
+pub fun PostForm(rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError {
+	Client.Default().PostForm(rawUrl, fields)
+}
+
+/// Performs a default-client HTTP(S) PUT with raw byteutil.
+pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError {
+	Client.Default().Put(rawUrl, contentType, body)
+}
+
+/// Performs a default-client HTTP(S) DELETE request.
+pub fun Delete(rawUrl: String) -> Response ! err.GroveError {
+	Client.Default().Delete(rawUrl)
+}

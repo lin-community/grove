@@ -1,0 +1,647 @@
+//! HTTP/1.1 wire encoding, streaming header/body parsing, incremental RFC 9112 chunked decoding,
+//! bounded decompression, and transport helpers over `std.net.TcpStream` and `tls.TlsStream`.
+
+@file:When(BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import grove.err
+import gzip
+import std.net
+import std.strings
+import tls
+
+/// Internal closed transport union; never exposed publicly.
+enum HttpConn {
+	Plain(net.TcpStream)
+	Tls(tls.TlsStream)
+}
+
+const CHUNK_SIZE_LINE_MAX: I64 = 8_192
+
+fun IsTimeoutMessage(msg: String) -> Bool {
+	let lower = byteutil.AsciiLower(msg)
+	lower.Contains("timed out") || lower.Contains("timeout")
+}
+
+fun MapNetError(op: String, msg: String) -> err.GroveError {
+	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) { .Timeout } else { .Network }
+	err.GroveError.New(kind, op, msg)
+}
+
+fun MapIoError(op: String, msg: String) -> err.GroveError {
+	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) { .Timeout } else { .Network }
+	err.GroveError.New(kind, op, msg)
+}
+
+fun IsTokenChar(b: U8) -> Bool {
+	if b >= b'a' && b <= b'z' { return true }
+	if b >= b'A' && b <= b'Z' { return true }
+	if b >= b'0' && b <= b'9' { return true }
+	b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == 96 as U8 || b == b'|' || b == b'~'
+}
+
+/// Returns `true` iff `name` is a non-empty RFC 9110 token.
+fun ValidateHeaderName(name: String) -> Bool {
+	if name.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < name.Len() {
+		if !IsTokenChar(name.ByteAt(i)) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` iff `value` contains no CR, LF, or NUL byteutil.
+fun ValidateHeaderValue(value: String) -> Bool {
+	var i: I64 = 0
+	for i < value.Len() {
+		let b = value.ByteAt(i)
+		if b == b'\r' || b == b'\n' || b == 0 as U8 { return false }
+		i += 1
+	}
+	true
+}
+
+fun ValidateRequestTarget(target: String) -> Bool {
+	if target.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < target.Len() {
+		let b = target.ByteAt(i)
+		if b <= 0x20 as U8 || b == 0x7F as U8 { return false }
+		i += 1
+	}
+	true
+}
+
+/// Encodes the HTTP/1.1 request line and headers after validating every header name and value.
+fun EncodeRequestHead(method: String, target: String, headers: Headers) -> String ! err.GroveError {
+	if method.Len() == 0 || !ValidateHeaderName(method) {
+		return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid HTTP method"))
+	}
+	if !ValidateRequestTarget(target) {
+		return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid request target"))
+	}
+	for e in headers.Entries() {
+		if !ValidateHeaderName(e.0) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header name"))
+		}
+		if !ValidateHeaderValue(e.1) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header value (CR/LF/NUL rejected)"))
+		}
+	}
+	let sb = StringBuilder.New()
+	sb.Append(method)
+	sb.AppendByte(b' ')
+	sb.Append(target)
+	sb.Append(" HTTP/1.1\r\n")
+	for e in headers.Entries() {
+		sb.Append(e.0)
+		sb.Append(": ")
+		sb.Append(e.1)
+		sb.Append("\r\n")
+	}
+	sb.Append("\r\n")
+	.Ok(sb.Build())
+}
+
+fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
+	match *conn {
+		.Plain(tcp) => {
+			match tcp.SendAll(text) {
+				.Ok(_) => .Ok(.())
+				.Err(msg) => .Err(MapNetError("http.send", msg))
+			}
+		}
+		.Tls(stream) => {
+			var s = stream
+			let data = byteutil.FromStringBytes(text)
+			let res = s.WriteAll(data)
+			*conn = HttpConn.Tls(s)
+			match res {
+				.Ok(_) => .Ok(.())
+				.Err(msg) => .Err(MapIoError("http.send", msg))
+			}
+		}
+	}
+}
+
+fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
+	if data.Len() == 0 { return .Ok(.()) }
+	match *conn {
+		.Plain(tcp) => {
+			var t = tcp
+			var off: I64 = 0
+			for off < data.Len() {
+				let end = if off + 16384 < data.Len() { off + 16384 } else { data.Len() }
+				let piece = byteutil.ToStringBytesRange(data, off, end)
+				match t.SendAll(piece) {
+					.Ok(_) => .()
+					.Err(msg) => {
+						*conn = HttpConn.Plain(t)
+						return .Err(MapNetError("http.send", msg))
+					}
+				}
+				off = end
+			}
+			*conn = HttpConn.Plain(t)
+			.Ok(.())
+		}
+		.Tls(stream) => {
+			var s = stream
+			let res = s.WriteAll(data)
+			*conn = HttpConn.Tls(s)
+			match res {
+				.Ok(_) => .Ok(.())
+				.Err(msg) => .Err(MapIoError("http.send", msg))
+			}
+		}
+	}
+}
+
+fun ConnReadChunk(conn: ^HttpConn, maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes <= 0 {
+		let empty: List[U8] = []
+		return .Ok(empty)
+	}
+	match *conn {
+		.Plain(tcp) => {
+			match tcp.Recv(maxBytes) {
+				.Ok(s) => .Ok(byteutil.FromStringBytes(s))
+				.Err(msg) => .Err(MapNetError("http.recv", msg))
+			}
+		}
+		.Tls(stream) => {
+			var s = stream
+			let res = s.Read(maxBytes)
+			*conn = HttpConn.Tls(s)
+			match res {
+				.Ok(data) => .Ok(data)
+				.Err(msg) => .Err(MapIoError("http.recv", msg))
+			}
+		}
+	}
+}
+
+fun ConnClose(conn: ^HttpConn) {
+	match *conn {
+		.Plain(tcp) => {
+			var t = tcp
+			t.Close()
+			*conn = HttpConn.Plain(t)
+		}
+		.Tls(stream) => {
+			var s = stream
+			s.Close()
+			*conn = HttpConn.Tls(s)
+		}
+	}
+}
+
+/// Sends a complete request head followed by the binary body (if any).
+fun SendHttpRequest(conn: ^HttpConn, method: String, target: String, headers: Headers, body: List[U8]) -> Unit ! err.GroveError {
+	let head = match EncodeRequestHead(method, target, headers) {
+		.Ok(h) => h
+		.Err(e) => return .Err(e)
+	}
+	match ConnWriteString(conn, head) {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	if body.Len() > 0 {
+		match ConnWriteBytes(conn, body) {
+			.Ok(_) => .()
+			.Err(e) => return .Err(e)
+		}
+	}
+	.Ok(.())
+}
+
+fun ParseChunkSize(line: String) -> ?I64 {
+	var end = line.Len()
+	let semi = line.IndexOf(";")
+	if semi >= 0 {
+		end = semi
+	}
+	let trimmed = line.Slice(0, end).Trim()
+	if trimmed.Len() == 0 { return .None }
+	var v: I64 = 0
+	var digits: I64 = 0
+	var i: I64 = 0
+	for i < trimmed.Len() {
+		let b = trimmed.ByteAt(i)
+		var d: I64 = -1
+		if b >= b'0' && b <= b'9' {
+			d = (b - b'0') as I64
+		} else if b >= b'a' && b <= b'f' {
+			d = 10 + (b - b'a') as I64
+		} else if b >= b'A' && b <= b'F' {
+			d = 10 + (b - b'A') as I64
+		}
+		if d < 0 { return .None }
+		if v > 576460752303423487 { return .None }
+		v = v * 16 + d
+		digits += 1
+		i += 1
+	}
+	if digits == 0 { return .None }
+	.Some(v)
+}
+
+/// Decodes a complete buffered RFC 9112 chunked body, rejecting oversized or malformed framing.
+pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
+	let crlf: List[U8] = [b'\r', b'\n']
+	let out: List[U8] = []
+	var pos: I64 = 0
+	for true {
+		let lineEnd = byteutil.FindBytesFrom(raw, crlf, pos)
+		if lineEnd < 0 {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "truncated chunk size line"))
+		}
+		if lineEnd - pos > CHUNK_SIZE_LINE_MAX {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "chunk size line too long"))
+		}
+		let sizeLine = byteutil.ToStringBytesRange(raw, pos, lineEnd)
+		let size = match ParseChunkSize(sizeLine) {
+			.Some(n) => n
+			.None => return .Err(err.GroveError.New(.Http, "http.chunked", "invalid chunk size line"))
+		}
+		pos = lineEnd + 2
+		if size == 0 {
+			var trailerBytes: I64 = 0
+			for true {
+				let tEnd = byteutil.FindBytesFrom(raw, crlf, pos)
+				if tEnd < 0 {
+					return .Err(err.GroveError.New(.Http, "http.chunked", "truncated chunked trailers"))
+				}
+				let lineLen = tEnd - pos
+				trailerBytes += lineLen + 2
+				if trailerBytes > 65536 {
+					return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "chunked trailers exceed header limit"))
+				}
+				pos = tEnd + 2
+				if lineLen == 0 { break }
+			}
+			break
+		}
+		if size > maxBytes - out.Len() {
+			return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "response body exceeds maxResponseBytes limit"))
+		}
+		let remaining = raw.Len() - pos
+		if remaining < size + 2 {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "truncated chunk payload"))
+		}
+		if raw[pos + size] != b'\r' || raw[pos + size + 1] != b'\n' {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "malformed chunk terminator"))
+		}
+		if size > 0 {
+			out.AppendSlice(raw[pos..pos + size])
+		}
+		pos += size + 2
+	}
+	.Ok(out)
+}
+
+/// Incrementally decodes an RFC 9112 chunked body from `initial` plus on-demand connection reads.
+fun ReadChunkedBody(conn: ^HttpConn, initial: List[U8], maxBytes: I64, maxTrailerBytes: I64) -> List[U8] ! err.GroveError {
+	let crlf: List[U8] = [b'\r', b'\n']
+	let buf: List[U8] = []
+	buf.AppendAll(initial)
+	var pos: I64 = 0
+	let out: List[U8] = []
+	for true {
+		var lineEnd: I64 = -1
+		for true {
+			let idx = byteutil.FindBytesFrom(buf, crlf, pos)
+			if idx >= 0 {
+				lineEnd = idx
+				break
+			}
+			if buf.Len() - pos > CHUNK_SIZE_LINE_MAX {
+				return .Err(err.GroveError.New(.Http, "http.chunked", "chunk size line too long"))
+			}
+			let chunk = match ConnReadChunk(conn, 16384) {
+				.Ok(c) => c
+				.Err(e) => return .Err(e)
+			}
+			if chunk.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "http.chunked", "unexpected EOF in chunked body"))
+			}
+			buf.AppendAll(chunk)
+		}
+		if lineEnd - pos > CHUNK_SIZE_LINE_MAX {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "chunk size line too long"))
+		}
+		let sizeLine = byteutil.ToStringBytesRange(buf, pos, lineEnd)
+		let size = match ParseChunkSize(sizeLine) {
+			.Some(n) => n
+			.None => return .Err(err.GroveError.New(.Http, "http.chunked", "invalid chunk size line"))
+		}
+		pos = lineEnd + 2
+		if size == 0 {
+			var trailerBytes: I64 = 0
+			for true {
+				var tEnd: I64 = -1
+				for true {
+					let idx = byteutil.FindBytesFrom(buf, crlf, pos)
+					if idx >= 0 {
+						tEnd = idx
+						break
+					}
+					if buf.Len() - pos > maxTrailerBytes - trailerBytes {
+						return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "chunked trailers exceed header limit"))
+					}
+					let chunk = match ConnReadChunk(conn, 16384) {
+						.Ok(c) => c
+						.Err(e) => return .Err(e)
+					}
+					if chunk.Len() == 0 {
+						return .Err(err.GroveError.New(.Http, "http.chunked", "truncated chunked trailers"))
+					}
+					buf.AppendAll(chunk)
+				}
+				let lineLen = tEnd - pos
+				trailerBytes += lineLen + 2
+				if trailerBytes > maxTrailerBytes {
+					return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "chunked trailers exceed header limit"))
+				}
+				pos = tEnd + 2
+				if lineLen == 0 { break }
+			}
+			break
+		}
+		if size > maxBytes - out.Len() {
+			return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "response body exceeds maxResponseBytes limit"))
+		}
+		for buf.Len() - pos < size + 2 {
+			let chunk = match ConnReadChunk(conn, 16384) {
+				.Ok(c) => c
+				.Err(e) => return .Err(e)
+			}
+			if chunk.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "http.chunked", "truncated chunk payload"))
+			}
+			buf.AppendAll(chunk)
+		}
+		if buf[pos + size] != b'\r' || buf[pos + size + 1] != b'\n' {
+			return .Err(err.GroveError.New(.Http, "http.chunked", "malformed chunk terminator"))
+		}
+		if size > 0 {
+			out.AppendSlice(buf[pos..pos + size])
+		}
+		pos += size + 2
+		if pos >= 32768 || pos >= buf.Len() {
+			if pos >= buf.Len() {
+				buf.Clear()
+				pos = 0
+			} else {
+				let rest = byteutil.SliceBytes(buf, pos, buf.Len())
+				buf.Clear()
+				buf.AppendAll(rest)
+				pos = 0
+			}
+		}
+	}
+	.Ok(out)
+}
+
+fun ParseContentLength(headers: Headers) -> ?I64 ! err.GroveError {
+	let values = headers.GetAll("Content-Length")
+	if values.Len() == 0 { return .Ok(.None) }
+	var parsed: I64 = -1
+	var i: I64 = 0
+	for i < values.Len() {
+		let v = values[i].Trim()
+		if v.Len() == 0 {
+			return .Err(err.GroveError.New(.Http, "http.response", "empty Content-Length header"))
+		}
+		var n: I64 = 0
+		var j: I64 = 0
+		for j < v.Len() {
+			let b = v.ByteAt(j)
+			if b < b'0' || b > b'9' {
+				return .Err(err.GroveError.New(.Http, "http.response", "invalid Content-Length header"))
+			}
+			let d = (b - b'0') as I64
+			if n > 922337203685477580 {
+				n = 922337203685477580
+			}
+			// Saturate above 2^53; any value that large is far over practical limits.
+			n = n * 10 + d
+			if n < 0 {
+				return .Err(err.GroveError.New(.LimitExceeded, "http.response", "Content-Length overflow"))
+			}
+			j += 1
+		}
+		if parsed < 0 {
+			parsed = n
+		} else if parsed != n {
+			return .Err(err.GroveError.New(.Http, "http.response", "conflicting Content-Length headers"))
+		}
+		i += 1
+	}
+	.Ok(.Some(parsed))
+}
+
+/// Reads one complete HTTP/1.1 response from `conn`, enforcing header/body byte limits.
+fun ReadHttpResponse(conn: ^HttpConn, method: String, maxHeaderBytes: I64, maxBodyBytes: I64, autoDecompress: Bool) -> Response ! err.GroveError {
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	let buf: List[U8] = []
+	var headerEnd: I64 = -1
+	for true {
+		let prevLen = buf.Len()
+		let chunk = match ConnReadChunk(conn, 16384) {
+			.Ok(c) => c
+			.Err(e) => return .Err(e)
+		}
+		if chunk.Len() == 0 {
+			if buf.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "http.response", "empty response from server"))
+			}
+			return .Err(err.GroveError.New(.Http, "http.response", "truncated response headers"))
+		}
+		buf.AppendAll(chunk)
+		let scanFrom = if prevLen >= 3 { prevLen - 3 } else { 0 }
+		let idx = byteutil.FindBytesFrom(buf, delim, scanFrom)
+		if idx >= 0 {
+			if idx + 4 > maxHeaderBytes {
+				return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response headers exceed maxHeaderBytes limit"))
+			}
+			headerEnd = idx
+			break
+		}
+		if buf.Len() >= maxHeaderBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response headers exceed maxHeaderBytes limit"))
+		}
+	}
+
+	let headerText = byteutil.ToStringBytesRange(buf, 0, headerEnd)
+	let lines = headerText.Split("\r\n")
+	if lines.Len() == 0 {
+		return .Err(err.GroveError.New(.Http, "http.response", "missing status line"))
+	}
+	let statusLine = lines[0]
+	let sp1 = statusLine.IndexOf(" ")
+	if sp1 <= 0 {
+		return .Err(err.GroveError.New(.Http, "http.response", "malformed status line"))
+	}
+	let version = statusLine.Slice(0, sp1)
+	if !version.StartsWith("HTTP/") {
+		return .Err(err.GroveError.New(.Http, "http.response", "invalid HTTP version in status line"))
+	}
+	let rest = statusLine.Slice(sp1 + 1, statusLine.Len())
+	let sp2 = rest.IndexOf(" ")
+	var codeText = rest
+	var statusText = ""
+	if sp2 >= 0 {
+		codeText = rest.Slice(0, sp2)
+		statusText = rest.Slice(sp2 + 1, rest.Len()).Trim()
+	} else {
+		codeText = rest.Trim()
+	}
+	if codeText.Len() < 3 || codeText.Len() > 3 {
+		return .Err(err.GroveError.New(.Http, "http.response", "invalid HTTP status code"))
+	}
+	var status: I64 = 0
+	var ci: I64 = 0
+	for ci < 3 {
+		let b = codeText.ByteAt(ci)
+		if b < b'0' || b > b'9' {
+			return .Err(err.GroveError.New(.Http, "http.response", "invalid HTTP status code"))
+		}
+		status = status * 10 + (b - b'0') as I64
+		ci += 1
+	}
+	if status < 100 || status > 599 {
+		return .Err(err.GroveError.New(.Http, "http.response", "HTTP status code out of range"))
+	}
+
+	var headers = Headers.New()
+	var li: I64 = 1
+	for li < lines.Len() {
+		let line = lines[li]
+		if line.Len() == 0 {
+			li += 1
+			continue
+		}
+		let first = line.ByteAt(0)
+		if first == b' ' || first == b'\t' {
+			return .Err(err.GroveError.New(.Http, "http.response", "obsolete folded response header rejected"))
+		}
+		let colon = line.IndexOf(":")
+		if colon <= 0 {
+			return .Err(err.GroveError.New(.Http, "http.response", "malformed response header line"))
+		}
+		let name = line.Slice(0, colon)
+		if !ValidateHeaderName(name) {
+			return .Err(err.GroveError.New(.Http, "http.response", "invalid response header name"))
+		}
+		let value = line.Slice(colon + 1, line.Len()).Trim()
+		if !ValidateHeaderValue(value) {
+			return .Err(err.GroveError.New(.Http, "http.response", "invalid response header value"))
+		}
+		headers.Add(name, value)
+		li += 1
+	}
+
+	let initialBody = byteutil.SliceBytes(buf, headerEnd + 4, buf.Len())
+	let isHead = byteutil.AsciiEqualFold(method, "HEAD")
+	let noBodyStatus = status == 204 || status == 304 || status >= 100 && status < 200
+	let body: List[U8] = []
+	if isHead || noBodyStatus {
+		// No response body is read for HEAD/204/304/1xx.
+	} else {
+		let te = headers.Get("Transfer-Encoding")
+		if let .Some(teVal) = te {
+			let teLower = byteutil.AsciiLower(teVal.Trim())
+			if teLower != "chunked" {
+				return .Err(err.GroveError.New(.Http, "http.response", "unsupported Transfer-Encoding: " + teVal))
+			}
+			match ReadChunkedBody(conn, initialBody, maxBodyBytes, maxHeaderBytes) {
+				.Ok(b) => body.AppendAll(b)
+				.Err(e) => return .Err(e)
+			}
+		} else {
+			let clRes = ParseContentLength(headers)
+			let clOpt = match clRes {
+				.Ok(v) => v
+				.Err(e) => return .Err(e)
+			}
+			match clOpt {
+				.Some(cl) => {
+					if cl > maxBodyBytes {
+						return .Err(err.GroveError.New(.LimitExceeded, "http.response", "Content-Length exceeds maxResponseBytes limit"))
+					}
+					let takeInitial = if initialBody.Len() > cl { cl } else { initialBody.Len() }
+					if takeInitial > 0 {
+						body.AppendSlice(initialBody[0..takeInitial])
+					}
+					for body.Len() < cl {
+						let need = cl - body.Len()
+						let want = if need > 16384 { 16384 } else { need }
+						let piece = match ConnReadChunk(conn, want) {
+							.Ok(c) => c
+							.Err(e) => return .Err(e)
+						}
+						if piece.Len() == 0 {
+							return .Err(err.GroveError.New(.Http, "http.response", "truncated response body"))
+						}
+						body.AppendAll(piece)
+					}
+				}
+				.None => {
+					if initialBody.Len() > maxBodyBytes {
+						return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response body exceeds maxResponseBytes limit"))
+					}
+					body.AppendAll(initialBody)
+					for true {
+						let remaining = maxBodyBytes - body.Len()
+						let want = if remaining >= 16384 { 16384 } else { remaining + 1 }
+						let piece = match ConnReadChunk(conn, want) {
+							.Ok(c) => c
+							.Err(e) => return .Err(e)
+						}
+						if piece.Len() == 0 { break }
+						if piece.Len() > maxBodyBytes - body.Len() {
+							return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response body exceeds maxResponseBytes limit"))
+						}
+						body.AppendAll(piece)
+					}
+				}
+			}
+		}
+	}
+
+	let finalBody: List[U8] = []
+	if autoDecompress {
+		if let .Some(enc) = headers.Get("Content-Encoding") {
+			let encLower = byteutil.AsciiLower(enc.Trim())
+			if encLower == "gzip" || encLower == "x-gzip" {
+				match gzip.GzipDecompressWithLimit(body, maxBodyBytes) {
+					.Ok(dec) => finalBody.AppendAll(dec)
+					.Err(msg) => {
+						if byteutil.AsciiLower(msg).Contains("exceed") {
+							return .Err(err.GroveError.New(.LimitExceeded, "http.decompress", "decompressed response exceeds maxResponseBytes limit"))
+						}
+						return .Err(err.GroveError.New(.Http, "http.decompress", msg))
+					}
+				}
+			} else if encLower.Len() > 0 {
+				finalBody.AppendAll(body)
+			} else {
+				finalBody.AppendAll(body)
+			}
+		} else {
+			finalBody.AppendAll(body)
+		}
+	} else {
+		finalBody.AppendAll(body)
+	}
+
+	.Ok(Response{
+		status: status
+		statusText: statusText
+		headers: headers
+		body: finalBody
+		finalUrl: ""
+	})
+}

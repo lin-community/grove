@@ -1,0 +1,945 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import grove.err
+import gzip
+import std.json
+import std.net
+import std.strings
+import std.testing
+import std.time
+import tls
+import url
+
+// --- Test helpers ---
+
+fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_H(name: String, value: String) -> struct(String, String) {
+	.(name, value)
+}
+
+fun T_CloseTcp(stream: net.TcpStream) {
+	var s = stream
+	s.Close()
+}
+
+fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! String {
+	let buf: List[U8] = []
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	var headerEnd: I64 = -1
+	for true {
+		let chunk = try stream.Recv(16384)
+		if chunk.Len() == 0 { return .Err("test: eof while reading request headers") }
+		byteutil.AppendString(buf, chunk)
+		let idx = byteutil.FindBytes(buf, delim)
+		if idx >= 0 {
+			headerEnd = idx
+			break
+		}
+		if buf.Len() > 65536 { return .Err("test: request headers too large") }
+	}
+	let head = byteutil.ToStringBytesRange(buf, 0, headerEnd)
+	var contentLength: I64 = 0
+	let lines = head.Split("\r\n")
+	var li: I64 = 1
+	for li < lines.Len() {
+		let line = lines[li]
+		let colon = line.IndexOf(":")
+		if colon > 0 {
+			let hname = line.Slice(0, colon).Trim()
+			if byteutil.AsciiEqualFold(hname, "Content-Length") {
+				let v = line.Slice(colon + 1, line.Len()).Trim()
+				contentLength = I64.Parse(v) ?? 0
+			}
+		}
+		li += 1
+	}
+	let total = headerEnd + 4 + contentLength
+	for buf.Len() < total {
+		let chunk = try stream.Recv(16384)
+		if chunk.Len() == 0 { return .Err("test: eof while reading request body") }
+		byteutil.AppendString(buf, chunk)
+	}
+	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
+	.Ok(.(head, body))
+}
+
+fun T_RequestLine(head: String) -> String {
+	head.Split("\r\n")[0]
+}
+
+fun T_RequestHeader(head: String, name: String) -> ?String {
+	let lines = head.Split("\r\n")
+	var li: I64 = 1
+	for li < lines.Len() {
+		let line = lines[li]
+		let colon = line.IndexOf(":")
+		if colon > 0 {
+			let hname = line.Slice(0, colon).Trim()
+			if byteutil.AsciiEqualFold(hname, name) {
+				return .Some(line.Slice(colon + 1, line.Len()).Trim())
+			}
+		}
+		li += 1
+	}
+	.None
+}
+
+fun T_BuildResponseBytes(status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> List[U8] {
+	let sb = StringBuilder.New()
+	sb.Append("HTTP/1.1 ")
+	sb.AppendI64(status)
+	sb.Append(" ")
+	sb.Append(reason)
+	sb.Append("\r\n")
+	for h in headers {
+		sb.Append(h.0)
+		sb.Append(": ")
+		sb.Append(h.1)
+		sb.Append("\r\n")
+	}
+	sb.Append("\r\n")
+	let out: List[U8] = []
+	byteutil.AppendString(out, sb.Build())
+	out.AppendAll(body)
+	out
+}
+
+fun T_SendResponse(stream: net.TcpStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
+	let raw = T_BuildResponseBytes(status, reason, headers, body)
+	let s = byteutil.ToStringBytes(raw)
+	stream.SendAll(s)
+}
+
+// --- Mandatory tests ---
+
+@Test
+fun TestHeadersCaseInsensitiveAndMultiValue(t: ^testing.Test) {
+	var h = Headers.New()
+	t.Equal(h.Has("Content-Type"), false)
+	t.Equal(h.Get("content-type"), .None)
+	h.Set("Content-Type", "text/plain")
+	t.Equal(h.Get("content-type"), .Some("text/plain"))
+	t.Assert(h.Has("CONTENT-TYPE"), "Has must be case-insensitive")
+	h.Add("Set-Cookie", "a=1")
+	h.Add("set-cookie", "b=2")
+	t.Equal(h.GetAll("SET-COOKIE").Len(), 2)
+	t.Equal(h.Get("Set-Cookie"), .Some("a=1"))
+	t.Equal(h.GetAll("set-cookie")[1], "b=2")
+	h.Set("SET-COOKIE", "c=3")
+	t.Equal(h.GetAll("set-cookie").Len(), 1)
+	t.Equal(h.Get("Set-Cookie"), .Some("c=3"))
+	let entries = h.Entries()
+	t.Equal(entries.Len(), 2)
+	t.Equal(entries[0].0, "Content-Type")
+	t.Equal(entries[1].0, "SET-COOKIE")
+	h.Remove("content-type")
+	t.Assert(!h.Has("Content-Type"), "Remove must be case-insensitive")
+	t.Equal(h.Get("content-type"), .None)
+}
+
+@Test
+fun TestHeaderCrlfInjectionRejected(t: ^testing.Test) {
+	let client = Client.Default()
+	let r1 = client.Request("GET", "http://127.0.0.1:1/").Header("X-Test", "ok\r\nInjected: yes").Send()
+	match r1 {
+		.Ok(_) => t.Fail("CRLF in header value was accepted")
+		.Err(e) => {
+			t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+			t.Equal(e.op, "http.request")
+		}
+	}
+	let r2 = client.Request("GET", "http://127.0.0.1:1/").Header("X-Test\nInjected", "ok").Send()
+	match r2 {
+		.Ok(_) => t.Fail("LF in header name was accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	let r3 = client.Request("GET", "http://127.0.0.1:1/").BearerAuth("tok\0en").Send()
+	match r3 {
+		.Ok(_) => t.Fail("NUL in Authorization was accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	let r4 = client.Request("GET", "http://127.0.0.1:1/").Header("X-Valid", "clean")
+	t.Equal(r4.invalid, .None)
+	t.Equal(r4.headers.Get("x-valid"), .Some("clean"))
+}
+
+@Test
+fun TestWireChunkedDecodeAndEmbeddedZeroChunk(t: ^testing.Test) {
+	let raw = byteutil.FromStringBytes("11\r\nhello\r\n0\r\n\r\nworld\r\n2\r\nfi\r\n0\r\nX-Trailer: yes\r\n\r\n")
+	let expected = byteutil.FromStringBytes("hello\r\n0\r\n\r\nworldfi")
+	match DecodeChunkedBody(raw, 1024) {
+		.Ok(decoded) => {
+			t.Assert(T_BytesEqual(decoded, expected), "embedded 0\\r\\n\\r\\n must not truncate chunk payload")
+		}
+		.Err(e) => t.Fail("valid chunked decode failed: " + e.ToString())
+	}
+	let ext = byteutil.FromStringBytes("4;foo=bar\r\nWiki\r\n0\r\n\r\n")
+	match DecodeChunkedBody(ext, 1024) {
+		.Ok(decoded) => t.Equal(byteutil.ToStringBytes(decoded), "Wiki")
+		.Err(e) => t.Fail("chunk extension decode failed: " + e.ToString())
+	}
+	let big = byteutil.FromStringBytes("5\r\nhello\r\n0\r\n\r\n")
+	match DecodeChunkedBody(big, 4) {
+		.Ok(_) => t.Fail("oversized chunked body accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	let bad = byteutil.FromStringBytes("5\r\nhelloXX0\r\n\r\n")
+	match DecodeChunkedBody(bad, 1024) {
+		.Ok(_) => t.Fail("malformed chunk terminator accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Http)
+	}
+}
+
+@Test
+fun TestMultipartEncodingBoundaryAndHeaders(t: ^testing.Test) {
+	let binary: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
+	let parts: List[MultipartPart] = [MultipartPart{ name: "field1"; data: byteutil.FromStringBytes("value1") }, MultipartPart{ name: "file"; filename: "a.bin"; data: binary }]
+	let rb = Client.Default().Request("POST", "http://127.0.0.1:1/upload").Multipart(parts)
+	t.Equal(rb.invalid, .None)
+	let ct = match rb.headers.Get("Content-Type") {
+		.Some(v) => v
+		.None => ""
+	}
+	let prefix = "multipart/form-data; boundary="
+	t.Assert(ct.StartsWith(prefix), "missing multipart Content-Type boundary")
+	let boundary = ct.Slice(prefix.Len(), ct.Len())
+	t.Assert(boundary.Len() > 0, "empty multipart boundary")
+	let body = rb.body
+	let text = byteutil.ToStringBytes(body)
+	t.Assert(text.Contains("--" + boundary + "\r\n"), "missing opening boundary")
+	t.Assert(text.Contains("Content-Disposition: form-data; name=\"field1\"\r\n"), "missing field1 disposition")
+	t.Assert(text.Contains("Content-Type: application/octet-stream\r\n\r\nvalue1\r\n"), "missing field1 part")
+	t.Assert(text.Contains("Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n"), "missing file disposition")
+	t.Assert(text.Contains("--" + boundary + "--\r\n"), "missing closing boundary")
+	let marker: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
+	t.Assert(byteutil.FindBytes(body, marker) >= 0, "binary part bytes must be preserved")
+
+	let bad = Client.Default().Request("POST", "http://127.0.0.1:1/u").Multipart([MultipartPart{ name: "x\r\nBad: 1" }])
+	match bad.invalid {
+		.Some(_) => .()
+		.None => t.Fail("invalid multipart part name was accepted")
+	}
+}
+
+@Test
+fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	// Precompute the gzipped response before spawning the server so the test shares no lazy
+	// gzip tables across coroutines (published gzip uses an atomic spinlock cache; see L20).
+	let gzPayload = gzip.GzipCompress(byteutil.FromStringBytes("gzip payload 123"))
+	let server = spawn {
+		var served: I64 = 0
+		for served < 4 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let reqLine = T_RequestLine(req.0)
+			if reqLine.StartsWith("GET /hello?x=1 ") {
+				let b = byteutil.FromStringBytes("hello world")
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else if reqLine.StartsWith("POST /json ") {
+				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
+				if ct != "application/json" {
+					let b = byteutil.FromStringBytes("bad content-type")
+					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
+				} else {
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(req.1.Len()))]
+					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
+				}
+			} else if reqLine.StartsWith("POST /form ") {
+				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
+				if !ct.StartsWith("application/x-www-form-urlencoded") {
+					let b = byteutil.FromStringBytes("bad content-type")
+					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
+				} else {
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(req.1.Len()))]
+					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
+				}
+			} else if reqLine.StartsWith("GET /gzip ") {
+				let ae = T_RequestHeader(req.0, "Accept-Encoding") ?? ""
+				if !byteutil.AsciiLower(ae).Contains("gzip") {
+					let b = byteutil.FromStringBytes("missing accept-encoding")
+					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
+				} else {
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Encoding", "gzip"), T_H("Content-Length", I64ToString(gzPayload.Len()))]
+					_ = T_SendResponse(stream, 200, "OK", hs, gzPayload)
+				}
+			} else {
+				let b = byteutil.FromStringBytes("unexpected " + reqLine)
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
+			}
+			T_CloseTcp(stream)
+			served += 1
+		}
+		true
+	}
+
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	var failMsg = ""
+	let r1 = Get(base + "/hello?x=1")
+	match r1 {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Assert(resp.Ok(), "200 response must be Ok")
+			t.Equal(resp.Header("content-type"), .Some("text/plain"))
+			t.Equal(resp.Text(), "hello world")
+			t.Equal(resp.finalUrl, base + "/hello?x=1")
+		}
+		.Err(e) => {
+			failMsg = "GET failed: " + e.ToString()
+		}
+	}
+
+	if failMsg.Len() == 0 {
+		let jsonBody = "{\"name\":\"lin\"}"
+		match PostJson(base + "/json", jsonBody) {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				t.Equal(resp.Header("Content-Type"), .Some("application/json"))
+				t.Equal(resp.Text(), jsonBody)
+				match resp.Json() {
+					.Ok(j) => {
+						match *j.Get("name") {
+							.Str(s) => t.Equal(s, "lin")
+							_ => t.Fail("Response.Json() did not return name")
+						}
+					}
+					.Err(e) => t.Fail("Response.Json() failed: " + e.ToString())
+				}
+			}
+			.Err(e) => {
+				failMsg = "PostJson failed: " + e.ToString()
+			}
+		}
+	}
+
+	if failMsg.Len() == 0 {
+		let fields: Map[String, String] = ["a": "1", "b": "two words"]
+		match PostForm(base + "/form", fields) {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				match url.ParseForm(resp.Text()) {
+					.Ok(form) => {
+						t.Equal(form.Get("a"), "1")
+						t.Equal(form.Get("b"), "two words")
+					}
+					.Err(e) => t.Fail("form response parse failed: " + e)
+				}
+			}
+			.Err(e) => {
+				failMsg = "PostForm failed: " + e.ToString()
+			}
+		}
+	}
+
+	if failMsg.Len() == 0 {
+		match Get(base + "/gzip") {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				t.Equal(resp.Header("Content-Encoding"), .Some("gzip"))
+				t.Equal(resp.Text(), "gzip payload 123")
+			}
+			.Err(e) => {
+				failMsg = "gzip GET failed: " + e.ToString()
+			}
+		}
+	}
+
+	if failMsg.Len() > 0 {
+		listener.Close()
+		_ = server.Join()
+		t.Fail(failMsg)
+		return
+	}
+	let srvOk = server.Join()
+	listener.Close()
+	t.Assert(srvOk, "standard loopback server failed")
+}
+
+@Test
+fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
+	var listenerA = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen A failed: " + e)
+			return
+		}
+	}
+	var listenerB = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			listenerA.Close()
+			t.Fail("listen B failed: " + e)
+			return
+		}
+	}
+	let portA = listenerA.Port()
+	let portB = listenerB.Port()
+	let taskA = spawn {
+		var count: I64 = 0
+		for count < 2 {
+			let stream = match listenerA.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let line = T_RequestLine(req.0)
+			let auth = T_RequestHeader(req.0, "Authorization") ?? ""
+			let cookie = T_RequestHeader(req.0, "Cookie") ?? ""
+			if auth != "Bearer secret-token" || cookie != "sid=topsecret" {
+				let b = byteutil.FromStringBytes("missing credentials")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
+			} else if line.StartsWith("GET /start ") {
+				let hs: List[struct(String, String)] = [T_H("Location", "/step2"), T_H("Content-Length", "0")]
+				_ = T_SendResponse(stream, 302, "Found", hs, [])
+			} else if line.StartsWith("GET /step2 ") {
+				let hs: List[struct(String, String)] = [T_H("Location", "http://localhost:" + I64ToString(portB) + "/final"), T_H("Content-Length", "0")]
+				_ = T_SendResponse(stream, 302, "Found", hs, [])
+			} else {
+				let b = byteutil.FromStringBytes("unexpected " + line)
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
+			}
+			T_CloseTcp(stream)
+			count += 1
+		}
+		true
+	}
+	let taskB = spawn {
+		let stream = match listenerB.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let req = match T_ReadRequestStream(stream) {
+			.Ok(r) => r
+			.Err(_) => {
+				T_CloseTcp(stream)
+				return false
+			}
+		}
+		let line = T_RequestLine(req.0)
+		let auth = T_RequestHeader(req.0, "Authorization") ?? ""
+		let cookie = T_RequestHeader(req.0, "Cookie") ?? ""
+		let bodyText = if line.StartsWith("GET /final ") && auth.Len() == 0 && cookie.Len() == 0 {
+			"clean"
+		} else if auth.Len() > 0 || cookie.Len() > 0 {
+			"leaked"
+		} else {
+			"bad path"
+		}
+		let b = byteutil.FromStringBytes(bodyText)
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+		_ = T_SendResponse(stream, 200, "OK", hs, b)
+		T_CloseTcp(stream)
+		true
+	}
+
+	let client = Client.Default()
+	let req = client.Request("GET", "http://127.0.0.1:" + I64ToString(portA) + "/start").BearerAuth("secret-token").Header("Cookie", "sid=topsecret")
+	var failMsg = ""
+	match req.Send() {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Equal(resp.Text(), "clean")
+			t.Equal(resp.finalUrl, "http://localhost:" + I64ToString(portB) + "/final")
+		}
+		.Err(e) => {
+			failMsg = "redirect request failed: " + e.ToString()
+		}
+	}
+	listenerA.Close()
+	listenerB.Close()
+	let okA = taskA.Join()
+	let okB = taskB.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Assert(okA, "redirect server A failed")
+	t.Assert(okB, "redirect server B failed")
+}
+
+@Test
+fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	let gzBig = gzip.GzipCompress(byteutil.FromStringBytes("A".Repeat(1000)))
+	let server = spawn {
+		var count: I64 = 0
+		for count < 3 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let line = T_RequestLine(req.0)
+			let bigStr = "A".Repeat(1000)
+			if line.StartsWith("GET /cl ") {
+				let b = byteutil.FromStringBytes(bigStr)
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else if line.StartsWith("GET /chunked ") {
+				let chunkStr = "3E8\r\n" + bigStr + "\r\n0\r\n\r\n"
+				let b = byteutil.FromStringBytes(chunkStr)
+				let hs: List[struct(String, String)] = [T_H("Transfer-Encoding", "chunked")]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else if line.StartsWith("GET /gzip ") {
+				let hs: List[struct(String, String)] = [T_H("Content-Encoding", "gzip"), T_H("Content-Length", I64ToString(gzBig.Len()))]
+				_ = T_SendResponse(stream, 200, "OK", hs, gzBig)
+			} else {
+				let b = byteutil.FromStringBytes("unexpected")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
+			}
+			T_CloseTcp(stream)
+			count += 1
+		}
+		true
+	}
+	let client = match Client.New(ClientOptions{ maxResponseBytes: 100 }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	match client.Get(base + "/cl") {
+		.Ok(_) => t.Fail("Content-Length response exceeding limit accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	match client.Get(base + "/chunked") {
+		.Ok(_) => t.Fail("chunked response exceeding limit accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	match client.Get(base + "/gzip") {
+		.Ok(_) => t.Fail("gzip response exceeding limit accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	let srvOk = server.Join()
+	listener.Close()
+	t.Assert(srvOk, "max-bytes server failed")
+}
+
+@Test
+fun TestLoopbackTimeoutReturnsTimeoutKind(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		let stream = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let req = match T_ReadRequestStream(stream) {
+			.Ok(r) => r
+			.Err(_) => {
+				T_CloseTcp(stream)
+				return false
+			}
+		}
+		let _unused = req
+		time.SleepMillis(500)
+		T_CloseTcp(stream)
+		true
+	}
+	let client = Client.Default()
+	let url = "http://127.0.0.1:" + I64ToString(port) + "/slow"
+	match client.Request("GET", url).TimeoutMs(50).Send() {
+		.Ok(_) => t.Fail("expected timeout error")
+		.Err(e) => {
+			t.Equal(e.kind, err.GroveErrorKind.Timeout)
+		}
+	}
+	listener.Close()
+	t.Assert(server.Join(), "timeout server failed")
+}
+
+@Test
+fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
+	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("failed to generate self-signed cert: " + e)
+			return
+		}
+	}
+	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		let tcp = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let buf: List[U8] = []
+		let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+		var headerEnd: I64 = -1
+		for true {
+			let chunk = match conn.Read(16384) {
+				.Ok(c) => c
+				.Err(_) => {
+					conn.Close()
+					return false
+				}
+			}
+			if chunk.Len() == 0 {
+				conn.Close()
+				return false
+			}
+			buf.AppendAll(chunk)
+			let idx = byteutil.FindBytes(buf, delim)
+			if idx >= 0 {
+				headerEnd = idx
+				break
+			}
+			if buf.Len() > 65536 {
+				conn.Close()
+				return false
+			}
+		}
+		let head = byteutil.ToStringBytesRange(buf, 0, headerEnd)
+		if !head.StartsWith("GET /secure HTTP/1.1\r\n") {
+			conn.Close()
+			return false
+		}
+		let b = byteutil.FromStringBytes("hello over tls")
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+		let raw = T_BuildResponseBytes(200, "OK", hs, b)
+		match conn.WriteAll(raw) {
+			.Ok(_) => .()
+			.Err(_) => {
+				conn.Close()
+				return false
+			}
+		}
+		conn.Close()
+		true
+	}
+
+	let client = match Client.New(ClientOptions{ customRootCasPem: certPem }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	var failMsg = ""
+	let target = "https://localhost:" + I64ToString(port) + "/secure"
+	match client.Get(target) {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Equal(resp.Header("Content-Type"), .Some("text/plain"))
+			t.Equal(resp.Text(), "hello over tls")
+			t.Equal(resp.finalUrl, target)
+		}
+		.Err(e) => {
+			failMsg = "HTTPS GET failed: " + e.ToString()
+		}
+	}
+	listener.Close()
+	let srvOk = server.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Assert(srvOk, "TLS server failed")
+}
+
+// --- Additional coverage ---
+
+@Test
+fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
+	let valid = Response{
+		status: 200
+		body: byteutil.FromStringBytes("{\"name\":\"lin\",\"n\":2}")
+	}
+	match valid.Json() {
+		.Ok(j) => {
+			match *j.Get("name") {
+				.Str(s) => t.Equal(s, "lin")
+				_ => t.Fail("expected JsonValue.Str for name")
+			}
+		}
+		.Err(e) => t.Fail("valid JSON rejected: " + e.ToString())
+	}
+	let trailing = Response{
+		status: 200
+		body: byteutil.FromStringBytes("{\"name\":\"lin\"} trailing")
+	}
+	match trailing.Json() {
+		.Ok(_) => t.Fail("trailing JSON garbage accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	let truncated = Response{ status: 200; body: byteutil.FromStringBytes("{\"name\":") }
+	match truncated.Json() {
+		.Ok(_) => t.Fail("truncated JSON accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	let notFound = Response{ status: 404; statusText: "Not Found" }
+	match notFound.EnsureOk() {
+		.Ok(_) => t.Fail("404 must not be EnsureOk")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Http)
+	}
+	let ok = Response{ status: 204; statusText: "No Content" }
+	match ok.EnsureOk() {
+		.Ok(r) => t.Equal(r.status, 204)
+		.Err(e) => t.Fail("204 should EnsureOk: " + e.ToString())
+	}
+}
+
+@Test
+fun TestClientOptionsValidationAndBaseUrlResolve(t: ^testing.Test) {
+	match Client.New(ClientOptions{ ioTimeoutMs: 0 }) {
+		.Ok(_) => t.Fail("ioTimeoutMs=0 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match Client.New(ClientOptions{ maxResponseBytes: 0 }) {
+		.Ok(_) => t.Fail("maxResponseBytes=0 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match Client.New(ClientOptions{ maxRedirects: -1 }) {
+		.Ok(_) => t.Fail("maxRedirects=-1 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match Client.New(ClientOptions{ baseUrl: "ftp://example.com/" }) {
+		.Ok(_) => t.Fail("ftp baseUrl accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	let opts = ClientOptions{ baseUrl: "http://example.com/v1/" }
+	match ParseOrResolveUrl(opts, "users?page=2") {
+		.Ok(u) => t.Equal(u.ToString(), "http://example.com/v1/users?page=2")
+		.Err(e) => t.Fail("relative URL resolve failed: " + e.ToString())
+	}
+	match ParseOrResolveUrl(ClientOptions.Default(), "/relative") {
+		.Ok(_) => t.Fail("relative URL without baseUrl accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+}
+
+@Test
+fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		var idx: I64 = 0
+		var retryHits: I64 = 0
+		for idx < 4 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let line = T_RequestLine(req.0)
+			if line.StartsWith("GET /retry ") {
+				retryHits += 1
+				if retryHits == 1 {
+					let b = byteutil.FromStringBytes("busy")
+					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					_ = T_SendResponse(stream, 503, "Service Unavailable", hs, b)
+				} else {
+					let b = byteutil.FromStringBytes("ok:" + I64ToString(retryHits))
+					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					_ = T_SendResponse(stream, 200, "OK", hs, b)
+				}
+			} else if line.StartsWith("GET /setcookie ") {
+				let b = byteutil.FromStringBytes("set")
+				let hs: List[struct(String, String)] = [T_H("Set-Cookie", "session=abc; Path=/"), T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else if line.StartsWith("GET /echo-cookie ") {
+				let ck = T_RequestHeader(req.0, "Cookie") ?? "none"
+				let b = byteutil.FromStringBytes(ck)
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else {
+				let b = byteutil.FromStringBytes("unexpected")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
+			}
+			T_CloseTcp(stream)
+			idx += 1
+		}
+		true
+	}
+
+	let client = match Client.New(ClientOptions{ enableCookies: true; maxRetries: 1; retryBaseDelayMs: 0 }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	var failMsg = ""
+	match client.Get(base + "/retry") {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Equal(resp.Text(), "ok:2")
+		}
+		.Err(e) => {
+			failMsg = "retry request failed: " + e.ToString()
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Get(base + "/setcookie") {
+			.Ok(resp) => t.Equal(resp.Text(), "set")
+			.Err(e) => {
+				failMsg = "setcookie request failed: " + e.ToString()
+			}
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Get(base + "/echo-cookie") {
+			.Ok(resp) => t.Equal(resp.Text(), "session=abc")
+			.Err(e) => {
+				failMsg = "cookie echo request failed: " + e.ToString()
+			}
+		}
+	}
+	listener.Close()
+	let srvOk = server.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Assert(srvOk, "retry/cookie server failed")
+}
+
+@Test
+fun TestLoopbackStreamingChunkedBody(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e)
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		let stream = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let req = match T_ReadRequestStream(stream) {
+			.Ok(r) => r
+			.Err(_) => {
+				T_CloseTcp(stream)
+				return false
+			}
+		}
+		if !T_RequestLine(req.0).StartsWith("GET /chunk-stream ") {
+			T_CloseTcp(stream)
+			return false
+		}
+		let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
+		let part1 = "11\r\nhello\r\n0\r\n\r\nworld\r\n"
+		_ = stream.SendAll(head + part1)
+		time.SleepMillis(20)
+		_ = stream.SendAll("2\r\nfi\r\n0\r\nX-Check: ok\r\n\r\n")
+		T_CloseTcp(stream)
+		true
+	}
+	let expected = byteutil.FromStringBytes("hello\r\n0\r\n\r\nworldfi")
+	var failMsg = ""
+	match Get("http://127.0.0.1:" + I64ToString(port) + "/chunk-stream") {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Equal(resp.Header("transfer-encoding"), .Some("chunked"))
+			t.Assert(T_BytesEqual(resp.body, expected), "streaming chunked body mismatch")
+		}
+		.Err(e) => {
+			failMsg = "chunked Get failed: " + e.ToString()
+		}
+	}
+	if failMsg.Len() > 0 {
+		listener.Close()
+		_ = server.Join()
+		t.Fail(failMsg)
+		return
+	}
+	let srvOk = server.Join()
+	listener.Close()
+	t.Assert(srvOk, "streaming chunked server failed")
+}
