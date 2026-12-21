@@ -1,0 +1,514 @@
+@file:When(BuildTarget.IS_TEST)
+
+import bytes as byteutil
+import grove.err
+import std.testing
+
+// --- Test helpers ---
+
+fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_AssertBytesEqual(t: ^testing.Test, actual: List[U8], expected: List[U8], label: String) {
+	t.Assert(T_BytesEqual(actual, expected), label + ": byte contents differ")
+}
+
+fun T_KeyLen(n: I64, seed: I64) -> List[U8] {
+	let k: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		k.Push((i + seed & 255) as U8)
+		i += 1
+	}
+	k
+}
+
+fun T_Key32(seed: I64) -> List[U8] {
+	T_KeyLen(32, seed)
+}
+
+fun T_RepeatByte(b: U8, count: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < count {
+		out.Push(b)
+		i += 1
+	}
+	out
+}
+
+fun T_FlipByte(src: List[U8], idx: I64, mask: U8) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < src.Len() {
+		if i == idx {
+			out.Push(src[i] ^ mask)
+		} else {
+			out.Push(src[i])
+		}
+		i += 1
+	}
+	out
+}
+
+fun T_IsLowerHex(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		let ok = b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_IsBase64UrlToken(s: String) -> Bool {
+	if s.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		let ok = b >= b'A' && b <= b'Z' || b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_TamperFirstChar(token: String) -> String {
+	if token.Len() == 0 { return token }
+	let sb = StringBuilder.New()
+	let first = token.ByteAt(0)
+	if first == b'A' {
+		sb.AppendByte(b'B')
+	} else {
+		sb.AppendByte(b'A')
+	}
+	var i: I64 = 1
+	for i < token.Len() {
+		sb.AppendByte(token.ByteAt(i))
+		i += 1
+	}
+	sb.Build()
+}
+
+fun T_ExpectBytesErrKind(t: ^testing.Test, r: List[U8] ! err.GroveError, kind: err.GroveErrorKind, label: String) {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+		}
+		.Err(e) => {
+			t.Equal(e.kind, kind, label + ": wrong error kind")
+		}
+	}
+}
+
+fun T_ExpectStringErrKind(t: ^testing.Test, r: String ! err.GroveError, kind: err.GroveErrorKind, label: String) {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+		}
+		.Err(e) => {
+			t.Equal(e.kind, kind, label + ": wrong error kind")
+		}
+	}
+}
+
+fun T_EncryptOk(t: ^testing.Test, key: List[U8], pt: List[U8], aad: List[U8], label: String) -> List[U8] {
+	match Encrypt(key, pt, aad) {
+		.Ok(ct) => ct
+		.Err(e) => {
+			t.Fail(label + ": Encrypt failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_DecryptOk(t: ^testing.Test, key: List[U8], ct: List[U8], aad: List[U8], label: String) -> List[U8] {
+	match Decrypt(key, ct, aad) {
+		.Ok(pt) => pt
+		.Err(e) => {
+			t.Fail(label + ": Decrypt failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_EncryptAesOk(t: ^testing.Test, key: List[U8], pt: List[U8], aad: List[U8], label: String) -> List[U8] {
+	match EncryptAesGcm(key, pt, aad) {
+		.Ok(ct) => ct
+		.Err(e) => {
+			t.Fail(label + ": EncryptAesGcm failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_DecryptAesOk(t: ^testing.Test, key: List[U8], ct: List[U8], aad: List[U8], label: String) -> List[U8] {
+	match DecryptAesGcm(key, ct, aad) {
+		.Ok(pt) => pt
+		.Err(e) => {
+			t.Fail(label + ": DecryptAesGcm failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_EncryptTextOk(t: ^testing.Test, key: List[U8], text: String, label: String) -> String {
+	match EncryptText(key, text) {
+		.Ok(tok) => tok
+		.Err(e) => {
+			t.Fail(label + ": EncryptText failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_DecryptTextOk(t: ^testing.Test, key: List[U8], token: String, label: String) -> String {
+	match DecryptText(key, token) {
+		.Ok(text) => text
+		.Err(e) => {
+			t.Fail(label + ": DecryptText failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_RandomBytesOk(t: ^testing.Test, n: I64, label: String) -> List[U8] {
+	match RandomBytes(n) {
+		.Ok(bs) => bs
+		.Err(e) => {
+			t.Fail(label + ": RandomBytes failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_RandomHexOk(t: ^testing.Test, nBytes: I64, label: String) -> String {
+	match RandomHex(nBytes) {
+		.Ok(hex) => hex
+		.Err(e) => {
+			t.Fail(label + ": RandomHex failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_GenerateKeyOk(t: ^testing.Test, label: String) -> List[U8] {
+	match GenerateKey() {
+		.Ok(key) => key
+		.Err(e) => {
+			t.Fail(label + ": GenerateKey failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_HkdfOk(t: ^testing.Test, ikm: List[U8], salt: List[U8], info: String, length: I64, label: String) -> List[U8] {
+	match DeriveKeyHkdf(ikm, salt, info, length) {
+		.Ok(okm) => okm
+		.Err(e) => {
+			t.Fail(label + ": DeriveKeyHkdf failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_Pbkdf2Ok(t: ^testing.Test, password: String, salt: List[U8], iterations: I64, length: I64, label: String) -> List[U8] {
+	match DeriveKeyPbkdf2(password, salt, iterations, length) {
+		.Ok(okm) => okm
+		.Err(e) => {
+			t.Fail(label + ": DeriveKeyPbkdf2 failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+fun T_SigningKeyOk(t: ^testing.Test, label: String) -> SigningKey {
+	match GenerateSigningKey() {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail(label + ": GenerateSigningKey failed: " + e.ToString())
+			let empty: List[U8] = []
+			SigningKey{ seed: empty; publicKey: empty }
+		}
+	}
+}
+
+fun T_SignOk(t: ^testing.Test, seed: List[U8], msg: List[U8], label: String) -> List[U8] {
+	match Sign(seed, msg) {
+		.Ok(sig) => sig
+		.Err(e) => {
+			t.Fail(label + ": Sign failed: " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+}
+
+// --- Mandatory tests ---
+
+@Test
+fun TestSha256AndSha512StandardVectors(t: ^testing.Test) {
+	let empty: List[U8] = []
+	let abc = byteutil.FromStringBytes("abc")
+
+	t.Equal(Sha256Hex(empty), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+	t.Equal(Sha256Text(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+	t.Equal(Sha256Hex(abc), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+	t.Equal(Sha256Text("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+
+	t.Equal(Sha512Hex(empty), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")
+	t.Equal(Sha512Text(""), "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")
+	t.Equal(Sha512Hex(abc), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+	t.Equal(Sha512Text("abc"), "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")
+}
+
+@Test
+fun TestHmacSha256GenerateAndConstantTimeVerify(t: ^testing.Test) {
+	let keyBytes = byteutil.FromStringBytes("Jefe")
+	let dataBytes = byteutil.FromStringBytes("what do ya want for nothing?")
+	let expected = "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+	let upper = "5BDCC146BF60754E6A042426089575C75A003F089D2739839DEC58B964EC3843"
+
+	t.Equal(HmacSha256Hex(keyBytes, dataBytes), expected)
+	t.Equal(HmacSha256Text("Jefe", "what do ya want for nothing?"), expected)
+	t.Assert(VerifyHmacSha256Hex(keyBytes, dataBytes, expected), "lowercase hex verifies")
+	t.Assert(VerifyHmacSha256Hex(keyBytes, dataBytes, upper), "uppercase hex verifies")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, "6bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"), "first-nibble tamper rejected")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3842"), "last-nibble tamper rejected")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, "zzzzc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"), "invalid hex rejected")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, "5bdcc1"), "odd-length hex rejected")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, ""), "empty hex rejected")
+	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, expected + "00"), "extra bytes rejected")
+
+	let a = byteutil.FromStringBytes("abc")
+	let b = byteutil.FromStringBytes("abc")
+	let c = byteutil.FromStringBytes("abd")
+	let short = byteutil.FromStringBytes("ab")
+	t.Assert(ConstantTimeEqual(a, b), "equal bytes compare true")
+	t.Assert(!ConstantTimeEqual(a, c), "different bytes compare false")
+	t.Assert(!ConstantTimeEqual(a, short), "different lengths compare false")
+}
+
+@Test
+fun TestXChaCha20Poly1305EncryptDecryptAndTamperRejection(t: ^testing.Test) {
+	let key = T_Key32(1)
+	let otherKey = T_Key32(2)
+	let pt = byteutil.FromStringBytes("attack at dawn")
+	let aad = byteutil.FromStringBytes("header-v1")
+	let empty: List[U8] = []
+
+	let ct = T_EncryptOk(t, key, pt, aad, "encrypt")
+	t.Equal(ct.Len(), pt.Len() + 24 + 16, "ciphertext must include 24-byte nonce and 16-byte tag")
+	T_AssertBytesEqual(t, T_DecryptOk(t, key, ct, aad, "decrypt"), pt, "roundtrip")
+
+	let ct2 = T_EncryptOk(t, key, pt, aad, "encrypt second")
+	t.Assert(!T_BytesEqual(ct, ct2), "fresh random nonce must change ciphertext")
+	T_AssertBytesEqual(t, T_DecryptOk(t, key, ct2, aad, "decrypt second"), pt, "second roundtrip")
+
+	// Empty plaintext and AAD still roundtrip.
+	let emptyCt = T_EncryptOk(t, key, empty, empty, "encrypt empty")
+	t.Equal(emptyCt.Len(), 24 + 16)
+	T_AssertBytesEqual(t, T_DecryptOk(t, key, emptyCt, empty, "decrypt empty"), empty, "empty roundtrip")
+
+	T_ExpectBytesErrKind(t, Decrypt(key, ct, byteutil.FromStringBytes("header-v2")), err.GroveErrorKind.InvalidInput, "AAD tamper")
+	T_ExpectBytesErrKind(t, Decrypt(key, T_FlipByte(ct, ct.Len() - 1, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "tag tamper")
+	T_ExpectBytesErrKind(t, Decrypt(key, T_FlipByte(ct, 0, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "nonce tamper")
+	T_ExpectBytesErrKind(t, Decrypt(key, T_FlipByte(ct, 30, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "ciphertext tamper")
+	T_ExpectBytesErrKind(t, Decrypt(key, T_RepeatByte(0 as U8, 39), aad), err.GroveErrorKind.InvalidInput, "truncated payload")
+	T_ExpectBytesErrKind(t, Decrypt(key, empty, aad), err.GroveErrorKind.InvalidInput, "empty payload")
+	T_ExpectBytesErrKind(t, Decrypt(otherKey, ct, aad), err.GroveErrorKind.InvalidInput, "wrong key")
+
+	// Strict 32-byte key validation for both directions.
+	let badLengths: List[I64] = [0, 16, 24, 31, 33]
+	for n in badLengths {
+		let badKey = T_KeyLen(n, 0)
+		T_ExpectBytesErrKind(t, Encrypt(badKey, pt, aad), err.GroveErrorKind.InvalidInput, "encrypt bad key len")
+		T_ExpectBytesErrKind(t, Decrypt(badKey, ct, aad), err.GroveErrorKind.InvalidInput, "decrypt bad key len")
+	}
+}
+
+@Test
+fun TestEncryptTextAndDecryptText(t: ^testing.Test) {
+	let key = T_Key32(7)
+	let text = "hello 世界 <token>/+==\nline2"
+
+	let token = T_EncryptTextOk(t, key, text, "encrypt text")
+	t.Assert(token.Len() > 0, "token non-empty")
+	t.Assert(T_IsBase64UrlToken(token), "token must be unpadded URL-safe Base64")
+	t.Equal(T_DecryptTextOk(t, key, token, "decrypt text"), text)
+
+	let token2 = T_EncryptTextOk(t, key, text, "encrypt text second")
+	t.NotEqual(token, token2, "random nonce must produce distinct tokens")
+	t.Equal(T_DecryptTextOk(t, key, token2, "decrypt text second"), text)
+
+	T_ExpectStringErrKind(t, DecryptText(key, T_TamperFirstChar(token)), err.GroveErrorKind.InvalidInput, "tampered token")
+	T_ExpectStringErrKind(t, DecryptText(key, token + "AAAA"), err.GroveErrorKind.InvalidInput, "appended token data")
+	T_ExpectStringErrKind(t, DecryptText(key, "not base64!!!"), err.GroveErrorKind.InvalidInput, "invalid base64 chars")
+	T_ExpectStringErrKind(t, DecryptText(key, ""), err.GroveErrorKind.InvalidInput, "empty token")
+	T_ExpectStringErrKind(t, DecryptText(T_Key32(8), token), err.GroveErrorKind.InvalidInput, "wrong key")
+	T_ExpectStringErrKind(t, DecryptText(T_KeyLen(16, 1), token), err.GroveErrorKind.InvalidInput, "wrong key length")
+	T_ExpectStringErrKind(t, EncryptText(T_KeyLen(16, 1), "x"), err.GroveErrorKind.InvalidInput, "encrypt wrong key length")
+}
+
+@Test
+fun TestAesGcmEncryptDecryptAndTamperRejection(t: ^testing.Test) {
+	let key = T_Key32(3)
+	let otherKey = T_Key32(4)
+	let pt = byteutil.FromStringBytes("aes-gcm secret payload")
+	let aad = byteutil.FromStringBytes("aad-v1")
+	let empty: List[U8] = []
+
+	let ct = T_EncryptAesOk(t, key, pt, aad, "aes encrypt")
+	t.Equal(ct.Len(), pt.Len() + 12 + 16, "ciphertext must include 12-byte nonce and 16-byte tag")
+	T_AssertBytesEqual(t, T_DecryptAesOk(t, key, ct, aad, "aes decrypt"), pt, "aes roundtrip")
+
+	let ct2 = T_EncryptAesOk(t, key, pt, aad, "aes encrypt second")
+	t.Assert(!T_BytesEqual(ct, ct2), "fresh random nonce must change ciphertext")
+
+	let emptyCt = T_EncryptAesOk(t, key, empty, empty, "aes encrypt empty")
+	T_AssertBytesEqual(t, T_DecryptAesOk(t, key, emptyCt, empty, "aes decrypt empty"), empty, "aes empty roundtrip")
+
+	T_ExpectBytesErrKind(t, DecryptAesGcm(key, ct, byteutil.FromStringBytes("aad-v2")), err.GroveErrorKind.InvalidInput, "AAD tamper")
+	T_ExpectBytesErrKind(t, DecryptAesGcm(key, T_FlipByte(ct, ct.Len() - 1, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "tag tamper")
+	T_ExpectBytesErrKind(t, DecryptAesGcm(key, T_FlipByte(ct, 0, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "nonce tamper")
+	T_ExpectBytesErrKind(t, DecryptAesGcm(key, T_FlipByte(ct, 20, 1 as U8), aad), err.GroveErrorKind.InvalidInput, "ciphertext tamper")
+	T_ExpectBytesErrKind(t, DecryptAesGcm(key, T_RepeatByte(0 as U8, 27), aad), err.GroveErrorKind.InvalidInput, "truncated payload")
+	T_ExpectBytesErrKind(t, DecryptAesGcm(otherKey, ct, aad), err.GroveErrorKind.InvalidInput, "wrong key")
+
+	// Only 32-byte keys are accepted (16/24 are valid raw AES-GCM sizes but rejected by Grove).
+	let badLengths: List[I64] = [0, 16, 24, 31, 33]
+	for n in badLengths {
+		let badKey = T_KeyLen(n, 0)
+		T_ExpectBytesErrKind(t, EncryptAesGcm(badKey, pt, aad), err.GroveErrorKind.InvalidInput, "aes encrypt bad key len")
+		T_ExpectBytesErrKind(t, DecryptAesGcm(badKey, ct, aad), err.GroveErrorKind.InvalidInput, "aes decrypt bad key len")
+	}
+}
+
+@Test
+fun TestDeriveKeyHkdfVectorAndValidation(t: ^testing.Test) {
+	// RFC 5869 Appendix A.1 (HKDF-SHA256).
+	let ikm = T_RepeatByte(0x0b as U8, 22)
+	let salt: List[U8] = [0x00 as U8, 0x01 as U8, 0x02 as U8, 0x03 as U8, 0x04 as U8, 0x05 as U8, 0x06 as U8, 0x07 as U8, 0x08 as U8, 0x09 as U8, 0x0a as U8, 0x0b as U8, 0x0c as U8]
+	let infoBytes: List[U8] = [0xf0 as U8, 0xf1 as U8, 0xf2 as U8, 0xf3 as U8, 0xf4 as U8, 0xf5 as U8, 0xf6 as U8, 0xf7 as U8, 0xf8 as U8, 0xf9 as U8]
+	let info = byteutil.ToStringBytes(infoBytes)
+	let okm = T_HkdfOk(t, ikm, salt, info, 42, "HKDF RFC vector")
+	// Compare against RFC 5869 expected bytes.
+	let expected: List[U8] = [0x3c as U8, 0xb2 as U8, 0x5f as U8, 0x25 as U8, 0xfa as U8, 0xac as U8, 0xd5 as U8, 0x7a as U8, 0x90 as U8, 0x43 as U8, 0x4f as U8, 0x64 as U8, 0xd0 as U8, 0x36 as U8, 0x2f as U8, 0x2a as U8, 0x2d as U8, 0x2d as U8, 0x0a as U8, 0x90 as U8, 0xcf as U8, 0x1a as U8, 0x5a as U8, 0x4c as U8, 0x5d as U8, 0xb0 as U8, 0x2d as U8, 0x56 as U8, 0xec as U8, 0xc4 as U8, 0xc5 as U8, 0xbf as U8, 0x34 as U8, 0x00 as U8, 0x72 as U8, 0x08 as U8, 0xd5 as U8, 0xb8 as U8, 0x87 as U8, 0x18 as U8, 0x58 as U8, 0x65 as U8]
+	T_AssertBytesEqual(t, okm, expected, "RFC 5869 HKDF-SHA256 vector")
+
+	// Deterministic consistency and different context domains.
+	let again = T_HkdfOk(t, ikm, salt, info, 42, "HKDF again")
+	T_AssertBytesEqual(t, again, okm, "HKDF deterministic")
+	let otherInfo = T_HkdfOk(t, ikm, salt, "other-info", 42, "HKDF other info")
+	t.Assert(!T_BytesEqual(otherInfo, okm), "different info must derive different keys")
+
+	T_ExpectBytesErrKind(t, DeriveKeyHkdf(ikm, salt, info, 0), err.GroveErrorKind.InvalidInput, "HKDF length 0")
+	T_ExpectBytesErrKind(t, DeriveKeyHkdf(ikm, salt, info, -1), err.GroveErrorKind.InvalidInput, "HKDF negative length")
+	T_ExpectBytesErrKind(t, DeriveKeyHkdf(ikm, salt, info, 8161), err.GroveErrorKind.InvalidInput, "HKDF oversized length")
+}
+
+@Test
+fun TestDeriveKeyPbkdf2VectorAndIterationFloor(t: ^testing.Test) {
+	// Cross-verified with Python hashlib.pbkdf2_hmac("sha256", b"password", b"salt", 10000, 32).
+	let salt = byteutil.FromStringBytes("salt")
+	let dk = T_Pbkdf2Ok(t, "password", salt, 10_000, 32, "PBKDF2 vector")
+	// Rebuild expected bytes and compare directly.
+	let expected: List[U8] = [0x5e as U8, 0xc0 as U8, 0x2b as U8, 0x91 as U8, 0xa4 as U8, 0xb5 as U8, 0x9c as U8, 0x6f as U8, 0x59 as U8, 0xdd as U8, 0x5f as U8, 0xbe as U8, 0x4c as U8, 0xa6 as U8, 0x49 as U8, 0xec as U8, 0xe4 as U8, 0xfa as U8, 0x85 as U8, 0x68 as U8, 0xcd as U8, 0xb8 as U8, 0xba as U8, 0x36 as U8, 0xcf as U8, 0x41 as U8, 0x42 as U8, 0x6e as U8, 0x88 as U8, 0x05 as U8, 0x52 as U8, 0x2b as U8]
+	T_AssertBytesEqual(t, dk, expected, "PBKDF2-HMAC-SHA256 vector")
+
+	let dkAgain = T_Pbkdf2Ok(t, "password", salt, 10_000, 32, "PBKDF2 again")
+	T_AssertBytesEqual(t, dkAgain, dk, "PBKDF2 deterministic")
+
+	let weak: List[I64] = [9_999, 1, 0, -1]
+	for iters in weak {
+		T_ExpectBytesErrKind(t, DeriveKeyPbkdf2("password", salt, iters, 32), err.GroveErrorKind.InvalidInput, "PBKDF2 weak iterations")
+	}
+	T_ExpectBytesErrKind(t, DeriveKeyPbkdf2("password", salt, 10_000, 0), err.GroveErrorKind.InvalidInput, "PBKDF2 length 0")
+	T_ExpectBytesErrKind(t, DeriveKeyPbkdf2("password", salt, 10_000, -5), err.GroveErrorKind.InvalidInput, "PBKDF2 negative length")
+	T_ExpectBytesErrKind(t, DeriveKeyPbkdf2("password", salt, 10_000, 1_048_577), err.GroveErrorKind.InvalidInput, "PBKDF2 oversized length")
+}
+
+@Test
+fun TestEd25519SigningKeySignAndVerify(t: ^testing.Test) {
+	let kp = T_SigningKeyOk(t, "generate key")
+	let kp2 = T_SigningKeyOk(t, "generate key 2")
+	t.Equal(kp.seed.Len(), 32)
+	t.Equal(kp.publicKey.Len(), 32)
+	t.Assert(!T_BytesEqual(kp.seed, kp2.seed), "fresh keys must use distinct seeds")
+	t.Assert(!T_BytesEqual(kp.publicKey, kp2.publicKey), "fresh keys must have distinct public keys")
+
+	let msg = byteutil.FromStringBytes("authenticated message")
+	let sig = T_SignOk(t, kp.seed, msg, "sign")
+	t.Equal(sig.Len(), 64)
+	t.Assert(Verify(kp.publicKey, msg, sig), "valid signature verifies")
+
+	let sigAgain = T_SignOk(t, kp.seed, msg, "sign again")
+	T_AssertBytesEqual(t, sigAgain, sig, "Ed25519 signatures are deterministic")
+
+	t.Assert(!Verify(kp.publicKey, byteutil.FromStringBytes("authenticated messagf"), sig), "tampered message rejected")
+	t.Assert(!Verify(kp.publicKey, msg, T_FlipByte(sig, 63, 1 as U8)), "tampered signature S rejected")
+	t.Assert(!Verify(kp.publicKey, msg, T_FlipByte(sig, 0, 1 as U8)), "tampered signature R rejected")
+	t.Assert(!Verify(kp2.publicKey, msg, sig), "wrong public key rejected")
+
+	let empty: List[U8] = []
+	t.Assert(!Verify(empty, msg, sig), "empty public key rejected")
+	t.Assert(!Verify(T_KeyLen(31, 0), msg, sig), "short public key rejected")
+	t.Assert(!Verify(T_KeyLen(33, 0), msg, sig), "long public key rejected")
+	t.Assert(!Verify(kp.publicKey, msg, empty), "empty signature rejected")
+	t.Assert(!Verify(kp.publicKey, msg, T_KeyLen(63, 0)), "short signature rejected")
+	t.Assert(!Verify(kp.publicKey, msg, T_KeyLen(65, 0)), "long signature rejected")
+
+	T_ExpectBytesErrKind(t, Sign(empty, msg), err.GroveErrorKind.InvalidInput, "sign empty seed")
+	T_ExpectBytesErrKind(t, Sign(T_KeyLen(31, 0), msg), err.GroveErrorKind.InvalidInput, "sign 31-byte seed")
+	T_ExpectBytesErrKind(t, Sign(T_KeyLen(33, 0), msg), err.GroveErrorKind.InvalidInput, "sign 33-byte seed")
+	T_ExpectBytesErrKind(t, Sign(T_KeyLen(64, 0), msg), err.GroveErrorKind.InvalidInput, "sign 64-byte key rejected")
+}
+
+@Test
+fun TestRandomBytesGenerateKeyAndRandomHex(t: ^testing.Test) {
+	T_ExpectBytesErrKind(t, RandomBytes(0), err.GroveErrorKind.InvalidInput, "RandomBytes(0)")
+	T_ExpectBytesErrKind(t, RandomBytes(-1), err.GroveErrorKind.InvalidInput, "RandomBytes(-1)")
+	T_ExpectBytesErrKind(t, RandomBytes(1_048_577), err.GroveErrorKind.InvalidInput, "RandomBytes over 1 MiB")
+	T_ExpectStringErrKind(t, RandomHex(0), err.GroveErrorKind.InvalidInput, "RandomHex(0)")
+	T_ExpectStringErrKind(t, RandomHex(-3), err.GroveErrorKind.InvalidInput, "RandomHex(-3)")
+	T_ExpectStringErrKind(t, RandomHex(1_048_577), err.GroveErrorKind.InvalidInput, "RandomHex over 1 MiB")
+
+	let one = T_RandomBytesOk(t, 1, "RandomBytes(1)")
+	t.Equal(one.Len(), 1)
+
+	let a = T_RandomBytesOk(t, 32, "RandomBytes(32)")
+	let b = T_RandomBytesOk(t, 32, "RandomBytes(32) again")
+	t.Equal(a.Len(), 32)
+	t.Equal(b.Len(), 32)
+	t.Assert(!T_BytesEqual(a, b), "two 32-byte OS samples must differ")
+
+	let key1 = T_GenerateKeyOk(t, "GenerateKey")
+	let key2 = T_GenerateKeyOk(t, "GenerateKey 2")
+	t.Equal(key1.Len(), 32)
+	t.Equal(key2.Len(), 32)
+	t.Assert(!T_BytesEqual(key1, key2), "two generated keys must differ")
+
+	let hex1 = T_RandomHexOk(t, 16, "RandomHex(16)")
+	let hex2 = T_RandomHexOk(t, 16, "RandomHex(16) again")
+	t.Equal(hex1.Len(), 32)
+	t.Equal(hex2.Len(), 32)
+	t.Assert(T_IsLowerHex(hex1), "RandomHex must emit lowercase hex")
+	t.Assert(T_IsLowerHex(hex2), "RandomHex must emit lowercase hex")
+	t.NotEqual(hex1, hex2, "two RandomHex tokens must differ")
+}

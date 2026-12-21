@@ -1,0 +1,269 @@
+//! High-level security primitives for Grove.
+//!
+//! Provides one-line hashes, HMAC-SHA256 with constant-time verification, OS
+//! CSPRNG keys and random bytes, authenticated encryption with random nonces
+//! (XChaCha20-Poly1305 and AES-256-GCM), HKDF/PBKDF2 key derivation, and Ed25519
+//! signatures. Keys are validated strictly, and decryption failures always return
+//! a uniform vague `InvalidInput` error so callers never leak tag/padding detail.
+
+import bytes as byteutil
+import crypto
+import grove.err
+import std.encoding
+import std.rand
+
+const KEY_SIZE: I64 = 32
+const ED25519_SEED_SIZE: I64 = 32
+const MIN_RANDOM_BYTES: I64 = 1
+const MAX_RANDOM_BYTES: I64 = 1_048_576
+const HKDF_SHA256_MAX_LENGTH: I64 = 8160
+const PBKDF2_MAX_LENGTH: I64 = 1_048_576
+const PBKDF2_MIN_ITERATIONS: I64 = 10_000
+
+fun InvalidInput(op: String, message: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, message)
+}
+
+fun DecryptionFailed(op: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, "decryption failed")
+}
+
+fun EncryptFailure(op: String, cause: String) -> err.GroveError {
+	if cause.Contains("OS CSPRNG") {
+		err.GroveError.New(.Internal, op, "OS CSPRNG failed")
+	} else {
+		err.GroveError.New(.InvalidInput, op, cause)
+	}
+}
+
+fun RandomBytesWithOp(op: String, n: I64) -> List[U8] ! err.GroveError {
+	if n < MIN_RANDOM_BYTES || n > MAX_RANDOM_BYTES {
+		return .Err(InvalidInput(op, "byte count must be in 1..1048576"))
+	}
+	match rand.RandomBytes(n) {
+		.Ok(bs) => .Ok(bs)
+		.Err(_) => .Err(err.GroveError.New(.Internal, op, "OS CSPRNG failed"))
+	}
+}
+
+// --- 1. Hashes ---
+
+/// Returns the lowercase hexadecimal SHA-256 digest of `data`.
+pub fun Sha256Hex(data: List[U8]) -> String {
+	crypto.Sha256Hex(data)
+}
+
+/// Returns the lowercase hexadecimal SHA-256 digest of UTF-8 `text`.
+pub fun Sha256Text(text: String) -> String {
+	crypto.Sha256Hex(byteutil.FromStringBytes(text))
+}
+
+/// Returns the lowercase hexadecimal SHA-512 digest of `data`.
+pub fun Sha512Hex(data: List[U8]) -> String {
+	crypto.Sha512Hex(data)
+}
+
+/// Returns the lowercase hexadecimal SHA-512 digest of UTF-8 `text`.
+pub fun Sha512Text(text: String) -> String {
+	crypto.Sha512Hex(byteutil.FromStringBytes(text))
+}
+
+// --- 2. HMAC-SHA256 ---
+
+/// Computes the lowercase hexadecimal HMAC-SHA256 of `data` with `key`.
+pub fun HmacSha256Hex(key: List[U8], data: List[U8]) -> String {
+	crypto.BytesToHex(crypto.HmacSha256(key, data))
+}
+
+/// Computes the lowercase hexadecimal HMAC-SHA256 of UTF-8 `text` with UTF-8 `key`.
+pub fun HmacSha256Text(key: String, text: String) -> String {
+	HmacSha256Hex(byteutil.FromStringBytes(key), byteutil.FromStringBytes(text))
+}
+
+/// Verifies a hexadecimal HMAC-SHA256 tag in constant time.
+///
+/// `expectedHex` is strictly hex-decoded first (upper or lower case accepted);
+/// malformed or odd-length hex returns `false` without comparing.
+pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) -> Bool {
+	let expected = match crypto.HexToBytes(expectedHex) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	let actual = crypto.HmacSha256(key, data)
+	crypto.ConstantTimeEqual(actual, expected)
+}
+
+/// Compares two byte lists in constant time with respect to their contents.
+pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
+	crypto.ConstantTimeEqual(a, b)
+}
+
+// --- 3. Randomness and symmetric authenticated encryption ---
+
+/// Generates a fresh 32-byte key from the OS CSPRNG.
+pub fun GenerateKey() -> List[U8] ! err.GroveError {
+	RandomBytesWithOp("crypto.generate_key", KEY_SIZE)
+}
+
+/// Returns `n` random bytes from the OS CSPRNG (`1 <= n <= 1_048_576`).
+pub fun RandomBytes(n: I64) -> List[U8] ! err.GroveError {
+	RandomBytesWithOp("crypto.random_bytes", n)
+}
+
+/// Returns `nBytes * 2` lowercase hexadecimal characters from the OS CSPRNG.
+pub fun RandomHex(nBytes: I64) -> String ! err.GroveError {
+	let bs = try RandomBytesWithOp("crypto.random_hex", nBytes)
+	.Ok(crypto.BytesToHex(bs))
+}
+
+/// Encrypts `plaintext` with XChaCha20-Poly1305 using a fresh random 24-byte nonce.
+///
+/// Output layout is `nonce(24) || ciphertext || tag(16)`.
+pub fun Encrypt(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.encrypt", "key must be 32 bytes"))
+	}
+	match crypto.XChaCha20Poly1305SealRandom(key32, plaintext, aad) {
+		.Ok(ct) => .Ok(ct)
+		.Err(cause) => .Err(EncryptFailure("crypto.encrypt", cause))
+	}
+}
+
+/// Decrypts an XChaCha20-Poly1305 payload produced by `Encrypt`.
+///
+/// All authentication, length, and key failures return `InvalidInput` with a
+/// uniform vague message.
+pub fun Decrypt(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.decrypt", "key must be 32 bytes"))
+	}
+	match crypto.XChaCha20Poly1305OpenRandom(key32, ciphertext, aad) {
+		.Ok(pt) => .Ok(pt)
+		.Err(_) => .Err(DecryptionFailed("crypto.decrypt"))
+	}
+}
+
+/// Encrypts UTF-8 `text` with XChaCha20-Poly1305 and wraps it as unpadded Base64URL.
+pub fun EncryptText(key32: List[U8], text: String) -> String ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.encrypt_text", "key must be 32 bytes"))
+	}
+	let plaintext = byteutil.FromStringBytes(text)
+	let empty: List[U8] = []
+	let ciphertext = match Encrypt(key32, plaintext, empty) {
+		.Ok(ct) => ct
+		.Err(e) => return .Err(e)
+	}
+	.Ok(encoding.Base64UrlEncode(byteutil.ToStringBytes(ciphertext)))
+}
+
+/// Decodes an unpadded Base64URL token from `EncryptText` and decrypts it.
+pub fun DecryptText(key32: List[U8], token: String) -> String ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.decrypt_text", "key must be 32 bytes"))
+	}
+	let raw = match encoding.Base64UrlDecode(token) {
+		.Ok(s) => s
+		.Err(_) => return .Err(InvalidInput("crypto.decrypt_text", "invalid token"))
+	}
+	let ciphertext = byteutil.FromStringBytes(raw)
+	let empty: List[U8] = []
+	let plaintext = match Decrypt(key32, ciphertext, empty) {
+		.Ok(pt) => pt
+		.Err(_) => return .Err(DecryptionFailed("crypto.decrypt_text"))
+	}
+	.Ok(byteutil.ToStringBytes(plaintext))
+}
+
+/// Encrypts `plaintext` with AES-256-GCM using a fresh random 12-byte nonce.
+///
+/// Output layout is `nonce(12) || ciphertext || tag(16)`. Only 32-byte keys are accepted.
+pub fun EncryptAesGcm(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.encrypt_aes_gcm", "key must be 32 bytes"))
+	}
+	match crypto.AesGcmSealRandom(key32, plaintext, aad) {
+		.Ok(ct) => .Ok(ct)
+		.Err(cause) => .Err(EncryptFailure("crypto.encrypt_aes_gcm", cause))
+	}
+}
+
+/// Decrypts an AES-256-GCM payload produced by `EncryptAesGcm`.
+pub fun DecryptAesGcm(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError {
+	if key32.Len() != KEY_SIZE {
+		return .Err(InvalidInput("crypto.decrypt_aes_gcm", "key must be 32 bytes"))
+	}
+	match crypto.AesGcmOpenRandom(key32, ciphertext, aad) {
+		.Ok(pt) => .Ok(pt)
+		.Err(_) => .Err(DecryptionFailed("crypto.decrypt_aes_gcm"))
+	}
+}
+
+// --- 4. Key derivation ---
+
+/// Derives `length` bytes (1..8160) with HKDF-SHA256 from `ikm`, `salt`, and `info`.
+pub fun DeriveKeyHkdf(ikm: List[U8], salt: List[U8], info: String, length: I64) -> List[U8] ! err.GroveError {
+	if length <= 0 || length > HKDF_SHA256_MAX_LENGTH {
+		return .Err(InvalidInput("crypto.derive_key_hkdf", "length must be in 1..8160"))
+	}
+	let infoBytes = byteutil.FromStringBytes(info)
+	match crypto.HkdfSha256(ikm, salt, infoBytes, length) {
+		.Ok(okm) => .Ok(okm)
+		.Err(_) => .Err(InvalidInput("crypto.derive_key_hkdf", "key derivation failed"))
+	}
+}
+
+/// Derives `length` bytes (1..1_048_576) with PBKDF2-HMAC-SHA256.
+///
+/// Rejects `iterations < 10_000` so weak password hashes cannot be produced accidentally.
+pub fun DeriveKeyPbkdf2(password: String, salt: List[U8], iterations: I64, length: I64) -> List[U8] ! err.GroveError {
+	if iterations < PBKDF2_MIN_ITERATIONS {
+		return .Err(InvalidInput("crypto.derive_key_pbkdf2", "iterations must be >= 10000"))
+	}
+	if length <= 0 || length > PBKDF2_MAX_LENGTH {
+		return .Err(InvalidInput("crypto.derive_key_pbkdf2", "length must be in 1..1048576"))
+	}
+	let passwordBytes = byteutil.FromStringBytes(password)
+	match crypto.Pbkdf2HmacSha256(passwordBytes, salt, iterations, length) {
+		.Ok(okm) => .Ok(okm)
+		.Err(_) => .Err(InvalidInput("crypto.derive_key_pbkdf2", "key derivation failed"))
+	}
+}
+
+// --- 5. Ed25519 signatures ---
+
+/// An Ed25519 signing key holding the 32-byte `seed` and derived 32-byte `publicKey`.
+pub struct SigningKey {
+	pub seed: List[U8]
+	pub publicKey: List[U8]
+}
+
+/// Generates a fresh Ed25519 signing key from the OS CSPRNG.
+pub fun GenerateSigningKey() -> SigningKey ! err.GroveError {
+	let kp = match crypto.Ed25519GenerateKey() {
+		.Ok(k) => k
+		.Err(_) => return .Err(err.GroveError.New(.Internal, "crypto.generate_signing_key", "OS CSPRNG failed"))
+	}
+	let seed = kp.Seed()
+	let publicKey = kp.PublicKey()
+	kp.Zeroize()
+	.Ok(SigningKey{ seed: seed; publicKey: publicKey })
+}
+
+/// Signs `message` with a 32-byte Ed25519 `seed`, returning a 64-byte signature.
+pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError {
+	if seed.Len() != ED25519_SEED_SIZE {
+		return .Err(InvalidInput("crypto.sign", "seed must be 32 bytes"))
+	}
+	match crypto.Ed25519Sign(seed, message) {
+		.Ok(sig) => .Ok(sig)
+		.Err(_) => .Err(InvalidInput("crypto.sign", "signing failed"))
+	}
+}
+
+/// Verifies a 64-byte Ed25519 `signature` under `publicKey` and `message`.
+///
+/// Returns `false` for any malformed key/signature length or invalid signature.
+pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool {
+	crypto.Ed25519Verify(publicKey, message, signature)
+}
