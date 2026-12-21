@@ -1,0 +1,283 @@
+// Unified configuration value tree and scalar/path conversion helpers.
+
+/// A dynamically typed configuration value tree node.
+pub enum ConfigValue {
+	Null
+	Bool(Bool)
+	Int(I64)
+	Float(F64)
+	Str(String)
+	Arr(List[^ConfigValue])
+	Obj(Map[String, ^ConfigValue])
+}
+
+fun ConfigValueTypeName(v: ConfigValue) -> String {
+	match v {
+		.Null => "null"
+		.Bool(_) => "bool"
+		.Int(_) => "int"
+		.Float(_) => "float"
+		.Str(_) => "string"
+		.Arr(_) => "array"
+		.Obj(_) => "object"
+	}
+}
+
+fun MissingConfigPath(path: String, op: String) -> err.GroveError {
+	err.GroveError.New(.NotFound, op, "missing config path: " + path)
+}
+
+fun InvalidConfigValue(path: String, op: String, expected: String, typeName: String) -> err.GroveError {
+	err.GroveError.New(.InvalidConfig, op, "config path '" + path + "' expected " + expected + " but got " + typeName)
+}
+
+fun InvalidConfigString(path: String, op: String, expected: String, raw: String) -> err.GroveError {
+	err.GroveError.New(.InvalidConfig, op, "config path '" + path + "' is not a valid " + expected + ": " + raw)
+}
+
+fun NewEmptyObjValue() -> ConfigValue {
+	let m: Map[String, ^ConfigValue] = [:]
+	.Obj(m)
+}
+
+fun SortedConfigKeys(m: Map[String, ^ConfigValue]) -> List[String] {
+	var ks = m.Keys()
+	ks.Sort()
+	ks
+}
+
+fun ParseArrayIndex(seg: String) -> ?I64 {
+	if seg.Len() == 0 { return .None }
+	var i = 0
+	for i < seg.Len() {
+		let b = seg.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		i += 1
+	}
+	I64.Parse(seg)
+}
+
+fun LookupPathSegments(root: ConfigValue, segs: List[String]) -> ?ConfigValue {
+	if segs.Len() > limits.DEFAULT_MAX_DEPTH { return .None }
+	var cur = root
+	var i = 0
+	for i < segs.Len() {
+		let seg = segs[i]
+		if seg.Len() == 0 { return .None }
+		match cur {
+			.Obj(m) => {
+				match m.Get(seg) {
+					.Some(child) => {
+						cur = *child
+					}
+					.None => {
+						return .None
+					}
+				}
+			}
+			.Arr(items) => {
+				let maybeIdx = ParseArrayIndex(seg)
+				match maybeIdx {
+					.Some(idx) => {
+						if idx < 0 || idx >= items.Len() { return .None }
+						cur = *items[idx]
+					}
+					.None => {
+						return .None
+					}
+				}
+			}
+			_ => {
+				return .None
+			}
+		}
+		i += 1
+	}
+	.Some(cur)
+}
+
+fun LookupPath(root: ConfigValue, path: String) -> ?ConfigValue {
+	if path.Len() == 0 { return .None }
+	let segs = path.Split(".")
+	var i = 0
+	for i < segs.Len() {
+		if segs[i].Len() == 0 { return .None }
+		i += 1
+	}
+	LookupPathSegments(root, segs)
+}
+
+fun ScalarToString(v: ConfigValue, path: String, op: String) -> String ! err.GroveError {
+	let tn = ConfigValueTypeName(v)
+	match v {
+		.Str(s) => .Ok(s)
+		.Int(n) => .Ok(n.ToString())
+		.Float(f) => .Ok(f.ToString())
+		.Bool(b) => .Ok(b.ToString())
+		_ => .Err(InvalidConfigValue(path, op, "string", tn))
+	}
+}
+
+fun ScalarToInt(v: ConfigValue, path: String, op: String) -> I64 ! err.GroveError {
+	let tn = ConfigValueTypeName(v)
+	match v {
+		.Int(n) => .Ok(n)
+		.Str(s) => {
+			match I64.Parse(s) {
+				.Some(n) => .Ok(n)
+				.None => .Err(InvalidConfigString(path, op, "integer", s))
+			}
+		}
+		_ => .Err(InvalidConfigValue(path, op, "integer", tn))
+	}
+}
+
+fun ScalarToFloat(v: ConfigValue, path: String, op: String) -> F64 ! err.GroveError {
+	let tn = ConfigValueTypeName(v)
+	match v {
+		.Float(f) => .Ok(f)
+		.Int(n) => .Ok(n as F64)
+		.Str(s) => {
+			match F64.Parse(s) {
+				.Some(f) => .Ok(f)
+				.None => .Err(InvalidConfigString(path, op, "float", s))
+			}
+		}
+		_ => .Err(InvalidConfigValue(path, op, "float", tn))
+	}
+}
+
+fun ScalarToBool(v: ConfigValue, path: String, op: String) -> Bool ! err.GroveError {
+	let tn = ConfigValueTypeName(v)
+	match v {
+		.Bool(b) => .Ok(b)
+		.Str(s) => {
+			let t = s.Trim().ToLower()
+			if t == "true" || t == "1" { return .Ok(true) }
+			if t == "false" || t == "0" { return .Ok(false) }
+			.Err(InvalidConfigString(path, op, "boolean", s))
+		}
+		_ => .Err(InvalidConfigValue(path, op, "boolean", tn))
+	}
+}
+
+fun ScalarToStrList(v: ConfigValue, path: String, op: String) -> List[String] ! err.GroveError {
+	let tn = ConfigValueTypeName(v)
+	match v {
+		.Arr(items) => {
+			let out: List[String] = []
+			var i = 0
+			for i < items.Len() {
+				let item = *items[i]
+				let itemTn = ConfigValueTypeName(item)
+				match item {
+					.Str(s) => out.Push(s)
+					.Int(n) => out.Push(n.ToString())
+					.Float(f) => out.Push(f.ToString())
+					.Bool(b) => out.Push(b.ToString())
+					_ => return .Err(InvalidConfigValue(path, op, "string list element", itemTn))
+				}
+				i += 1
+			}
+			.Ok(out)
+		}
+		.Str(s) => {
+			let out: List[String] = []
+			let t = s.Trim()
+			if t.Len() == 0 { return .Ok(out) }
+			let parts = t.Split(",")
+			var i = 0
+			for i < parts.Len() {
+				let p = parts[i].Trim()
+				if p.Len() > 0 {
+					out.Push(p)
+				}
+				i += 1
+			}
+			.Ok(out)
+		}
+		_ => .Err(InvalidConfigValue(path, op, "string list", tn))
+	}
+}
+
+fun InferEnvValue(raw: String) -> ConfigValue {
+	let t = raw.Trim()
+	if t.Len() == 0 { return .Str(raw) }
+	let lower = t.ToLower()
+	if lower == "true" { return .Bool(true) }
+	if lower == "false" { return .Bool(false) }
+	if let .Some(n) = I64.Parse(t) {
+		return .Int(n)
+	}
+	if let .Some(f) = F64.Parse(t) {
+		return .Float(f)
+	}
+	.Str(raw)
+}
+
+fun ConvertEnvForExisting(existing: ConfigValue, raw: String) -> ConfigValue {
+	let t = raw.Trim()
+	match existing {
+		.Bool(_) => {
+			let lower = t.ToLower()
+			if lower == "true" || lower == "1" { return .Bool(true) }
+			if lower == "false" || lower == "0" { return .Bool(false) }
+			.Str(raw)
+		}
+		.Int(_) => {
+			if let .Some(n) = I64.Parse(t) {
+				return .Int(n)
+			}
+			.Str(raw)
+		}
+		.Float(_) => {
+			if let .Some(f) = F64.Parse(t) {
+				return .Float(f)
+			}
+			.Str(raw)
+		}
+		.Str(_) => .Str(raw)
+		_ => InferEnvValue(raw)
+	}
+}
+
+fun EnvNameForPath(prefix: String, segments: List[String], sep: String) -> String {
+	let sb = StringBuilder.New()
+	sb.Append(prefix)
+	var i = 0
+	for i < segments.Len() {
+		if i > 0 {
+			sb.Append(sep)
+		}
+		sb.Append(segments[i].ToUpper())
+		i += 1
+	}
+	sb.Build()
+}
+
+fun SetPathValue(root: ConfigValue, segs: List[String], idx: I64, val: ConfigValue) -> ConfigValue {
+	if idx >= segs.Len() { return val }
+	let seg = segs[idx]
+	var out: Map[String, ^ConfigValue] = [:]
+	match root {
+		.Obj(m) => {
+			let ks = SortedConfigKeys(m)
+			var i = 0
+			for i < ks.Len() {
+				let k = ks[i]
+				if let .Some(v) = m.Get(k) {
+					out.Set(k, v)
+				}
+				i += 1
+			}
+		}
+		_ => {}
+	}
+	var existing = NewEmptyObjValue()
+	if let .Some(cur) = out.Get(seg) {
+		existing = *cur
+	}
+	let child = SetPathValue(existing, segs, idx + 1, val)
+	out.Set(seg, box child)
+	.Obj(out)
+}

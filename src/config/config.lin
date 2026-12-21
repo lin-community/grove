@@ -1,0 +1,699 @@
+//! Unified configuration loader for TOML, YAML, strict JSON, and `.env` sources.
+//!
+//! Provides a `ConfigValue` tree wrapped by `Config`, dotted-path lookup with
+//! typed zero-boilerplate accessors, deep merge, and environment overrides.
+
+import grove.err
+import grove.limits
+import toml
+import yaml
+import dotenv
+import std.fs
+import std.json
+import std.os
+import std.path
+import std.strings
+
+/// Input configuration formats supported by `grove.config`.
+pub enum ConfigFormat {
+	Auto
+	Toml
+	Yaml
+	Json
+	Dotenv
+}
+
+/// A parsed configuration tree with typed dotted-path accessors.
+pub struct Config {
+	root: ConfigValue
+}
+
+fun ParseError(msg: String) -> err.GroveError {
+	err.GroveError.New(.Parse, "config.parse", msg)
+}
+
+fun DepthLimitError(maxDepth: I64) -> err.GroveError {
+	err.GroveError.New(.LimitExceeded, "config.parse", "config nesting exceeds maxDepth limit of " + maxDepth.ToString())
+}
+
+fun FormatName(format: ConfigFormat) -> String {
+	match format {
+		.Auto => "auto"
+		.Toml => "toml"
+		.Yaml => "yaml"
+		.Json => "json"
+		.Dotenv => "dotenv"
+	}
+}
+
+fun IsAsciiAlphaByte(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z'
+}
+
+fun IsAsciiDigitByte(b: U8) -> Bool {
+	b >= b'0' && b <= b'9'
+}
+
+fun IsValidEnvKey(key: String) -> Bool {
+	if key.Len() == 0 { return false }
+	let first = key.ByteAt(0)
+	if !(IsAsciiAlphaByte(first) || first == b'_') { return false }
+	var i = 1
+	for i < key.Len() {
+		let b = key.ByteAt(i)
+		if !(IsAsciiAlphaByte(b) || IsAsciiDigitByte(b) || b == b'_') { return false }
+		i += 1
+	}
+	true
+}
+
+fun HasClosingDoubleQuote(v: String) -> Bool {
+	var i = 1
+	for i < v.Len() {
+		let b = v.ByteAt(i)
+		if b == b'\\' {
+			i += 2
+			continue
+		}
+		if b == b'"' { return true }
+		i += 1
+	}
+	false
+}
+
+fun HasClosingSingleQuote(v: String) -> Bool {
+	var i = 1
+	for i < v.Len() {
+		if v.ByteAt(i) == b'\'' { return true }
+		i += 1
+	}
+	false
+}
+
+fun ValidateDotenvLine(rawLine: String, lineNum: I64) -> Unit ! err.GroveError {
+	var line = rawLine.Trim()
+	if line.Len() == 0 || line.ByteAt(0) == b'#' { return .Ok(.()) }
+	if line.StartsWith("export ") || line.StartsWith("export\t") {
+		line = line.Slice(7, line.Len()).Trim()
+	}
+	if line.Len() == 0 {
+		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": empty export line"))
+	}
+	let eq = line.IndexOf("=")
+	if eq < 0 {
+		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": missing '='"))
+	}
+	let key = line.Slice(0, eq).Trim()
+	if !IsValidEnvKey(key) {
+		return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": invalid variable name: " + key))
+	}
+	let valueRaw = line.Slice(eq + 1, line.Len()).Trim()
+	if valueRaw.Len() > 0 {
+		let first = valueRaw.ByteAt(0)
+		if first == b'"' && !HasClosingDoubleQuote(valueRaw) {
+			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": unterminated double-quoted value"))
+		}
+		if first == b'\'' && !HasClosingSingleQuote(valueRaw) {
+			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": unterminated single-quoted value"))
+		}
+	}
+	.Ok(.())
+}
+
+fun ParseDotenvStrict(src: String) -> Map[String, String] ! err.GroveError {
+	if !src.IsValidUtf8() {
+		return .Err(ParseError("dotenv: input is not valid UTF-8"))
+	}
+	let lines = src.Split("\n")
+	var i = 0
+	for i < lines.Len() {
+		try ValidateDotenvLine(lines[i], i + 1)
+		i += 1
+	}
+	.Ok(dotenv.Parse(src))
+}
+
+fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {
+	match v {
+		.Str(s) => .Ok(.Str(s))
+		.Int(n) => .Ok(.Int(n))
+		.Float(f) => .Ok(.Float(f))
+		.Bool(b) => .Ok(.Bool(b))
+		.Datetime(s) => .Ok(.Str(s))
+		.Array(items) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			let out: List[^ConfigValue] = []
+			var i = 0
+			for i < items.Len() {
+				let child = try TomlToConfigValue(items[i], depth + 1, maxDepth)
+				out.Push(box child)
+				i += 1
+			}
+			.Ok(.Arr(out))
+		}
+		.Table(m) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			let ks = SortedConfigKeysFromToml(m)
+			var out: Map[String, ^ConfigValue] = [:]
+			for k in ks {
+				if let .Some(cv) = m.Get(k) {
+					let child = try TomlToConfigValue(cv, depth + 1, maxDepth)
+					out.Set(k, box child)
+				}
+			}
+			.Ok(.Obj(out))
+		}
+	}
+}
+
+fun SortedConfigKeysFromToml(m: Map[String, toml.Value]) -> List[String] {
+	var ks = m.Keys()
+	ks.Sort()
+	ks
+}
+
+fun SortedConfigKeysFromYaml(m: Map[String, yaml.Value]) -> List[String] {
+	var ks = m.Keys()
+	ks.Sort()
+	ks
+}
+
+fun YamlToConfigValue(v: yaml.Value, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {
+	match v {
+		.Null => .Ok(.Null)
+		.Bool(b) => .Ok(.Bool(b))
+		.Int(n) => .Ok(.Int(n))
+		.Float(f) => .Ok(.Float(f))
+		.Str(s) => .Ok(.Str(s))
+		.Seq(items) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			let out: List[^ConfigValue] = []
+			var i = 0
+			for i < items.Len() {
+				let child = try YamlToConfigValue(items[i], depth + 1, maxDepth)
+				out.Push(box child)
+				i += 1
+			}
+			.Ok(.Arr(out))
+		}
+		.Map(m) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			let ks = SortedConfigKeysFromYaml(m)
+			var out: Map[String, ^ConfigValue] = [:]
+			for k in ks {
+				if let .Some(cv) = m.Get(k) {
+					let child = try YamlToConfigValue(cv, depth + 1, maxDepth)
+					out.Set(k, box child)
+				}
+			}
+			.Ok(.Obj(out))
+		}
+	}
+}
+
+fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {
+	match v {
+		.Null => .Ok(.Null)
+		.Bool(b) => .Ok(.Bool(b))
+		.Int(n) => .Ok(.Int(n))
+		.Float(f) => .Ok(.Float(f))
+		.Str(s) => .Ok(.Str(s))
+		.Arr(items) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			let out: List[^ConfigValue] = []
+			var i = 0
+			for i < items.Len() {
+				let child = try JsonToConfigValue(*items[i], depth + 1, maxDepth)
+				out.Push(box child)
+				i += 1
+			}
+			.Ok(.Arr(out))
+		}
+		.Obj(entries) => {
+			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			var out: Map[String, ^ConfigValue] = [:]
+			var i = 0
+			for i < entries.Len() {
+				let e = entries[i]
+				let child = try JsonToConfigValue(*e.val, depth + 1, maxDepth)
+				out.Set(e.key, box child)
+				i += 1
+			}
+			.Ok(.Obj(out))
+		}
+	}
+}
+
+fun ParseTomlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
+	let parsed = match toml.Parse(src) {
+		.Ok(v) => v
+		.Err(msg) => return .Err(ParseError(msg))
+	}
+	TomlToConfigValue(parsed, 0, lim.maxDepth)
+}
+
+fun ParseYamlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
+	let parsed = match yaml.Parse(src) {
+		.Ok(v) => v
+		.Err(msg) => return .Err(ParseError(msg))
+	}
+	YamlToConfigValue(parsed, 0, lim.maxDepth)
+}
+
+fun ParseJsonConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
+	let yamlVal = match yaml.FromJson(src) {
+		.Ok(v) => v
+		.Err(msg) => return .Err(ParseError(msg))
+	}
+	let jsonVal = yaml.ToJsonValue(yamlVal)
+	JsonToConfigValue(jsonVal, 0, lim.maxDepth)
+}
+
+fun ParseDotenvConfig(src: String) -> ConfigValue ! err.GroveError {
+	let parsed = try ParseDotenvStrict(src)
+	var ks = parsed.Keys()
+	ks.Sort()
+	var out: Map[String, ^ConfigValue] = [:]
+	for k in ks {
+		if let .Some(v) = parsed.Get(k) {
+			out.Set(k, box ConfigValue.Str(v))
+		}
+	}
+	.Ok(.Obj(out))
+}
+
+fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
+	if src.Len() > lim.maxBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "config.parse", "config source exceeds maxBytes limit of " + lim.maxBytes.ToString()))
+	}
+	var root: ConfigValue = .Null
+	match format {
+		.Toml => {
+			root = try ParseTomlConfig(src, lim)
+		}
+		.Yaml => {
+			root = try ParseYamlConfig(src, lim)
+		}
+		.Json => {
+			root = try ParseJsonConfig(src, lim)
+		}
+		.Dotenv => {
+			root = try ParseDotenvConfig(src)
+		}
+		.Auto => {
+			return .Err(err.GroveError.New(.InvalidInput, "config.parse", "ConfigFormat.Auto requires a file path with a known extension"))
+		}
+	}
+	.Ok(Config{ root: root })
+}
+
+fun FormatFromPath(filePath: String) -> ConfigFormat ! err.GroveError {
+	let p = path.Path.New(filePath)
+	let ext = p.Ext().ToLower()
+	let base = p.Base().ToLower()
+	if ext == ".toml" { return .Ok(.Toml) }
+	if ext == ".yaml" || ext == ".yml" { return .Ok(.Yaml) }
+	if ext == ".json" { return .Ok(.Json) }
+	if ext == ".env" || base == ".env" { return .Ok(.Dotenv) }
+	.Err(err.GroveError.New(.Unsupported, "config.load", "unsupported config file extension: '" + ext + "'"))
+}
+
+fun MergeConfigValue(base: ConfigValue, overlay: ConfigValue) -> ConfigValue {
+	match base {
+		.Obj(baseMap) => {
+			match overlay {
+				.Obj(overlayMap) => {
+					var out: Map[String, ^ConfigValue] = [:]
+					let baseKeys = SortedConfigKeys(baseMap)
+					var i = 0
+					for i < baseKeys.Len() {
+						let k = baseKeys[i]
+						if let .Some(bv) = baseMap.Get(k) {
+							if let .Some(ov) = overlayMap.Get(k) {
+								let merged = MergeConfigValue(*bv, *ov)
+								out.Set(k, box merged)
+							} else {
+								out.Set(k, bv)
+							}
+						}
+						i += 1
+					}
+					let overlayKeys = SortedConfigKeys(overlayMap)
+					i = 0
+					for i < overlayKeys.Len() {
+						let k = overlayKeys[i]
+						if !baseMap.Has(k) {
+							if let .Some(ov) = overlayMap.Get(k) {
+								out.Set(k, ov)
+							}
+						}
+						i += 1
+					}
+					.Obj(out)
+				}
+				_ => overlay
+			}
+		}
+		_ => overlay
+	}
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun LookupEnvWithFallback(primary: String, fallback: String) -> ?String {
+	if let .Some(v) = os.LookupEnv(primary) {
+		return .Some(v)
+	}
+	os.LookupEnv(fallback)
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun ApplyEnvToLeaf(v: ConfigValue, path: List[String], prefix: String) -> ConfigValue {
+	if path.Len() == 0 { return v }
+	let preferred = EnvNameForPath(prefix, path, "__")
+	let fallback = EnvNameForPath(prefix, path, "_")
+	match LookupEnvWithFallback(preferred, fallback) {
+		.Some(raw) => ConvertEnvForExisting(v, raw)
+		.None => v
+	}
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun ApplyEnvToValue(v: ConfigValue, path: List[String], prefix: String) -> ConfigValue {
+	let original = v
+	match v {
+		.Obj(m) => {
+			var out: Map[String, ^ConfigValue] = [:]
+			let ks = SortedConfigKeys(m)
+			for k in ks {
+				if let .Some(child) = m.Get(k) {
+					let nextPath: List[String] = []
+					var j = 0
+					for j < path.Len() {
+						nextPath.Push(path[j])
+						j += 1
+					}
+					nextPath.Push(k)
+					let updated = ApplyEnvToValue(*child, nextPath, prefix)
+					out.Set(k, box updated)
+				}
+			}
+			.Obj(out)
+		}
+		_ => ApplyEnvToLeaf(original, path, prefix)
+	}
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadWithInternal(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
+	match lim.Validate() {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	var resolved = format
+	if resolved == .Auto {
+		resolved = try FormatFromPath(filePath)
+	}
+	let bytes = match limits.ReadFileBounded(filePath, lim.maxBytes) {
+		.Ok(b) => b
+		.Err(e) => {
+			return .Err(err.GroveError.Wrap(e.kind, "config.load", "failed to read config file '" + filePath + "'", e.message))
+		}
+	}
+	let src = String.FromBytes(bytes)
+	ParseResolved(src, resolved, lim)
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadFilesInternal(paths: List[String]) -> Config ! err.GroveError {
+	var acc = Config.Empty()
+	var i = 0
+	for i < paths.Len() {
+		let part = try LoadWithInternal(paths[i], .Auto, limits.Limits.Default())
+		acc = acc.Merge(part)
+		i += 1
+	}
+	.Ok(acc)
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadOptionalInternal(filePath: String) -> Config ! err.GroveError {
+	if !fs.Exists(filePath) { return .Ok(Config.Empty()) }
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+def Config {
+	/// Returns an empty configuration object.
+	pub fun Empty() -> Config {
+		Config{ root: NewEmptyObjValue() }
+	}
+
+	/// Parses configuration text in an explicit format (`.Auto` is rejected for strings).
+	pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError {
+		ParseResolved(src, format, limits.Limits.Default())
+	}
+
+	/// Loads a configuration file, auto-detecting format from its extension.
+	@When(BuildTarget.HAS_FS)
+	pub fun Load(filePath: String) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+	}
+
+	/// Alias for `Load`: loads a configuration file with extension-based format detection.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadFile(filePath: String) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+	}
+
+	/// Loads and parses a configuration file with explicit format and safety limits.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadWith(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, format, lim)
+	}
+
+	/// Loads multiple files in order, deep-merging later files over earlier ones.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadFiles(paths: List[String]) -> Config ! err.GroveError {
+		LoadFilesInternal(paths)
+	}
+
+	/// Loads a file if it exists; a missing file yields an empty config while parse errors still fail.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadOptional(filePath: String) -> Config ! err.GroveError {
+		LoadOptionalInternal(filePath)
+	}
+
+	/// Deep-merges `overlay` over `self` (objects merge recursively; other values replace).
+	pub fun Merge(self, overlay: Config) -> Config {
+		Config{ root: MergeConfigValue(self.root, overlay.root) }
+	}
+
+	/// Applies environment overrides from an explicit map using `prefix` and `__` nesting.
+	pub fun WithEnvMap(self, prefix: String, envMap: Map[String, String]) -> Config {
+		var root = self.root
+		var keys = envMap.Keys()
+		keys.Sort()
+		var i = 0
+		for i < keys.Len() {
+			let fullKey = keys[i]
+			if prefix.Len() == 0 || fullKey.StartsWith(prefix) {
+				if fullKey.Len() > prefix.Len() {
+					let rem = fullKey.Slice(prefix.Len(), fullKey.Len())
+					let rawSegs = rem.Split("__")
+					let segs: List[String] = []
+					var valid = true
+					var j = 0
+					for j < rawSegs.Len() {
+						let s = rawSegs[j]
+						if s.Len() == 0 {
+							valid = false
+						} else {
+							segs.Push(s.ToLower())
+						}
+						j += 1
+					}
+					if valid && segs.Len() > 0 {
+						if let .Some(rawVal) = envMap.Get(fullKey) {
+							let newVal = match LookupPathSegments(root, segs) {
+								.Some(existing) => ConvertEnvForExisting(existing, rawVal)
+								.None => InferEnvValue(rawVal)
+							}
+							root = SetPathValue(root, segs, 0, newVal)
+						}
+					}
+				}
+			}
+			i += 1
+		}
+		Config{ root: root }
+	}
+
+	/// Overrides existing leaf paths from process environment variables under `prefix`.
+	@When(BuildTarget.HAS_PROCESS)
+	pub fun WithEnv(self, prefix: String) -> Config {
+		let emptyPath: List[String] = []
+		Config{ root: ApplyEnvToValue(self.root, emptyPath, prefix) }
+	}
+
+	/// Injects or overrides explicitly listed dotted paths from process environment variables.
+	@When(BuildTarget.HAS_PROCESS)
+	pub fun WithEnvKeys(self, prefix: String, dottedPaths: List[String]) -> Config {
+		var root = self.root
+		var i = 0
+		for i < dottedPaths.Len() {
+			let rawPath = dottedPaths[i]
+			if rawPath.Len() > 0 {
+				let segs = rawPath.Split(".")
+				var valid = true
+				var j = 0
+				for j < segs.Len() {
+					if segs[j].Len() == 0 {
+						valid = false
+					}
+					j += 1
+				}
+				if valid && segs.Len() > 0 {
+					let preferred = EnvNameForPath(prefix, segs, "__")
+					let fallback = EnvNameForPath(prefix, segs, "_")
+					match LookupEnvWithFallback(preferred, fallback) {
+						.Some(rawVal) => {
+							let newVal = match LookupPathSegments(root, segs) {
+								.Some(existing) => ConvertEnvForExisting(existing, rawVal)
+								.None => InferEnvValue(rawVal)
+							}
+							root = SetPathValue(root, segs, 0, newVal)
+						}
+						.None => .()
+					}
+				}
+			}
+			i += 1
+		}
+		Config{ root: root }
+	}
+
+	/// Returns true when `path` resolves to a value.
+	pub fun Has(self, path: String) -> Bool {
+		match self.Get(path) {
+			.Some(_) => true
+			.None => false
+		}
+	}
+
+	/// Returns the value at dotted `path`, or `.None` when absent.
+	pub fun Get(self, path: String) -> ?ConfigValue {
+		LookupPath(self.root, path)
+	}
+
+	/// Returns the string value at `path`, converting scalars to string.
+	pub fun Str(self, path: String) -> String ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToString(v, path, "config.str")
+			.None => .Err(MissingConfigPath(path, "config.str"))
+		}
+	}
+
+	/// Returns the string value at `path` or `fallback` when missing or invalid.
+	pub fun StrOr(self, path: String, fallback: String) -> String {
+		match self.Str(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the integer value at `path`, parsing numeric strings.
+	pub fun Int(self, path: String) -> I64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToInt(v, path, "config.int")
+			.None => .Err(MissingConfigPath(path, "config.int"))
+		}
+	}
+
+	/// Returns the integer value at `path` or `fallback` when missing or invalid.
+	pub fun IntOr(self, path: String, fallback: I64) -> I64 {
+		match self.Int(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the floating-point value at `path`, parsing numeric strings.
+	pub fun Float(self, path: String) -> F64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToFloat(v, path, "config.float")
+			.None => .Err(MissingConfigPath(path, "config.float"))
+		}
+	}
+
+	/// Returns the floating-point value at `path` or `fallback` when missing or invalid.
+	pub fun FloatOr(self, path: String, fallback: F64) -> F64 {
+		match self.Float(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the boolean value at `path`, parsing `true/false/1/0` strings.
+	pub fun Bool(self, path: String) -> Bool ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToBool(v, path, "config.bool")
+			.None => .Err(MissingConfigPath(path, "config.bool"))
+		}
+	}
+
+	/// Returns the boolean value at `path` or `fallback` when missing or invalid.
+	pub fun BoolOr(self, path: String, fallback: Bool) -> Bool {
+		match self.Bool(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the string list at `path` (arrays or comma-separated strings).
+	pub fun StrList(self, path: String) -> List[String] ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToStrList(v, path, "config.str_list")
+			.None => .Err(MissingConfigPath(path, "config.str_list"))
+		}
+	}
+
+	/// Returns the sub-config object at `path`.
+	pub fun Sub(self, path: String) -> Config ! err.GroveError {
+		match self.Get(path) {
+			.None => .Err(MissingConfigPath(path, "config.sub"))
+			.Some(v) => {
+				match v {
+					.Obj(m) => .Ok(Config{ root: .Obj(m) })
+					_ => .Err(InvalidConfigValue(path, "config.sub", "object", ConfigValueTypeName(v)))
+				}
+			}
+		}
+	}
+
+	/// Returns sorted top-level keys when the root is an object.
+	pub fun Keys(self) -> List[String] {
+		match self.root {
+			.Obj(m) => SortedConfigKeys(m)
+			_ => {
+				let empty: List[String] = []
+				empty
+			}
+		}
+	}
+}
+
+/// Loads a configuration file, auto-detecting format from its extension.
+@When(BuildTarget.HAS_FS)
+pub fun Load(filePath: String) -> Config ! err.GroveError {
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+/// Alias for `Load`: loads a configuration file with extension-based format detection.
+@When(BuildTarget.HAS_FS)
+pub fun LoadFile(filePath: String) -> Config ! err.GroveError {
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+/// Parses configuration text in an explicit format.
+pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError {
+	ParseResolved(src, format, limits.Limits.Default())
+}

@@ -1,0 +1,704 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import grove.limits
+import std.fs
+import std.os
+import std.testing
+
+fun T_Parse(t: ^testing.Test, src: String, format: ConfigFormat) -> Config {
+	match Config.Parse(src, format) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Parse failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+}
+
+fun T_Str(t: ^testing.Test, cfg: Config, path: String) -> String {
+	match cfg.Str(path) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Str(" + path + ") failed: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun T_Int(t: ^testing.Test, cfg: Config, path: String) -> I64 {
+	match cfg.Int(path) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Int(" + path + ") failed: " + e.ToString())
+			0
+		}
+	}
+}
+
+fun T_Float(t: ^testing.Test, cfg: Config, path: String) -> F64 {
+	match cfg.Float(path) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Float(" + path + ") failed: " + e.ToString())
+			0.0
+		}
+	}
+}
+
+fun T_Bool(t: ^testing.Test, cfg: Config, path: String) -> Bool {
+	match cfg.Bool(path) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Bool(" + path + ") failed: " + e.ToString())
+			false
+		}
+	}
+}
+
+fun T_StrList(t: ^testing.Test, cfg: Config, path: String) -> List[String] {
+	match cfg.StrList(path) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("StrList(" + path + ") failed: " + e.ToString())
+			let empty: List[String] = []
+			empty
+		}
+	}
+}
+
+fun T_AssertStrListEq(t: ^testing.Test, actual: List[String], expected: List[String], label: String) {
+	t.Equal(actual.Len(), expected.Len(), label + " length")
+	var i = 0
+	for i < actual.Len() && i < expected.Len() {
+		t.Equal(actual[i], expected[i], label + "[" + i.ToString() + "]")
+		i += 1
+	}
+}
+
+fun T_Write(t: ^testing.Test, filePath: String, content: String) {
+	match fs.WriteText(filePath, content) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("write failed: " + e.ToString())
+	}
+}
+
+fun T_CleanupDir(dir: String) {
+	match fs.RemoveAll(dir) {
+		.Ok(_) => .()
+		.Err(_) => .()
+	}
+}
+
+fun T_SetEnv(t: ^testing.Test, name: String, value: String) {
+	match os.SetEnv(name, value) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("SetEnv failed: " + e.ToString())
+	}
+}
+
+fun T_UnsetEnv(name: String) {
+	match os.UnsetEnv(name) {
+		.Ok(_) => .()
+		.Err(_) => .()
+	}
+}
+
+fun T_ExpectParseErr(t: ^testing.Test, src: String, format: ConfigFormat, label: String) -> err.GroveError {
+	match Config.Parse(src, format) {
+		.Ok(_) => {
+			t.Fail(label + ": expected parse error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_AssertBasicConfig(t: ^testing.Test, cfg: Config, label: String) {
+	t.Equal(T_Str(t, cfg, "name"), "grove", label + " name")
+	t.Equal(T_Int(t, cfg, "port"), 8080, label + " port")
+	t.Equal(T_Bool(t, cfg, "enabled"), true, label + " enabled")
+	let hosts = T_StrList(t, cfg, "hosts")
+	T_AssertStrListEq(t, hosts, ["alpha", "beta", "gamma"], label + " hosts")
+}
+
+@Test
+fun TestConfigParseAllFourFormats(t: ^testing.Test) {
+	let tomlSrc = """
+		name = "grove"
+		port = 8080
+		enabled = true
+		hosts = ["alpha", "beta", "gamma"]
+		"""
+	let yamlSrc = """
+		name: grove
+		port: 8080
+		enabled: true
+		hosts: [alpha, beta, gamma]
+		"""
+	let jsonSrc = "{\"name\":\"grove\",\"port\":8080,\"enabled\":true,\"hosts\":[\"alpha\",\"beta\",\"gamma\"]}"
+	let dotenvSrc = "name=grove\nport=8080\nenabled=true\nhosts=alpha,beta,gamma"
+
+	T_AssertBasicConfig(t, T_Parse(t, tomlSrc, .Toml), "toml")
+	T_AssertBasicConfig(t, T_Parse(t, yamlSrc, .Yaml), "yaml")
+	T_AssertBasicConfig(t, T_Parse(t, jsonSrc, .Json), "json")
+	T_AssertBasicConfig(t, T_Parse(t, dotenvSrc, .Dotenv), "dotenv")
+
+	let viaModule = match Parse(tomlSrc, .Toml) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("module-level Parse failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	T_AssertBasicConfig(t, viaModule, "module parse")
+}
+
+@Test
+fun TestConfigDottedPathAndArrayIndex(t: ^testing.Test) {
+	let src = """
+		{
+		  "server": {"host": "localhost", "port": 8080},
+		  "db": {
+		    "hosts": ["db1", "db2", "db3"],
+		    "nums": [10, 20, 30],
+		    "opts": {"timeout": 2500, "ratio": 0.5, "debug": true}
+		  }
+		}
+		"""
+	let cfg = T_Parse(t, src, .Json)
+
+	t.Equal(T_Str(t, cfg, "db.hosts.1"), "db2")
+	t.Equal(T_Str(t, cfg, "db.hosts.2"), "db3")
+	t.Equal(T_Int(t, cfg, "db.nums.2"), 30)
+	t.Equal(T_Str(t, cfg, "db.nums.1"), "20")
+	t.Equal(T_Int(t, cfg, "db.opts.timeout"), 2500)
+	t.Equal(T_Float(t, cfg, "db.opts.ratio"), 0.5)
+	t.Equal(T_Bool(t, cfg, "db.opts.debug"), true)
+	t.Assert(cfg.Has("server.port"), "Has server.port")
+	t.Assert(!cfg.Has("server.missing"), "Has missing false")
+	t.Assert(cfg.Get("db.nums.9") == .None, "out-of-range index returns None")
+	t.Assert(cfg.Get("db.hosts.-1") == .None, "negative index returns None")
+	t.Assert(cfg.Get("") == .None, "empty path returns None")
+	t.Assert(cfg.Get("db..opts") == .None, "empty segment returns None")
+
+	let server = match cfg.Sub("server") {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Sub(server) failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, server, "host"), "localhost")
+	t.Equal(T_Int(t, server, "port"), 8080)
+	let serverKeys = server.Keys()
+	T_AssertStrListEq(t, serverKeys, ["host", "port"], "server keys")
+
+	t.Equal(cfg.IntOr("missing.path", 42), 42)
+	t.Equal(cfg.StrOr("missing.path", "fallback"), "fallback")
+	t.Equal(cfg.FloatOr("missing.path", 1.5), 1.5)
+	t.Equal(cfg.BoolOr("missing.path", true), true)
+
+	let hosts = T_StrList(t, cfg, "db.hosts")
+	T_AssertStrListEq(t, hosts, ["db1", "db2", "db3"], "db.hosts")
+
+	match cfg.Str("missing.path") {
+		.Ok(_) => t.Fail("missing Str should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound, "missing Str kind")
+	}
+	match cfg.Sub("missing") {
+		.Ok(_) => t.Fail("missing Sub should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound, "missing Sub kind")
+	}
+	match cfg.Sub("server.port") {
+		.Ok(_) => t.Fail("scalar Sub should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "scalar Sub kind")
+	}
+	match cfg.Int("db.hosts.0") {
+		.Ok(_) => t.Fail("non-numeric Int should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "non-numeric Int kind")
+	}
+}
+
+@Test
+fun TestConfigMergeAndEnvPrefixOverride(t: ^testing.Test) {
+	let baseSrc = """
+		[server]
+		host = "localhost"
+		port = 8080
+		enabled = true
+		ratio = 0.5
+		[db]
+		name = "main"
+		"""
+	let overlaySrc = """
+		[server]
+		port = 9090
+		[db]
+		user = "admin"
+		[extra]
+		flag = true
+		"""
+	let base = T_Parse(t, baseSrc, .Toml)
+	let overlay = T_Parse(t, overlaySrc, .Toml)
+	let merged = base.Merge(overlay)
+
+	t.Equal(T_Str(t, merged, "server.host"), "localhost")
+	t.Equal(T_Int(t, merged, "server.port"), 9090)
+	t.Equal(T_Str(t, merged, "db.name"), "main")
+	t.Equal(T_Str(t, merged, "db.user"), "admin")
+	t.Equal(T_Bool(t, merged, "extra.flag"), true)
+
+	// Merge is non-mutating on both inputs.
+	t.Equal(T_Int(t, base, "server.port"), 8080)
+	t.Equal(T_Str(t, base, "db.name"), "main")
+	t.Assert(!overlay.Has("server.host"), "overlay not mutated by merge")
+
+	var envMap: Map[String, String] = [:]
+	envMap.Set("APP_SERVER__PORT", "7777")
+	envMap.Set("APP_SERVER__HOST", "env.example")
+	envMap.Set("APP_SERVER__ENABLED", "0")
+	envMap.Set("APP_SERVER__RATIO", "2.5")
+	envMap.Set("APP_DB__NAME", "prod")
+	envMap.Set("APP_NEW__NESTED__COUNT", "12")
+	envMap.Set("APP_DEBUG", "true")
+	envMap.Set("APP_SCALE", "0.75")
+	envMap.Set("APP_LABEL", "hello")
+	envMap.Set("APP_ONE", "1")
+	envMap.Set("OTHER_IGNORE", "ignored")
+	let withEnv = merged.WithEnvMap("APP_", envMap)
+
+	t.Equal(T_Int(t, withEnv, "server.port"), 7777)
+	t.Equal(T_Str(t, withEnv, "server.host"), "env.example")
+	t.Equal(T_Bool(t, withEnv, "server.enabled"), false)
+	t.Equal(T_Float(t, withEnv, "server.ratio"), 2.5)
+	t.Equal(T_Str(t, withEnv, "db.name"), "prod")
+	t.Equal(T_Str(t, withEnv, "db.user"), "admin")
+	t.Equal(T_Int(t, withEnv, "new.nested.count"), 12)
+	t.Equal(T_Bool(t, withEnv, "debug"), true)
+	t.Equal(T_Float(t, withEnv, "scale"), 0.75)
+	t.Equal(T_Str(t, withEnv, "label"), "hello")
+	t.Equal(T_Int(t, withEnv, "one"), 1)
+	t.Assert(!withEnv.Has("other.ignore"), "non-matching prefix ignored")
+
+	// Original merged config remains unchanged.
+	t.Equal(T_Int(t, merged, "server.port"), 9090)
+	t.Equal(T_Bool(t, merged, "server.enabled"), true)
+	t.Assert(!merged.Has("new.nested.count"), "WithEnvMap does not mutate self")
+
+	// Existing non-string type with unparseable env value falls back to string.
+	var badMap: Map[String, String] = [:]
+	badMap.Set("APP_SERVER__PORT", "not-an-int")
+	let badCfg = base.WithEnvMap("APP_", badMap)
+	t.Equal(T_Str(t, badCfg, "server.port"), "not-an-int")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestConfigFileAutoDetectAndMaxBytesLimit(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let tomlPath = dir + "/app.toml"
+	let yamlPath = dir + "/app.yaml"
+	let ymlPath = dir + "/app.yml"
+	let jsonPath = dir + "/app.json"
+	let envPath = dir + "/app.env"
+	let dotEnvPath = dir + "/.env"
+
+	T_Write(t, tomlPath, "name = \"tomltest\"\nport = 1111\n")
+	T_Write(t, yamlPath, "name: yamltest\nport: 2222\n")
+	T_Write(t, ymlPath, "name: ymltest\nport: 3333\n")
+	T_Write(t, jsonPath, "{\"name\":\"jsontest\",\"port\":4444}")
+	T_Write(t, envPath, "name=envtest\nport=5555\n")
+	T_Write(t, dotEnvPath, "name=dotenvtest\nport=6666\n")
+
+	let cToml = match Config.Load(tomlPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Load toml failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, cToml, "name"), "tomltest")
+	t.Equal(T_Int(t, cToml, "port"), 1111)
+
+	let cYaml = match Load(yamlPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Load yaml failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, cYaml, "name"), "yamltest")
+	t.Equal(T_Int(t, cYaml, "port"), 2222)
+
+	let cYml = T_Parse(t, "name: ymlfile\nport: 1\n", .Yaml)
+	t.Equal(T_Str(t, cYml, "name"), "ymlfile")
+	let cYmlLoad = match Config.Load(ymlPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Load yml failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Int(t, cYmlLoad, "port"), 3333)
+
+	let cJson = match Config.Load(jsonPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Load json failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, cJson, "name"), "jsontest")
+	t.Equal(T_Int(t, cJson, "port"), 4444)
+
+	let cEnv = match Config.Load(envPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Load env failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, cEnv, "name"), "envtest")
+	t.Equal(T_Int(t, cEnv, "port"), 5555)
+
+	let cDotEnv = match Config.LoadFile(dotEnvPath) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("LoadFile .env failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, cDotEnv, "name"), "dotenvtest")
+	t.Equal(T_Int(t, cDotEnv, "port"), 6666)
+
+	let txtPath = dir + "/data.txt"
+	T_Write(t, txtPath, "{\"name\":\"explicit\",\"port\":777}")
+	let explicit = match Config.LoadWith(txtPath, .Json, limits.Limits.Default()) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("LoadWith explicit Json failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, explicit, "name"), "explicit")
+
+	let unknownExt = match Config.Load(txtPath) {
+		.Ok(_) => {
+			t.Fail("unknown extension should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(unknownExt.kind, err.GroveErrorKind.Unsupported, "unknown ext kind")
+
+	let missing = match Config.Load(dir + "/missing.toml") {
+		.Ok(_) => {
+			t.Fail("missing file should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(missing.kind, err.GroveErrorKind.NotFound, "missing file kind")
+
+	let optionalMissing = match Config.LoadOptional(dir + "/missing.toml") {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("LoadOptional missing failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(optionalMissing.Keys().Len(), 0)
+	t.Equal(optionalMissing.IntOr("anything", 9), 9)
+
+	let badJsonPath = dir + "/bad.json"
+	T_Write(t, badJsonPath, "{\"name\":")
+	let optionalBad = match Config.LoadOptional(badJsonPath) {
+		.Ok(_) => {
+			t.Fail("LoadOptional malformed should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(optionalBad.kind, err.GroveErrorKind.Parse, "LoadOptional malformed kind")
+
+	let paths: List[String] = [tomlPath, yamlPath]
+	let files = match Config.LoadFiles(paths) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("LoadFiles failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Str(t, files, "name"), "yamltest")
+	t.Equal(T_Int(t, files, "port"), 2222)
+
+	let smallLim = limits.Limits{ maxBytes: 5 }
+	let tooBig = match Config.LoadWith(tomlPath, .Auto, smallLim) {
+		.Ok(_) => {
+			t.Fail("maxBytes limit should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(tooBig.kind, err.GroveErrorKind.LimitExceeded, "maxBytes kind")
+
+	let zeroLim = limits.Limits{ maxBytes: 0 }
+	let badLim = match Config.LoadWith(tomlPath, .Auto, zeroLim) {
+		.Ok(_) => {
+			t.Fail("maxBytes=0 should fail validation")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(badLim.kind, err.GroveErrorKind.InvalidConfig, "maxBytes=0 kind")
+
+	let autoParse = match Config.Parse("a = 1", .Auto) {
+		.Ok(_) => {
+			t.Fail("Parse Auto should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(autoParse.kind, err.GroveErrorKind.InvalidInput, "Parse Auto kind")
+
+	T_CleanupDir(dir)
+}
+
+@Test
+fun TestConfigStrictJsonRejectsTrailingGarbage(t: ^testing.Test) {
+	let trailing = T_ExpectParseErr(t, "{\"a\":1} trailing", .Json, "trailing garbage")
+	t.Equal(trailing.kind, err.GroveErrorKind.Parse)
+	let trailingComma = T_ExpectParseErr(t, "{\"a\":1,}", .Json, "trailing comma")
+	t.Equal(trailingComma.kind, err.GroveErrorKind.Parse)
+	let unterminated = T_ExpectParseErr(t, "{\"a\":\"unterminated}", .Json, "unterminated string")
+	t.Equal(unterminated.kind, err.GroveErrorKind.Parse)
+	let rawControl = T_ExpectParseErr(t, "{\"a\":\"line\nbreak\"}", .Json, "raw control char")
+	t.Equal(rawControl.kind, err.GroveErrorKind.Parse)
+
+	let ok = T_Parse(t, "{\"a\":1}", .Json)
+	t.Equal(T_Int(t, ok, "a"), 1)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestConfigLoadWithDepthLimitEnforced(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let path = dir + "/nested.json"
+	T_Write(t, path, "{\"a\":{\"b\":{\"c\":1}}}")
+
+	let shallow = limits.Limits{ maxDepth: 1 }
+	let errDepth = match Config.LoadWith(path, .Json, shallow) {
+		.Ok(_) => {
+			t.Fail("maxDepth=1 should reject nested object")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(errDepth.kind, err.GroveErrorKind.LimitExceeded, "depth limit kind")
+
+	let okLim = limits.Limits{ maxDepth: 2 }
+	let ok = match Config.LoadWith(path, .Json, okLim) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("maxDepth=2 should accept nested object: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(T_Int(t, ok, "a.b.c"), 1)
+
+	T_CleanupDir(dir)
+}
+
+@When(BuildTarget.HAS_PROCESS)
+@Test
+fun TestConfigEnvOverridesRealProcessEnv(t: ^testing.Test) {
+	let prefix = "GROVE_G2_ENV_TEST_"
+
+	let base = T_Parse(t, """
+		[server]
+		host = "localhost"
+		port = 8080
+		ratio = 0.5
+		tls = false
+		""", .Toml)
+
+	let ePort = prefix + "SERVER__PORT"
+	let eHostPreferred = prefix + "SERVER__HOST"
+	let eHostFallback = prefix + "SERVER_HOST"
+	let eRatio = prefix + "SERVER__RATIO"
+	let eTls = prefix + "SERVER__TLS"
+	let eNew = prefix + "NEW__KEY"
+	T_UnsetEnv(ePort)
+	T_UnsetEnv(eHostPreferred)
+	T_UnsetEnv(eHostFallback)
+	T_UnsetEnv(eRatio)
+	T_UnsetEnv(eTls)
+	T_UnsetEnv(eNew)
+
+	T_SetEnv(t, ePort, "9090")
+	T_SetEnv(t, eHostFallback, "env.local")
+	T_SetEnv(t, eRatio, "1.25")
+	T_SetEnv(t, eTls, "1")
+	T_SetEnv(t, eNew, "ignored")
+
+	let overridden = base.WithEnv(prefix)
+	t.Equal(T_Int(t, overridden, "server.port"), 9090)
+	t.Equal(T_Str(t, overridden, "server.host"), "env.local")
+	t.Equal(T_Float(t, overridden, "server.ratio"), 1.25)
+	t.Equal(T_Bool(t, overridden, "server.tls"), true)
+	t.Assert(!overridden.Has("new.key"), "WithEnv does not add unknown paths")
+
+	t.Equal(T_Int(t, base, "server.port"), 8080)
+	t.Equal(T_Str(t, base, "server.host"), "localhost")
+	t.Equal(T_Bool(t, base, "server.tls"), false)
+
+	T_UnsetEnv(ePort)
+	T_UnsetEnv(eHostPreferred)
+	T_UnsetEnv(eHostFallback)
+	T_UnsetEnv(eRatio)
+	T_UnsetEnv(eTls)
+	T_UnsetEnv(eNew)
+}
+
+@When(BuildTarget.HAS_PROCESS)
+@Test
+fun TestConfigWithEnvKeysInjectsExistingAndNewPaths(t: ^testing.Test) {
+	let prefix = "GROVE_G2_KEYS_TEST_"
+	let base = T_Parse(t, "[server]\nport = 1\nhost = \"old\"", .Toml)
+
+	let kPort = prefix + "SERVER__PORT"
+	let kHostPreferred = prefix + "SERVER__HOST"
+	let kHostFallback = prefix + "SERVER_HOST"
+	let kNew = prefix + "NEW__KEY"
+	let kFlag = prefix + "FLAG"
+	let kAbsent = prefix + "ABSENT__PATH"
+	T_UnsetEnv(kPort)
+	T_UnsetEnv(kHostPreferred)
+	T_UnsetEnv(kHostFallback)
+	T_UnsetEnv(kNew)
+	T_UnsetEnv(kFlag)
+	T_UnsetEnv(kAbsent)
+
+	T_SetEnv(t, kPort, "7777")
+	T_SetEnv(t, kHostFallback, "key.local")
+	T_SetEnv(t, kNew, "hello")
+	T_SetEnv(t, kFlag, "true")
+
+	let paths: List[String] = ["server.port", "server.host", "new.key", "flag", "absent.path"]
+	let injected = base.WithEnvKeys(prefix, paths)
+	t.Equal(T_Int(t, injected, "server.port"), 7777)
+	t.Equal(T_Str(t, injected, "server.host"), "key.local")
+	t.Equal(T_Str(t, injected, "new.key"), "hello")
+	t.Equal(T_Bool(t, injected, "flag"), true)
+	t.Assert(!injected.Has("absent.path"), "unset env path remains absent")
+
+	t.Equal(T_Int(t, base, "server.port"), 1)
+	t.Equal(T_Str(t, base, "server.host"), "old")
+
+	T_UnsetEnv(kPort)
+	T_UnsetEnv(kHostPreferred)
+	T_UnsetEnv(kHostFallback)
+	T_UnsetEnv(kNew)
+	T_UnsetEnv(kFlag)
+	T_UnsetEnv(kAbsent)
+}
+
+@Test
+fun TestConfigDotenvStrictValidationAndKeys(t: ^testing.Test) {
+	let good = """
+		# comment line
+
+		export FOO=bar
+		QUOTED="hello world"
+		SINGLE='literal'
+		lower_key=42
+		EMPTY=
+		"""
+	let cfg = T_Parse(t, good, .Dotenv)
+	t.Equal(T_Str(t, cfg, "FOO"), "bar")
+	t.Equal(T_Str(t, cfg, "QUOTED"), "hello world")
+	t.Equal(T_Str(t, cfg, "SINGLE"), "literal")
+	t.Equal(T_Int(t, cfg, "lower_key"), 42)
+	t.Equal(T_Str(t, cfg, "EMPTY"), "")
+
+	let missingEq = T_ExpectParseErr(t, "NOEQUALS\n", .Dotenv, "missing equals")
+	t.Equal(missingEq.kind, err.GroveErrorKind.Parse)
+	let unclosedDouble = T_ExpectParseErr(t, "A=\"unterminated\n", .Dotenv, "unclosed double quote")
+	t.Equal(unclosedDouble.kind, err.GroveErrorKind.Parse)
+	let unclosedSingle = T_ExpectParseErr(t, "A='unterminated\n", .Dotenv, "unclosed single quote")
+	t.Equal(unclosedSingle.kind, err.GroveErrorKind.Parse)
+	let badNameDigit = T_ExpectParseErr(t, "1BAD=x\n", .Dotenv, "key starts with digit")
+	t.Equal(badNameDigit.kind, err.GroveErrorKind.Parse)
+	let badNameDash = T_ExpectParseErr(t, "BAD-KEY=x\n", .Dotenv, "key contains dash")
+	t.Equal(badNameDash.kind, err.GroveErrorKind.Parse)
+	let emptyName = T_ExpectParseErr(t, "=x\n", .Dotenv, "empty key")
+	t.Equal(emptyName.kind, err.GroveErrorKind.Parse)
+}
+
+@Test
+fun TestConfigEmptyKeysAndValueVariants(t: ^testing.Test) {
+	let empty = Config.Empty()
+	t.Equal(empty.Keys().Len(), 0)
+	t.Assert(!empty.Has("a"), "empty Has")
+	t.Equal(empty.StrOr("a", "fb"), "fb")
+	t.Equal(empty.IntOr("a", 7), 7)
+	t.Equal(empty.FloatOr("a", 2.5), 2.5)
+	t.Equal(empty.BoolOr("a", true), true)
+	match empty.Str("a") {
+		.Ok(_) => t.Fail("empty Str should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound)
+	}
+	match empty.Sub("a") {
+		.Ok(_) => t.Fail("empty Sub should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound)
+	}
+
+	let src = """
+		null_val: null
+		bool_val: false
+		int_val: -7
+		float_val: 1.5
+		str_val: hi
+		arr_val: [1, two, true]
+		obj_val: {a: 1}
+		"""
+	let cfg = T_Parse(t, src, .Yaml)
+	let keys = cfg.Keys()
+	T_AssertStrListEq(t, keys, ["arr_val", "bool_val", "float_val", "int_val", "null_val", "obj_val", "str_val"], "sorted keys")
+	t.Assert(cfg.Has("null_val"), "null leaf present")
+	match cfg.Get("null_val") {
+		.Some(.Null) => .()
+		.Some(_) => t.Fail("null_val variant mismatch")
+		.None => t.Fail("null_val missing")
+	}
+	match cfg.Get("bool_val") {
+		.Some(.Bool(b)) => t.Equal(b, false)
+		_ => t.Fail("bool_val variant mismatch")
+	}
+	match cfg.Get("int_val") {
+		.Some(.Int(n)) => t.Equal(n, -7)
+		_ => t.Fail("int_val variant mismatch")
+	}
+	match cfg.Get("float_val") {
+		.Some(.Float(f)) => t.Equal(f, 1.5)
+		_ => t.Fail("float_val variant mismatch")
+	}
+	match cfg.Get("str_val") {
+		.Some(.Str(s)) => t.Equal(s, "hi")
+		_ => t.Fail("str_val variant mismatch")
+	}
+	match cfg.Get("arr_val") {
+		.Some(.Arr(items)) => t.Equal(items.Len(), 3)
+		_ => t.Fail("arr_val variant mismatch")
+	}
+	match cfg.Get("obj_val") {
+		.Some(.Obj(m)) => t.Equal(m.Len(), 1)
+		_ => t.Fail("obj_val variant mismatch")
+	}
+	match cfg.Str("null_val") {
+		.Ok(_) => t.Fail("Str on null should fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "Str null kind")
+	}
+	T_AssertStrListEq(t, T_StrList(t, cfg, "arr_val"), ["1", "two", "true"], "arr_val strings")
+}
