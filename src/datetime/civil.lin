@@ -1,0 +1,545 @@
+//! Howard Hinnant civil calendar algorithms and shared date/time primitives.
+//!
+//! Every conversion is O(1) and loop-free, covering the proleptic Gregorian
+//! calendar from `0001-01-01` through `9999-12-31`, including negative Unix
+//! timestamps before `1970-01-01`.
+
+import grove.err
+import std.strings
+
+/// Day of week, ordered Monday through Sunday.
+pub enum Weekday {
+	Mon
+	Tue
+	Wed
+	Thu
+	Fri
+	Sat
+	Sun
+}
+
+/// A calendar date in the proleptic Gregorian calendar (`0001-01-01`..`9999-12-31`).
+pub struct Date {
+	pub year: I64
+	pub month: I64
+	pub day: I64
+}
+
+def Date {
+	/// Creates a validated calendar date, rejecting invalid years/months/days.
+	pub fun New(year: I64, month: I64, day: I64) -> Date ! err.GroveError {
+		if !IsValidDate(year, month, day) {
+			return .Err(DateTimeInvalidError("datetime.date", "invalid calendar date " + DateText(year, month, day)))
+		}
+		.Ok(Date{ year: year; month: month; day: day })
+	}
+
+	/// Returns `true` when the date is a valid supported Gregorian date.
+	pub fun IsValid(self) -> Bool {
+		IsValidDate(self.year, self.month, self.day)
+	}
+
+	/// Returns the weekday of this calendar date.
+	pub fun Weekday(self) -> Weekday {
+		WeekdayFromDays(DaysFromCivil(self.year, self.month, self.day))
+	}
+
+	/// Returns the number of days in this date's month.
+	pub fun DaysInMonth(self) -> I64 {
+		DaysInMonth(self.year, self.month)
+	}
+
+	/// Returns the date `n` days after `self` (negative moves backwards).
+	pub fun AddDays(self, n: I64) -> Date {
+		CivilFromDays(DaysFromCivil(self.year, self.month, self.day) + n)
+	}
+}
+
+/// A wall-clock time of day with nanosecond precision.
+pub struct Time {
+	pub hour: I64
+	pub minute: I64
+	pub second: I64
+	pub nanos: I32
+}
+
+def Time {
+	/// Creates a validated time of day (`hour` 0..23, `minute`/`second` 0..59, `nanos` 0..999_999_999).
+	pub fun New(hour: I64, minute: I64, second: I64, nanos: I32) -> Time ! err.GroveError {
+		if !IsValidTime(hour, minute, second, nanos) {
+			return .Err(DateTimeInvalidError("datetime.time", "invalid time of day " + TimeText(hour, minute, second, nanos)))
+		}
+		.Ok(Time{
+			hour: hour
+			minute: minute
+			second: second
+			nanos: nanos
+		})
+	}
+
+	/// Returns `true` when all time fields are within their valid ranges.
+	pub fun IsValid(self) -> Bool {
+		IsValidTime(self.hour, self.minute, self.second, self.nanos)
+	}
+}
+
+/// A signed elapsed span stored as seconds plus a non-negative nanosecond remainder.
+pub struct Span {
+	pub seconds: I64
+	pub nanos: I32
+}
+
+def Span {
+	/// Returns a zero-length span.
+	pub fun Zero() -> Span {
+		Span{ seconds: 0; nanos: 0 }
+	}
+
+	/// Creates a span from whole seconds.
+	pub fun FromSeconds(seconds: I64) -> Span {
+		Span{ seconds: seconds; nanos: 0 }
+	}
+
+	/// Creates a span from signed milliseconds.
+	pub fun FromMillis(ms: I64) -> Span {
+		let sec = FloorDiv(ms, 1000)
+		let rem = ms - sec * 1000
+		Span{ seconds: sec; nanos: (rem * 1_000_000) as I32 }
+	}
+
+	/// Returns the elapsed span from `start` to `end` (`end - start`).
+	pub fun Between(start: DateTime, end: DateTime) -> Span {
+		var secDiff = end.unixSec - start.unixSec
+		var nanoDiff = end.nanos as I64 - start.nanos as I64
+		if nanoDiff < 0 {
+			secDiff -= 1
+			nanoDiff += 1_000_000_000
+		}
+		Span{ seconds: secDiff; nanos: nanoDiff as I32 }
+	}
+
+	/// Returns `true` when the span is exactly zero.
+	pub fun IsZero(self) -> Bool {
+		self.seconds == 0 && self.nanos == 0
+	}
+
+	/// Returns the total whole seconds in the span.
+	pub fun AsSeconds(self) -> I64 {
+		self.seconds
+	}
+
+	/// Returns the total milliseconds in the span.
+	pub fun AsMillis(self) -> I64 {
+		self.seconds * 1000 + self.nanos as I64 / 1_000_000
+	}
+
+	/// Returns the absolute value of this span.
+	pub fun Abs(self) -> Span {
+		if self.seconds >= 0 { return self }
+		if self.nanos == 0 {
+			Span{ seconds: -self.seconds; nanos: 0 }
+		} else {
+			Span{ seconds: -(self.seconds + 1); nanos: 1_000_000_000 - self.nanos }
+		}
+	}
+}
+
+/// Returns `true` when `year` is a Gregorian leap year.
+pub fun IsLeapYear(year: I64) -> Bool {
+	year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// Returns the number of days in `month` of `year` (0 for an invalid month).
+pub fun DaysInMonth(year: I64, month: I64) -> I64 {
+	match month {
+		1 => 31
+		2 => if IsLeapYear(year) { 29 } else { 28 }
+		3 => 31
+		4 => 30
+		5 => 31
+		6 => 30
+		7 => 31
+		8 => 31
+		9 => 30
+		10 => 31
+		11 => 30
+		12 => 31
+		_ => 0
+	}
+}
+
+/// Returns `true` when `(year, month, day)` is a valid supported calendar date.
+pub fun IsValidDate(year: I64, month: I64, day: I64) -> Bool {
+	if year < 1 || year > 9999 { return false }
+	if month < 1 || month > 12 { return false }
+	if day < 1 || day > DaysInMonth(year, month) { return false }
+	true
+}
+
+/// Returns `true` when `(hour, minute, second, nanos)` is a valid time of day.
+pub fun IsValidTime(hour: I64, minute: I64, second: I64, nanos: I32) -> Bool {
+	if hour < 0 || hour > 23 { return false }
+	if minute < 0 || minute > 59 { return false }
+	if second < 0 || second > 59 { return false }
+	if nanos < 0 || nanos > 999_999_999 { return false }
+	true
+}
+
+/// Integer floor division (rounds toward negative infinity; `b` must be non-zero).
+fun FloorDiv(a: I64, b: I64) -> I64 {
+	let q = a / b
+	let r = a % b
+	if r != 0 && a < 0 != b < 0 {
+		q - 1
+	} else {
+		q
+	}
+}
+
+/// Integer floor modulus (result has the sign of `b`; `b` must be non-zero).
+fun FloorMod(a: I64, b: I64) -> I64 {
+	let r = a % b
+	if r != 0 && r < 0 != b < 0 {
+		r + b
+	} else {
+		r
+	}
+}
+
+/// Converts a proleptic Gregorian date to days since `1970-01-01` (Howard Hinnant).
+fun DaysFromCivil(year: I64, month: I64, day: I64) -> I64 {
+	let y = if month <= 2 { year - 1 } else { year }
+	let era = FloorDiv(y, 400)
+	let yoe = y - era * 400
+	let mp = if month > 2 { month - 3 } else { month + 9 }
+	let doy = (153 * mp + 2) / 5 + day - 1
+	let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+	era * 146097 + doe - 719468
+}
+
+/// Converts days since `1970-01-01` to a proleptic Gregorian date (Howard Hinnant).
+fun CivilFromDays(days: I64) -> Date {
+	let z = days + 719468
+	let era = FloorDiv(z, 146097)
+	let doe = z - era * 146097
+	let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	let y0 = yoe + era * 400
+	let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+	let mp = (5 * doy + 2) / 153
+	let d = doy - (153 * mp + 2) / 5 + 1
+	let m = if mp < 10 { mp + 3 } else { mp - 9 }
+	let y = if m <= 2 { y0 + 1 } else { y0 }
+	Date{ year: y; month: m; day: d }
+}
+
+/// Maps a Monday-based weekday index (`0..6`) to `Weekday`.
+fun WeekdayFromIndex(index: I64) -> Weekday {
+	match index {
+		0 => .Mon
+		1 => .Tue
+		2 => .Wed
+		3 => .Thu
+		4 => .Fri
+		5 => .Sat
+		_ => .Sun
+	}
+}
+
+/// Maps a `Weekday` to its Monday-based index (`0..6`).
+fun WeekdayIndex(day: Weekday) -> I64 {
+	match day {
+		.Mon => 0
+		.Tue => 1
+		.Wed => 2
+		.Thu => 3
+		.Fri => 4
+		.Sat => 5
+		.Sun => 6
+	}
+}
+
+/// Returns the weekday for `days` since `1970-01-01` (a Thursday).
+fun WeekdayFromDays(days: I64) -> Weekday {
+	WeekdayFromIndex(FloorMod(days + 3, 7))
+}
+
+/// Returns the abbreviated English weekday name (`Mon`..`Sun`).
+fun WeekdayShortName(day: Weekday) -> String {
+	match day {
+		.Mon => "Mon"
+		.Tue => "Tue"
+		.Wed => "Wed"
+		.Thu => "Thu"
+		.Fri => "Fri"
+		.Sat => "Sat"
+		.Sun => "Sun"
+	}
+}
+
+/// Returns the full English weekday name (`Monday`..`Sunday`).
+fun WeekdayLongName(day: Weekday) -> String {
+	match day {
+		.Mon => "Monday"
+		.Tue => "Tuesday"
+		.Wed => "Wednesday"
+		.Thu => "Thursday"
+		.Fri => "Friday"
+		.Sat => "Saturday"
+		.Sun => "Sunday"
+	}
+}
+
+/// Returns the abbreviated English month name (`Jan`..`Dec`).
+fun MonthShortName(month: I64) -> String {
+	match month {
+		1 => "Jan"
+		2 => "Feb"
+		3 => "Mar"
+		4 => "Apr"
+		5 => "May"
+		6 => "Jun"
+		7 => "Jul"
+		8 => "Aug"
+		9 => "Sep"
+		10 => "Oct"
+		11 => "Nov"
+		12 => "Dec"
+		_ => ""
+	}
+}
+
+/// Returns the full English month name (`January`..`December`).
+fun MonthLongName(month: I64) -> String {
+	match month {
+		1 => "January"
+		2 => "February"
+		3 => "March"
+		4 => "April"
+		5 => "May"
+		6 => "June"
+		7 => "July"
+		8 => "August"
+		9 => "September"
+		10 => "October"
+		11 => "November"
+		12 => "December"
+		_ => ""
+	}
+}
+
+/// Creates an `.InvalidInput` `GroveError` for the `datetime` module.
+fun DateTimeInvalidError(op: String, message: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, message)
+}
+
+/// Creates a `.Parse` `GroveError` for the `datetime` module.
+fun DateTimeParseError(op: String, message: String) -> err.GroveError {
+	err.GroveError.New(.Parse, op, message)
+}
+
+/// Formats `(year, month, day)` for diagnostics.
+fun DateText(year: I64, month: I64, day: I64) -> String {
+	I64ToString(year) + "-" + I64ToString(month) + "-" + I64ToString(day)
+}
+
+/// Formats `(hour, minute, second, nanos)` for diagnostics.
+fun TimeText(hour: I64, minute: I64, second: I64, nanos: I32) -> String {
+	I64ToString(hour) + ":" + I64ToString(minute) + ":" + I64ToString(second) + "." + I64ToString(nanos as I64)
+}
+
+/// Returns `10^exp` for non-negative `exp` (nanosecond scaling).
+fun Pow10(exp: I64) -> I64 {
+	var result: I64 = 1
+	var i: I64 = 0
+	for i < exp {
+		result *= 10
+		i += 1
+	}
+	result
+}
+
+/// Appends `n` to `sb`, zero-padded to at least `width` digits.
+fun AppendPadded(sb: StringBuilder, n: I64, width: I64) {
+	if n < 0 {
+		sb.AppendByte(b'-')
+		AppendPadded(sb, -n, width - 1)
+		return
+	}
+	let digits = I64ToString(n)
+	let pad = width - digits.Len()
+	var i: I64 = 0
+	for i < pad {
+		sb.AppendByte(b'0')
+		i += 1
+	}
+	sb.Append(digits)
+}
+
+/// Formats a nanosecond value as exactly nine zero-padded digits.
+fun FormatNanos9(nanos: I64) -> String {
+	let sb = StringBuilder.New()
+	AppendPadded(sb, nanos, 9)
+	sb.Build()
+}
+
+/// Formats an offset in seconds as `+HH:MM` / `-HH:MM`.
+fun FormatOffsetColon(seconds: I64) -> String {
+	let sb = StringBuilder.New()
+	let abs = if seconds < 0 { -seconds } else { seconds }
+	if seconds < 0 {
+		sb.AppendByte(b'-')
+	} else {
+		sb.AppendByte(b'+')
+	}
+	AppendPadded(sb, abs / 3600, 2)
+	sb.AppendByte(b':')
+	AppendPadded(sb, abs % 3600 / 60, 2)
+	sb.Build()
+}
+
+/// Formats an offset in seconds as `+HHMM` / `-HHMM`.
+fun FormatOffsetCompact(seconds: I64) -> String {
+	let sb = StringBuilder.New()
+	let abs = if seconds < 0 { -seconds } else { seconds }
+	if seconds < 0 {
+		sb.AppendByte(b'-')
+	} else {
+		sb.AppendByte(b'+')
+	}
+	AppendPadded(sb, abs / 3600, 2)
+	AppendPadded(sb, abs % 3600 / 60, 2)
+	sb.Build()
+}
+
+/// Formats an offset in seconds as `Z` (UTC) or `+HH:MM` / `-HH:MM`.
+fun FormatOffsetSign(seconds: I64) -> String {
+	if seconds == 0 { return "Z" }
+	FormatOffsetColon(seconds)
+}
+
+/// Formats an offset in seconds as `UTC` or `UTC+HH:MM` / `UTC-HH:MM`.
+fun FormatOffsetZone(seconds: I64) -> String {
+	if seconds == 0 { return "UTC" }
+	"UTC" + FormatOffsetColon(seconds)
+}
+
+/// Parses `minDigits..maxDigits` ASCII digits at `start`, returning `(value, nextIndex)`.
+fun ParseDigits(s: String, start: I64, minDigits: I64, maxDigits: I64) -> ?struct(I64, I64) {
+	if start < 0 || start >= s.Len() { return .None }
+	var value: I64 = 0
+	var count: I64 = 0
+	var i: I64 = start
+	for i < s.Len() && count < maxDigits {
+		let b = s.ByteAt(i)
+		if b < b'0' || b > b'9' { break }
+		let digit = (b - b'0') as I64
+		value = value * 10 + digit
+		count += 1
+		i += 1
+	}
+	if count < minDigits { return .None }
+	.Some(.(value, i))
+}
+
+/// Parses exactly `count` ASCII digits at `start`.
+fun ParseFixedDigits(s: String, start: I64, count: I64) -> ?I64 {
+	match ParseDigits(s, start, count, count) {
+		.Some(pair) => .Some(pair.0)
+		.None => .None
+	}
+}
+
+/// Case-insensitive prefix check at byte `start`.
+fun StartsWithAtFold(s: String, start: I64, literal: String) -> Bool {
+	if start < 0 || start + literal.Len() > s.Len() { return false }
+	var i: I64 = 0
+	for i < literal.Len() {
+		let a = s.ByteAt(start + i).ToAsciiLower()
+		let b = literal.ByteAt(i).ToAsciiLower()
+		if a != b { return false }
+		i += 1
+	}
+	true
+}
+
+/// Parses a timezone offset token (`Z`, `±HH:MM`, or `±HHMM`) at `start`.
+fun ParseOffsetToken(s: String, start: I64) -> ?struct(I64, I64) {
+	if start < 0 || start >= s.Len() { return .None }
+	let marker = s.ByteAt(start)
+	if marker == b'Z' || marker == b'z' { return .Some(.(0, start + 1)) }
+	if marker != b'+' && marker != b'-' { return .None }
+	let sign: I64 = if marker == b'-' { -1 } else { 1 }
+	var hourVal: I64 = 0
+	var idx: I64 = 0
+	match ParseDigits(s, start + 1, 2, 2) {
+		.Some(pair) => {
+			hourVal = pair.0
+			idx = pair.1
+		}
+		.None => return .None
+	}
+	if idx < s.Len() && s.ByteAt(idx) == b':' {
+		idx += 1
+	}
+	var minuteVal: I64 = 0
+	match ParseDigits(s, idx, 2, 2) {
+		.Some(pair) => {
+			minuteVal = pair.0
+			idx = pair.1
+		}
+		.None => return .None
+	}
+	if hourVal > 23 || minuteVal > 59 { return .None }
+	.Some(.(sign * (hourVal * 3600 + minuteVal * 60), idx))
+}
+
+/// Parses a complete timezone offset string (`Z`, `+08:00`, `-0530`).
+fun ParseOffsetString(s: String) -> I64 ! err.GroveError {
+	match ParseOffsetToken(s, 0) {
+		.Some(pair) => {
+			if pair.1 != s.Len() {
+				return .Err(DateTimeParseError("datetime.offset.parse", "invalid timezone offset: " + s))
+			}
+			.Ok(pair.0)
+		}
+		.None => .Err(DateTimeParseError("datetime.offset.parse", "invalid timezone offset: " + s))
+	}
+}
+
+/// Parses a timezone name token (`UTC`, `GMT`, `UTC+HH:MM`, `UTC-HH:MM`) at `start`.
+fun ParseZoneToken(s: String, start: I64) -> ?struct(I64, I64) {
+	if !(StartsWithAtFold(s, start, "UTC") || StartsWithAtFold(s, start, "GMT")) {
+		return .None
+	}
+	let idx = start + 3
+	if idx < s.Len() {
+		let marker = s.ByteAt(idx)
+		if marker == b'+' || marker == b'-' { return ParseOffsetToken(s, idx) }
+	}
+	.Some(.(0, idx))
+}
+
+/// Matches an English weekday name at `start`, returning the next byte index.
+fun MatchWeekdayName(s: String, start: I64, long: Bool) -> ?I64 {
+	var idx: I64 = 0
+	for idx < 7 {
+		let day = WeekdayFromIndex(idx)
+		let name = if long { WeekdayLongName(day) } else { WeekdayShortName(day) }
+		if StartsWithAtFold(s, start, name) { return .Some(start + name.Len()) }
+		idx += 1
+	}
+	.None
+}
+
+/// Matches an English month name at `start`, returning `(month, nextIndex)`.
+fun MatchMonthName(s: String, start: I64, long: Bool) -> ?struct(I64, I64) {
+	var month: I64 = 1
+	for month <= 12 {
+		let name = if long { MonthLongName(month) } else { MonthShortName(month) }
+		if StartsWithAtFold(s, start, name) {
+			return .Some(.(month, start + name.Len()))
+		}
+		month += 1
+	}
+	.None
+}

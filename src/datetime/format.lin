@@ -1,0 +1,486 @@
+//! RFC 3339 / ISO 8601 parsing and `strftime`-style formatting for `grove.datetime`.
+//!
+//! Supported custom pattern directives:
+//! - `%Y` 4-digit year, `%m` month (01..12), `%d` day (01..31)
+//! - `%H` hour (00..23), `%M` minute (00..59), `%S` second (00..59)
+//! - `%f` 9-digit fractional nanoseconds
+//! - `%z` compact offset (`+0800`, `+0000`), `%Z` zone (`UTC`, `UTC+08:00`)
+//! - `%a` short weekday (`Mon`), `%A` long weekday (`Monday`)
+//! - `%b` short month (`Jan`), `%B` long month (`January`), `%%` literal `%`
+
+import grove.err
+
+/// Formats `dt` as an RFC 3339 timestamp in its display offset.
+fun FormatRfc3339Text(dt: DateTime) -> String {
+	let days = LocalDays(dt)
+	let date = CivilFromDays(days)
+	let sod = LocalSecondOfDay(dt)
+	let sb = StringBuilder.New()
+	AppendPadded(sb, date.year, 4)
+	sb.AppendByte(b'-')
+	AppendPadded(sb, date.month, 2)
+	sb.AppendByte(b'-')
+	AppendPadded(sb, date.day, 2)
+	sb.AppendByte(b'T')
+	AppendPadded(sb, sod / 3600, 2)
+	sb.AppendByte(b':')
+	AppendPadded(sb, sod % 3600 / 60, 2)
+	sb.AppendByte(b':')
+	AppendPadded(sb, sod % 60, 2)
+	if dt.nanos != 0 {
+		let nanoText = FormatNanos9(dt.nanos as I64)
+		var end: I64 = 9
+		for end > 0 {
+			if nanoText.ByteAt(end - 1) != b'0' { break }
+			end -= 1
+		}
+		sb.AppendByte(b'.')
+		sb.Append(nanoText.Slice(0, end))
+	}
+	sb.Append(FormatOffsetSign(dt.offsetSec as I64))
+	sb.Build()
+}
+
+/// Formats `dt` as `YYYY-MM-DD` in its display offset.
+fun FormatDateText(dt: DateTime) -> String {
+	let date = CivilFromDays(LocalDays(dt))
+	let sb = StringBuilder.New()
+	AppendPadded(sb, date.year, 4)
+	sb.AppendByte(b'-')
+	AppendPadded(sb, date.month, 2)
+	sb.AppendByte(b'-')
+	AppendPadded(sb, date.day, 2)
+	sb.Build()
+}
+
+/// Formats `dt` using `strftime`-style directives in its display offset.
+fun FormatPatternText(dt: DateTime, pattern: String) -> String {
+	let days = LocalDays(dt)
+	let date = CivilFromDays(days)
+	let sod = LocalSecondOfDay(dt)
+	let weekday = WeekdayFromDays(days)
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < pattern.Len() {
+		let ch = pattern.ByteAt(i)
+		if ch != b'%' {
+			sb.AppendByte(ch)
+			i += 1
+			continue
+		}
+		if i + 1 >= pattern.Len() {
+			sb.AppendByte(b'%')
+			i += 1
+			continue
+		}
+		let directive = pattern.ByteAt(i + 1)
+		i += 2
+		if directive == b'Y' {
+			AppendPadded(sb, date.year, 4)
+		} else if directive == b'm' {
+			AppendPadded(sb, date.month, 2)
+		} else if directive == b'd' {
+			AppendPadded(sb, date.day, 2)
+		} else if directive == b'H' {
+			AppendPadded(sb, sod / 3600, 2)
+		} else if directive == b'M' {
+			AppendPadded(sb, sod % 3600 / 60, 2)
+		} else if directive == b'S' {
+			AppendPadded(sb, sod % 60, 2)
+		} else if directive == b'f' {
+			AppendPadded(sb, dt.nanos as I64, 9)
+		} else if directive == b'z' {
+			sb.Append(FormatOffsetCompact(dt.offsetSec as I64))
+		} else if directive == b'Z' {
+			sb.Append(FormatOffsetZone(dt.offsetSec as I64))
+		} else if directive == b'a' {
+			sb.Append(WeekdayShortName(weekday))
+		} else if directive == b'A' {
+			sb.Append(WeekdayLongName(weekday))
+		} else if directive == b'b' {
+			sb.Append(MonthShortName(date.month))
+		} else if directive == b'B' {
+			sb.Append(MonthLongName(date.month))
+		} else if directive == b'%' {
+			sb.AppendByte(b'%')
+		} else {
+			sb.AppendByte(b'%')
+			sb.AppendByte(directive)
+		}
+	}
+	sb.Build()
+}
+
+/// Parses `YYYY-MM-DD` into UTC midnight.
+fun ParseDateText(s: String) -> DateTime ! err.GroveError {
+	if s.Len() != 10 {
+		return .Err(DateTimeParseError("datetime.parse_date", "expected YYYY-MM-DD date"))
+	}
+	if s.ByteAt(4) != b'-' || s.ByteAt(7) != b'-' {
+		return .Err(DateTimeParseError("datetime.parse_date", "expected YYYY-MM-DD date"))
+	}
+	var year: I64 = 0
+	var month: I64 = 0
+	var day: I64 = 0
+	match ParseFixedDigits(s, 0, 4) {
+		.Some(v) => {
+			year = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_date", "invalid year in date"))
+		}
+	}
+	match ParseFixedDigits(s, 5, 2) {
+		.Some(v) => {
+			month = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_date", "invalid month in date"))
+		}
+	}
+	match ParseFixedDigits(s, 8, 2) {
+		.Some(v) => {
+			day = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_date", "invalid day in date"))
+		}
+	}
+	if !IsValidDate(year, month, day) {
+		return .Err(DateTimeParseError("datetime.parse_date", "invalid calendar date " + DateText(year, month, day)))
+	}
+	let days = DaysFromCivil(year, month, day)
+	.Ok(DateTime{ unixSec: days * 86400; nanos: 0; offsetSec: 0 })
+}
+
+/// Parses RFC 3339 / ISO 8601 timestamp text (and date-only text) into a `DateTime`.
+fun ParseRfc3339Text(s: String) -> DateTime ! err.GroveError {
+	if s.Len() == 10 { return ParseDateText(s) }
+	if s.Len() < 19 {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "expected YYYY-MM-DDTHH:MM:SS with optional fraction and offset"))
+	}
+	if s.ByteAt(4) != b'-' || s.ByteAt(7) != b'-' {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "expected '-' separators in date"))
+	}
+	let sep = s.ByteAt(10)
+	if sep != b'T' && sep != b't' && sep != b' ' {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "expected 'T' or space between date and time"))
+	}
+	if s.ByteAt(13) != b':' || s.ByteAt(16) != b':' {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "expected ':' separators in time"))
+	}
+	var year: I64 = 0
+	var month: I64 = 0
+	var day: I64 = 0
+	var hour: I64 = 0
+	var minute: I64 = 0
+	var second: I64 = 0
+	match ParseFixedDigits(s, 0, 4) {
+		.Some(v) => {
+			year = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid year"))
+		}
+	}
+	match ParseFixedDigits(s, 5, 2) {
+		.Some(v) => {
+			month = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid month"))
+		}
+	}
+	match ParseFixedDigits(s, 8, 2) {
+		.Some(v) => {
+			day = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid day"))
+		}
+	}
+	match ParseFixedDigits(s, 11, 2) {
+		.Some(v) => {
+			hour = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid hour"))
+		}
+	}
+	match ParseFixedDigits(s, 14, 2) {
+		.Some(v) => {
+			minute = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid minute"))
+		}
+	}
+	match ParseFixedDigits(s, 17, 2) {
+		.Some(v) => {
+			second = v
+		}
+		.None => {
+			return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid second"))
+		}
+	}
+	if !IsValidDate(year, month, day) {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid calendar date " + DateText(year, month, day)))
+	}
+	if !IsValidTime(hour, minute, second, 0) {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid time of day " + TimeText(hour, minute, second, 0)))
+	}
+	var idx: I64 = 19
+	var nanos: I64 = 0
+	if idx < s.Len() && s.ByteAt(idx) == b'.' {
+		idx += 1
+		let start = idx
+		match ParseDigits(s, start, 1, 9) {
+			.Some(pair) => {
+				let count = pair.1 - start
+				nanos = pair.0 * Pow10(9 - count)
+				idx = pair.1
+			}
+			.None => {
+				return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid fractional seconds"))
+			}
+		}
+		if idx < s.Len() {
+			let next = s.ByteAt(idx)
+			if next >= b'0' && next <= b'9' {
+				return .Err(DateTimeParseError("datetime.parse_rfc3339", "fractional seconds exceed 9 digits"))
+			}
+		}
+	}
+	var offsetSec: I64 = 0
+	if idx < s.Len() {
+		match ParseOffsetToken(s, idx) {
+			.Some(pair) => {
+				offsetSec = pair.0
+				idx = pair.1
+			}
+			.None => {
+				return .Err(DateTimeParseError("datetime.parse_rfc3339", "invalid timezone offset"))
+			}
+		}
+	}
+	if idx != s.Len() {
+		return .Err(DateTimeParseError("datetime.parse_rfc3339", "unexpected trailing characters"))
+	}
+	let days = DaysFromCivil(year, month, day)
+	let localSec = days * 86400 + hour * 3600 + minute * 60 + second
+	.Ok(DateTime{
+		unixSec: localSec - offsetSec
+		nanos: nanos as I32
+		offsetSec: offsetSec as I32
+	})
+}
+
+/// Parses input text according to a `strftime`-style pattern.
+fun ParseFormatText(s: String, pattern: String) -> DateTime ! err.GroveError {
+	var year: I64 = 1
+	var month: I64 = 0
+	var day: I64 = 0
+	var hour: I64 = 0
+	var minute: I64 = 0
+	var second: I64 = 0
+	var nanos: I64 = 0
+	var offsetSec: I64 = 0
+	var hasYear = false
+	var hasMonth = false
+	var hasDay = false
+	var si: I64 = 0
+	var pi: I64 = 0
+	for true {
+		if pi >= pattern.Len() { break }
+		let pb = pattern.ByteAt(pi)
+		if pb != b'%' {
+			if si >= s.Len() || s.ByteAt(si) != pb {
+				return .Err(DateTimeParseError("datetime.parse_format", "input does not match pattern at byte " + I64ToString(si)))
+			}
+			si += 1
+			pi += 1
+			continue
+		}
+		pi += 1
+		if pi >= pattern.Len() {
+			if si >= s.Len() || s.ByteAt(si) != b'%' {
+				return .Err(DateTimeParseError("datetime.parse_format", "expected literal '%'"))
+			}
+			si += 1
+			continue
+		}
+		let directive = pattern.ByteAt(pi)
+		pi += 1
+		if directive == b'Y' {
+			match ParseDigits(s, si, 4, 4) {
+				.Some(pair) => {
+					year = pair.0
+					si = pair.1
+					hasYear = true
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %Y field"))
+				}
+			}
+		} else if directive == b'm' {
+			match ParseDigits(s, si, 1, 2) {
+				.Some(pair) => {
+					month = pair.0
+					si = pair.1
+					hasMonth = true
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %m field"))
+				}
+			}
+		} else if directive == b'd' {
+			match ParseDigits(s, si, 1, 2) {
+				.Some(pair) => {
+					day = pair.0
+					si = pair.1
+					hasDay = true
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %d field"))
+				}
+			}
+		} else if directive == b'H' {
+			match ParseDigits(s, si, 1, 2) {
+				.Some(pair) => {
+					hour = pair.0
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %H field"))
+				}
+			}
+		} else if directive == b'M' {
+			match ParseDigits(s, si, 1, 2) {
+				.Some(pair) => {
+					minute = pair.0
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %M field"))
+				}
+			}
+		} else if directive == b'S' {
+			match ParseDigits(s, si, 1, 2) {
+				.Some(pair) => {
+					second = pair.0
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %S field"))
+				}
+			}
+		} else if directive == b'f' {
+			let start = si
+			match ParseDigits(s, si, 1, 9) {
+				.Some(pair) => {
+					let count = pair.1 - start
+					nanos = pair.0 * Pow10(9 - count)
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %f field"))
+				}
+			}
+		} else if directive == b'z' {
+			match ParseOffsetToken(s, si) {
+				.Some(pair) => {
+					offsetSec = pair.0
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %z field"))
+				}
+			}
+		} else if directive == b'Z' {
+			match ParseZoneToken(s, si) {
+				.Some(pair) => {
+					offsetSec = pair.0
+					si = pair.1
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %Z field"))
+				}
+			}
+		} else if directive == b'a' {
+			match MatchWeekdayName(s, si, false) {
+				.Some(next) => {
+					si = next
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %a field"))
+				}
+			}
+		} else if directive == b'A' {
+			match MatchWeekdayName(s, si, true) {
+				.Some(next) => {
+					si = next
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %A field"))
+				}
+			}
+		} else if directive == b'b' {
+			match MatchMonthName(s, si, false) {
+				.Some(pair) => {
+					month = pair.0
+					si = pair.1
+					hasMonth = true
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %b field"))
+				}
+			}
+		} else if directive == b'B' {
+			match MatchMonthName(s, si, true) {
+				.Some(pair) => {
+					month = pair.0
+					si = pair.1
+					hasMonth = true
+				}
+				.None => {
+					return .Err(DateTimeParseError("datetime.parse_format", "invalid %B field"))
+				}
+			}
+		} else if directive == b'%' {
+			if si >= s.Len() || s.ByteAt(si) != b'%' {
+				return .Err(DateTimeParseError("datetime.parse_format", "expected literal '%'"))
+			}
+			si += 1
+		} else {
+			if si + 2 > s.Len() || s.ByteAt(si) != b'%' || s.ByteAt(si + 1) != directive {
+				return .Err(DateTimeParseError("datetime.parse_format", "input does not match literal directive"))
+			}
+			si += 2
+		}
+	}
+	if si != s.Len() {
+		return .Err(DateTimeParseError("datetime.parse_format", "unexpected trailing input"))
+	}
+	if !hasYear || !hasMonth || !hasDay {
+		return .Err(DateTimeParseError("datetime.parse_format", "pattern must include year, month, and day fields"))
+	}
+	if !IsValidDate(year, month, day) {
+		return .Err(DateTimeParseError("datetime.parse_format", "invalid calendar date " + DateText(year, month, day)))
+	}
+	if !IsValidTime(hour, minute, second, 0) {
+		return .Err(DateTimeParseError("datetime.parse_format", "invalid time of day " + TimeText(hour, minute, second, 0)))
+	}
+	if nanos < 0 || nanos > 999_999_999 {
+		return .Err(DateTimeParseError("datetime.parse_format", "invalid fractional seconds"))
+	}
+	if offsetSec < -86400 || offsetSec > 86400 {
+		return .Err(DateTimeParseError("datetime.parse_format", "invalid timezone offset"))
+	}
+	let days = DaysFromCivil(year, month, day)
+	let localSec = days * 86400 + hour * 3600 + minute * 60 + second
+	.Ok(DateTime{
+		unixSec: localSec - offsetSec
+		nanos: nanos as I32
+		offsetSec: offsetSec as I32
+	})
+}

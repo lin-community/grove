@@ -1,0 +1,387 @@
+//! Immutable `DateTime` and fixed `Offset` types for `grove.datetime`.
+//!
+//! A `DateTime` stores UTC Unix seconds, nanoseconds (`0..999_999_999`), and a
+//! fixed display offset in seconds (`-86400..+86400`). Calendar arithmetic and
+//! field accessors operate in the display offset; comparisons and differences
+//! operate on the UTC instant.
+
+import grove.err
+import std.time
+
+/// A fixed timezone offset from UTC (`-86400..+86400` seconds).
+pub struct Offset {
+	pub seconds: I32
+}
+
+def Offset {
+	/// Returns the UTC offset (`0` seconds, formatted as `Z`).
+	pub fun Utc() -> Offset {
+		Offset{ seconds: 0 }
+	}
+
+	/// Creates an offset from whole hours (`-23..+23`).
+	pub fun Hours(h: I64) -> Offset ! err.GroveError {
+		if h < -23 || h > 23 {
+			return .Err(DateTimeInvalidError("datetime.offset.hours", "offset hours must be in -23..+23"))
+		}
+		.Ok(Offset{ seconds: (h * 3600) as I32 })
+	}
+
+	/// Creates an offset from hours (`-23..+23`) and minutes (`0..59`).
+	///
+	/// The sign of `h` applies to the whole offset: `HoursMinutes(-5, 30)` is `-05:30`.
+	pub fun HoursMinutes(h: I64, m: I64) -> Offset ! err.GroveError {
+		if h < -23 || h > 23 {
+			return .Err(DateTimeInvalidError("datetime.offset.hours_minutes", "offset hours must be in -23..+23"))
+		}
+		if m < 0 || m > 59 {
+			return .Err(DateTimeInvalidError("datetime.offset.hours_minutes", "offset minutes must be in 0..59"))
+		}
+		let sign: I64 = if h < 0 { -1 } else { 1 }
+		let absHours = if h < 0 { -h } else { h }
+		let total = sign * (absHours * 3600 + m * 60)
+		.Ok(Offset{ seconds: total as I32 })
+	}
+
+	/// Parses `Z`, `+08:00`, `-05:30`, or `-0530` into a fixed offset.
+	pub fun Parse(s: String) -> Offset ! err.GroveError {
+		let secs = try ParseOffsetString(s)
+		.Ok(Offset{ seconds: secs as I32 })
+	}
+
+	/// Formats the offset as `Z` (UTC) or `+HH:MM` / `-HH:MM`.
+	pub fun Format(self) -> String {
+		FormatOffsetSign(self.seconds as I64)
+	}
+}
+
+def Offset: Eq {
+	/// Returns `true` when both offsets have the same offset seconds.
+	pub fun Eq(self, other: Offset) -> Bool {
+		self.seconds == other.seconds
+	}
+}
+
+/// An immutable instant plus a fixed display offset.
+pub struct DateTime {
+	unixSec: I64
+	nanos: I32
+	offsetSec: I32
+}
+
+/// Clamps an offset to the supported `-86400..+86400` range.
+fun ClampOffsetSecs(secs: I64) -> I32 {
+	if secs > 86400 { return 86400 as I32 }
+	if secs < -86400 { return -86400 as I32 }
+	secs as I32
+}
+
+/// Returns local days since `1970-01-01` for `dt` (display offset applied).
+fun LocalDays(dt: DateTime) -> I64 {
+	FloorDiv(dt.unixSec + dt.offsetSec as I64, 86400)
+}
+
+/// Returns seconds since local midnight (`0..86399`) for `dt`.
+fun LocalSecondOfDay(dt: DateTime) -> I64 {
+	let local = dt.unixSec + dt.offsetSec as I64
+	local - FloorDiv(local, 86400) * 86400
+}
+
+/// Builds a `DateTime` from local wall-clock fields and a fixed offset in seconds.
+fun MakeFromLocal(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64, nanos: I32, offsetSec: I32) -> DateTime {
+	let localSec = DaysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+	DateTime{
+		unixSec: localSec - offsetSec as I64
+		nanos: nanos
+		offsetSec: offsetSec
+	}
+}
+
+/// Reads the host wall clock in Unix nanoseconds on targets with an OS/WASI clock.
+@When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)
+fun SystemClockUnixNanos() -> I64 {
+	time.SystemTime.Now().UnixNanos()
+}
+
+/// Fallback wall-clock reading on targets without an OS clock (returns the Unix epoch).
+@When(!(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
+fun SystemClockUnixNanos() -> I64 {
+	0
+}
+
+/// Formats a relative-time phrase such as `"5 minutes ago"` or `"in 2 hours"`.
+fun HumanizePhrase(count: I64, unit: String, past: Bool) -> String {
+	let label = if count == 1 { unit } else { unit + "s" }
+	if past {
+		I64ToString(count) + " " + label + " ago"
+	} else {
+		"in " + I64ToString(count) + " " + label
+	}
+}
+
+def DateTime {
+	/// Captures the current UTC wall-clock time with nanosecond precision.
+	pub fun NowUtc() -> DateTime {
+		let totalNanos = SystemClockUnixNanos()
+		let sec = FloorDiv(totalNanos, 1_000_000_000)
+		let nanos = totalNanos - sec * 1_000_000_000
+		DateTime{ unixSec: sec; nanos: nanos as I32; offsetSec: 0 }
+	}
+
+	/// Captures the current instant displayed at `offset`.
+	pub fun NowWithOffset(offset: Offset) -> DateTime {
+		let now = DateTime.NowUtc()
+		DateTime{
+			unixSec: now.unixSec
+			nanos: now.nanos
+			offsetSec: ClampOffsetSecs(offset.seconds as I64)
+		}
+	}
+
+	/// Creates a UTC `DateTime` from whole Unix seconds.
+	pub fun FromUnixSeconds(sec: I64) -> DateTime {
+		DateTime{ unixSec: sec; nanos: 0; offsetSec: 0 }
+	}
+
+	/// Creates a UTC `DateTime` from signed Unix milliseconds (floor semantics for negatives).
+	pub fun FromUnixMillis(ms: I64) -> DateTime {
+		let sec = FloorDiv(ms, 1000)
+		let rem = ms - sec * 1000
+		DateTime{ unixSec: sec; nanos: (rem * 1_000_000) as I32; offsetSec: 0 }
+	}
+
+	/// Creates a `DateTime` from validated calendar/time fields and an explicit offset.
+	pub fun FromParts(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64, offset: Offset) -> DateTime ! err.GroveError {
+		if !IsValidDate(year, month, day) {
+			return .Err(DateTimeInvalidError("datetime.from_parts", "invalid calendar date " + DateText(year, month, day)))
+		}
+		if !IsValidTime(hour, minute, second, 0) {
+			return .Err(DateTimeInvalidError("datetime.from_parts", "invalid time of day " + TimeText(hour, minute, second, 0)))
+		}
+		let off = offset.seconds as I64
+		if off < -86400 || off > 86400 {
+			return .Err(DateTimeInvalidError("datetime.from_parts", "offset seconds must be in -86400..86400"))
+		}
+		.Ok(MakeFromLocal(year, month, day, hour, minute, second, 0, offset.seconds))
+	}
+
+	/// Parses an RFC 3339 / ISO 8601 timestamp or `YYYY-MM-DD` date (UTC midnight).
+	pub fun ParseRfc3339(s: String) -> DateTime ! err.GroveError {
+		ParseRfc3339Text(s)
+	}
+
+	/// Parses `YYYY-MM-DD` as `00:00:00Z`.
+	pub fun ParseDate(s: String) -> DateTime ! err.GroveError {
+		ParseDateText(s)
+	}
+
+	/// Parses input according to a `strftime`-style pattern.
+	pub fun ParseFormat(s: String, pattern: String) -> DateTime ! err.GroveError {
+		ParseFormatText(s, pattern)
+	}
+
+	/// Returns whole Unix seconds since `1970-01-01T00:00:00Z`.
+	pub fun UnixSeconds(self) -> I64 {
+		self.unixSec
+	}
+
+	/// Returns Unix milliseconds since the epoch.
+	pub fun UnixMillis(self) -> I64 {
+		self.unixSec * 1000 + self.nanos as I64 / 1_000_000
+	}
+
+	/// Returns the nanosecond component (`0..999_999_999`).
+	pub fun Nanosecond(self) -> I32 {
+		self.nanos
+	}
+
+	/// Returns the local calendar year (display offset applied).
+	pub fun Year(self) -> I64 {
+		CivilFromDays(LocalDays(self)).year
+	}
+
+	/// Returns the local month (`1..12`).
+	pub fun Month(self) -> I64 {
+		CivilFromDays(LocalDays(self)).month
+	}
+
+	/// Returns the local day of month (`1..31`).
+	pub fun Day(self) -> I64 {
+		CivilFromDays(LocalDays(self)).day
+	}
+
+	/// Returns the local hour (`0..23`).
+	pub fun Hour(self) -> I64 {
+		LocalSecondOfDay(self) / 3600
+	}
+
+	/// Returns the local minute (`0..59`).
+	pub fun Minute(self) -> I64 {
+		LocalSecondOfDay(self) % 3600 / 60
+	}
+
+	/// Returns the local second (`0..59`).
+	pub fun Second(self) -> I64 {
+		LocalSecondOfDay(self) % 60
+	}
+
+	/// Returns the millisecond component (`0..999`).
+	pub fun Millisecond(self) -> I64 {
+		self.nanos as I64 / 1_000_000
+	}
+
+	/// Returns the local weekday.
+	pub fun Weekday(self) -> Weekday {
+		WeekdayFromDays(LocalDays(self))
+	}
+
+	/// Returns the display offset of this timestamp.
+	pub fun Offset(self) -> Offset {
+		Offset{ seconds: self.offsetSec }
+	}
+
+	/// Returns the same instant displayed at `offset` (instant is unchanged).
+	pub fun WithOffset(self, offset: Offset) -> DateTime {
+		DateTime{
+			unixSec: self.unixSec
+			nanos: self.nanos
+			offsetSec: ClampOffsetSecs(offset.seconds as I64)
+		}
+	}
+
+	/// Returns the same instant displayed as UTC.
+	pub fun ToUtc(self) -> DateTime {
+		DateTime{ unixSec: self.unixSec; nanos: self.nanos; offsetSec: 0 }
+	}
+
+	/// Adds `n` seconds to the instant.
+	pub fun AddSeconds(self, n: I64) -> DateTime {
+		DateTime{
+			unixSec: self.unixSec + n
+			nanos: self.nanos
+			offsetSec: self.offsetSec
+		}
+	}
+
+	/// Adds `n` minutes to the instant.
+	pub fun AddMinutes(self, n: I64) -> DateTime {
+		self.AddSeconds(n * 60)
+	}
+
+	/// Adds `n` hours to the instant.
+	pub fun AddHours(self, n: I64) -> DateTime {
+		self.AddSeconds(n * 3600)
+	}
+
+	/// Adds `n` days to the instant.
+	pub fun AddDays(self, n: I64) -> DateTime {
+		self.AddSeconds(n * 86400)
+	}
+
+	/// Adds `n` calendar months in local time, clamping the day to the target month end.
+	pub fun AddMonths(self, n: I64) -> DateTime {
+		let local = self.unixSec + self.offsetSec as I64
+		let days = FloorDiv(local, 86400)
+		let sod = local - days * 86400
+		let date = CivilFromDays(days)
+		let totalMonths = date.year * 12 + (date.month - 1) + n
+		let newYear = FloorDiv(totalMonths, 12)
+		let newMonth = FloorMod(totalMonths, 12) + 1
+		let maxDay = DaysInMonth(newYear, newMonth)
+		let newDay = if date.day > maxDay { maxDay } else { date.day }
+		let newDays = DaysFromCivil(newYear, newMonth, newDay)
+		let newLocal = newDays * 86400 + sod
+		DateTime{
+			unixSec: newLocal - self.offsetSec as I64
+			nanos: self.nanos
+			offsetSec: self.offsetSec
+		}
+	}
+
+	/// Adds `n` calendar years in local time (Feb 29 clamps to Feb 28 in non-leap years).
+	pub fun AddYears(self, n: I64) -> DateTime {
+		self.AddMonths(n * 12)
+	}
+
+	/// Returns local `00:00:00` of the day containing this instant.
+	pub fun StartOfDay(self) -> DateTime {
+		let localMidnight = LocalDays(self) * 86400
+		DateTime{
+			unixSec: localMidnight - self.offsetSec as I64
+			nanos: 0
+			offsetSec: self.offsetSec
+		}
+	}
+
+	/// Returns local `23:59:59.999999999` of the day containing this instant.
+	pub fun EndOfDay(self) -> DateTime {
+		let localMidnight = LocalDays(self) * 86400
+		DateTime{
+			unixSec: localMidnight + 86399 - self.offsetSec as I64
+			nanos: 999_999_999
+			offsetSec: self.offsetSec
+		}
+	}
+
+	/// Returns `self - other` in whole seconds (UTC instants, ignoring offsets).
+	pub fun DiffSeconds(self, other: DateTime) -> I64 {
+		self.unixSec - other.unixSec
+	}
+
+	/// Returns `true` when this instant is strictly before `other`.
+	pub fun IsBefore(self, other: DateTime) -> Bool {
+		if self.unixSec != other.unixSec { return self.unixSec < other.unixSec }
+		self.nanos < other.nanos
+	}
+
+	/// Returns `true` when this instant is strictly after `other`.
+	pub fun IsAfter(self, other: DateTime) -> Bool {
+		if self.unixSec != other.unixSec { return self.unixSec > other.unixSec }
+		self.nanos > other.nanos
+	}
+
+	/// Formats as an RFC 3339 timestamp with `Z` or `±HH:MM` offset.
+	pub fun FormatRfc3339(self) -> String {
+		FormatRfc3339Text(self)
+	}
+
+	/// Formats as `YYYY-MM-DD` in the display offset.
+	pub fun FormatDate(self) -> String {
+		FormatDateText(self)
+	}
+
+	/// Formats using `strftime`-style directives (`%Y %m %d %H %M %S %f %z %Z %a %A %b %B`).
+	pub fun Format(self, pattern: String) -> String {
+		FormatPatternText(self, pattern)
+	}
+
+	/// Returns a relative phrase compared to `reference` (`"just now"`, `"5 minutes ago"`, `"in 2 hours"`).
+	pub fun Humanize(self, reference: DateTime) -> String {
+		let diff = self.unixSec - reference.unixSec
+		let past = diff < 0
+		let absSec = if diff < 0 { reference.unixSec - self.unixSec } else { diff }
+		if absSec < 60 { return "just now" }
+		if absSec < 3600 { return HumanizePhrase(absSec / 60, "minute", past) }
+		if absSec < 86400 { return HumanizePhrase(absSec / 3600, "hour", past) }
+		let absDays = absSec / 86400
+		if absDays < 30 { return HumanizePhrase(absDays, "day", past) }
+		if absDays < 365 { return HumanizePhrase(absDays / 30, "month", past) }
+		HumanizePhrase(absDays / 365, "year", past)
+	}
+}
+
+def DateTime: Eq, Ord {
+	/// Returns `true` when both timestamps represent the same UTC instant.
+	pub fun Eq(self, other: DateTime) -> Bool {
+		self.unixSec == other.unixSec && self.nanos == other.nanos
+	}
+
+	/// Compares two timestamps by UTC instant.
+	pub fun Cmp(self, other: DateTime) -> Ordering {
+		if self.unixSec < other.unixSec { return .Less }
+		if self.unixSec > other.unixSec { return .Greater }
+		if self.nanos < other.nanos { return .Less }
+		if self.nanos > other.nanos { return .Greater }
+		.Equal
+	}
+}

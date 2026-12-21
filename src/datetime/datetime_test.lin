@@ -1,0 +1,833 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+import std.time
+
+// --- Test helpers ---
+
+fun T_ParseRfc(t: ^testing.Test, s: String) -> DateTime {
+	match DateTime.ParseRfc3339(s) {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail("ParseRfc3339(" + s + ") failed: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+}
+
+fun T_ParseDate(t: ^testing.Test, s: String) -> DateTime {
+	match DateTime.ParseDate(s) {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail("ParseDate(" + s + ") failed: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+}
+
+fun T_ParseFormat(t: ^testing.Test, s: String, pattern: String) -> DateTime {
+	match DateTime.ParseFormat(s, pattern) {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail("ParseFormat(" + s + ", " + pattern + ") failed: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+}
+
+fun T_ParseRfcErr(t: ^testing.Test, s: String) -> err.GroveError {
+	match DateTime.ParseRfc3339(s) {
+		.Ok(_) => {
+			t.Fail("ParseRfc3339(" + s + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_ParseDateErr(t: ^testing.Test, s: String) -> err.GroveError {
+	match DateTime.ParseDate(s) {
+		.Ok(_) => {
+			t.Fail("ParseDate(" + s + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_ParseFormatErr(t: ^testing.Test, s: String, pattern: String) -> err.GroveError {
+	match DateTime.ParseFormat(s, pattern) {
+		.Ok(_) => {
+			t.Fail("ParseFormat(" + s + ", " + pattern + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_FromPartsErr(t: ^testing.Test, y: I64, mo: I64, d: I64, h: I64, mi: I64, s: I64, off: Offset) -> err.GroveError {
+	match DateTime.FromParts(y, mo, d, h, mi, s, off) {
+		.Ok(_) => {
+			t.Fail("FromParts should have failed for " + DateText(y, mo, d))
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_OffsetParseErr(t: ^testing.Test, s: String) -> err.GroveError {
+	match Offset.Parse(s) {
+		.Ok(_) => {
+			t.Fail("Offset.Parse(" + s + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_OffsetHoursErr(t: ^testing.Test, h: I64) -> err.GroveError {
+	match Offset.Hours(h) {
+		.Ok(_) => {
+			t.Fail("Offset.Hours(" + I64ToString(h) + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_OffsetHoursMinutes(t: ^testing.Test, h: I64, m: I64) -> Offset {
+	match Offset.HoursMinutes(h, m) {
+		.Ok(off) => off
+		.Err(e) => {
+			t.Fail("Offset.HoursMinutes failed: " + e.ToString())
+			Offset.Utc()
+		}
+	}
+}
+
+fun T_OffsetHoursMinutesErr(t: ^testing.Test, h: I64, m: I64) -> err.GroveError {
+	match Offset.HoursMinutes(h, m) {
+		.Ok(_) => {
+			t.Fail("Offset.HoursMinutes(" + I64ToString(h) + ", " + I64ToString(m) + "): expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_OffsetHours(t: ^testing.Test, h: I64) -> Offset {
+	match Offset.Hours(h) {
+		.Ok(off) => off
+		.Err(e) => {
+			t.Fail("Offset.Hours failed: " + e.ToString())
+			Offset.Utc()
+		}
+	}
+}
+
+// --- Required tests ---
+
+@Test
+fun TestCivilLeapYearAndEpochBoundaries(t: ^testing.Test) {
+	t.Assert(IsLeapYear(2000), "2000 is a leap year")
+	t.Assert(IsLeapYear(2024), "2024 is a leap year")
+	t.Assert(IsLeapYear(2400), "2400 is a leap year")
+	t.Assert(!IsLeapYear(1900), "1900 is not a leap year")
+	t.Assert(!IsLeapYear(2023), "2023 is not a leap year")
+	t.Assert(!IsLeapYear(2100), "2100 is not a leap year")
+	t.Assert(IsLeapYear(4), "year 4 is a leap year")
+	t.Assert(!IsLeapYear(1), "year 1 is not a leap year")
+
+	t.Equal(DaysInMonth(2024, 2), 29, "Feb 2024 days")
+	t.Equal(DaysInMonth(2023, 2), 28, "Feb 2023 days")
+	t.Equal(DaysInMonth(1900, 2), 28, "Feb 1900 days")
+	t.Equal(DaysInMonth(2000, 2), 29, "Feb 2000 days")
+	t.Equal(DaysInMonth(2024, 1), 31, "Jan days")
+	t.Equal(DaysInMonth(2024, 4), 30, "Apr days")
+	t.Equal(DaysInMonth(2024, 12), 31, "Dec days")
+	t.Equal(DaysInMonth(2024, 13), 0, "invalid month days")
+	t.Equal(DaysInMonth(2024, 0), 0, "month zero days")
+
+	let epoch = DateTime.FromUnixSeconds(0)
+	t.Equal(epoch.UnixSeconds(), 0, "epoch unix seconds")
+	t.Equal(epoch.UnixMillis(), 0, "epoch unix millis")
+	t.Equal(epoch.Year(), 1970, "epoch year")
+	t.Equal(epoch.Month(), 1, "epoch month")
+	t.Equal(epoch.Day(), 1, "epoch day")
+	t.Equal(epoch.Hour(), 0, "epoch hour")
+	t.Equal(epoch.Minute(), 0, "epoch minute")
+	t.Equal(epoch.Second(), 0, "epoch second")
+	t.Equal(epoch.Millisecond(), 0, "epoch millisecond")
+	t.Equal(epoch.Weekday(), Weekday.Thu, "epoch weekday is Thursday")
+	t.Equal(epoch.FormatRfc3339(), "1970-01-01T00:00:00Z", "epoch rfc3339")
+	t.Equal(epoch.FormatDate(), "1970-01-01", "epoch date")
+
+	// Negative Unix timestamp (one second before the epoch).
+	let before = DateTime.FromUnixSeconds(-1)
+	t.Equal(before.UnixSeconds(), -1, "pre-epoch unix seconds")
+	t.Equal(before.Year(), 1969, "pre-epoch year")
+	t.Equal(before.Month(), 12, "pre-epoch month")
+	t.Equal(before.Day(), 31, "pre-epoch day")
+	t.Equal(before.Hour(), 23, "pre-epoch hour")
+	t.Equal(before.Minute(), 59, "pre-epoch minute")
+	t.Equal(before.Second(), 59, "pre-epoch second")
+	t.Equal(before.Weekday(), Weekday.Wed, "1969-12-31 is Wednesday")
+	t.Equal(before.FormatRfc3339(), "1969-12-31T23:59:59Z", "pre-epoch rfc3339")
+	t.Equal(before.FormatDate(), "1969-12-31", "pre-epoch date")
+
+	let dayBeforeEpoch = DateTime.FromUnixSeconds(-86400)
+	t.Equal(dayBeforeEpoch.FormatRfc3339(), "1969-12-31T00:00:00Z", "full day before epoch")
+	t.Equal(dayBeforeEpoch.Weekday(), Weekday.Wed, "day before epoch weekday")
+
+	// Known Gregorian boundary dates.
+	let leap2000 = T_ParseRfc(t, "2000-02-29T00:00:00Z")
+	t.Equal(leap2000.UnixSeconds(), 951782400, "2000-02-29 epoch seconds")
+	t.Equal(leap2000.Weekday(), Weekday.Tue, "2000-02-29 is Tuesday")
+
+	let day1900 = T_ParseRfc(t, "1900-02-28T00:00:00Z")
+	t.Equal(day1900.UnixSeconds(), -2203977600, "1900-02-28 epoch seconds")
+	t.Equal(day1900.Weekday(), Weekday.Wed, "1900-02-28 is Wednesday")
+
+	let leap2024 = T_ParseRfc(t, "2024-02-29T00:00:00Z")
+	t.Equal(leap2024.UnixSeconds(), 1709164800, "2024-02-29 epoch seconds")
+	t.Equal(leap2024.Weekday(), Weekday.Thu, "2024-02-29 is Thursday")
+
+	let minDate = T_ParseRfc(t, "0001-01-01T00:00:00Z")
+	t.Equal(minDate.UnixSeconds(), -62135596800, "0001-01-01 epoch seconds")
+	t.Equal(minDate.Weekday(), Weekday.Mon, "0001-01-01 is Monday")
+	t.Equal(minDate.FormatRfc3339(), "0001-01-01T00:00:00Z", "min date format")
+
+	let maxDate = T_ParseRfc(t, "9999-12-31T23:59:59Z")
+	t.Equal(maxDate.UnixSeconds(), 253402300799, "9999-12-31 epoch seconds")
+	t.Equal(maxDate.Year(), 9999, "max year")
+	t.Equal(maxDate.Month(), 12, "max month")
+	t.Equal(maxDate.Day(), 31, "max day")
+	t.Equal(maxDate.Hour(), 23, "max hour")
+	t.Equal(maxDate.Minute(), 59, "max minute")
+	t.Equal(maxDate.Second(), 59, "max second")
+	t.Equal(maxDate.FormatRfc3339(), "9999-12-31T23:59:59Z", "max date format")
+
+	// Civil round-trip over representative years/months.
+	var yi: I64 = 0
+	let years: List[I64] = [1, 4, 100, 400, 1900, 1969, 1970, 2000, 2023, 2024, 2100, 2400, 9999]
+	for yi < years.Len() {
+		let y = years[yi]
+		var m: I64 = 1
+		for m <= 12 {
+			let dim = DaysInMonth(y, m)
+			let firstDays = DaysFromCivil(y, m, 1)
+			let first = CivilFromDays(firstDays)
+			t.Equal(first.year, y, "civil year roundtrip")
+			t.Equal(first.month, m, "civil month roundtrip")
+			t.Equal(first.day, 1, "civil day roundtrip")
+			t.Equal(DaysFromCivil(y, m, dim), firstDays + dim - 1, "last day days-from-civil")
+			let last = CivilFromDays(firstDays + dim - 1)
+			t.Equal(last.year, y, "last day year roundtrip")
+			t.Equal(last.month, m, "last day month roundtrip")
+			t.Equal(last.day, dim, "last day roundtrip")
+			t.Equal(WeekdayFromDays(firstDays), Date{ year: y; month: m; day: 1 }.Weekday(), "date weekday helper")
+			m += 1
+		}
+		yi += 1
+	}
+}
+
+@Test
+fun TestParseAndFormatRfc3339WithOffsetsAndFractionalSeconds(t: ^testing.Test) {
+	let utc = T_ParseRfc(t, "2024-02-29T12:34:56Z")
+	t.Equal(utc.UnixSeconds(), 1709210096, "utc epoch seconds")
+	t.Equal(utc.Year(), 2024, "utc year")
+	t.Equal(utc.Month(), 2, "utc month")
+	t.Equal(utc.Day(), 29, "utc day")
+	t.Equal(utc.Hour(), 12, "utc hour")
+	t.Equal(utc.Minute(), 34, "utc minute")
+	t.Equal(utc.Second(), 56, "utc second")
+	t.Equal(utc.Millisecond(), 0, "utc millisecond")
+	t.Equal(utc.Nanosecond(), 0, "utc nanosecond")
+	t.Equal(utc.Weekday(), Weekday.Thu, "utc weekday")
+	t.Equal(utc.Offset().seconds, 0, "utc offset seconds")
+	t.Equal(utc.FormatRfc3339(), "2024-02-29T12:34:56Z", "utc roundtrip")
+
+	// Lowercase t/z and space separator are accepted and canonicalized.
+	t.Equal(T_ParseRfc(t, "2024-02-29t12:34:56z").FormatRfc3339(), "2024-02-29T12:34:56Z", "lowercase t/z")
+	t.Equal(T_ParseRfc(t, "2024-02-29 12:34:56Z").FormatRfc3339(), "2024-02-29T12:34:56Z", "space separator")
+
+	// Explicit positive offset.
+	let plus8 = T_ParseRfc(t, "2024-03-01T08:00:00+08:00")
+	t.Equal(plus8.UnixSeconds(), 1709251200, "+08:00 epoch seconds")
+	t.Equal(plus8.Offset().seconds, 28800, "+08:00 offset seconds")
+	t.Equal(plus8.Year(), 2024, "+08:00 local year")
+	t.Equal(plus8.Month(), 3, "+08:00 local month")
+	t.Equal(plus8.Day(), 1, "+08:00 local day")
+	t.Equal(plus8.Hour(), 8, "+08:00 local hour")
+	t.Equal(plus8.Weekday(), Weekday.Fri, "+08:00 local weekday")
+	t.Equal(plus8.FormatRfc3339(), "2024-03-01T08:00:00+08:00", "+08:00 format")
+	t.Equal(plus8.ToUtc().FormatRfc3339(), "2024-03-01T00:00:00Z", "+08:00 to utc")
+	t.Equal(plus8.ToUtc().Hour(), 0, "+08:00 utc hour")
+	t.Equal(plus8.FormatDate(), "2024-03-01", "+08:00 date")
+
+	// Compact offset form.
+	let compact = T_ParseRfc(t, "2024-03-01T08:00:00+0800")
+	t.Equal(compact.UnixSeconds(), 1709251200, "+0800 epoch seconds")
+	t.Equal(compact.Offset().seconds, 28800, "+0800 offset seconds")
+	t.Equal(compact.FormatRfc3339(), "2024-03-01T08:00:00+08:00", "+0800 canonical format")
+
+	// Negative half-hour offset and fractional nanoseconds.
+	let frac = T_ParseRfc(t, "2024-03-01T08:00:00.123456789-05:30")
+	t.Equal(frac.Offset().seconds, -19800, "-05:30 offset seconds")
+	t.Equal(frac.Nanosecond(), 123456789, "fraction nanos")
+	t.Equal(frac.Millisecond(), 123, "fraction millis")
+	t.Equal(frac.Hour(), 8, "fraction local hour")
+	t.Equal(frac.FormatRfc3339(), "2024-03-01T08:00:00.123456789-05:30", "fraction format with offset")
+	t.Equal(frac.ToUtc().FormatRfc3339(), "2024-03-01T13:30:00.123456789Z", "fraction to utc")
+
+	// Trailing zeros in fractional seconds are trimmed on output but parse back.
+	let half = T_ParseRfc(t, "2024-03-01T08:00:00.5Z")
+	t.Equal(half.Nanosecond(), 500000000, ".5 nanos")
+	t.Equal(half.FormatRfc3339(), "2024-03-01T08:00:00.5Z", ".5 format")
+	let milli = T_ParseRfc(t, "2024-03-01T08:00:00.120Z")
+	t.Equal(milli.Nanosecond(), 120000000, ".120 nanos")
+	t.Equal(milli.FormatRfc3339(), "2024-03-01T08:00:00.12Z", ".120 format trim")
+	let tiny = T_ParseRfc(t, "2024-03-01T08:00:00.000000001Z")
+	t.Equal(tiny.Nanosecond(), 1, "1ns nanos")
+	t.Equal(tiny.FormatRfc3339(), "2024-03-01T08:00:00.000000001Z", "1ns format")
+
+	// Offset changes display without changing the instant.
+	let withOffset = utc.WithOffset(T_OffsetHours(t, 8))
+	t.Equal(withOffset.UnixSeconds(), utc.UnixSeconds(), "with_offset instant unchanged")
+	t.Equal(withOffset.Hour(), 20, "with_offset local hour")
+	t.Equal(withOffset.FormatRfc3339(), "2024-02-29T20:34:56+08:00", "with_offset format")
+	t.Equal(withOffset.ToUtc().FormatRfc3339(), utc.FormatRfc3339(), "with_offset back to utc")
+
+	// Date-only forms.
+	let dateOnly = T_ParseRfc(t, "2024-02-29")
+	t.Equal(dateOnly.FormatRfc3339(), "2024-02-29T00:00:00Z", "rfc date-only")
+	let parsedDate = T_ParseDate(t, "2024-02-29")
+	t.Equal(parsedDate.UnixSeconds(), dateOnly.UnixSeconds(), "ParseDate matches rfc date-only")
+	t.Equal(parsedDate.FormatDate(), "2024-02-29", "ParseDate format")
+	t.Equal(parsedDate.Weekday(), Weekday.Thu, "ParseDate weekday")
+}
+
+@Test
+fun TestParseAndFormatCustomPatterns(t: ^testing.Test) {
+	let dt = T_ParseRfc(t, "2024-02-29T12:34:56.123456789+08:00")
+	t.Equal(dt.Format("%Y-%m-%d %H:%M:%S"), "2024-02-29 12:34:56", "basic custom pattern")
+	t.Equal(dt.Format("%a %A %b %B"), "Thu Thursday Feb February", "names pattern")
+	t.Equal(dt.Format("%f"), "123456789", "nanos pattern")
+	t.Equal(dt.Format("%z"), "+0800", "compact offset pattern")
+	t.Equal(dt.Format("%Z"), "UTC+08:00", "zone pattern")
+	t.Equal(dt.Format("%Y-%m-%dT%H:%M:%S%z"), "2024-02-29T12:34:56+0800", "iso custom pattern")
+	t.Equal(dt.Format("%% %Y"), "% 2024", "literal percent pattern")
+	t.Equal(dt.Format("%q"), "%q", "unknown directive preserved")
+
+	let utc = T_ParseRfc(t, "2024-02-29T12:34:56Z")
+	t.Equal(utc.Format("%z %Z"), "+0000 UTC", "utc offset and zone")
+	t.Equal(utc.Format("%Y-%m-%d"), "2024-02-29", "date-only pattern")
+
+	// Parse back numeric pattern.
+	let parsed = T_ParseFormat(t, "2024-02-29 12:34:56", "%Y-%m-%d %H:%M:%S")
+	t.Equal(parsed.UnixSeconds(), utc.UnixSeconds(), "parse numeric pattern epoch")
+	t.Equal(parsed.Offset().seconds, 0, "parse numeric pattern defaults utc")
+	t.Equal(parsed.FormatRfc3339(), "2024-02-29T12:34:56Z", "parse numeric pattern format")
+
+	// Parse pattern with fractional seconds and offset.
+	let frac = T_ParseFormat(t, "29/02/2024 12:34:56.5 +0800", "%d/%m/%Y %H:%M:%S.%f %z")
+	t.Equal(frac.Year(), 2024, "parsed frac year")
+	t.Equal(frac.Month(), 2, "parsed frac month")
+	t.Equal(frac.Day(), 29, "parsed frac day")
+	t.Equal(frac.Hour(), 12, "parsed frac hour")
+	t.Equal(frac.Minute(), 34, "parsed frac minute")
+	t.Equal(frac.Second(), 56, "parsed frac second")
+	t.Equal(frac.Nanosecond(), 500000000, "parsed frac nanos")
+	t.Equal(frac.Offset().seconds, 28800, "parsed frac offset")
+	t.Equal(frac.Format("%Y-%m-%dT%H:%M:%S.%f%z"), "2024-02-29T12:34:56.500000000+0800", "parsed frac format")
+
+	// Parse month/weekday names and zone token.
+	let named = T_ParseFormat(t, "Thu, 29 Feb 2024 12:34:56 GMT", "%a, %d %b %Y %H:%M:%S %Z")
+	t.Equal(named.UnixSeconds(), utc.UnixSeconds(), "named pattern epoch")
+	t.Equal(named.FormatRfc3339(), "2024-02-29T12:34:56Z", "named pattern format")
+	let longNamed = T_ParseFormat(t, "29 February 2024 20:34:56 UTC+08:00", "%d %B %Y %H:%M:%S %Z")
+	t.Equal(longNamed.UnixSeconds(), utc.UnixSeconds(), "long named zone epoch")
+	t.Equal(longNamed.Offset().seconds, 28800, "long named zone offset")
+
+	// Parse compact offset without colon.
+	let compactZone = T_ParseFormat(t, "2024-02-29T12:34:56-0530", "%Y-%m-%dT%H:%M:%S%z")
+	t.Equal(compactZone.Offset().seconds, -19800, "parse compact offset")
+	t.Equal(compactZone.FormatRfc3339(), "2024-02-29T12:34:56-05:30", "parse compact offset format")
+
+	// Single-digit fields are accepted by numeric directives.
+	let shortFields = T_ParseFormat(t, "2024-2-29 8:3:4", "%Y-%m-%d %H:%M:%S")
+	t.Equal(shortFields.FormatRfc3339(), "2024-02-29T08:03:04Z", "short numeric parse")
+
+	// Literal percent and unknown directive round-trip.
+	let literal = T_ParseFormat(t, "2024-02-29%q", "%Y-%m-%d%q")
+	t.Equal(literal.FormatDate(), "2024-02-29", "literal unknown directive parse")
+	let percent = T_ParseFormat(t, "% 2024-02-29", "%% %Y-%m-%d")
+	t.Equal(percent.FormatRfc3339(), "2024-02-29T00:00:00Z", "literal percent parse")
+}
+
+@Test
+fun TestAddMonthsEndOfMonthClamping(t: ^testing.Test) {
+	let jan31 = T_ParseRfc(t, "2024-01-31T10:20:30Z")
+	t.Equal(jan31.AddMonths(1).FormatRfc3339(), "2024-02-29T10:20:30Z", "2024-01-31 + 1 month clamps to Feb 29")
+	t.Equal(jan31.AddMonths(1).Day(), 29, "leap Feb clamp day")
+	t.Equal(jan31.AddMonths(1).Hour(), 10, "clamp preserves hour")
+	t.Equal(jan31.AddMonths(1).Minute(), 20, "clamp preserves minute")
+	t.Equal(jan31.AddMonths(1).Second(), 30, "clamp preserves second")
+
+	let jan31_2023 = T_ParseRfc(t, "2023-01-31T10:20:30Z")
+	t.Equal(jan31_2023.AddMonths(1).FormatRfc3339(), "2023-02-28T10:20:30Z", "2023-01-31 + 1 month clamps to Feb 28")
+
+	let feb29 = T_ParseRfc(t, "2024-02-29T10:20:30Z")
+	t.Equal(feb29.AddYears(1).FormatRfc3339(), "2025-02-28T10:20:30Z", "2024-02-29 + 1 year clamps to Feb 28")
+	t.Equal(feb29.AddYears(4).FormatRfc3339(), "2028-02-29T10:20:30Z", "2024-02-29 + 4 years keeps Feb 29")
+	t.Equal(feb29.AddMonths(12).FormatRfc3339(), "2025-02-28T10:20:30Z", "AddMonths(12) equals AddYears(1)")
+
+	let mar31 = T_ParseRfc(t, "2024-03-31T00:00:00Z")
+	t.Equal(mar31.AddMonths(1).FormatDate(), "2024-04-30", "Mar 31 + 1 month -> Apr 30")
+	t.Equal(mar31.AddMonths(-1).FormatDate(), "2024-02-29", "Mar 31 - 1 month -> Feb 29")
+
+	let dec31 = T_ParseRfc(t, "2024-12-31T00:00:00Z")
+	t.Equal(dec31.AddMonths(1).FormatDate(), "2025-01-31", "Dec 31 + 1 month -> Jan 31")
+	t.Equal(dec31.AddMonths(2).FormatDate(), "2025-02-28", "Dec 31 + 2 months -> Feb 28")
+
+	t.Equal(jan31.AddMonths(0).FormatRfc3339(), jan31.FormatRfc3339(), "AddMonths(0) identity")
+	t.Equal(jan31.AddMonths(13).FormatDate(), "2025-02-28", "Jan 31 + 13 months")
+	t.Equal(jan31.AddMonths(-1).FormatDate(), "2023-12-31", "Jan 31 - 1 month")
+	t.Equal(jan31.AddMonths(-2).FormatDate(), "2023-11-30", "Jan 31 - 2 months")
+
+	// Nanoseconds and explicit offsets are preserved.
+	let withOffset = T_ParseRfc(t, "2024-01-31T23:30:00.500+08:00")
+	let nextMonth = withOffset.AddMonths(1)
+	t.Equal(nextMonth.FormatRfc3339(), "2024-02-29T23:30:00.5+08:00", "AddMonths preserves offset and nanos")
+	t.Equal(nextMonth.UnixSeconds(), withOffset.UnixSeconds() + 29 * 86400, "clamped offset month delta")
+
+	// Negative month counts crossing a year boundary.
+	let feb29ToPrev = feb29.AddMonths(-12)
+	t.Equal(feb29ToPrev.FormatRfc3339(), "2023-02-28T10:20:30Z", "Feb 29 - 12 months -> Feb 28 2023")
+}
+
+@Test
+fun TestInvalidDatesRejected(t: ^testing.Test) {
+	let invalidRfc: List[String] = ["2023-02-29T00:00:00Z", "2023-02-29", "2024-13-01T00:00:00Z", "2024-00-01T00:00:00Z", "2024-01-00T00:00:00Z", "2024-01-32T00:00:00Z", "2024-04-31T00:00:00Z", "0000-01-01T00:00:00Z", "10000-01-01T00:00:00Z", "2024-01-01T25:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:60Z", "2024-01-01T00:00:00+24:00", "2024-01-01T00:00:00+08:60", "2024-01-01T00:00:00+8:00", "2024-01-01T00:00:00+08", "2024-01-01T00:00:00+08000", "2024-01-01T00:00:00+24", "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00.1234567890Z", "2024-01-01T00:00:00Zjunk", "2024-01-01T00:00:00Z+08:00", "2024-1-01T00:00:00Z", "2024-01-01T00:00Z", "2024-01-01X00:00:00Z", "not-a-date"]
+	var i: I64 = 0
+	for i < invalidRfc.Len() {
+		let e = T_ParseRfcErr(t, invalidRfc[i])
+		t.Equal(e.kind, err.GroveErrorKind.Parse, "invalid rfc kind for " + invalidRfc[i])
+		i += 1
+	}
+
+	let dateErr = T_ParseDateErr(t, "2023-02-29")
+	t.Equal(dateErr.kind, err.GroveErrorKind.Parse, "invalid ParseDate kind")
+	_ = T_ParseDateErr(t, "2024-2-29")
+	_ = T_ParseDateErr(t, "2024-02-29T00:00:00Z")
+	_ = T_ParseDateErr(t, "0000-01-01")
+
+	// FromParts calendar/time/offset validation.
+	let utc = Offset.Utc()
+	t.Equal(T_FromPartsErr(t, 2023, 2, 29, 0, 0, 0, utc).kind, err.GroveErrorKind.InvalidInput, "FromParts 2023-02-29")
+	_ = T_FromPartsErr(t, 0, 1, 1, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 10000, 1, 1, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 13, 1, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 0, 1, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 0, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 32, 0, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 1, 24, 0, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 1, 0, 60, 0, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 1, 0, 0, 60, utc)
+	_ = T_FromPartsErr(t, 2024, 1, 1, 0, 0, 0, Offset{ seconds: 86401 })
+	_ = T_FromPartsErr(t, 2024, 1, 1, 0, 0, 0, Offset{ seconds: -86401 })
+
+	// Offset validation.
+	t.Equal(T_OffsetHoursErr(t, 24).kind, err.GroveErrorKind.InvalidInput, "Offset.Hours 24 kind")
+	_ = T_OffsetHoursErr(t, -24)
+	t.Equal(T_OffsetHoursMinutesErr(t, 24, 0).kind, err.GroveErrorKind.InvalidInput, "Offset.HoursMinutes 24 kind")
+	_ = T_OffsetHoursMinutesErr(t, -24, 0)
+	_ = T_OffsetHoursMinutesErr(t, 5, 60)
+	_ = T_OffsetHoursMinutesErr(t, -5, -1)
+
+	let badOffsets: List[String] = ["", "UTC", "+8:00", "+08:60", "+24:00", "+08:00:00", "08:00", "Z8", "+", "-", "++08:00"]
+	var oi: I64 = 0
+	for oi < badOffsets.Len() {
+		let e = T_OffsetParseErr(t, badOffsets[oi])
+		t.Equal(e.kind, err.GroveErrorKind.Parse, "bad offset kind for " + badOffsets[oi])
+		oi += 1
+	}
+
+	// ParseFormat validation errors.
+	let fmtErr = T_ParseFormatErr(t, "2023-02-29", "%Y-%m-%d")
+	t.Equal(fmtErr.kind, err.GroveErrorKind.Parse, "ParseFormat invalid date kind")
+	_ = T_ParseFormatErr(t, "2024-02-29 extra", "%Y-%m-%d")
+	_ = T_ParseFormatErr(t, "2024-13-01", "%Y-%m-%d")
+	_ = T_ParseFormatErr(t, "2024-02-29 25:00:00", "%Y-%m-%d %H:%M:%S")
+	_ = T_ParseFormatErr(t, "2024-02-29 12:00:00+25:00", "%Y-%m-%d %H:%M:%S%z")
+	_ = T_ParseFormatErr(t, "not a date", "%Y-%m-%d")
+	_ = T_ParseFormatErr(t, "02-29", "%m-%d")
+	_ = T_ParseFormatErr(t, "2024-02-29 12:00:00.1234567890", "%Y-%m-%d %H:%M:%S.%f")
+	_ = T_ParseFormatErr(t, "2024-02-29 12:00:00 XYZ", "%Y-%m-%d %H:%M:%S %Z")
+	_ = T_ParseFormatErr(t, "2024-02-29 12:00:00 +08", "%Y-%m-%d %H:%M:%S %z")
+}
+
+@Test
+fun TestHumanizeRelativeStrings(t: ^testing.Test) {
+	let ref = T_ParseRfc(t, "2024-06-15T12:00:00Z")
+	t.Equal(ref.Humanize(ref), "just now", "same instant")
+	t.Equal(ref.AddSeconds(-30).Humanize(ref), "just now", "30 seconds ago is just now")
+	t.Equal(ref.AddSeconds(30).Humanize(ref), "just now", "30 seconds ahead is just now")
+	t.Equal(ref.AddSeconds(-59).Humanize(ref), "just now", "59 seconds ago is just now")
+	t.Equal(ref.AddSeconds(-60).Humanize(ref), "1 minute ago", "one minute ago")
+	t.Equal(ref.AddSeconds(-300).Humanize(ref), "5 minutes ago", "five minutes ago")
+	t.Equal(ref.AddSeconds(300).Humanize(ref), "in 5 minutes", "in five minutes")
+	t.Equal(ref.AddSeconds(-3600).Humanize(ref), "1 hour ago", "one hour ago")
+	t.Equal(ref.AddSeconds(7200).Humanize(ref), "in 2 hours", "in two hours")
+	t.Equal(ref.AddSeconds(-7200).Humanize(ref), "2 hours ago", "two hours ago")
+	t.Equal(ref.AddSeconds(-86400).Humanize(ref), "1 day ago", "one day ago")
+	t.Equal(ref.AddSeconds(-3 * 86400).Humanize(ref), "3 days ago", "three days ago")
+	t.Equal(ref.AddSeconds(2 * 86400).Humanize(ref), "in 2 days", "in two days")
+	t.Equal(ref.AddSeconds(-30 * 86400).Humanize(ref), "1 month ago", "one month ago")
+	t.Equal(ref.AddSeconds(-90 * 86400).Humanize(ref), "3 months ago", "three months ago")
+	t.Equal(ref.AddSeconds(365 * 86400).Humanize(ref), "in 1 year", "one year ahead")
+	t.Equal(ref.AddSeconds(-3 * 365 * 86400).Humanize(ref), "3 years ago", "three years ago")
+}
+
+@Test
+fun TestNowUtcWallClockSanity(t: ^testing.Test) {
+	let now = DateTime.NowUtc()
+	t.Assert(now.UnixSeconds() > 1700000000, "wall clock after Nov 2023")
+	t.Assert(now.UnixSeconds() < 4000000000, "wall clock before 2096")
+	t.Assert(now.Year() >= 2023 && now.Year() <= 2096, "wall clock year sane")
+	t.Assert(now.Nanosecond() >= 0 && now.Nanosecond() < 1_000_000_000, "wall clock nanos in range")
+	t.Equal(now.Offset().seconds, 0, "now utc offset zero")
+	t.Assert(now.Millisecond() >= 0 && now.Millisecond() <= 999, "wall clock millis in range")
+
+	let offset = T_OffsetHours(t, 8)
+	let zoned = DateTime.NowWithOffset(offset)
+	t.Equal(zoned.Offset().seconds, 28800, "NowWithOffset stores offset")
+	let delta = zoned.UnixSeconds() - now.UnixSeconds()
+	t.Assert(delta >= -2 && delta <= 2, "NowWithOffset instant close to NowUtc")
+	t.Equal(zoned.AddSeconds(0).UnixSeconds(), zoned.UnixSeconds(), "NowWithOffset instant consistent")
+
+	// Local hour matches UTC hour shifted by +08:00.
+	let utcHour = now.Hour()
+	let localHour = zoned.Hour()
+	let expected = utcHour + 8
+	let expectedHour = if expected >= 24 { expected - 24 } else { expected }
+	let hourDelta = localHour - expectedHour
+	t.Assert(hourDelta >= -1 && hourDelta <= 1, "NowWithOffset local hour shifted by offset")
+
+	// System clock API stays comparable.
+	let sysNow = time.SystemTime.Now().UnixSeconds()
+	t.Assert(sysNow > 1700000000, "SystemTime wall clock sane")
+	let diff = now.UnixSeconds() - sysNow
+	t.Assert(diff >= -2 && diff <= 2, "NowUtc tracks SystemTime")
+}
+
+// --- Additional edge tests ---
+
+@Test
+fun TestOffsetValidationAndFormatting(t: ^testing.Test) {
+	let utc = Offset.Utc()
+	t.Equal(utc.seconds, 0, "Utc seconds")
+	t.Equal(utc.Format(), "Z", "Utc format")
+
+	let p8 = T_OffsetHours(t, 8)
+	t.Equal(p8.seconds, 28800, "Hours(8) seconds")
+	t.Equal(p8.Format(), "+08:00", "Hours(8) format")
+	let m5 = T_OffsetHours(t, -5)
+	t.Equal(m5.seconds, -18000, "Hours(-5) seconds")
+	t.Equal(m5.Format(), "-05:00", "Hours(-5) format")
+	t.Equal(T_OffsetHours(t, 23).Format(), "+23:00", "Hours(23) format")
+	t.Equal(T_OffsetHours(t, -23).Format(), "-23:00", "Hours(-23) format")
+	t.Equal(T_OffsetHours(t, 0).Format(), "Z", "Hours(0) format")
+
+	let p530 = T_OffsetHoursMinutes(t, 5, 30)
+	t.Equal(p530.seconds, 19800, "+05:30 seconds")
+	t.Equal(p530.Format(), "+05:30", "+05:30 format")
+	let m530 = T_OffsetHoursMinutes(t, -5, 30)
+	t.Equal(m530.seconds, -19800, "-05:30 seconds")
+	t.Equal(m530.Format(), "-05:30", "-05:30 format")
+	let p45m = T_OffsetHoursMinutes(t, 0, 45)
+	t.Equal(p45m.seconds, 2700, "+00:45 seconds")
+	t.Equal(p45m.Format(), "+00:45", "+00:45 format")
+
+	let parsedZ = Offset.Parse("Z") ?? Offset.Utc()
+	t.Equal(parsedZ.seconds, 0, "Parse Z")
+	let parsedColon = Offset.Parse("+08:00") ?? Offset.Utc()
+	t.Equal(parsedColon.seconds, 28800, "Parse +08:00")
+	t.Equal(parsedColon.Format(), "+08:00", "Parse +08:00 format")
+	let parsedNeg = Offset.Parse("-05:30") ?? Offset.Utc()
+	t.Equal(parsedNeg.seconds, -19800, "Parse -05:30")
+	let parsedCompact = Offset.Parse("-0530") ?? Offset.Utc()
+	t.Equal(parsedCompact.seconds, -19800, "Parse -0530")
+	let parsedZero = Offset.Parse("+00:00") ?? Offset.Utc()
+	t.Equal(parsedZero.seconds, 0, "Parse +00:00")
+	t.Equal(parsedZero.Format(), "Z", "Parse +00:00 format")
+	let parsedNegZero = Offset.Parse("-0000") ?? Offset.Utc()
+	t.Equal(parsedNegZero.seconds, 0, "Parse -0000")
+	let parsedLowerZ = Offset.Parse("z") ?? Offset.Utc()
+	t.Equal(parsedLowerZ.seconds, 0, "Parse lowercase z")
+
+	let fromPartsZ = DateTime.FromParts(2024, 1, 1, 0, 0, 0, parsedZ) ?? DateTime.FromUnixSeconds(0)
+	t.Equal(fromPartsZ.FormatRfc3339(), "2024-01-01T00:00:00Z", "FromParts with Z offset")
+}
+
+@Test
+fun TestFromPartsAndAccessors(t: ^testing.Test) {
+	let utc = Offset.Utc()
+	let fromParts = match DateTime.FromParts(2024, 2, 29, 12, 34, 56, utc) {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail("FromParts failed: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+	t.Equal(fromParts.UnixSeconds(), 1709210096, "FromParts epoch seconds")
+	t.Equal(fromParts.Year(), 2024, "FromParts year")
+	t.Equal(fromParts.Month(), 2, "FromParts month")
+	t.Equal(fromParts.Day(), 29, "FromParts day")
+	t.Equal(fromParts.Hour(), 12, "FromParts hour")
+	t.Equal(fromParts.Minute(), 34, "FromParts minute")
+	t.Equal(fromParts.Second(), 56, "FromParts second")
+	t.Equal(fromParts.Nanosecond(), 0, "FromParts nanos")
+	t.Equal(fromParts.Weekday(), Weekday.Thu, "FromParts weekday")
+	t.Equal(fromParts.FormatRfc3339(), "2024-02-29T12:34:56Z", "FromParts format")
+
+	let plus8 = T_OffsetHours(t, 8)
+	let zoned = match DateTime.FromParts(2024, 3, 1, 8, 0, 0, plus8) {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail("FromParts +08 failed: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+	t.Equal(zoned.UnixSeconds(), 1709251200, "FromParts +08 epoch")
+	t.Equal(zoned.Hour(), 8, "FromParts +08 local hour")
+	t.Equal(zoned.Weekday(), Weekday.Fri, "FromParts +08 weekday")
+	t.Equal(zoned.ToUtc().FormatRfc3339(), "2024-03-01T00:00:00Z", "FromParts +08 to utc")
+
+	let minus530 = T_OffsetHoursMinutes(t, -5, 30)
+	let shifted = zoned.WithOffset(minus530)
+	t.Equal(shifted.UnixSeconds(), zoned.UnixSeconds(), "WithOffset instant stable")
+	t.Equal(shifted.Year(), 2024, "WithOffset local year")
+	t.Equal(shifted.Month(), 2, "WithOffset local month")
+	t.Equal(shifted.Day(), 29, "WithOffset local day")
+	t.Equal(shifted.Hour(), 18, "WithOffset local hour")
+	t.Equal(shifted.Minute(), 30, "WithOffset local minute")
+	t.Equal(shifted.Weekday(), Weekday.Thu, "WithOffset local weekday")
+	t.Equal(shifted.FormatRfc3339(), "2024-02-29T18:30:00-05:30", "WithOffset format")
+	t.Equal(shifted.ToUtc().FormatRfc3339(), "2024-03-01T00:00:00Z", "WithOffset to utc")
+}
+
+@Test
+fun TestAddSecondsMinutesHoursDaysYearsAndBoundaries(t: ^testing.Test) {
+	let base = T_ParseRfc(t, "2024-02-29T12:00:00Z")
+	t.Equal(base.AddSeconds(30).FormatRfc3339(), "2024-02-29T12:00:30Z", "AddSeconds")
+	t.Equal(base.AddMinutes(1).FormatRfc3339(), "2024-02-29T12:01:00Z", "AddMinutes")
+	t.Equal(base.AddHours(1).FormatRfc3339(), "2024-02-29T13:00:00Z", "AddHours")
+	t.Equal(base.AddHours(24).FormatRfc3339(), "2024-03-01T12:00:00Z", "AddHours 24 crosses leap day")
+	t.Equal(base.AddDays(1).FormatRfc3339(), "2024-03-01T12:00:00Z", "AddDays crosses leap day")
+	t.Equal(base.AddDays(-1).FormatRfc3339(), "2024-02-28T12:00:00Z", "AddDays back")
+	t.Equal(base.AddHours(12).FormatRfc3339(), "2024-03-01T00:00:00Z", "AddHours crosses midnight")
+	t.Equal(base.AddMinutes(-60).FormatRfc3339(), "2024-02-29T11:00:00Z", "AddMinutes negative")
+	t.Equal(base.AddSeconds(-1).AddSeconds(1).FormatRfc3339(), base.FormatRfc3339(), "AddSeconds inverse")
+
+	let epoch = DateTime.FromUnixSeconds(0)
+	t.Equal(epoch.AddSeconds(-1).FormatRfc3339(), "1969-12-31T23:59:59Z", "AddSeconds before epoch")
+	t.Equal(epoch.AddDays(-1).FormatRfc3339(), "1969-12-31T00:00:00Z", "AddDays before epoch")
+	t.Equal(epoch.AddHours(-1).FormatRfc3339(), "1969-12-31T23:00:00Z", "AddHours before epoch")
+
+	let nanodt = T_ParseRfc(t, "2024-02-29T12:00:00.123456789+08:00")
+	let added = nanodt.AddSeconds(1)
+	t.Equal(added.Nanosecond(), 123456789, "AddSeconds preserves nanos")
+	t.Equal(added.Offset().seconds, 28800, "AddSeconds preserves offset")
+	t.Equal(added.FormatRfc3339(), "2024-02-29T12:00:01.123456789+08:00", "AddSeconds with offset format")
+	t.Equal(nanodt.AddDays(1).FormatRfc3339(), "2024-03-01T12:00:00.123456789+08:00", "AddDays with offset format")
+}
+
+@Test
+fun TestStartEndOfDayWithOffset(t: ^testing.Test) {
+	let zoned = T_ParseRfc(t, "2024-03-01T08:00:00.123+08:00")
+	let start = zoned.StartOfDay()
+	t.Equal(start.FormatRfc3339(), "2024-03-01T00:00:00+08:00", "start of day +08")
+	t.Equal(start.UnixSeconds(), 1709222400, "start of day +08 epoch")
+	t.Equal(start.Nanosecond(), 0, "start of day nanos")
+	t.Equal(start.Offset().seconds, 28800, "start of day keeps offset")
+	let end = zoned.EndOfDay()
+	t.Equal(end.FormatRfc3339(), "2024-03-01T23:59:59.999999999+08:00", "end of day +08")
+	t.Equal(end.UnixSeconds(), start.UnixSeconds() + 86399, "end of day epoch")
+	t.Equal(end.Nanosecond(), 999999999, "end of day nanos")
+	t.Equal(end.Offset().seconds, 28800, "end of day keeps offset")
+
+	let utc = T_ParseRfc(t, "2024-03-01T12:00:00Z")
+	t.Equal(utc.StartOfDay().FormatRfc3339(), "2024-03-01T00:00:00Z", "start of day utc")
+	t.Equal(utc.EndOfDay().FormatRfc3339(), "2024-03-01T23:59:59.999999999Z", "end of day utc")
+
+	// Start/end of day around a negative timestamp / pre-epoch date.
+	let preEpoch = DateTime.FromUnixSeconds(-1)
+	t.Equal(preEpoch.StartOfDay().FormatRfc3339(), "1969-12-31T00:00:00Z", "start of day pre-epoch")
+	t.Equal(preEpoch.EndOfDay().FormatRfc3339(), "1969-12-31T23:59:59.999999999Z", "end of day pre-epoch")
+
+	// Offset shifting local date across midnight.
+	let shifted = T_ParseRfc(t, "2024-03-01T00:30:00Z").WithOffset(T_OffsetHoursMinutes(t, -5, 30))
+	t.Equal(shifted.FormatRfc3339(), "2024-02-29T19:00:00-05:30", "shifted local date")
+	t.Equal(shifted.StartOfDay().FormatRfc3339(), "2024-02-29T00:00:00-05:30", "shifted start of day")
+}
+
+@Test
+fun TestDiffAndOrdering(t: ^testing.Test) {
+	let a = T_ParseRfc(t, "2024-03-01T00:00:00Z")
+	let b = T_ParseRfc(t, "2024-02-29T00:00:00Z")
+	t.Equal(a.DiffSeconds(b), 86400, "DiffSeconds positive")
+	t.Equal(b.DiffSeconds(a), -86400, "DiffSeconds negative")
+	t.Equal(a.DiffSeconds(a), 0, "DiffSeconds zero")
+	t.Assert(a.IsAfter(b), "a after b")
+	t.Assert(!a.IsBefore(b), "a not before b")
+	t.Assert(b.IsBefore(a), "b before a")
+	t.Assert(!b.IsAfter(a), "b not after a")
+	t.Assert(!a.IsBefore(a), "equal not before")
+	t.Assert(!a.IsAfter(a), "equal not after")
+	t.Assert(a == a.ToUtc(), "DateTime Eq on same instant")
+	t.Assert(a != b, "DateTime NotEqual on different instants")
+
+	// Same instant with a different offset is equal for instant comparisons.
+	let sameInstantWithOffset = a.WithOffset(T_OffsetHours(t, 8))
+	t.Assert(a == sameInstantWithOffset, "Eq ignores display offset")
+	t.Equal(a.DiffSeconds(sameInstantWithOffset), 0, "Diff ignores display offset")
+	t.Assert(!a.IsBefore(sameInstantWithOffset), "same instant not before")
+	t.Assert(!a.IsAfter(sameInstantWithOffset), "same instant not after")
+
+	// Sub-second ordering.
+	let aNanos = T_ParseRfc(t, "2024-03-01T00:00:00.000000001Z")
+	let aZero = T_ParseRfc(t, "2024-03-01T00:00:00Z")
+	t.Assert(aNanos.IsAfter(aZero), "nanos after zero nanos")
+	t.Assert(aZero.IsBefore(aNanos), "zero nanos before nanos")
+	t.Equal(aNanos.DiffSeconds(aZero), 0, "DiffSeconds truncates sub-second")
+}
+
+@Test
+fun TestFromUnixSecondsAndMillis(t: ^testing.Test) {
+	let zero = DateTime.FromUnixMillis(0)
+	t.Equal(zero.FormatRfc3339(), "1970-01-01T00:00:00Z", "millis zero")
+	t.Equal(zero.UnixMillis(), 0, "millis zero accessor")
+
+	let posMs = DateTime.FromUnixMillis(1500)
+	t.Equal(posMs.UnixSeconds(), 1, "1500ms unix seconds")
+	t.Equal(posMs.Nanosecond(), 500000000, "1500ms nanos")
+	t.Equal(posMs.Millisecond(), 500, "1500ms millis")
+	t.Equal(posMs.UnixMillis(), 1500, "1500ms accessor")
+	t.Equal(posMs.FormatRfc3339(), "1970-01-01T00:00:01.5Z", "1500ms format")
+
+	let negMs = DateTime.FromUnixMillis(-1500)
+	t.Equal(negMs.UnixSeconds(), -2, "-1500ms unix seconds")
+	t.Equal(negMs.Nanosecond(), 500000000, "-1500ms nanos")
+	t.Equal(negMs.Millisecond(), 500, "-1500ms millis")
+	t.Equal(negMs.UnixMillis(), -1500, "-1500ms accessor")
+	t.Equal(negMs.FormatRfc3339(), "1969-12-31T23:59:58.5Z", "-1500ms format")
+
+	let negOne = DateTime.FromUnixMillis(-1)
+	t.Equal(negOne.UnixSeconds(), -1, "-1ms unix seconds")
+	t.Equal(negOne.Nanosecond(), 999000000, "-1ms nanos")
+	t.Equal(negOne.Millisecond(), 999, "-1ms millis")
+	t.Equal(negOne.UnixMillis(), -1, "-1ms accessor")
+	t.Equal(negOne.FormatRfc3339(), "1969-12-31T23:59:59.999Z", "-1ms format")
+
+	let roundtrip = DateTime.FromUnixMillis(1709210096123)
+	t.Equal(roundtrip.UnixMillis(), 1709210096123, "millis roundtrip")
+	t.Equal(roundtrip.FormatRfc3339(), "2024-02-29T12:34:56.123Z", "millis roundtrip format")
+
+	let fromSec = DateTime.FromUnixSeconds(1709210096)
+	t.Equal(fromSec.FormatRfc3339(), "2024-02-29T12:34:56Z", "FromUnixSeconds format")
+}
+
+@Test
+fun TestDateAndTimeAndSpanTypes(t: ^testing.Test) {
+	let d = match Date.New(2024, 2, 29) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Date.New failed: " + e.ToString())
+			Date{ year: 1970; month: 1; day: 1 }
+		}
+	}
+	t.Equal(d.year, 2024, "Date year")
+	t.Equal(d.month, 2, "Date month")
+	t.Equal(d.day, 29, "Date day")
+	t.Assert(d.IsValid(), "Date valid")
+	t.Equal(d.Weekday(), Weekday.Thu, "Date weekday")
+	t.Equal(d.DaysInMonth(), 29, "Date DaysInMonth")
+	let next = d.AddDays(1)
+	t.Equal(next.year, 2024, "Date AddDays year")
+	t.Equal(next.month, 3, "Date AddDays month")
+	t.Equal(next.day, 1, "Date AddDays day")
+	let before = d.AddDays(-1)
+	t.Equal(before.month, 2, "Date AddDays -1 month")
+	t.Equal(before.day, 28, "Date AddDays -1 day")
+
+	match Date.New(2023, 2, 29) {
+		.Ok(_) => t.Fail("Date.New should reject 2023-02-29")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "Date.New invalid kind")
+	}
+	t.Assert(!Date{ year: 2023; month: 2; day: 29 }.IsValid(), "invalid Date struct IsValid")
+	t.Assert(!Date{ year: 2024; month: 13; day: 1 }.IsValid(), "invalid month Date IsValid")
+
+	let tm = match Time.New(23, 59, 59, 999999999) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Time.New failed: " + e.ToString())
+			Time{
+				hour: 0
+				minute: 0
+				second: 0
+				nanos: 0
+			}
+		}
+	}
+	t.Equal(tm.hour, 23, "Time hour")
+	t.Equal(tm.minute, 59, "Time minute")
+	t.Equal(tm.second, 59, "Time second")
+	t.Equal(tm.nanos, 999999999, "Time nanos")
+	t.Assert(tm.IsValid(), "Time valid")
+	match Time.New(24, 0, 0, 0) {
+		.Ok(_) => t.Fail("Time.New should reject hour 24")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "Time.New invalid hour kind")
+	}
+	match Time.New(0, 0, 0, -1) {
+		.Ok(_) => t.Fail("Time.New should reject negative nanos")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "Time.New invalid nanos kind")
+	}
+	t.Assert(!Time{
+		hour: 0
+		minute: 60
+		second: 0
+		nanos: 0
+	}.IsValid(), "invalid Time struct IsValid")
+
+	let zero = Span.Zero()
+	t.Assert(zero.IsZero(), "Span.Zero is zero")
+	t.Equal(zero.AsSeconds(), 0, "Span zero seconds")
+	t.Equal(zero.AsMillis(), 0, "Span zero millis")
+	let enough = Span.FromSeconds(90)
+	t.Equal(enough.seconds, 90, "Span.FromSeconds seconds")
+	t.Equal(enough.nanos, 0, "Span.FromSeconds nanos")
+	let msSpan = Span.FromMillis(1500)
+	t.Equal(msSpan.seconds, 1, "Span.FromMillis seconds")
+	t.Equal(msSpan.nanos, 500000000, "Span.FromMillis nanos")
+	t.Equal(msSpan.AsMillis(), 1500, "Span.FromMillis AsMillis")
+	let negSpan = Span.FromMillis(-1500)
+	t.Equal(negSpan.seconds, -2, "negative Span seconds")
+	t.Equal(negSpan.nanos, 500000000, "negative Span nanos")
+	t.Equal(negSpan.AsMillis(), -1500, "negative Span AsMillis")
+	t.Equal(negSpan.Abs().seconds, 1, "Span.Abs seconds")
+	t.Equal(negSpan.Abs().nanos, 500000000, "Span.Abs nanos")
+
+	let start = DateTime.FromUnixSeconds(100)
+	let finish = DateTime.FromUnixMillis(101500)
+	let between = Span.Between(start, finish)
+	t.Equal(between.seconds, 1, "Span.Between seconds")
+	t.Equal(between.nanos, 500000000, "Span.Between nanos")
+	t.Equal(between.AsMillis(), 1500, "Span.Between millis")
+	let reverse = Span.Between(finish, start)
+	t.Equal(reverse.seconds, -2, "reverse Span.Between seconds")
+	t.Equal(reverse.nanos, 500000000, "reverse Span.Between nanos")
+	t.Equal(reverse.AsMillis(), -1500, "reverse Span.Between millis")
+}
