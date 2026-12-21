@@ -38,15 +38,6 @@ version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "draw2d"
-git = "https://github.com/lin-community/draw2d.git"
-requested = "version:>=0.1.3"
-rev = "6a7defa6c42040999bf940ce3bf8d310a2a64caa"
-pkg = "lin-community/draw2d"
-version = "0.1.3"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
 requested = "version:>=0.2.1"
@@ -89,15 +80,6 @@ requested = "version:>=0.1.3"
 rev = "7eba7c0dbab7196a8eeee472aebd2b6d2c67a890"
 pkg = "lin-community/progress"
 version = "0.1.3"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "prompt"
-git = "https://github.com/lin-community/prompt.git"
-requested = "version:>=0.1.2"
-rev = "9665a0154405ca4e8635475c4efa9ed54c3b8e8d"
-pkg = "lin-community/prompt"
-version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

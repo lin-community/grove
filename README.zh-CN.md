@@ -152,21 +152,21 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
 - **`grove.config.WithEnv` 只覆盖已存在的叶路径。** Lin `0.19.x` 的 `std.os` 没有 `Environ()` 枚举；文件中不存在的键请用 `WithEnvKeys` 或 `WithEnvMap` 注入。`.env` 解析会先做严格语法归一化再调用锁定版 `dotenv 0.1.2`（见 `src/config/config.lin` 中 `WORKAROUND(lin)`）。`LoadFiles` 使用默认上限。
 - **`grove.tmpl` 保持精简。** 支持 `{{ expr }}`、`{% if/elif/else/endif %}`、`{% for x in arr %}`（可带 `else`）、`{# 注释 #}`、`-` 空白裁剪、过滤器（`upper`、`lower`、`trim`、`length`、`default`、`join`、`replace`、`escape`、`safe`）以及 `loop.index/index0/first/last/length`；不支持模板继承/include/宏或映射遍历。
-- **`grove.img` 解码限制。** PNG 在解码前预校验 IHDR 尺寸；JPEG/WebP 在解码后校验尺寸；编码输入大小始终受 `lim.maxBytes` 限制。（`png 0.1.0` 没有 `DecodeWithLimit`。）
+- **`grove.img` 解码限制。** PNG 在解码前预校验 IHDR 尺寸与解压后 IDAT 扫描行上限；JPEG/WebP 在解码前预解析帧头并校验尺寸；编码输入大小始终受 `lim.maxBytes` 限制。（`png 0.1.0` 没有 `DecodeWithLimit`，Grove 通过 `gzip.ZlibDecompressWithLimit` 预检 IDAT。）
 - **Lin 0.19.x 测试发现。** `lin test --no-cache .` 不会递归发现子目录测试，需按 `src/<mod>` 显式执行 check/test。
 - **目标基线。** 本版本面向 Lin `0.19.x`（`lin >=0.19.3`，已在官方 `0.19.4` 验证），不使用 Lin `0.20`-dev 专属 API。
 
 ## 开发门禁
 
 ```bash
-export LIN_HOME=/Users/xcmrfc/GolandProjects/lin-community/lin/.lin/toolchains/0.19.4
-LIN=$LIN_HOME/bin/lin
-$LIN fmt --check .
-$LIN check --deny-warnings .
+lin --version   # 已在官方 0.19.4 验证
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
 for m in err limits http config cli img datetime html tmpl; do
-  $LIN check --deny-warnings src/$m && $LIN test --no-cache src/$m || exit 1
+  lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
 done
-for ex in examples/*.lin; do $LIN check --deny-warnings "$ex" || exit 1; done
+for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
 ## 许可证

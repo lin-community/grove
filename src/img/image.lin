@@ -82,6 +82,9 @@ fun ImgCopyImage(src: Image) -> Image {
 }
 
 fun ImgValidateLimits(lim: limits.Limits, op: String) -> Unit ! err.GroveError {
+	if lim.maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, op, "maxBytes must be > 0"))
+	}
 	if lim.maxImageDim <= 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, op, "maxImageDim must be > 0"))
 	}

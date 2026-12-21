@@ -7,6 +7,9 @@
 //! - `import grove.config`
 //! - `import grove.cli`
 //! - `import grove.img`
+//! - `import grove.datetime`
+//! - `import grove.html`
+//! - `import grove.tmpl`
 
 pub const VERSION: String = "0.1.0"
 

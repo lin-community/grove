@@ -2,6 +2,7 @@
 
 import grove.err
 import grove.limits
+import gzip
 import std.fs
 import std.testing
 
@@ -129,6 +130,72 @@ fun T_RemoveTempDir(t: ^testing.Test, dir: String) {
 		.Ok(_) => .()
 		.Err(e) => t.Fail("failed to clean temp dir: " + e.ToString())
 	}
+}
+
+fun T_AppendU32BE(out: List[U8], v: I64) {
+	out.Push((v >> 24 & 0xFF) as U8)
+	out.Push((v >> 16 & 0xFF) as U8)
+	out.Push((v >> 8 & 0xFF) as U8)
+	out.Push((v & 0xFF) as U8)
+}
+
+fun T_AppendU32LE(out: List[U8], v: I64) {
+	out.Push((v & 0xFF) as U8)
+	out.Push((v >> 8 & 0xFF) as U8)
+	out.Push((v >> 16 & 0xFF) as U8)
+	out.Push((v >> 24 & 0xFF) as U8)
+}
+
+fun T_AppendAscii(out: List[U8], s: String) {
+	var i: I64 = 0
+	for i < s.Len() {
+		out.Push(s.ByteAt(i))
+		i += 1
+	}
+}
+
+fun T_AppendPngChunk(out: List[U8], chunkType: String, payload: List[U8]) {
+	let typeAndPayload: List[U8] = []
+	T_AppendAscii(typeAndPayload, chunkType)
+	var i: I64 = 0
+	for i < payload.Len() {
+		typeAndPayload.Push(payload[i])
+		i += 1
+	}
+	T_AppendU32BE(out, payload.Len())
+	i = 0
+	for i < typeAndPayload.Len() {
+		out.Push(typeAndPayload[i])
+		i += 1
+	}
+	let crc = gzip.Crc32(typeAndPayload)
+	T_AppendU32BE(out, crc as I64)
+}
+
+fun T_AppendWebpChunk(out: List[U8], fourcc: String, payload: List[U8]) {
+	T_AppendAscii(out, fourcc)
+	T_AppendU32LE(out, payload.Len())
+	var i: I64 = 0
+	for i < payload.Len() {
+		out.Push(payload[i])
+		i += 1
+	}
+	if payload.Len() & 1 != 0 {
+		out.Push(0 as U8)
+	}
+}
+
+fun T_BuildWebp(body: List[U8]) -> List[U8] {
+	let out: List[U8] = []
+	T_AppendAscii(out, "RIFF")
+	T_AppendU32LE(out, 4 + body.Len())
+	T_AppendAscii(out, "WEBP")
+	var i: I64 = 0
+	for i < body.Len() {
+		out.Push(body[i])
+		i += 1
+	}
+	out
 }
 
 // --- Required G-4 tests ---
@@ -767,4 +834,105 @@ fun TestImageColorFromHexAndBlendEdges(t: ^testing.Test) {
 	T_AssertPixel(t, d, 1, 1, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "SetPixel in bounds")
 	t.Assert(d.GetPixel(-1, 0) == .None, "GetPixel negative returns None")
 	t.Assert(d.GetPixel(2, 2) == .None, "GetPixel oob returns None")
+}
+
+// --- Pre-release security and limit validation tests ---
+
+@Test
+fun TestImagePngIdatBombRejectedBeforeDecode(t: ^testing.Test) {
+	// Valid 1x1 RGBA IHDR gives a 5-byte scanline bound (1 * (1 + 1 * 4));
+	// a tiny zlib IDAT expanding to 64 KiB must be rejected before png.Decode.
+	let zeros: List[U8] = []
+	var i: I64 = 0
+	for i < 65536 {
+		zeros.Push(0 as U8)
+		i += 1
+	}
+	let compressed = gzip.ZlibCompress(zeros)
+	t.Assert(compressed.Len() < 1024, "bomb IDAT should stay small when compressed")
+	let pngBytes: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	let ihdr: List[U8] = [0 as U8, 0 as U8, 0 as U8, 1 as U8, 0 as U8, 0 as U8, 0 as U8, 1 as U8, 8 as U8, 6 as U8, 0 as U8, 0 as U8, 0 as U8]
+	T_AppendPngChunk(pngBytes, "IHDR", ihdr)
+	T_AppendPngChunk(pngBytes, "IDAT", compressed)
+	T_AppendPngChunk(pngBytes, "IEND", [])
+	t.Equal(DetectFormat(pngBytes), Format.Png)
+	let eBomb = T_ExpectImageErr(t, Decode(pngBytes), "png IDAT bomb")
+	t.Equal(eBomb.kind, err.GroveErrorKind.LimitExceeded)
+	t.Assert(ImgContainsSubstring(eBomb.message, "scanline limit"), "bomb error should mention scanline limit: " + eBomb.message)
+
+	// A genuine 1x1 PNG still decodes, proving the precheck bound is not too tight.
+	let onePixels: List[U8] = [10 as U8, 20 as U8, 30 as U8, 255 as U8]
+	let one = match Image.FromRgba(1, 1, onePixels) {
+		.Ok(v) => v
+		.Err(eCreate) => {
+			t.Fail("create 1x1 failed: " + eCreate.ToString())
+			T_FallbackImage()
+		}
+	}
+	let onePng = T_ExpectEncode(t, one, .Png, "1x1 PNG encode")
+	let dec = T_ExpectDecode(t, onePng, "1x1 PNG decode")
+	T_AssertPixel(t, dec, 0, 0, 10 as U8, 20 as U8, 30 as U8, 255 as U8, "1x1 PNG round trip")
+}
+
+@Test
+fun TestImageJpegOversizedHeaderRejectedBeforeDecode(t: ^testing.Test) {
+	// SOI + SOF0 declaring width=65 (> maxImageDim=64), height=1.
+	let jpg: List[U8] = [0xFF as U8, 0xD8 as U8, 0xFF as U8, 0xC0 as U8, 0x00 as U8, 0x0B as U8, 0x08 as U8, 0x00 as U8, 0x01 as U8, 0x00 as U8, 0x41 as U8, 0x01 as U8, 0x01 as U8, 0x11 as U8, 0x00 as U8]
+	t.Equal(DetectFormat(jpg), Format.Jpeg)
+	let lim = limits.Limits{ maxImageDim: 64 }
+	let eJpg = T_ExpectImageErr(t, DecodeWith(jpg, lim), "oversized jpeg")
+	t.Equal(eJpg.kind, err.GroveErrorKind.LimitExceeded)
+	t.Assert(ImgContainsSubstring(eJpg.message, "maxImageDim"), "jpeg error should mention maxImageDim: " + eJpg.message)
+}
+
+@Test
+fun TestImageWebpOversizedHeadersRejectedBeforeDecode(t: ^testing.Test) {
+	let lim = limits.Limits{ maxImageDim: 64 }
+
+	// VP8L header with width-1=64 (width=65) and height-1=0 (height=1).
+	let vp8lPayload: List[U8] = [0x2F as U8, 0x40 as U8, 0x00 as U8, 0x00 as U8, 0x00 as U8]
+	let vp8lBody: List[U8] = []
+	T_AppendWebpChunk(vp8lBody, "VP8L", vp8lPayload)
+	let vp8l = T_BuildWebp(vp8lBody)
+	t.Equal(DetectFormat(vp8l), Format.Webp)
+	let eVp8l = T_ExpectImageErr(t, DecodeWith(vp8l, lim), "oversized vp8l")
+	t.Equal(eVp8l.kind, err.GroveErrorKind.LimitExceeded)
+	t.Assert(ImgContainsSubstring(eVp8l.message, "maxImageDim"), "vp8l error should mention maxImageDim: " + eVp8l.message)
+
+	// VP8X canvas width-1=64 (width=65), height-1=0, followed by a valid 1x1 VP8L so
+	// success would occur if the VP8X precheck were missing.
+	let vp8xPayload: List[U8] = [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0x40 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	let vp8xBody: List[U8] = []
+	T_AppendWebpChunk(vp8xBody, "VP8X", vp8xPayload)
+	let oneVp8l: List[U8] = [0x2F as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8]
+	T_AppendWebpChunk(vp8xBody, "VP8L", oneVp8l)
+	let vp8x = T_BuildWebp(vp8xBody)
+	t.Equal(DetectFormat(vp8x), Format.Webp)
+	let eVp8x = T_ExpectImageErr(t, DecodeWith(vp8x, lim), "oversized vp8x")
+	t.Equal(eVp8x.kind, err.GroveErrorKind.LimitExceeded)
+	t.Assert(ImgContainsSubstring(eVp8x.message, "maxImageDim"), "vp8x error should mention maxImageDim: " + eVp8x.message)
+}
+
+@Test
+fun TestImageDecodeWithRejectsInvalidLimits(t: ^testing.Test) {
+	let img = T_MakeSampleImage(t)
+	let bytes = T_ExpectEncode(t, img, .Png, "PNG for invalid limits")
+	t.Equal(T_ExpectImageErr(t, DecodeWith(bytes, limits.Limits{ maxBytes: 0 }), "decode maxBytes 0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, DecodeWith(bytes, limits.Limits{ maxBytes: -1 }), "decode maxBytes negative").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, DecodeWith(bytes, limits.Limits{ maxImageDim: 0 }), "decode maxImageDim 0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, DecodeWith(bytes, limits.Limits{ maxImagePixels: 0 }), "decode maxImagePixels 0").kind, err.GroveErrorKind.InvalidConfig)
+	// Entry validation runs before format detection / size checks.
+	t.Equal(T_ExpectImageErr(t, DecodeWith([], limits.Limits{ maxBytes: 0 }), "decode empty invalid limits").kind, err.GroveErrorKind.InvalidConfig)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestImageOpenWithRejectsInvalidLimits(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let filePath = dir + "/anything.png"
+	t.Equal(T_ExpectImageErr(t, OpenWith(filePath, limits.Limits{ maxBytes: 0 }), "open maxBytes 0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, OpenWith(filePath, limits.Limits{ maxBytes: -5 }), "open maxBytes negative").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, OpenWith(filePath, limits.Limits{ maxImageDim: 0 }), "open maxImageDim 0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, OpenWith(filePath, limits.Limits{ maxImagePixels: 0 }), "open maxImagePixels 0").kind, err.GroveErrorKind.InvalidConfig)
+	T_RemoveTempDir(t, dir)
 }

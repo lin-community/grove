@@ -152,21 +152,21 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 - **`grove.datetime` uses fixed offsets only.** Supported range is `0001-01-01` through `9999-12-31`; there is no IANA timezone database or DST handling. `Offset` is a fixed `-86400..+86400` seconds value.
 - **`grove.config.WithEnv` only overrides existing leaf paths.** Lin `0.19.x` `std.os` has no `Environ()` enumeration; use `WithEnvKeys` or `WithEnvMap` to inject keys absent from the file. `.env` parsing normalizes strict syntax before calling locked `dotenv 0.1.2` (see `WORKAROUND(lin)` in `src/config/config.lin`). `LoadFiles` uses default limits.
 - **`grove.tmpl` is intentionally small.** Supports `{{ expr }}`, `{% if/elif/else/endif %}`, `{% for x in arr %}` (with optional `else`), `{# comments #}`, `-` whitespace trim, filters (`upper`, `lower`, `trim`, `length`, `default`, `join`, `replace`, `escape`, `safe`), and `loop.index/index0/first/last/length`. It has no template inheritance/include/macros or map iteration.
-- **`grove.img` decode limits.** PNG IHDR dimensions are pre-validated before decoding; JPEG/WebP dimensions are validated after decoding. Encoded input size is always capped by `lim.maxBytes`. (`png 0.1.0` has no `DecodeWithLimit`.)
+- **`grove.img` decode limits.** PNG IHDR dimensions and the decompressed IDAT scanline cap are pre-validated before decoding; JPEG/WebP frame dimensions are parsed from headers and validated before decoding. Encoded input size is always capped by `lim.maxBytes`. (`png 0.1.0` has no `DecodeWithLimit`, so Grove pre-checks IDAT via `gzip.ZlibDecompressWithLimit`.)
 - **Lin 0.19.x test discovery.** `lin test --no-cache .` does not recursively discover tests in submodule directories; run checks/tests per `src/<mod>`.
 - **Target baseline.** This release targets Lin `0.19.x` (`lin >=0.19.3`, verified on official `0.19.4`); no Lin `0.20`-dev-only APIs are used.
 
 ## Development Gates
 
 ```bash
-export LIN_HOME=/Users/xcmrfc/GolandProjects/lin-community/lin/.lin/toolchains/0.19.4
-LIN=$LIN_HOME/bin/lin
-$LIN fmt --check .
-$LIN check --deny-warnings .
+lin --version   # verified on official 0.19.4
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
 for m in err limits http config cli img datetime html tmpl; do
-  $LIN check --deny-warnings src/$m && $LIN test --no-cache src/$m || exit 1
+  lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
 done
-for ex in examples/*.lin; do $LIN check --deny-warnings "$ex" || exit 1; done
+for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
 ## License

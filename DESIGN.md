@@ -66,14 +66,14 @@ Notes:
 - `Limits.Validate()` rejects non-positive byte/header/depth/image/timeout values and negative `maxRedirects` with `.InvalidConfig`. `ReadFileBounded` also rejects negative `maxBytes` with `.InvalidInput`.
 - **Files**: `ReadFileBounded` reads in 32 KiB chunks, retries `Interrupted`, stops as soon as the next chunk would exceed `maxBytes`, and closes the file on every return path. Config and image file loaders use it.
 - **HTTP**: request header names/values reject CR/LF/NUL (header injection); request targets are validated; response head/body/chunked/close-delimited reads are bounded by `maxHeaderBytes`/`maxResponseBytes`; gzip decompression uses `GzipDecompressWithLimit`; redirects cap at `maxRedirects`, resolve relative `Location`, and strip `Authorization`/`Cookie` (and stale `Host`) across origins; retries apply only to idempotent `GET`/`HEAD`/`OPTIONS` with capped linear backoff.
-- **Images**: dimensions validated with division (`width > maxImagePixels / height`) plus a 64-bit byte-size overflow guard, avoiding overflowing multiplication; encoded input capped by `maxBytes`; PNG IHDR dimensions pre-validated before decode; pixel writes/shapes clip to bounds and safe-add/sub guards prevent coordinate overflow; SrcOver rounding matches `draw2d.AlphaBlendRgba`.
+- **Images**: dimensions validated with division (`width > maxImagePixels / height`) plus a 64-bit byte-size overflow guard, avoiding overflowing multiplication; encoded input capped by `maxBytes`; PNG IHDR dimensions and IDAT decompressed scanline volume pre-validated with `gzip.ZlibDecompressWithLimit` before decode; JPEG/WebP frame dimensions pre-parsed from headers and validated before decode; pixel writes/shapes clip to bounds and safe-add/sub guards prevent coordinate overflow; SrcOver rounding matches `draw2d.AlphaBlendRgba`.
 - **HTML / templates**: input and rendered output are capped by `maxBytes`; template nesting and expression depth by `maxDepth`; HTML `ParseWith` validates limits and input size.
 - **CLI**: parser is pure (no OS dependency, `ParseArgs` is deterministic); interactive prompts read/write via `std.io.Reader`/`Writer` for headless tests, never spawning `stty`.
 
 ## Pure-Lin Boundary and Dependencies
 
 - Non-test source contains no `std.ffi`, `@Extern`, `@Link`, no `curl`, and no `stty`; all dependencies are pure Lin.
-- Dependency edges: `err` (none), `limits` (`std.fs`), `http` (`url`, `tls`, `gzip`, `bytes`, `std.net`, `std.encoding`, `std.json`), `config` (`toml`, `yaml`, `dotenv`, `std.fs/os/path/json`), `cli` (`ansi`, `table`, `progress`, `std.io/os`), `img` (`png`, `image`, `std.fs/path`), `datetime`/`html`/`tmpl` (Grove core + `std.strings` only).
+- Dependency edges: `err` (none), `limits` (`std.fs`), `http` (`url`, `tls`, `gzip`, `bytes`, `yaml`, `std.net`, `std.encoding`, `std.strings`, `std.json`, `std.time`), `config` (`toml`, `yaml`, `dotenv`, `std.fs/os/path/json`), `cli` (`ansi`, `table`, `progress`, `std.io/os`), `img` (`png`, `image`, `std.fs/path`), `datetime` (`std.time`, `std.strings`), `html`/`tmpl` (`std.strings`).
 - **No `font` dependency in 0.1.0** (see Known Limitations).
 - Target gating: HTTP client is `@file:When(BuildTarget.HAS_NET)`; file/process helpers are `@When(BuildTarget.HAS_FS)` / `@When(BuildTarget.HAS_PROCESS)` so zero-dep modules remain usable on restricted targets.
 
@@ -85,5 +85,5 @@ Notes:
 - `datetime` covers `0001..9999` with fixed offsets only (no tzdb/DST).
 - `config.WithEnv` cannot discover env-only keys on Lin 0.19.x (no `std.os.Environ()`); use `WithEnvKeys`/`WithEnvMap`. `.env` parsing normalizes syntax for locked `dotenv 0.1.2`. `LoadFiles` uses default limits.
 - `tmpl` has no inheritance/include/macros or map iteration; `for` over non-array uses the `else` branch.
-- `img` PNG decode pre-validates IHDR but `png 0.1.0` lacks `DecodeWithLimit`; JPEG/WebP dimensions are validated after decode (encoded bytes still bounded).
+- `img` decode pre-validates PNG IHDR plus IDAT scanline volume (via `gzip.ZlibDecompressWithLimit`) and JPEG/WebP header dimensions before decode because `png 0.1.0` lacks `DecodeWithLimit`; encoded bytes remain bounded by `maxBytes`.
 - Lin 0.19.x `lin test --no-cache .` does not recurse into submodule test directories; run per `src/<mod>`. Release targets Lin 0.19.x (`>=0.19.3`, verified on `0.19.4`), not 0.20-dev APIs.
