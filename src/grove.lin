@@ -14,7 +14,7 @@
 //! - `import grove.crypto`
 //! - `import grove.archive`
 
-pub const VERSION: String = "0.1.0"
+pub const VERSION: String = "0.2.0"
 
 pub fun Version() -> String {
 	VERSION
