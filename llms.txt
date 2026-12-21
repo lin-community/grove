@@ -1,12 +1,13 @@
 # grove 0.1.0 — AI Quick Reference (llms.txt)
 
-> Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, and templates, with one error model and safe default limits.
+> Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities, with one error model and safe default limits.
 
 - Package: `lin-community/grove` `0.1.0`; requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
-- Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`).
-- Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`.
-- Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`.
-- Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl`).
+- Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); 12 submodules: `err limits http config cli img datetime html tmpl testing crypto archive`.
+- Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`. Assertions in `grove.testing` fail via `t.Fail` instead.
+- Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
+- Published dependency floors: `crypto >=0.1.3`, `tar >=0.1.6`, `zip >=0.1.0`, `gzip >=0.2.1`; no `font` dependency in 0.1.0. Pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive`).
 
 ## grove.err — unified error model
 `import grove.err`
@@ -161,6 +162,87 @@ pub fun Render(src: String, ctx: Context) -> String ! err.GroveError; pub fun Re
 ```
 Syntax: `{{ expr }}` (auto-escaped; `| safe`), `{% if c %}...{% elif c2 %}...{% else %}...{% endif %}`, `{% for x in arr %}...{% else %}...{% endfor %}` (arrays only; `loop.index/index0/first/last/length`), `{# comment #}`, trim with `-` (`{{- -}}`, `{%- -%}`). Paths `a.b.0`; ops `== != < <= > >= and or not && || !`; filters `upper lower trim length default(x) join(sep) replace(old,new) escape safe`.
 
+## grove.testing — diagnostic assertions, temp workspace, snapshots
+`import grove.testing` (assertions take `t: ^std.testing.Test`; errors/ops format expected/actual, line diffs or hex windows before `t.Fail`)
+```lin
+// Formatters
+pub fun HexByte(b: U8) -> String; pub fun ErrorKindName(kind: err.GroveErrorKind) -> String; pub fun QuoteText(s: String) -> String
+pub fun FormatValue[T](value: T) -> String; pub fun FormatStringDiff(expected: String, actual: String) -> String
+pub fun FormatHexWindow(data: List[U8], offset: I64, radius: I64) -> String; pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String
+// Assertions (Eq/Ne require T: Eq; use EqFormatted for custom structs; Lin 0.19.4 primitives lack ToString trait)
+pub fun Eq[T](t: ^testing.Test, actual: T, expected: T, label: String) where T: Eq
+pub fun Ne[T](t: ^testing.Test, actual: T, notExpected: T, label: String) where T: Eq
+pub fun EqFormatted[T](t: ^testing.Test, actual: T, expected: T, label: String, format: (T) -> String) where T: Eq
+pub fun ApproxEq(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: String)
+pub fun Contains(t: ^testing.Test, haystack: String, needle: String, label: String); pub fun NotContains(t: ^testing.Test, haystack: String, needle: String, label: String)
+pub fun StartsWith(t: ^testing.Test, haystack: String, prefix: String, label: String); pub fun EndsWith(t: ^testing.Test, haystack: String, suffix: String, label: String)
+pub fun BytesEq(t: ^testing.Test, actual: List[U8], expected: List[U8], label: String)
+pub fun Ok[T, E](t: ^testing.Test, res: Result[T, E], label: String) -> ?T; pub fun Err[T, E](t: ^testing.Test, res: Result[T, E], label: String) -> ?E
+pub fun ErrKind[T](t: ^testing.Test, res: T ! err.GroveError, expected: err.GroveErrorKind, label: String)
+pub fun Some[T](t: ^testing.Test, opt: ?T, label: String) -> ?T; pub fun None[T](t: ^testing.Test, opt: ?T, label: String)
+// TempWorkspace (root = t.TempDir(); relative paths only; rejects empty/NUL/absolute/drive/'..')
+pub struct TempWorkspace { pub root: String }
+pub fun TempWorkspace.New(t: ^testing.Test) -> TempWorkspace; pub fun TempWorkspace.Root(self) -> String
+pub fun TempWorkspace.Path(self, relPath: String) -> String ! err.GroveError
+pub fun TempWorkspace.WriteText(self, relPath: String, content: String) -> String ! err.GroveError
+pub fun TempWorkspace.WriteBytes(self, relPath: String, data: List[U8]) -> String ! err.GroveError
+pub fun TempWorkspace.ReadText(self, relPath: String) -> String ! err.GroveError; pub fun TempWorkspace.ReadBytes(self, relPath: String) -> List[U8] ! err.GroveError
+pub fun TempWorkspace.Exists(self, relPath: String) -> Bool; pub fun TempWorkspace.Cleanup(self) -> Unit ! err.GroveError
+// Golden snapshots (update=true writes; otherwise compares lines and fails at first diff)
+pub fun WriteSnapshotFile(snapshotPath: String, content: String) -> Unit ! err.GroveError
+pub fun ReadSnapshotFile(snapshotPath: String) -> String ! err.GroveError
+pub fun AssertSnapshot(t: ^testing.Test, snapshotPath: String, actual: String, update: Bool)
+```
+
+## grove.crypto — high-level security primitives
+`import grove.crypto`
+```lin
+// Hashes (lowercase hex)
+pub fun Sha256Hex(data: List[U8]) -> String; pub fun Sha256Text(text: String) -> String
+pub fun Sha512Hex(data: List[U8]) -> String; pub fun Sha512Text(text: String) -> String
+// HMAC-SHA256 (lowercase hex) + constant-time verify (strict hex decode first; malformed hex -> false)
+pub fun HmacSha256Hex(key: List[U8], data: List[U8]) -> String; pub fun HmacSha256Text(key: String, text: String) -> String
+pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) -> Bool
+pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool
+// OS CSPRNG (GenerateKey = 32 bytes; RandomBytes n in 1..1_048_576; RandomHex = nBytes*2 hex chars)
+pub fun GenerateKey() -> List[U8] ! err.GroveError; pub fun RandomBytes(n: I64) -> List[U8] ! err.GroveError; pub fun RandomHex(nBytes: I64) -> String ! err.GroveError
+// AEAD: 32-byte key required; fresh random nonce per call; decrypt failure = uniform vague .InvalidInput
+// Encrypt output: nonce(24) || ciphertext || tag(16); EncryptText = unpadded Base64URL token
+pub fun Encrypt(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError
+pub fun Decrypt(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError
+pub fun EncryptText(key32: List[U8], text: String) -> String ! err.GroveError; pub fun DecryptText(key32: List[U8], token: String) -> String ! err.GroveError
+// AES-256-GCM: output nonce(12) || ciphertext || tag(16)
+pub fun EncryptAesGcm(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError
+pub fun DecryptAesGcm(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError
+// KDF: HKDF length 1..8160; PBKDF2 rejects iterations < 10_000, length 1..1_048_576
+pub fun DeriveKeyHkdf(ikm: List[U8], salt: List[U8], info: String, length: I64) -> List[U8] ! err.GroveError
+pub fun DeriveKeyPbkdf2(password: String, salt: List[U8], iterations: I64, length: I64) -> List[U8] ! err.GroveError
+// Ed25519 signatures (seed 32B; signature 64B; Verify returns false on malformed/invalid)
+pub struct SigningKey { pub seed: List[U8]; pub publicKey: List[U8] }
+pub fun GenerateSigningKey() -> SigningKey ! err.GroveError
+pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError
+pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool
+```
+
+## grove.archive — safe ZIP/TAR/TAR.GZ/GZIP utilities
+`import grove.archive` (extraction validates all paths/budgets before writing; symlinks always rejected)
+```lin
+pub enum ArchiveFormat { Auto Zip Tar TarGz Gz }
+pub struct ArchiveEntry { pub path: String; pub data: List[U8]; pub isDir: Bool = false; pub mode: I64 = 420 }
+// Defaults: maxEntryBytes=64 MiB, maxTotalBytes=256 MiB, maxEntries=10_000, allowSymlinks=false
+pub struct ExtractOptions { pub maxEntryBytes: I64 = limits.DEFAULT_MAX_BYTES; pub maxTotalBytes: I64 = 268_435_456; pub maxEntries: I64 = 10_000; pub allowSymlinks: Bool = false }
+pub fun ExtractOptions.Default() -> ExtractOptions
+pub fun DetectFormat(data: List[U8], fileNameHint: String) -> ArchiveFormat
+pub fun GzipBytes(data: List[U8]) -> List[U8]; pub fun GunzipBytes(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError
+pub fun ListEntries(archiveBytes: List[U8], fmt: ArchiveFormat) -> List[String] ! err.GroveError
+pub fun PackBytes(entries: List[ArchiveEntry], fmt: ArchiveFormat) -> List[U8] ! err.GroveError
+pub fun UnpackBytes(archiveBytes: List[U8], fmt: ArchiveFormat, opts: ExtractOptions) -> List[ArchiveEntry] ! err.GroveError
+pub fun PackDir(srcDir: String, outArchivePath: String) -> I64 ! err.GroveError  // .zip/.tar/.tar.gz/.tgz; returns file count
+pub fun ExtractFile(archivePath: String, destDir: String) -> List[String] ! err.GroveError
+pub fun ExtractFileWith(archivePath: String, destDir: String, opts: ExtractOptions) -> List[String] ! err.GroveError
+```
+Rules: paths reject empty, absolute, `..`, backslash, Windows drive/colon, NUL/control; ZIP declared sizes prechecked then actual inflate bounded per remaining budget with CRC/size checks (published `zip 0.1.0` lacks `ReadEntryWithLimit`/`IsSymlink`, so Grove parses local headers itself); TAR.GZ gunzip bounded by `maxTotalBytes + maxEntries * 1024`; raw GZIP single-stream; `PackDir` caps depth 128, 10,000 entries, 64 MiB/file, and cannot distinguish symlinks (Lin 0.19.4 `std.fs` lacks `lstat`).
+
 ## Recipes (10–15 lines each)
 
 ### 1. HTTP GET + EnsureOk
@@ -247,4 +329,6 @@ pub fun Main() -> I64 ! err.GroveError {
 - `grove.http` is HTTP/1.1 + TLS 1.3 only: no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`).
 - `grove.config.WithEnv` only overrides existing leaf paths (Lin 0.19.x `std.os` has no `Environ()`); use `WithEnvKeys`/`WithEnvMap` for new keys. `LoadFiles` uses default limits.
 - `grove.html` is a tolerant parser, not a full HTML5 tree builder; `grove.datetime` uses fixed offsets only (`0001..9999`, no tzdb/DST); `grove.tmpl` has no inheritance/include/macros or map iteration.
+- `grove.archive`: published `zip 0.1.0` lacks `ReadEntryWithLimit`/`IsSymlink` (Grove parses ZIP local headers, inflates with bounded gzip + CRC/size check, and detects symlinks from external attributes); published floors are `tar 0.1.6`/`gzip 0.2.1` (below spec targets `tar >=0.1.7`/`gzip >=0.2.2`). Lin 0.19.4 `std.fs` lacks `lstat`, so `PackDir` cannot distinguish symlinks from targets before traversal (broken links skipped); extraction always rejects symlink entries even if `allowSymlinks` is true.
+- `grove.testing.Eq` requires `T: Eq` (Lin 0.19.4 primitives lack `ToString` trait impls, `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` for custom structs. `grove.crypto` ships Ed25519 only; AEAD requires 32-byte keys with random nonces and uniform `.InvalidInput` decrypt failures; PBKDF2 enforces `iterations >= 10_000`.
 - Lin 0.19.x: `lin test --no-cache .` does not recurse into submodule test dirs; run per `src/<mod>`. Baseline is Lin `0.19.x` (`>=0.19.3`, verified on `0.19.4`), not 0.20-dev APIs.

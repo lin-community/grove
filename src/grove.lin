@@ -10,6 +10,9 @@
 //! - `import grove.datetime`
 //! - `import grove.html`
 //! - `import grove.tmpl`
+//! - `import grove.testing`
+//! - `import grove.crypto`
+//! - `import grove.archive`
 
 pub const VERSION: String = "0.1.0"
 

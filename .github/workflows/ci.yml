@@ -52,7 +52,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli img datetime html tmpl; do
+          for m in err limits http config cli img datetime html tmpl testing crypto archive; do
             echo "==> src/$m"
             lin check --deny-warnings "src/$m"
             if ! out=$(lin test --no-cache "src/$m" 2>&1); then
@@ -75,6 +75,12 @@ jobs:
             lin check --deny-warnings "$ex"
           done
 
-      - name: Race tests (http)
+      - name: Race tests (Linux)
         if: runner.os == 'Linux'
-        run: lin test --no-cache --race src/http
+        shell: bash
+        run: |
+          set -euo pipefail
+          for m in http img crypto testing archive; do
+            echo "==> race src/$m"
+            lin test --no-cache --race "src/$m"
+          done

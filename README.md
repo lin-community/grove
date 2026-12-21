@@ -1,10 +1,10 @@
 # grove
 
-Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified configuration, CLI toolkit, image I/O and processing, datetime, HTML DOM/selectors, and templates, built on one error model and one set of conservative safety limits.
+Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified configuration, CLI toolkit, image I/O and processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities, built on one error model and one set of conservative safety limits.
 
 面向 Lin 的纯 Lin 一站式高层开发套件：HTTP/HTTPS 客户端、统一配置加载、CLI 工具箱、图像处理、日期时间、HTML DOM/选择器与模板引擎，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.1.0` — all 9 submodules implemented (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source.
+> Status: `0.1.0` — all 12 submodules implemented (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source.
 
 ## Installation
 
@@ -31,8 +31,11 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.datetime` | Proleptic Gregorian `Date`/`Time`/`Span`, fixed `Offset`, `DateTime` parse/format/arithmetic |
 | `grove.html` | Tolerant HTML parser, arena DOM (`Document`, `Element`), CSS selector matching, entities |
 | `grove.tmpl` | Template engine (`Template`, `Context`, `Value`) with auto-escape, loops, conditionals, filters |
+| `grove.testing` | Rich diagnostic assertions (`Eq`, `BytesEq`, `Ok`, `ErrKind`, …), `TempWorkspace`, golden `AssertSnapshot` |
+| `grove.crypto` | Hashes, HMAC, OS CSPRNG, XChaCha20-Poly1305/AES-256-GCM AEAD, HKDF/PBKDF2, Ed25519 signatures |
+| `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets |
 
-Some APIs are target-gated by `BuildTarget`: `grove.http` requires `HAS_NET`; `grove.config` file loading and `grove.img` `Open`/`Save` and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`.
+Some APIs are target-gated by `BuildTarget`: `grove.http` requires `HAS_NET`; `grove.config` file loading and `grove.img` `Open`/`Save` and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
 ## Quickstart
 
@@ -130,6 +133,60 @@ pub fun Main() -> I64 {
 }
 ```
 
+### Testing + Crypto + Archive
+
+```lin
+@file:When(BuildTarget.IS_TEST)
+
+import grove.testing
+import std.testing
+
+@Test
+fun TestGreeting(t: ^testing.Test) {
+	let ws = testing.TempWorkspace.New(t)
+	let path = match testing.Ok(t, ws.WriteText("data/greeting.txt", "hello"), "write greeting") {
+		.Some(v) => v
+		.None => ""
+	}
+	let text = match ws.ReadText("data/greeting.txt") {
+		.Ok(v) => v
+		.Err(_) => ""
+	}
+	testing.Eq(t, text, "hello", "read back")
+	testing.Contains(t, path, "greeting.txt", "path suffixed")
+	testing.ErrKind(t, ws.ReadText("../escape"), .InvalidInput, "traversal rejected")
+}
+```
+
+```lin
+import grove.crypto
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	let key = try crypto.GenerateKey()
+	let token = try crypto.EncryptText(key, "secret message")
+	let plain = try crypto.DecryptText(key, token)
+	Println("plain=" + plain + " sha256=" + crypto.Sha256Text(plain))
+	Println("hmac=" + crypto.HmacSha256Text("key", plain))
+	.Ok(0)
+}
+```
+
+```lin
+import grove.archive
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	let entries = [archive.ArchiveEntry{ path: "docs/hello.txt"; data: [104u8, 105u8] }]
+	let zipBytes = try archive.PackBytes(entries, .Zip)
+	let listed = try archive.ListEntries(zipBytes, .Auto)
+	Println("entry=" + listed[0])
+	let out = try archive.UnpackBytes(zipBytes, .Auto, archive.ExtractOptions.Default())
+	Println("bytes=" + I64ToString(out[0].data.Len()))
+	.Ok(0)
+}
+```
+
 More complete, per-module examples live in [`examples/`](examples/):
 
 - `examples/01_http_json.lin` — HTTP client, options, strict JSON response body
@@ -141,7 +198,7 @@ More complete, per-module examples live in [`examples/`](examples/):
 For AI-assisted coding, see [`llms.txt`](llms.txt) (compact verified API signatures and recipes). Export full generated docs per module:
 
 ```bash
-lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl
+lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive
 ```
 
 ## Known Limitations
@@ -153,6 +210,9 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 - **`grove.config.WithEnv` only overrides existing leaf paths.** Lin `0.19.x` `std.os` has no `Environ()` enumeration; use `WithEnvKeys` or `WithEnvMap` to inject keys absent from the file. `.env` parsing normalizes strict syntax before calling locked `dotenv 0.1.2` (see `WORKAROUND(lin)` in `src/config/config.lin`). `LoadFiles` uses default limits.
 - **`grove.tmpl` is intentionally small.** Supports `{{ expr }}`, `{% if/elif/else/endif %}`, `{% for x in arr %}` (with optional `else`), `{# comments #}`, `-` whitespace trim, filters (`upper`, `lower`, `trim`, `length`, `default`, `join`, `replace`, `escape`, `safe`), and `loop.index/index0/first/last/length`. It has no template inheritance/include/macros or map iteration.
 - **`grove.img` decode limits.** PNG IHDR dimensions and the decompressed IDAT scanline cap are pre-validated before decoding; JPEG/WebP frame dimensions are parsed from headers and validated before decoding. Encoded input size is always capped by `lim.maxBytes`. (`png 0.1.0` has no `DecodeWithLimit`, so Grove pre-checks IDAT via `gzip.ZlibDecompressWithLimit`.)
+- **`grove.archive` published-dependency workarounds.** Published `zip 0.1.0` has no `ReadEntryWithLimit` or `IsSymlink`; Grove reads ZIP local headers itself, inflates deflate with bounded `gzip.DeflateDecompressWithLimit` + CRC check, and detects symlinks from external attributes. `tar 0.1.6` and `gzip 0.2.1` are the published floors (below the `tar >=0.1.7`/`gzip >=0.2.2` spec targets). `std.fs` in Lin 0.19.4 has no `lstat`, so `PackDir` cannot distinguish symlinks from their targets before traversal (broken links are skipped); extraction always rejects symlink entries regardless of `allowSymlinks`.
+- **`grove.testing` diagnostics.** `Eq` requires `T: Eq` (Lin 0.19.4 primitives lack `ToString` trait impls, see `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` with a custom formatter for structs, while primitive values are formatted via dynamic downcasts.
+- **`grove.crypto` scope.** Ed25519 only; AEAD requires 32-byte keys and uses fresh random nonces (24-byte for XChaCha20-Poly1305, 12-byte for AES-256-GCM). Decryption failures intentionally return a uniform `.InvalidInput` message; PBKDF2 rejects fewer than 10,000 iterations.
 - **Lin 0.19.x test discovery.** `lin test --no-cache .` does not recursively discover tests in submodule directories; run checks/tests per `src/<mod>`.
 - **Target baseline.** This release targets Lin `0.19.x` (`lin >=0.19.3`, verified on official `0.19.4`); no Lin `0.20`-dev-only APIs are used.
 
@@ -163,7 +223,7 @@ lin --version   # verified on official 0.19.4
 lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
-for m in err limits http config cli img datetime html tmpl; do
+for m in err limits http config cli img datetime html tmpl testing crypto archive; do
   lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
 done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
