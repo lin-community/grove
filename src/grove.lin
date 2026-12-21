@@ -1,0 +1,15 @@
+//! Grove — Pure-Lin batteries-included high-level toolkit.
+//!
+//! Import individual submodules directly:
+//! - `import grove.err`
+//! - `import grove.limits`
+//! - `import grove.http`
+//! - `import grove.config`
+//! - `import grove.cli`
+//! - `import grove.img`
+
+pub const VERSION: String = "0.1.0"
+
+pub fun Version() -> String {
+	VERSION
+}

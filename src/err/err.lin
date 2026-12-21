@@ -1,0 +1,72 @@
+//! Unified error model for all Grove modules.
+
+/// Categories of errors returned by Grove operations.
+pub enum GroveErrorKind {
+	InvalidInput
+	InvalidConfig
+	NotFound
+	Parse
+	LimitExceeded
+	Io
+	Network
+	Timeout
+	Tls
+	Http
+	Unsupported
+	Internal
+}
+
+/// Structured error shared by every Grove submodule.
+pub struct GroveError {
+	pub kind: GroveErrorKind
+	pub op: String
+	pub message: String
+}
+
+def GroveError {
+	/// Creates a new `GroveError` with `kind`, operation name `op`, and `message`.
+	pub fun New(kind: GroveErrorKind, op: String, message: String) -> GroveError {
+		GroveError{ kind: kind; op: op; message: message }
+	}
+
+	/// Wraps a lower-level failure message (`cause`) with higher-level `context`.
+	pub fun Wrap(kind: GroveErrorKind, op: String, context: String, cause: String) -> GroveError {
+		let message = if context.Len() == 0 {
+			cause
+		} else if cause.Len() == 0 {
+			context
+		} else {
+			context + ": " + cause
+		}
+		GroveError{ kind: kind; op: op; message: message }
+	}
+
+	/// Returns the canonical name of this error's kind.
+	pub fun KindName(self) -> String {
+		match self.kind {
+			.InvalidInput => "InvalidInput"
+			.InvalidConfig => "InvalidConfig"
+			.NotFound => "NotFound"
+			.Parse => "Parse"
+			.LimitExceeded => "LimitExceeded"
+			.Io => "Io"
+			.Network => "Network"
+			.Timeout => "Timeout"
+			.Tls => "Tls"
+			.Http => "Http"
+			.Unsupported => "Unsupported"
+			.Internal => "Internal"
+		}
+	}
+}
+
+def GroveError: ToString {
+	/// Formats as `"grove.<op> [<Kind>]: <message>"` (or `"grove [<Kind>]: <message>"` when `op == ""`).
+	pub fun ToString(self) -> String {
+		if self.op.Len() == 0 {
+			"grove [" + self.KindName() + "]: " + self.message
+		} else {
+			"grove." + self.op + " [" + self.KindName() + "]: " + self.message
+		}
+	}
+}

@@ -1,0 +1,127 @@
+//! Global safety limits and bounded filesystem helpers.
+
+import grove.err
+import std.fs
+
+/// Default maximum bytes read or buffered in one operation (64 MiB).
+pub const DEFAULT_MAX_BYTES: I64 = 67_108_864
+
+/// Default maximum response header bytes (64 KiB).
+pub const DEFAULT_MAX_HEADER_BYTES: I64 = 65_536
+
+/// Default maximum nesting depth for parsers (128).
+pub const DEFAULT_MAX_DEPTH: I64 = 128
+
+/// Default maximum image width or height in pixels (8192).
+pub const DEFAULT_MAX_IMAGE_DIM: I64 = 8_192
+
+/// Default maximum total image pixels (4096 x 4096).
+pub const DEFAULT_MAX_IMAGE_PIXELS: I64 = 16_777_216
+
+/// Default network connect timeout in milliseconds (10 seconds).
+pub const DEFAULT_CONNECT_TIMEOUT_MS: I64 = 10_000
+
+/// Default network read/write timeout in milliseconds (30 seconds).
+pub const DEFAULT_IO_TIMEOUT_MS: I64 = 30_000
+
+/// Default maximum HTTP redirects to follow.
+pub const DEFAULT_MAX_REDIRECTS: I64 = 10
+
+/// Conservative safety limits shared by Grove modules.
+pub struct Limits {
+	pub maxBytes: I64 = DEFAULT_MAX_BYTES
+	pub maxHeaderBytes: I64 = DEFAULT_MAX_HEADER_BYTES
+	pub maxDepth: I64 = DEFAULT_MAX_DEPTH
+	pub maxImageDim: I64 = DEFAULT_MAX_IMAGE_DIM
+	pub maxImagePixels: I64 = DEFAULT_MAX_IMAGE_PIXELS
+	pub connectTimeoutMs: I64 = DEFAULT_CONNECT_TIMEOUT_MS
+	pub ioTimeoutMs: I64 = DEFAULT_IO_TIMEOUT_MS
+	pub maxRedirects: I64 = DEFAULT_MAX_REDIRECTS
+}
+
+def Limits {
+	/// Returns the default conservative limits.
+	pub fun Default() -> Limits {
+		Limits{}
+	}
+
+	/// Validates that all limits are within sane positive ranges.
+	pub fun Validate(self) -> Unit ! err.GroveError {
+		if self.maxBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxBytes must be > 0"))
+		}
+		if self.maxHeaderBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxHeaderBytes must be > 0"))
+		}
+		if self.maxDepth <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxDepth must be > 0"))
+		}
+		if self.maxImageDim <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxImageDim must be > 0"))
+		}
+		if self.maxImagePixels <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxImagePixels must be > 0"))
+		}
+		if self.connectTimeoutMs <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "connectTimeoutMs must be > 0"))
+		}
+		if self.ioTimeoutMs <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "ioTimeoutMs must be > 0"))
+		}
+		if self.maxRedirects < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "limits.validate", "maxRedirects must be >= 0"))
+		}
+		.Ok(.())
+	}
+}
+
+/// Bounded binary file reader (since `std.fs` has no `ReadBytes` helper).
+/// Opens `path` via `fs.File.Open`, reads in 32 KiB chunks into a `List[U8]`,
+/// closes the file before returning on every branch (L4), and returns `.LimitExceeded`
+/// as soon as bytes read exceed `maxBytes` (or `.NotFound` / `.Io` on open/read error).
+@When(BuildTarget.HAS_FS)
+pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "limits.read_file", "maxBytes must be >= 0"))
+	}
+	var file = match fs.File.Open(path) {
+		.Ok(f) => f
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				_ => .Io
+			}
+			return .Err(err.GroveError.New(kind, "limits.read_file", e.ToString()))
+		}
+	}
+	let out: List[U8] = []
+	for true {
+		let remaining = maxBytes - out.Len()
+		let want = if remaining >= 32768 { 32768 } else { remaining + 1 }
+		let chunk: List[U8] = []
+		let n = match file.Read(chunk, want) {
+			.Ok(got) => got
+			.Err(e) => {
+				file.Close()
+				if e.kind == .Interrupted { continue }
+				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
+			}
+		}
+		if n < 0 {
+			file.Close()
+			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
+		}
+		if n == 0 { break }
+		if n > maxBytes - out.Len() {
+			file.Close()
+			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit of " + I64ToString(maxBytes)))
+		}
+		var i: I64 = 0
+		for i < n {
+			out.Push(chunk[i])
+			i += 1
+		}
+	}
+	file.Close()
+	.Ok(out)
+}

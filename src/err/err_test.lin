@@ -1,0 +1,59 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestGroveErrorNewAndKindName(t: ^testing.Test) {
+	let e = GroveError.New(.InvalidInput, "http.get", "bad url")
+	t.Equal(e.kind, GroveErrorKind.InvalidInput)
+	t.Equal(e.op, "http.get")
+	t.Equal(e.message, "bad url")
+	t.Equal(e.KindName(), "InvalidInput")
+}
+
+@Test
+fun TestGroveErrorAllKindNames(t: ^testing.Test) {
+	t.Equal(GroveError.New(.InvalidInput, "", "").KindName(), "InvalidInput")
+	t.Equal(GroveError.New(.InvalidConfig, "", "").KindName(), "InvalidConfig")
+	t.Equal(GroveError.New(.NotFound, "", "").KindName(), "NotFound")
+	t.Equal(GroveError.New(.Parse, "", "").KindName(), "Parse")
+	t.Equal(GroveError.New(.LimitExceeded, "", "").KindName(), "LimitExceeded")
+	t.Equal(GroveError.New(.Io, "", "").KindName(), "Io")
+	t.Equal(GroveError.New(.Network, "", "").KindName(), "Network")
+	t.Equal(GroveError.New(.Timeout, "", "").KindName(), "Timeout")
+	t.Equal(GroveError.New(.Tls, "", "").KindName(), "Tls")
+	t.Equal(GroveError.New(.Http, "", "").KindName(), "Http")
+	t.Equal(GroveError.New(.Unsupported, "", "").KindName(), "Unsupported")
+	t.Equal(GroveError.New(.Internal, "", "").KindName(), "Internal")
+}
+
+@Test
+fun TestGroveErrorToStringFormats(t: ^testing.Test) {
+	let withOp = GroveError.New(.NotFound, "config.load", "missing file")
+	t.Equal(withOp.ToString(), "grove.config.load [NotFound]: missing file")
+
+	let withoutOp = GroveError.New(.LimitExceeded, "", "too large")
+	t.Equal(withoutOp.ToString(), "grove [LimitExceeded]: too large")
+
+	let emptyMessage = GroveError.New(.Internal, "limits.read_file", "")
+	t.Equal(emptyMessage.ToString(), "grove.limits.read_file [Internal]: ")
+}
+
+@Test
+fun TestGroveErrorWrap(t: ^testing.Test) {
+	let wrapped = GroveError.Wrap(.Parse, "config.parse", "while parsing config", "unexpected token")
+	t.Equal(wrapped.kind, GroveErrorKind.Parse)
+	t.Equal(wrapped.op, "config.parse")
+	t.Equal(wrapped.message, "while parsing config: unexpected token")
+	t.Equal(wrapped.ToString(), "grove.config.parse [Parse]: while parsing config: unexpected token")
+
+	let contextOnly = GroveError.Wrap(.Io, "config.load", "open failed", "")
+	t.Equal(contextOnly.message, "open failed")
+
+	let causeOnly = GroveError.Wrap(.Io, "config.load", "", "permission denied")
+	t.Equal(causeOnly.message, "permission denied")
+
+	let bothEmpty = GroveError.Wrap(.Io, "", "", "")
+	t.Equal(bothEmpty.message, "")
+	t.Equal(bothEmpty.ToString(), "grove [Io]: ")
+}

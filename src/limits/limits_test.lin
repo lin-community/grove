@@ -1,0 +1,215 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.fs
+import std.testing
+
+fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_ExpectUnitErr(t: ^testing.Test, r: Unit ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_MakeBytes(n: I64, start: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		out.Push(((start + i) % 251) as U8)
+		i += 1
+	}
+	out
+}
+
+fun T_CleanupDir(t: ^testing.Test, dir: String) {
+	match fs.RemoveAll(dir) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("failed to clean temp dir: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLimitsDefaultValues(t: ^testing.Test) {
+	let lim = Limits.Default()
+	t.Equal(lim.maxBytes, 67_108_864)
+	t.Equal(lim.maxHeaderBytes, 65_536)
+	t.Equal(lim.maxDepth, 128)
+	t.Equal(lim.maxImageDim, 8_192)
+	t.Equal(lim.maxImagePixels, 16_777_216)
+	t.Equal(lim.connectTimeoutMs, 10_000)
+	t.Equal(lim.ioTimeoutMs, 30_000)
+	t.Equal(lim.maxRedirects, 10)
+	t.Equal(DEFAULT_MAX_BYTES, 67_108_864)
+	t.Equal(DEFAULT_MAX_HEADER_BYTES, 65_536)
+	t.Equal(DEFAULT_MAX_DEPTH, 128)
+	t.Equal(DEFAULT_MAX_IMAGE_DIM, 8_192)
+	t.Equal(DEFAULT_MAX_IMAGE_PIXELS, 16_777_216)
+	t.Equal(DEFAULT_CONNECT_TIMEOUT_MS, 10_000)
+	t.Equal(DEFAULT_IO_TIMEOUT_MS, 30_000)
+	t.Equal(DEFAULT_MAX_REDIRECTS, 10)
+	match lim.Validate() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("default limits should validate: " + e.ToString())
+	}
+}
+
+@Test
+fun TestLimitsValidateRejectsInvalidValues(t: ^testing.Test) {
+	let eMaxBytes = T_ExpectUnitErr(t, Limits{ maxBytes: 0 }.Validate(), "maxBytes=0")
+	t.Equal(eMaxBytes.kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(eMaxBytes.op, "limits.validate")
+
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxBytes: -1 }.Validate(), "maxBytes<0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxHeaderBytes: 0 }.Validate(), "maxHeaderBytes=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxDepth: 0 }.Validate(), "maxDepth=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxImageDim: 0 }.Validate(), "maxImageDim=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxImagePixels: -5 }.Validate(), "maxImagePixels<0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ connectTimeoutMs: 0 }.Validate(), "connectTimeoutMs=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ ioTimeoutMs: 0 }.Validate(), "ioTimeoutMs=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectUnitErr(t, Limits{ maxRedirects: -1 }.Validate(), "maxRedirects<0").kind, err.GroveErrorKind.InvalidConfig)
+
+	// Zero redirects disables redirects and is a valid configuration.
+	let zeroRedirects = Limits{ maxRedirects: 0 }
+	match zeroRedirects.Validate() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("maxRedirects=0 should be valid: " + e.ToString())
+	}
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestReadFileBoundedSuccessAndExactBoundary(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let data = T_MakeBytes(100, 7)
+	let path = dir + "/data.bin"
+	match fs.WriteBytes(path, data) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("failed to write temp file: " + e.ToString())
+			return
+		}
+	}
+
+	let exact = match ReadFileBounded(path, 100) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("exact boundary should succeed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+	t.Equal(exact.Len(), 100)
+	t.Assert(T_BytesEqual(exact, data), "exact boundary bytes should match")
+
+	let roomy = match ReadFileBounded(path, 1_000) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("larger limit should succeed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+	t.Assert(T_BytesEqual(roomy, data), "larger limit bytes should match")
+
+	let emptyPath = dir + "/empty.bin"
+	match fs.WriteText(emptyPath, "") {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("failed to write empty temp file: " + e.ToString())
+			T_CleanupDir(t, dir)
+			return
+		}
+	}
+	let empty = match ReadFileBounded(emptyPath, 0) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("empty file with zero limit should succeed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+	t.Equal(empty.Len(), 0)
+
+	T_CleanupDir(t, dir)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestReadFileBoundedExceedsLimit(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let data = T_MakeBytes(40_000, 3)
+	let path = dir + "/big.bin"
+	match fs.WriteBytes(path, data) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("failed to write temp file: " + e.ToString())
+			return
+		}
+	}
+
+	let eExactMinusOne = match ReadFileBounded(path, 39_999) {
+		.Ok(_) => {
+			t.Fail("39_999 limit should exceed")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(eExactMinusOne.kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(eExactMinusOne.op, "limits.read_file")
+
+	let eSmall = match ReadFileBounded(path, 1) {
+		.Ok(_) => {
+			t.Fail("1 byte limit should exceed")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(eSmall.kind, err.GroveErrorKind.LimitExceeded)
+
+	let eZero = match ReadFileBounded(path, 0) {
+		.Ok(_) => {
+			t.Fail("zero limit on non-empty file should exceed")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(eZero.kind, err.GroveErrorKind.LimitExceeded)
+
+	let eNegative = match ReadFileBounded(path, -1) {
+		.Ok(_) => {
+			t.Fail("negative limit should be rejected")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(eNegative.kind, err.GroveErrorKind.InvalidInput)
+
+	T_CleanupDir(t, dir)
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestReadFileBoundedMissingFile(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let missing = dir + "/does_not_exist.bin"
+	let e = match ReadFileBounded(missing, 64) {
+		.Ok(_) => {
+			t.Fail("missing file should fail")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(e.kind, err.GroveErrorKind.NotFound)
+	t.Equal(e.op, "limits.read_file")
+	T_CleanupDir(t, dir)
+}
