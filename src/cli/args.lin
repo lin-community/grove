@@ -1,0 +1,840 @@
+//! Lightweight declarative CLI argument parser with subcommands and automatic help.
+
+import grove.err
+import std.os
+import std.strings
+
+/// Value type parsed for a flag.
+pub enum FlagKind {
+	Bool
+	Str
+	Int
+	Float
+}
+
+/// Declarative specification for a named flag (`--name` / `-short`).
+pub struct FlagSpec {
+	pub name: String
+	pub short: String = ""
+	pub kind: FlagKind = .Str
+	pub defaultVal: String = ""
+	pub required: Bool = false
+	pub help: String = ""
+}
+
+/// Declarative specification for a positional argument.
+pub struct ArgSpec {
+	pub name: String
+	pub required: Bool = true
+	pub defaultVal: String = ""
+	pub help: String = ""
+}
+
+/// A named subcommand with its own flags and positional arguments.
+pub struct Command {
+	name: String
+	about: String
+	flags: List[FlagSpec]
+	args: List[ArgSpec]
+}
+
+/// Parsed command-line matches produced by `App.ParseArgs` / `App.Parse`.
+pub struct Matches {
+	subcommandName: ?String
+	helpRequested: Bool
+	versionRequested: Bool
+	flagValues: Map[String, String]
+	argValues: Map[String, String]
+	restArgs: List[String]
+}
+
+/// Declarative command-line application definition.
+pub struct App {
+	name: String
+	version: String
+	about: String
+	flags: List[FlagSpec]
+	args: List[ArgSpec]
+	subcommands: List[Command]
+}
+
+fun CliCloneFlags(items: List[FlagSpec]) -> List[FlagSpec] {
+	let out: List[FlagSpec] = []
+	var i: I64 = 0
+	for i < items.Len() {
+		out.Push(items[i])
+		i += 1
+	}
+	out
+}
+
+fun CliCloneArgs(items: List[ArgSpec]) -> List[ArgSpec] {
+	let out: List[ArgSpec] = []
+	var i: I64 = 0
+	for i < items.Len() {
+		out.Push(items[i])
+		i += 1
+	}
+	out
+}
+
+fun CliCloneCommands(items: List[Command]) -> List[Command] {
+	let out: List[Command] = []
+	var i: I64 = 0
+	for i < items.Len() {
+		out.Push(items[i])
+		i += 1
+	}
+	out
+}
+
+fun CliCloneStrings(items: List[String]) -> List[String] {
+	let out: List[String] = []
+	var i: I64 = 0
+	for i < items.Len() {
+		out.Push(items[i])
+		i += 1
+	}
+	out
+}
+
+fun CliKindName(kind: FlagKind) -> String {
+	match kind {
+		.Bool => "bool"
+		.Str => "str"
+		.Int => "int"
+		.Float => "float"
+	}
+}
+
+fun CliPlaceholder(kind: FlagKind) -> String {
+	match kind {
+		.Bool => ""
+		.Str => " <string>"
+		.Int => " <int>"
+		.Float => " <float>"
+	}
+}
+
+fun CliFindFlagByName(flags: List[FlagSpec], name: String) -> ?FlagSpec {
+	var i: I64 = 0
+	for i < flags.Len() {
+		if flags[i].name == name { return .Some(flags[i]) }
+		i += 1
+	}
+	.None
+}
+
+fun CliFindFlagByShort(flags: List[FlagSpec], short: String) -> ?FlagSpec {
+	if short.Len() == 0 { return .None }
+	var i: I64 = 0
+	for i < flags.Len() {
+		if flags[i].short == short { return .Some(flags[i]) }
+		i += 1
+	}
+	.None
+}
+
+fun CliFindCommand(commands: List[Command], name: String) -> ?Command {
+	var i: I64 = 0
+	for i < commands.Len() {
+		if commands[i].name == name { return .Some(commands[i]) }
+		i += 1
+	}
+	.None
+}
+
+fun CliParseBoolLiteral(raw: String) -> ?Bool {
+	let v = raw.Trim().ToLower()
+	if v == "true" || v == "1" || v == "yes" || v == "on" { return .Some(true) }
+	if v == "false" || v == "0" || v == "no" || v == "off" { return .Some(false) }
+	.None
+}
+
+fun CliFlagDefault(spec: FlagSpec) -> String {
+	match spec.kind {
+		.Bool => match CliParseBoolLiteral(spec.defaultVal) {
+			.Some(v) => if v { "true" } else { "false" }
+			.None => "false"
+		}
+		_ => spec.defaultVal
+	}
+}
+
+fun CliInitDefaults(flags: List[FlagSpec], values: Map[String, String]) {
+	var i: I64 = 0
+	for i < flags.Len() {
+		let spec = flags[i]
+		if !values.Has(spec.name) {
+			values.Set(spec.name, CliFlagDefault(spec))
+		}
+		i += 1
+	}
+}
+
+fun CliValidateFlagValue(spec: FlagSpec, raw: String) -> Unit ! err.GroveError {
+	match spec.kind {
+		.Bool => match CliParseBoolLiteral(raw) {
+			.Some(_) => .Ok(.())
+			.None => .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid boolean value for --" + spec.name + ": '" + raw + "'"))
+		}
+		.Int => match I64.Parse(raw) {
+			.Some(_) => .Ok(.())
+			.None => .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid integer value for --" + spec.name + ": '" + raw + "'"))
+		}
+		.Float => match F64.Parse(raw) {
+			.Some(_) => .Ok(.())
+			.None => .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid float value for --" + spec.name + ": '" + raw + "'"))
+		}
+		.Str => .Ok(.())
+	}
+}
+
+fun CliNormalizeFlagValue(spec: FlagSpec, raw: String) -> String {
+	match spec.kind {
+		.Bool => match CliParseBoolLiteral(raw) {
+			.Some(true) => "true"
+			_ => "false"
+		}
+		_ => raw
+	}
+}
+
+fun CliLookupFlag(appFlags: List[FlagSpec], cmdFlags: List[FlagSpec], name: String) -> ?FlagSpec {
+	match CliFindFlagByName(cmdFlags, name) {
+		.Some(spec) => .Some(spec)
+		.None => CliFindFlagByName(appFlags, name)
+	}
+}
+
+fun CliLookupShortFlag(appFlags: List[FlagSpec], cmdFlags: List[FlagSpec], short: String) -> ?FlagSpec {
+	match CliFindFlagByShort(cmdFlags, short) {
+		.Some(spec) => .Some(spec)
+		.None => CliFindFlagByShort(appFlags, short)
+	}
+}
+
+fun CliAppendFlagHelp(sb: StringBuilder, flags: List[FlagSpec]) {
+	var i: I64 = 0
+	for i < flags.Len() {
+		let spec = flags[i]
+		sb.Append("  ")
+		if spec.short.Len() > 0 {
+			sb.Append("-" + spec.short + ", ")
+		} else {
+			sb.Append("    ")
+		}
+		sb.Append("--" + spec.name)
+		sb.Append(CliPlaceholder(spec.kind))
+		if spec.required {
+			sb.Append(" (required)")
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 && spec.kind != .Bool {
+			sb.Append(" (default: " + spec.defaultVal + ")")
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendArgHelp(sb: StringBuilder, args: List[ArgSpec]) {
+	var i: I64 = 0
+	for i < args.Len() {
+		let spec = args[i]
+		sb.Append("  " + spec.name)
+		if spec.required {
+			sb.Append(" (required)")
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 {
+			sb.Append(" (default: " + spec.defaultVal + ")")
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bool, hasSubcommands: Bool) {
+	sb.Append("Usage: " + label)
+	if hasFlags {
+		sb.Append(" [options]")
+	}
+	if hasSubcommands {
+		sb.Append(" <command>")
+	}
+	if hasArgs {
+		sb.Append(" [args]")
+	}
+	sb.Append("\n")
+}
+
+def Command {
+	/// Creates a new subcommand definition.
+	pub fun New(name: String, about: String) -> Command {
+		Command{
+			name: name
+			about: about
+			flags: []
+			args: []
+		}
+	}
+
+	/// Returns a new command with `spec` appended to its flag definitions.
+	pub fun Flag(self, spec: FlagSpec) -> Command {
+		let flags = CliCloneFlags(self.flags)
+		flags.Push(spec)
+		Command{
+			name: self.name
+			about: self.about
+			flags: flags
+			args: CliCloneArgs(self.args)
+		}
+	}
+
+	/// Returns a new command with `spec` appended to its positional argument definitions.
+	pub fun Arg(self, spec: ArgSpec) -> Command {
+		let args = CliCloneArgs(self.args)
+		args.Push(spec)
+		Command{
+			name: self.name
+			about: self.about
+			flags: CliCloneFlags(self.flags)
+			args: args
+		}
+	}
+}
+
+def App {
+	/// Creates a new CLI application definition.
+	pub fun New(name: String, version: String, about: String) -> App {
+		App{
+			name: name
+			version: version
+			about: about
+			flags: []
+			args: []
+			subcommands: []
+		}
+	}
+
+	/// Returns a new app with `spec` appended to its flag definitions.
+	pub fun Flag(self, spec: FlagSpec) -> App {
+		let flags = CliCloneFlags(self.flags)
+		flags.Push(spec)
+		App{
+			name: self.name
+			version: self.version
+			about: self.about
+			flags: flags
+			args: CliCloneArgs(self.args)
+			subcommands: CliCloneCommands(self.subcommands)
+		}
+	}
+
+	/// Returns a new app with `spec` appended to its positional argument definitions.
+	pub fun Arg(self, spec: ArgSpec) -> App {
+		let args = CliCloneArgs(self.args)
+		args.Push(spec)
+		App{
+			name: self.name
+			version: self.version
+			about: self.about
+			flags: CliCloneFlags(self.flags)
+			args: args
+			subcommands: CliCloneCommands(self.subcommands)
+		}
+	}
+
+	/// Returns a new app with `cmd` appended to its subcommands.
+	pub fun Subcommand(self, cmd: Command) -> App {
+		let subcommands = CliCloneCommands(self.subcommands)
+		subcommands.Push(cmd)
+		App{
+			name: self.name
+			version: self.version
+			about: self.about
+			flags: CliCloneFlags(self.flags)
+			args: CliCloneArgs(self.args)
+			subcommands: subcommands
+		}
+	}
+
+	/// Renders the top-level help text (version, about, usage, commands, args, options).
+	pub fun HelpText(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.name)
+		if self.version.Len() > 0 {
+			sb.Append(" " + self.version)
+		}
+		sb.Append("\n")
+		if self.about.Len() > 0 {
+			sb.Append(self.about + "\n")
+		}
+		sb.Append("\n")
+		CliAppendUsage(sb, self.name, true, self.args.Len() > 0, self.subcommands.Len() > 0)
+		if self.subcommands.Len() > 0 {
+			sb.Append("\nCommands:\n")
+			var i: I64 = 0
+			for i < self.subcommands.Len() {
+				let cmd = self.subcommands[i]
+				sb.Append("  " + cmd.name)
+				if cmd.about.Len() > 0 {
+					sb.Append("  " + cmd.about)
+				}
+				sb.Append("\n")
+				i += 1
+			}
+		}
+		if self.args.Len() > 0 {
+			sb.Append("\nArguments:\n")
+			CliAppendArgHelp(sb, self.args)
+		}
+		sb.Append("\nOptions:\n")
+		CliAppendFlagHelp(sb, self.flags)
+		sb.Append("  -h, --help  Show this help message\n")
+		sb.Append("  -V, --version  Show version information\n")
+		sb.Build()
+	}
+
+	/// Renders help text for the subcommand named `cmdName`.
+	pub fun SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError {
+		let cmd = match CliFindCommand(self.subcommands, cmdName) {
+			.Some(c) => c
+			.None => return .Err(err.GroveError.New(.NotFound, "cli.help", "unknown command: " + cmdName))
+		}
+		let label = self.name + " " + cmd.name
+		let sb = StringBuilder.New()
+		sb.Append(label + "\n")
+		if cmd.about.Len() > 0 {
+			sb.Append(cmd.about + "\n")
+		}
+		sb.Append("\n")
+		CliAppendUsage(sb, label, true, cmd.args.Len() > 0, false)
+		if cmd.args.Len() > 0 {
+			sb.Append("\nArguments:\n")
+			CliAppendArgHelp(sb, cmd.args)
+		}
+		sb.Append("\nOptions:\n")
+		CliAppendFlagHelp(sb, cmd.flags)
+		if self.flags.Len() > 0 {
+			sb.Append("\nGlobal Options:\n")
+			CliAppendFlagHelp(sb, self.flags)
+		}
+		sb.Append("  -h, --help  Show this help message\n")
+		.Ok(sb.Build())
+	}
+
+	/// Parses `argv` (program name already excluded) into `Matches`.
+	pub fun ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError {
+		// `--help` / `--version` take priority over all validation.
+		var scan: I64 = 0
+		for scan < argv.Len() {
+			let tok = argv[scan]
+			if tok == "--" { break }
+			if tok == "--help" || tok == "-h" {
+				let values: Map[String, String] = [:]
+				CliInitDefaults(self.flags, values)
+				let argValues: Map[String, String] = [:]
+				let rest: List[String] = []
+				return .Ok(Matches{
+					subcommandName: .None
+					helpRequested: true
+					versionRequested: false
+					flagValues: values
+					argValues: argValues
+					restArgs: rest
+				})
+			}
+			if tok == "--version" || tok == "-V" {
+				let values: Map[String, String] = [:]
+				CliInitDefaults(self.flags, values)
+				let argValues: Map[String, String] = [:]
+				let rest: List[String] = []
+				return .Ok(Matches{
+					subcommandName: .None
+					helpRequested: false
+					versionRequested: true
+					flagValues: values
+					argValues: argValues
+					restArgs: rest
+				})
+			}
+			scan += 1
+		}
+
+		let flagValues: Map[String, String] = [:]
+		let providedFlags: Map[String, Bool] = [:]
+		let argValues: Map[String, String] = [:]
+		let rest: List[String] = []
+		let positionals: List[String] = []
+
+		var selected: ?Command = .None
+		var subName: ?String = .None
+		var afterDash = false
+		var i: I64 = 0
+		for i < argv.Len() {
+			let a = argv[i]
+			if afterDash {
+				rest.Push(a)
+				i += 1
+				continue
+			}
+			if a == "--" {
+				afterDash = true
+				i += 1
+				continue
+			}
+
+			let appFlags = self.flags
+			let cmdFlags: List[FlagSpec] = match selected {
+				.Some(c) => c.flags
+				.None => []
+			}
+
+			if a.StartsWith("--") {
+				let body = a.Slice(2, a.Len())
+				if body.Len() == 0 {
+					return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: --"))
+				}
+				var name = body
+				var hasEq = false
+				var eqVal = ""
+				var ei: I64 = 0
+				for ei < body.Len() {
+					if body.ByteAt(ei) == b'=' {
+						name = body.Slice(0, ei)
+						eqVal = body.Slice(ei + 1, body.Len())
+						hasEq = true
+						break
+					}
+					ei += 1
+				}
+				if name.Len() == 0 {
+					return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: " + a))
+				}
+				let found = CliLookupFlag(appFlags, cmdFlags, name)
+				match found {
+					.Some(spec) => {
+						if spec.kind == .Bool {
+							var raw = "true"
+							if hasEq {
+								raw = eqVal
+							}
+							let valid = match CliValidateFlagValue(spec, raw) {
+								.Ok(_) => true
+								.Err(e) => return .Err(e)
+							}
+							if valid {
+								flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
+								providedFlags.Set(spec.name, true)
+							}
+							i += 1
+						} else {
+							var val = eqVal
+							if hasEq {
+								i += 1
+							} else {
+								if i + 1 >= argv.Len() {
+									return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: --" + spec.name))
+								}
+								val = argv[i + 1]
+								i += 2
+							}
+							match CliValidateFlagValue(spec, val) {
+								.Ok(_) => .()
+								.Err(e) => return .Err(e)
+							}
+							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
+							providedFlags.Set(spec.name, true)
+						}
+					}
+					.None => {
+						if name.StartsWith("no-") && name.Len() > 3 {
+							let baseName = name.Slice(3, name.Len())
+							match CliLookupFlag(appFlags, cmdFlags, baseName) {
+								.Some(spec) => {
+									if spec.kind != .Bool {
+										return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "--no-" + baseName + " requires a boolean flag"))
+									}
+									if hasEq {
+										return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "boolean negation --no-" + baseName + " does not take a value"))
+									}
+									flagValues.Set(spec.name, "false")
+									providedFlags.Set(spec.name, true)
+									i += 1
+								}
+								.None => return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+							}
+						} else {
+							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+						}
+					}
+				}
+				continue
+			}
+
+			if a.StartsWith("-") && a.Len() > 1 {
+				let sbody = a.Slice(1, a.Len())
+				var sname = sbody
+				var sHasEq = false
+				var sEqVal = ""
+				var si: I64 = 0
+				for si < sbody.Len() {
+					if sbody.ByteAt(si) == b'=' {
+						sname = sbody.Slice(0, si)
+						sEqVal = sbody.Slice(si + 1, sbody.Len())
+						sHasEq = true
+						break
+					}
+					si += 1
+				}
+				let exact = CliLookupShortFlag(appFlags, cmdFlags, sname)
+				match exact {
+					.Some(spec) => {
+						if spec.kind == .Bool {
+							var raw = "true"
+							if sHasEq {
+								raw = sEqVal
+							}
+							match CliValidateFlagValue(spec, raw) {
+								.Ok(_) => .()
+								.Err(e) => return .Err(e)
+							}
+							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
+							providedFlags.Set(spec.name, true)
+							i += 1
+						} else {
+							var val = sEqVal
+							if sHasEq {
+								i += 1
+							} else {
+								if i + 1 >= argv.Len() {
+									return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: -" + spec.short))
+								}
+								val = argv[i + 1]
+								i += 2
+							}
+							match CliValidateFlagValue(spec, val) {
+								.Ok(_) => .()
+								.Err(e) => return .Err(e)
+							}
+							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
+							providedFlags.Set(spec.name, true)
+						}
+					}
+					.None => {
+						if sname.Len() > 1 && !sHasEq && a.Len() > 2 {
+							// Short boolean flag cluster, e.g. `-vq`.
+							var k: I64 = 0
+							for k < sbody.Len() {
+								let ch = sbody.Slice(k, k + 1)
+								match CliLookupShortFlag(appFlags, cmdFlags, ch) {
+									.Some(spec) => {
+										if spec.kind != .Bool {
+											return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "flag -" + ch + " requires a value"))
+										}
+										flagValues.Set(spec.name, "true")
+										providedFlags.Set(spec.name, true)
+									}
+									.None => return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + ch))
+								}
+								k += 1
+							}
+							i += 1
+						} else {
+							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + sname))
+						}
+					}
+				}
+				continue
+			}
+
+			// Non-option token: try to select a subcommand first.
+			if subName == .None {
+				match CliFindCommand(self.subcommands, a) {
+					.Some(cmd) => {
+						selected = .Some(cmd)
+						subName = .Some(cmd.name)
+						i += 1
+						continue
+					}
+					.None => {
+						if self.subcommands.Len() > 0 && self.args.Len() == 0 {
+							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown command: " + a))
+						}
+					}
+				}
+			}
+			positionals.Push(a)
+			i += 1
+		}
+
+		// Initialize defaults for app flags and selected subcommand flags.
+		CliInitDefaults(self.flags, flagValues)
+		match selected {
+			.Some(cmd) => {
+				CliInitDefaults(cmd.flags, flagValues)
+				var fi: I64 = 0
+				for fi < cmd.flags.Len() {
+					let spec = cmd.flags[fi]
+					if spec.required && !providedFlags.Has(spec.name) {
+						return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing required flag: --" + spec.name))
+					}
+					fi += 1
+				}
+			}
+			.None => .()
+		}
+		var afi: I64 = 0
+		for afi < self.flags.Len() {
+			let spec = self.flags[afi]
+			if spec.required && !providedFlags.Has(spec.name) {
+				return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing required flag: --" + spec.name))
+			}
+			afi += 1
+		}
+
+		let activeArgs: List[ArgSpec] = match selected {
+			.Some(cmd) => cmd.args
+			.None => self.args
+		}
+		var ai: I64 = 0
+		for ai < activeArgs.Len() {
+			let spec = activeArgs[ai]
+			if ai < positionals.Len() {
+				argValues.Set(spec.name, positionals[ai])
+			} else if spec.defaultVal.Len() > 0 {
+				argValues.Set(spec.name, spec.defaultVal)
+			} else if !spec.required {
+				argValues.Set(spec.name, "")
+			} else {
+				return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing required argument: " + spec.name))
+			}
+			ai += 1
+		}
+		if positionals.Len() > activeArgs.Len() {
+			return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unexpected argument: " + positionals[activeArgs.Len()]))
+		}
+
+		.Ok(Matches{
+			subcommandName: subName
+			helpRequested: false
+			versionRequested: false
+			flagValues: flagValues
+			argValues: argValues
+			restArgs: rest
+		})
+	}
+
+	/// Parses process arguments from `std.os.Args()[1..]`.
+	pub fun Parse(self) -> Matches ! err.GroveError {
+		let rawArgs = os.Args()
+		let argv: List[String] = []
+		var i: I64 = 1
+		for i < rawArgs.Len() {
+			argv.Push(rawArgs[i])
+			i += 1
+		}
+		self.ParseArgs(argv)
+	}
+}
+
+def Matches {
+	/// Returns the selected subcommand name, if any.
+	pub fun Subcommand(self) -> ?String {
+		self.subcommandName
+	}
+
+	/// Returns `true` when `--help` / `-h` was requested.
+	pub fun HelpRequested(self) -> Bool {
+		self.helpRequested
+	}
+
+	/// Returns `true` when `--version` / `-V` was requested.
+	pub fun VersionRequested(self) -> Bool {
+		self.versionRequested
+	}
+
+	/// Returns the string value of flag `name`.
+	pub fun Str(self, name: String) -> String ! err.GroveError {
+		match self.flagValues.Get(name) {
+			.Some(v) => .Ok(v)
+			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown flag: " + name))
+		}
+	}
+
+	/// Returns the string value of flag `name`, or `fallback` if absent.
+	pub fun StrOr(self, name: String, fallback: String) -> String {
+		match self.flagValues.Get(name) {
+			.Some(v) => v
+			.None => fallback
+		}
+	}
+
+	/// Parses flag `name` as `I64`.
+	pub fun Int(self, name: String) -> I64 ! err.GroveError {
+		match self.flagValues.Get(name) {
+			.Some(v) => match I64.Parse(v) {
+				.Some(n) => .Ok(n)
+				.None => .Err(err.GroveError.New(.InvalidInput, "cli.matches", "invalid integer value for --" + name + ": '" + v + "'"))
+			}
+			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown flag: " + name))
+		}
+	}
+
+	/// Parses flag `name` as `I64`, or returns `fallback` if absent/invalid.
+	pub fun IntOr(self, name: String, fallback: I64) -> I64 {
+		match self.Int(name) {
+			.Ok(n) => n
+			.Err(_) => fallback
+		}
+	}
+
+	/// Parses flag `name` as `F64`.
+	pub fun Float(self, name: String) -> F64 ! err.GroveError {
+		match self.flagValues.Get(name) {
+			.Some(v) => match F64.Parse(v) {
+				.Some(n) => .Ok(n)
+				.None => .Err(err.GroveError.New(.InvalidInput, "cli.matches", "invalid float value for --" + name + ": '" + v + "'"))
+			}
+			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown flag: " + name))
+		}
+	}
+
+	/// Parses flag `name` as `F64`, or returns `fallback` if absent/invalid.
+	pub fun FloatOr(self, name: String, fallback: F64) -> F64 {
+		match self.Float(name) {
+			.Ok(n) => n
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the boolean value of flag `name` (`false` when absent/invalid).
+	pub fun Bool(self, name: String) -> Bool {
+		match self.flagValues.Get(name) {
+			.Some(v) => match CliParseBoolLiteral(v) {
+				.Some(b) => b
+				.None => false
+			}
+			.None => false
+		}
+	}
+
+	/// Returns the value of positional argument `name`.
+	pub fun Arg(self, name: String) -> String ! err.GroveError {
+		match self.argValues.Get(name) {
+			.Some(v) => .Ok(v)
+			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown argument: " + name))
+		}
+	}
+
+	/// Returns arguments passed after `--` in order.
+	pub fun Rest(self) -> List[String] {
+		CliCloneStrings(self.restArgs)
+	}
+}

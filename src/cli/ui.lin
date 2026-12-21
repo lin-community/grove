@@ -1,0 +1,183 @@
+//! Terminal UI convenience helpers wrapping `ansi`, `table`, `progress`, and headless prompts.
+
+import ansi
+import grove.err
+import progress
+import std.io
+import std.strings
+import table
+
+/// Formats `msg` as a green success line.
+pub fun Success(msg: String) -> String {
+	ansi.Green("✔ " + msg)
+}
+
+/// Formats `msg` as a yellow warning line.
+pub fun Warn(msg: String) -> String {
+	ansi.Yellow("⚠ " + msg)
+}
+
+/// Formats `msg` as a red error line.
+pub fun Error(msg: String) -> String {
+	ansi.Red("✘ " + msg)
+}
+
+/// Formats `msg` as a cyan informational line.
+pub fun Info(msg: String) -> String {
+	ansi.Cyan("ℹ " + msg)
+}
+
+/// Formats `msg` in dim/muted style.
+pub fun Muted(msg: String) -> String {
+	ansi.Dim(msg)
+}
+
+/// Formats `msg` in bold.
+pub fun Bold(msg: String) -> String {
+	ansi.Bold(msg)
+}
+
+/// Renders `headers` and `rows` as a rounded terminal table.
+pub fun RenderTable(headers: List[String], rows: List[List[String]]) -> String {
+	var tbl = table.Table.New()
+	if headers.Len() > 0 {
+		tbl.SetHeaders(headers)
+	}
+	tbl.AddRows(rows)
+	tbl.SetStyle(.Rounded)
+	tbl.Render()
+}
+
+/// Renders `headers` and `rows` using the simple default ASCII table style.
+pub fun RenderSimpleTable(headers: List[String], rows: List[List[String]]) -> String {
+	table.Format(headers, rows)
+}
+
+/// Creates a progress bar with total work `total` and optional `label` prefix.
+pub fun NewBar(total: I64, label: String) -> progress.Bar {
+	var bar = progress.Bar.New(total)
+	if label.Len() > 0 {
+		bar.SetPrefix(label)
+	}
+	bar
+}
+
+/// Creates a spinner with `msg` as its message.
+pub fun NewSpinner(msg: String) -> progress.Spinner {
+	var spin = progress.Spinner.New(.Dots)
+	if msg.Len() > 0 {
+		spin.SetMessage(msg)
+	}
+	spin
+}
+
+fun UiWrite[W](var w: W, text: String) -> Unit ! err.GroveError where W: io.Writer {
+	match io.WriteString(var w, text) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(err.GroveError.New(.Io, "cli.write", e.ToString()))
+	}
+}
+
+fun UiReadLine[R](var r: R) -> String ! err.GroveError where R: io.Reader {
+	let sb = StringBuilder.New()
+	let buf: List[U8] = []
+	for true {
+		buf.Clear()
+		let n = match r.Read(buf, 1) {
+			.Ok(got) => got
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				return .Err(err.GroveError.New(.Io, "cli.read", e.ToString()))
+			}
+		}
+		if n == 0 { break }
+		if n < 0 {
+			return .Err(err.GroveError.New(.Io, "cli.read", "reader returned negative byte count"))
+		}
+		let b = buf[0]
+		if b == b'\n' { break }
+		sb.AppendByte(b)
+	}
+	let line = sb.Build()
+	if line.Len() > 0 && line.ByteAt(line.Len() - 1) == b'\r' {
+		return .Ok(line.Slice(0, line.Len() - 1))
+	}
+	.Ok(line)
+}
+
+/// Writes `question` (with the default hint when non-empty), reads one line from `r`, and
+/// returns the trimmed answer or `defaultVal` on an empty line / EOF.
+pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) -> String ! err.GroveError where R: io.Reader, W: io.Writer {
+	let prompt = if defaultVal.Len() > 0 { question + " [" + defaultVal + "]: " } else { question + ": " }
+	match UiWrite(var w, prompt) {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	let raw = match UiReadLine(var r) {
+		.Ok(line) => line
+		.Err(e) => return .Err(e)
+	}
+	let answer = raw.Trim()
+	if answer.Len() == 0 { return .Ok(defaultVal) }
+	.Ok(answer)
+}
+
+/// Writes a yes/no question, reads one line from `r`, and returns the parsed answer or
+/// `defaultYes` on an empty line / EOF.
+pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer {
+	let hint = if defaultYes { "[Y/n]" } else { "[y/N]" }
+	let prompt = question + " " + hint + ": "
+	match UiWrite(var w, prompt) {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	let raw = match UiReadLine(var r) {
+		.Ok(line) => line
+		.Err(e) => return .Err(e)
+	}
+	let answer = raw.Trim().ToLower()
+	if answer.Len() == 0 { return .Ok(defaultYes) }
+	if answer == "y" || answer == "yes" || answer == "true" || answer == "1" || answer == "on" {
+		return .Ok(true)
+	}
+	if answer == "n" || answer == "no" || answer == "false" || answer == "0" || answer == "off" {
+		return .Ok(false)
+	}
+	.Err(err.GroveError.New(.InvalidInput, "cli.confirm", "invalid confirmation answer: '" + raw.Trim() + "'"))
+}
+
+/// Writes a numbered list menu, reads a 1-based selection from `r`, and returns the
+/// selected 0-based item index.
+pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w: W) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer {
+	if items.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "select prompt requires at least one item"))
+	}
+	let sb = StringBuilder.New()
+	sb.Append(question + "\n")
+	var i: I64 = 0
+	for i < items.Len() {
+		sb.Append("  " + (i + 1).ToString() + ") " + items[i] + "\n")
+		i += 1
+	}
+	sb.Append("Select [1-" + items.Len().ToString() + "]: ")
+	match UiWrite(var w, sb.Build()) {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	let raw = match UiReadLine(var r) {
+		.Ok(line) => line
+		.Err(e) => return .Err(e)
+	}
+	let answer = raw.Trim()
+	if answer.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "selection cancelled"))
+	}
+	let idx = match I64.Parse(answer) {
+		.Some(n) => n
+		.None => return .Err(err.GroveError.New(.InvalidInput, "cli.select", "invalid selection: '" + answer + "'"))
+	}
+	if idx < 1 || idx > items.Len() {
+		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "selection out of range: " + answer))
+	}
+	.Ok(idx - 1)
+}

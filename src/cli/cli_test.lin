@@ -1,0 +1,757 @@
+@file:When(BuildTarget.IS_TEST)
+
+import ansi
+import grove.err
+import std.io
+import std.testing
+import table
+
+struct CliTestReader {
+	data: List[U8]
+	pos: I64
+	chunk: I64
+}
+
+def CliTestReader {
+	fun FromString(s: String, chunk: I64) -> CliTestReader {
+		let bytes: List[U8] = []
+		var i: I64 = 0
+		for i < s.Len() {
+			bytes.Push(s.ByteAt(i))
+			i += 1
+		}
+		CliTestReader{ data: bytes; pos: 0; chunk: if chunk <= 0 { 1 } else { chunk } }
+	}
+}
+
+def CliTestReader: io.Reader {
+	pub fun Read(var self, buf: List[U8], max: I64) -> I64 ! io.IoError {
+		if max < 0 { return .Err(io.IoError.New(.InvalidInput, "negative max")) }
+		if max == 0 || self.pos >= self.data.Len() { return .Ok(0) }
+		var take = self.data.Len() - self.pos
+		if take > self.chunk {
+			take = self.chunk
+		}
+		if take > max {
+			take = max
+		}
+		var i: I64 = 0
+		for i < take {
+			buf.Push(self.data[self.pos + i])
+			i += 1
+		}
+		self.pos += take
+		.Ok(take)
+	}
+}
+
+struct CliTestWriter {
+	sb: StringBuilder
+}
+
+def CliTestWriter {
+	fun New() -> CliTestWriter {
+		CliTestWriter{ sb: StringBuilder.New() }
+	}
+
+	fun Output(self) -> String {
+		self.sb.Build()
+	}
+}
+
+def CliTestWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		var i: I64 = 0
+		for i < data.Len() {
+			self.sb.AppendByte(data[i])
+			i += 1
+		}
+		.Ok(data.Len())
+	}
+}
+
+fun CliExpectMatchesErr(t: ^testing.Test, r: Matches ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but parse succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun CliExpectStrErr(t: ^testing.Test, r: String ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but got value")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun CliExpectI64Err(t: ^testing.Test, r: I64 ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but got value")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun CliExpectFloatErr(t: ^testing.Test, r: F64 ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but got value")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun CliExpectBool(t: ^testing.Test, r: Bool ! err.GroveError, label: String) -> Bool {
+	match r {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(label + ": unexpected error: " + e.ToString())
+			false
+		}
+	}
+}
+
+fun CliExpectSelectErr(t: ^testing.Test, r: I64 ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but got index")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun CliOkStr(t: ^testing.Test, r: String ! err.GroveError, label: String) -> String {
+	match r {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(label + ": unexpected error: " + e.ToString())
+			""
+		}
+	}
+}
+
+fun CliOkI64(t: ^testing.Test, r: I64 ! err.GroveError) -> I64 {
+	match r {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail("unexpected error: " + e.ToString())
+			0
+		}
+	}
+}
+
+@Test
+fun TestCliParseFlagsPositionalsAndSubcommands(t: ^testing.Test) {
+	let app = App.New("tool", "1.2.3", "Build and run things").Flag(FlagSpec{
+		name: "verbose"
+		short: "v"
+		kind: .Bool
+		help: "Verbose output"
+	}).Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		help: "Port"
+	}).Arg(ArgSpec{ name: "input"; required: true; help: "Input file" }).Subcommand(Command.New("build", "Build a target").Flag(FlagSpec{
+		name: "target"
+		short: "t"
+		kind: .Str
+		defaultVal: "debug"
+		help: "Target"
+	}).Arg(ArgSpec{
+		name: "dir"
+		required: false
+		defaultVal: "."
+		help: "Directory"
+	}))
+
+	let m1 = match app.ParseArgs(["--verbose", "--port", "9000", "file.txt"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m1.HelpRequested(), false)
+	t.Equal(m1.VersionRequested(), false)
+	match m1.Subcommand() {
+		.None => .()
+		.Some(_) => t.Fail("expected no subcommand")
+	}
+	t.Equal(m1.Bool("verbose"), true)
+	t.Equal(CliOkI64(t, m1.Int("port")), 9000)
+	t.Equal(CliOkStr(t, m1.Arg("input"), "input"), "file.txt")
+
+	let m2 = match app.ParseArgs(["build", "--target", "release", "out"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("parse subcommand failed: " + e.ToString())
+			return
+		}
+	}
+	match m2.Subcommand() {
+		.Some(name) => t.Equal(name, "build")
+		.None => t.Fail("expected subcommand build")
+	}
+	t.Equal(CliOkStr(t, m2.Str("target"), "target"), "release")
+	t.Equal(CliOkStr(t, m2.Arg("dir"), "dir"), "out")
+
+	let m3 = match app.ParseArgs(["build"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("parse subcommand defaults failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkStr(t, m3.Str("target"), "target default"), "debug")
+	t.Equal(CliOkStr(t, m3.Arg("dir"), "dir default"), ".")
+	t.Equal(m3.Bool("verbose"), false)
+	t.Equal(CliOkI64(t, m3.Int("port")), 8080)
+}
+
+@Test
+fun TestCliShortFlagsEqualsDoubleDashAndDefaults(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Short flag tests").Flag(FlagSpec{
+		name: "quiet"
+		short: "q"
+		kind: .Bool
+		help: "Quiet"
+	}).Flag(FlagSpec{
+		name: "loud"
+		short: "l"
+		kind: .Bool
+		help: "Loud"
+	}).Flag(FlagSpec{
+		name: "name"
+		short: "n"
+		kind: .Str
+		defaultVal: "anon"
+		help: "Name"
+	}).Flag(FlagSpec{
+		name: "count"
+		short: "c"
+		kind: .Int
+		defaultVal: "3"
+		help: "Count"
+	}).Flag(FlagSpec{
+		name: "ratio"
+		short: "r"
+		kind: .Float
+		defaultVal: "1.5"
+		help: "Ratio"
+	})
+
+	let defaults = match app.ParseArgs([]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("defaults parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(defaults.Bool("quiet"), false)
+	t.Equal(CliOkStr(t, defaults.Str("name"), "name default"), "anon")
+	t.Equal(CliOkI64(t, defaults.Int("count")), 3)
+	let dRatio = match defaults.Float("ratio") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ratio default failed: " + e.ToString())
+			0.0
+		}
+	}
+	t.Equal(dRatio, 1.5)
+
+	let m1 = match app.ParseArgs(["-q", "-l", "-n", "alice", "--count=7", "--ratio", "2.5"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("short/equals parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m1.Bool("quiet"), true)
+	t.Equal(m1.Bool("loud"), true)
+	t.Equal(CliOkStr(t, m1.Str("name"), "name"), "alice")
+	t.Equal(CliOkI64(t, m1.Int("count")), 7)
+	match m1.Float("ratio") {
+		.Ok(v) => t.Equal(v, 2.5)
+		.Err(e) => t.Fail("ratio parse failed: " + e.ToString())
+	}
+
+	let m2 = match app.ParseArgs(["--name=bob", "--count", "-2", "-r=4.25", "--quiet=true"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("equals/negative parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkStr(t, m2.Str("name"), "name eq"), "bob")
+	t.Equal(CliOkI64(t, m2.Int("count")), -2)
+	t.Equal(m2.Bool("quiet"), true)
+	match m2.Float("ratio") {
+		.Ok(v) => t.Equal(v, 4.25)
+		.Err(e) => t.Fail("ratio eq failed: " + e.ToString())
+	}
+
+	let m3 = match app.ParseArgs(["-c=12", "--quiet=false"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("short equals parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkI64(t, m3.Int("count")), 12)
+	t.Equal(m3.Bool("quiet"), false)
+}
+
+@Test
+fun TestCliMissingRequiredAndInvalidIntErrors(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Error tests").Flag(FlagSpec{
+		name: "token"
+		kind: .Str
+		required: true
+		help: "Auth token"
+	}).Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		help: "Port"
+	}).Flag(FlagSpec{
+		name: "ratio"
+		kind: .Float
+		defaultVal: "1.0"
+		help: "Ratio"
+	}).Flag(FlagSpec{
+		name: "verbose"
+		short: "v"
+		kind: .Bool
+		help: "Verbose"
+	}).Arg(ArgSpec{ name: "file"; required: true; help: "Input file" })
+
+	let e1 = CliExpectMatchesErr(t, app.ParseArgs(["--port", "9000", "in.txt"]), "missing required flag")
+	t.Equal(e1.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e1.message.Contains("missing required flag: --token"))
+
+	let e2 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc"]), "missing required arg")
+	t.Equal(e2.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e2.message.Contains("missing required argument: file"))
+
+	let e3 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--port", "abc", "in.txt"]), "invalid int")
+	t.Equal(e3.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e3.message.Contains("invalid integer value for --port"))
+
+	let e4 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--ratio", "nope", "in.txt"]), "invalid float")
+	t.Equal(e4.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e4.message.Contains("invalid float value for --ratio"))
+
+	let e5 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--verbose=maybe", "in.txt"]), "invalid bool")
+	t.Equal(e5.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e5.message.Contains("invalid boolean value for --verbose"))
+
+	let e6 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--unknown", "in.txt"]), "unknown flag")
+	t.Equal(e6.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e6.message.Contains("unknown flag: --unknown"))
+
+	let e7 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--port"]), "missing value")
+	t.Equal(e7.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e7.message.Contains("missing value for flag: --port"))
+
+	let e8 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "-x", "in.txt"]), "unknown short")
+	t.Equal(e8.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e8.message.Contains("unknown flag: -x"))
+
+	let e9 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "--no-port", "in.txt"]), "negate non-bool")
+	t.Equal(e9.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e9.message.Contains("--no-port requires a boolean flag"))
+
+	let e10 = CliExpectMatchesErr(t, app.ParseArgs(["--token", "abc", "a.txt", "b.txt"]), "extra arg")
+	t.Equal(e10.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e10.message.Contains("unexpected argument"))
+
+	let cmdApp = App.New("tool", "1.0.0", "Commands").Subcommand(Command.New("build", "Build"))
+	let e11 = CliExpectMatchesErr(t, cmdApp.ParseArgs(["bogus"]), "unknown command")
+	t.Equal(e11.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e11.message.Contains("unknown command: bogus"))
+}
+
+@Test
+fun TestCliHelpAndVersionGeneration(t: ^testing.Test) {
+	let app = App.New("tool", "2.0.0", "A helpful tool").Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		required: false
+		help: "Port to bind"
+	}).Arg(ArgSpec{
+		name: "file"
+		required: false
+		defaultVal: "app.toml"
+		help: "Config file"
+	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+		name: "target"
+		short: "t"
+		kind: .Str
+		defaultVal: "debug"
+		help: "Build target"
+	}).Arg(ArgSpec{
+		name: "dir"
+		required: false
+		defaultVal: "."
+		help: "Source directory"
+	}))
+
+	let help = app.HelpText()
+	t.Assert(help.Contains("tool 2.0.0"))
+	t.Assert(help.Contains("A helpful tool"))
+	t.Assert(help.Contains("Usage: tool"))
+	t.Assert(help.Contains("Commands:"))
+	t.Assert(help.Contains("build"))
+	t.Assert(help.Contains("Arguments:"))
+	t.Assert(help.Contains("file"))
+	t.Assert(help.Contains("Options:"))
+	t.Assert(help.Contains("-p, --port <int>"))
+	t.Assert(help.Contains("Port to bind"))
+	t.Assert(help.Contains("(default: 8080)"))
+	t.Assert(help.Contains("-h, --help"))
+	t.Assert(help.Contains("-V, --version"))
+
+	let cmdHelp = CliOkStr(t, app.SubcommandHelpText("build"), "subcommand help")
+	t.Assert(cmdHelp.Contains("tool build"))
+	t.Assert(cmdHelp.Contains("Build project"))
+	t.Assert(cmdHelp.Contains("-t, --target <string>"))
+	t.Assert(cmdHelp.Contains("Build target"))
+	t.Assert(cmdHelp.Contains("dir"))
+
+	let eUnknown = CliExpectStrErr(t, app.SubcommandHelpText("missing"), "unknown subcommand help")
+	t.Equal(eUnknown.kind, err.GroveErrorKind.NotFound)
+
+	let helpMatches = match app.ParseArgs(["--port", "not-an-int", "--help"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("--help should take priority: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(helpMatches.HelpRequested(), true)
+	t.Equal(helpMatches.VersionRequested(), false)
+
+	let shortHelp = match app.ParseArgs(["-h"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("-h failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(shortHelp.HelpRequested(), true)
+
+	let versionMatches = match app.ParseArgs(["--version"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("--version failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(versionMatches.VersionRequested(), true)
+	t.Equal(versionMatches.HelpRequested(), false)
+
+	let shortVersion = match app.ParseArgs(["-V"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("-V failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(shortVersion.VersionRequested(), true)
+
+	let passthrough = match app.ParseArgs(["--", "--help", "--version"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("-- passthrough failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(passthrough.HelpRequested(), false)
+	t.Equal(passthrough.VersionRequested(), false)
+	t.Equal(passthrough.Rest().Len(), 2)
+}
+
+@Test
+fun TestCliRenderTableAndStyledMessages(t: ^testing.Test) {
+	let success = Success("完成")
+	let warn = Warn("注意")
+	let fail = Error("失败")
+	let info = Info("信息")
+	t.Assert(success.Contains("\x1B["))
+	t.Equal(ansi.Strip(success), "✔ 完成")
+	t.Equal(ansi.Strip(warn), "⚠ 注意")
+	t.Equal(ansi.Strip(fail), "✘ 失败")
+	t.Equal(ansi.Strip(info), "ℹ 信息")
+	t.Assert(Muted("muted").Contains("\x1B["))
+	t.Assert(Bold("bold").Contains("\x1B["))
+	t.Equal(ansi.Strip(Muted("muted")), "muted")
+	t.Equal(ansi.Strip(Bold("bold")), "bold")
+
+	let headers: List[String] = ["名称", "说明", "值"]
+	let rows: List[List[String]] = [["苹果", "红色水果", "1"], ["香蕉", "黄色水果", "22"], ["中文宽字符测试", "mix 中英 text", "333"]]
+	let rendered = RenderTable(headers, rows)
+	t.Assert(rendered.Contains("名称"))
+	t.Assert(rendered.Contains("苹果"))
+	t.Assert(rendered.Contains("中文宽字符测试"))
+	t.Assert(rendered.Contains("╭"))
+	t.Assert(rendered.Contains("│"))
+
+	// All bordered lines must have identical display width even with CJK text.
+	let lines = rendered.Split("\n")
+	var expectedWidth: I64 = -1
+	var idx: I64 = 0
+	for idx < lines.Len() {
+		if lines[idx].Len() > 0 {
+			let width = table.DisplayWidth(lines[idx])
+			if expectedWidth < 0 {
+				expectedWidth = width
+			} else {
+				t.Equal(width, expectedWidth)
+			}
+		}
+		idx += 1
+	}
+	t.Assert(expectedWidth > 0)
+
+	let simple = RenderSimpleTable(headers, rows)
+	t.Assert(simple.Contains("名称"))
+	t.Assert(simple.Contains("333"))
+	t.Assert(simple.Contains("+"))
+	t.Assert(simple != rendered)
+}
+
+@Test
+fun TestCliHeadlessPrompts(t: ^testing.Test) {
+	var r1 = CliTestReader.FromString("林语言\n", 1)
+	var w1 = CliTestWriter.New()
+	let answer = CliOkStr(t, AskWith("Your name", "anon", var r1, var w1), "ask name")
+	t.Equal(answer, "林语言")
+	t.Assert(w1.Output().Contains("Your name"))
+	t.Assert(w1.Output().Contains("[anon]"))
+
+	var r2 = CliTestReader.FromString("\n", 2)
+	var w2 = CliTestWriter.New()
+	let dflt = CliOkStr(t, AskWith("Continue?", "yes", var r2, var w2), "ask default")
+	t.Equal(dflt, "yes")
+
+	var r3 = CliTestReader.FromString("", 1)
+	var w3 = CliTestWriter.New()
+	let eofAnswer = CliOkStr(t, AskWith("Value", "fallback", var r3, var w3), "ask eof")
+	t.Equal(eofAnswer, "fallback")
+
+	var r4 = CliTestReader.FromString("  spaced  \r\n", 3)
+	var w4 = CliTestWriter.New()
+	let spaced = CliOkStr(t, AskWith("Q", "", var r4, var w4), "ask trim")
+	t.Equal(spaced, "spaced")
+
+	var cy = CliTestReader.FromString("y\n", 1)
+	var cwy = CliTestWriter.New()
+	t.Equal(CliExpectBool(t, ConfirmWith("Proceed?", false, var cy, var cwy), "confirm y"), true)
+	t.Assert(cwy.Output().Contains("Proceed?"))
+	t.Assert(cwy.Output().Contains("[y/N]"))
+
+	var cn = CliTestReader.FromString("no\n", 2)
+	var cwn = CliTestWriter.New()
+	t.Equal(CliExpectBool(t, ConfirmWith("Proceed?", true, var cn, var cwn), "confirm n"), false)
+	t.Assert(cwn.Output().Contains("[Y/n]"))
+
+	var cempty = CliTestReader.FromString("\n", 1)
+	var cwempty = CliTestWriter.New()
+	t.Equal(CliExpectBool(t, ConfirmWith("Proceed?", true, var cempty, var cwempty), "confirm empty true"), true)
+
+	var cempty2 = CliTestReader.FromString("", 1)
+	var cwempty2 = CliTestWriter.New()
+	t.Equal(CliExpectBool(t, ConfirmWith("Proceed?", false, var cempty2, var cwempty2), "confirm eof false"), false)
+
+	var cbad = CliTestReader.FromString("maybe\n", 1)
+	var cwbad = CliTestWriter.New()
+	let cErr = match ConfirmWith("Proceed?", true, var cbad, var cwbad) {
+		.Ok(_) => {
+			t.Fail("expected invalid confirmation error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(cErr.kind, err.GroveErrorKind.InvalidInput)
+
+	let items: List[String] = ["one", "two", "three"]
+	var sr = CliTestReader.FromString("2\n", 1)
+	var sw = CliTestWriter.New()
+	let sel = match SelectWith("Pick one", items, var sr, var sw) {
+		.Ok(idx) => idx
+		.Err(e) => {
+			t.Fail("select failed: " + e.ToString())
+			-1
+		}
+	}
+	t.Equal(sel, 1)
+	t.Assert(sw.Output().Contains("Pick one"))
+	t.Assert(sw.Output().Contains("1) one"))
+	t.Assert(sw.Output().Contains("3) three"))
+
+	var sr0 = CliTestReader.FromString("0\n", 1)
+	var sw0 = CliTestWriter.New()
+	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var sr0, var sw0), "select zero").kind, err.GroveErrorKind.InvalidInput)
+
+	var sr4 = CliTestReader.FromString("4\n", 1)
+	var sw4 = CliTestWriter.New()
+	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var sr4, var sw4), "select oob").kind, err.GroveErrorKind.InvalidInput)
+
+	var srabc = CliTestReader.FromString("abc\n", 1)
+	var swabc = CliTestWriter.New()
+	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var srabc, var swabc), "select nan").kind, err.GroveErrorKind.InvalidInput)
+
+	var srempty = CliTestReader.FromString("\n", 1)
+	var swempty = CliTestWriter.New()
+	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var srempty, var swempty), "select empty").kind, err.GroveErrorKind.InvalidInput)
+
+	let noItems: List[String] = []
+	var srnone = CliTestReader.FromString("1\n", 1)
+	var swnone = CliTestWriter.New()
+	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", noItems, var srnone, var swnone), "select no items").kind, err.GroveErrorKind.InvalidInput)
+}
+
+@Test
+fun TestCliBoolNegationAndDoubleDashRest(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Edge cases").Flag(FlagSpec{
+		name: "verbose"
+		short: "v"
+		kind: .Bool
+		help: "Verbose"
+	}).Flag(FlagSpec{
+		name: "color"
+		kind: .Bool
+		defaultVal: "true"
+		help: "Color"
+	}).Arg(ArgSpec{
+		name: "input"
+		required: false
+		defaultVal: "-"
+		help: "Input"
+	})
+
+	let m1 = match app.ParseArgs(["--verbose", "--", "--verbose", "-x", "pos"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("double dash parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m1.Bool("verbose"), true)
+	t.Equal(CliOkStr(t, m1.Arg("input"), "input default"), "-")
+	let rest = m1.Rest()
+	t.Equal(rest.Len(), 3)
+	t.Equal(rest[0], "--verbose")
+	t.Equal(rest[1], "-x")
+	t.Equal(rest[2], "pos")
+
+	let m2 = match app.ParseArgs(["--verbose", "--no-verbose"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("negation parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m2.Bool("verbose"), false)
+
+	let m3 = match app.ParseArgs([]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("defaults parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m3.Bool("color"), true)
+
+	let m4 = match app.ParseArgs(["--no-color", "--verbose=false"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("negation default true parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m4.Bool("color"), false)
+	t.Equal(m4.Bool("verbose"), false)
+
+	let e1 = CliExpectMatchesErr(t, app.ParseArgs(["--no-missing"]), "negate unknown")
+	t.Equal(e1.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e1.message.Contains("unknown flag"))
+
+	let e2 = CliExpectMatchesErr(t, app.ParseArgs(["--no-verbose=true"]), "negate with value")
+	t.Equal(e2.kind, err.GroveErrorKind.InvalidInput)
+}
+
+@Test
+fun TestCliMatchLookupHelpersAndSubcommandGlobals(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Lookup helpers").Flag(FlagSpec{
+		name: "global"
+		short: "g"
+		kind: .Bool
+		help: "Global"
+	}).Subcommand(Command.New("run", "Run something").Flag(FlagSpec{
+		name: "ratio"
+		short: "r"
+		kind: .Float
+		defaultVal: "0.5"
+		help: "Ratio"
+	}).Arg(ArgSpec{
+		name: "cmd"
+		required: false
+		defaultVal: "echo"
+		help: "Command"
+	}))
+
+	let m = match app.ParseArgs(["--global", "run", "-r", "1.25", "hello"]) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m.Bool("global"), true)
+	t.Equal(CliOkStr(t, m.Arg("cmd"), "cmd"), "hello")
+	match m.Float("ratio") {
+		.Ok(v) => t.Equal(v, 1.25)
+		.Err(e) => t.Fail("float failed: " + e.ToString())
+	}
+	t.Equal(m.StrOr("missing", "fallback"), "fallback")
+	t.Equal(m.IntOr("missing", 42), 42)
+	t.Equal(m.FloatOr("missing", 3.5), 3.5)
+	t.Equal(m.Bool("missing"), false)
+	t.Equal(CliExpectStrErr(t, m.Str("missing"), "unknown flag").kind, err.GroveErrorKind.NotFound)
+	t.Equal(CliExpectI64Err(t, m.Int("missing"), "unknown int flag").kind, err.GroveErrorKind.NotFound)
+	t.Equal(CliExpectFloatErr(t, m.Float("missing"), "unknown float flag").kind, err.GroveErrorKind.NotFound)
+	t.Equal(CliExpectStrErr(t, m.Arg("missing"), "unknown arg").kind, err.GroveErrorKind.NotFound)
+}
+
+@Test
+fun TestCliProgressBarAndSpinnerHelpers(t: ^testing.Test) {
+	var bar = NewBar(10, "download")
+	t.Equal(bar.total, 10)
+	t.Equal(bar.prefix, "download")
+	bar.Set(5)
+	t.Equal(bar.current, 5)
+	let rendered = bar.Render()
+	t.Assert(rendered.Contains("download"))
+	t.Assert(rendered.Contains("50"))
+
+	var spin = NewSpinner("working")
+	t.Equal(spin.message, "working")
+	let spinText = spin.Render()
+	t.Assert(spinText.Contains("working"))
+}
