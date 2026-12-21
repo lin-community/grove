@@ -1,0 +1,263 @@
+//! Temporary workspace and golden snapshot fixtures for Grove tests.
+
+import grove.err
+import grove.limits
+import std.fs
+import std.path
+import std.strings
+import std.testing
+
+fun HasNulByte(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == 0u8 { return true }
+		i += 1
+	}
+	false
+}
+
+fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
+	if relPath.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "relative path must not be empty"))
+	}
+	if HasNulByte(relPath) {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "path must not contain NUL bytes"))
+	}
+	if path.Path.New(relPath).IsAbs() {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "absolute path is not allowed: " + relPath))
+	}
+	let normalized = path.Path.New(relPath).Normalize().ToString()
+	if path.Path.New(normalized).IsAbs() {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "absolute path is not allowed: " + relPath))
+	}
+	let segments = normalized.Split("/")
+	let safe: List[String] = []
+	var firstKept = true
+	var i: I64 = 0
+	for i < segments.Len() {
+		let seg = segments[i]
+		if seg.Len() == 0 || seg == "." {
+			i += 1
+			continue
+		}
+		if seg == ".." {
+			return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "path traversal '..' is not allowed: " + relPath))
+		}
+		if firstKept && seg.Contains(":") {
+			return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "drive-qualified or colon path is not allowed: " + relPath))
+		}
+		firstKept = false
+		safe.Push(seg)
+		i += 1
+	}
+	if safe.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "relative path resolves to empty: " + relPath))
+	}
+	.Ok(String.Join(safe, "/"))
+}
+
+fun EnsureParent(fullPath: String, op: String) -> Unit ! err.GroveError {
+	let parent = path.Path.New(fullPath).Dir().ToString()
+	if parent.Len() == 0 || parent == "." || parent == "/" { return .Ok(.()) }
+	match fs.EnsureDir(parent) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				.InvalidInput => .InvalidInput
+				.PermissionDenied => .Io
+				.NotADirectory => .InvalidInput
+				.IsADirectory => .InvalidInput
+				_ => .Io
+			}
+			.Err(err.GroveError.New(kind, op, e.ToString()))
+		}
+	}
+}
+
+/// An isolated temporary workspace rooted at a test's `t.TempDir()`.
+pub struct TempWorkspace {
+	pub root: String
+}
+
+def TempWorkspace {
+	/// Creates a workspace rooted at `t.TempDir()`.
+	pub fun New(t: ^testing.Test) -> TempWorkspace {
+		TempWorkspace{ root: t.TempDir() }
+	}
+
+	/// Returns the workspace root directory path.
+	pub fun Root(self) -> String {
+		self.root
+	}
+
+	/// Validates `relPath` and resolves it to a full path inside the workspace.
+	/// Rejects empty paths, NUL bytes, absolute paths, Windows drive prefixes,
+	/// and any `..` traversal segment.
+	pub fun Path(self, relPath: String) -> String ! err.GroveError {
+		let rel = try ValidateRelativePath(relPath)
+		.Ok(path.Path.New(self.root).Join(rel).ToString())
+	}
+
+	/// Writes UTF-8 text to `relPath` inside the workspace, creating parents.
+	/// Returns the full path written.
+	pub fun WriteText(self, relPath: String, content: String) -> String ! err.GroveError {
+		let full = try self.Path(relPath)
+		try EnsureParent(full, "testing.workspace.write_text")
+		match fs.WriteText(full, content) {
+			.Ok(_) => .Ok(full)
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.InvalidInput => .InvalidInput
+					.IsADirectory => .InvalidInput
+					.NotADirectory => .InvalidInput
+					_ => .Io
+				}
+				.Err(err.GroveError.New(kind, "testing.workspace.write_text", e.ToString()))
+			}
+		}
+	}
+
+	/// Writes raw bytes to `relPath` inside the workspace, creating parents.
+	/// Returns the full path written.
+	pub fun WriteBytes(self, relPath: String, data: List[U8]) -> String ! err.GroveError {
+		let full = try self.Path(relPath)
+		try EnsureParent(full, "testing.workspace.write_bytes")
+		match fs.WriteBytes(full, data) {
+			.Ok(_) => .Ok(full)
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.InvalidInput => .InvalidInput
+					.IsADirectory => .InvalidInput
+					.NotADirectory => .InvalidInput
+					_ => .Io
+				}
+				.Err(err.GroveError.New(kind, "testing.workspace.write_bytes", e.ToString()))
+			}
+		}
+	}
+
+	/// Reads UTF-8 text from `relPath` inside the workspace.
+	pub fun ReadText(self, relPath: String) -> String ! err.GroveError {
+		let full = try self.Path(relPath)
+		match fs.ReadText(full) {
+			.Ok(text) => .Ok(text)
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.InvalidInput => .InvalidInput
+					.IsADirectory => .InvalidInput
+					.NotADirectory => .InvalidInput
+					_ => .Io
+				}
+				.Err(err.GroveError.New(kind, "testing.workspace.read_text", e.ToString()))
+			}
+		}
+	}
+
+	/// Reads raw bytes from `relPath` inside the workspace.
+	pub fun ReadBytes(self, relPath: String) -> List[U8] ! err.GroveError {
+		let full = try self.Path(relPath)
+		match limits.ReadFileBounded(full, limits.DEFAULT_MAX_BYTES) {
+			.Ok(bytes) => .Ok(bytes)
+			.Err(e) => .Err(err.GroveError.New(e.kind, "testing.workspace.read_bytes", e.message))
+		}
+	}
+
+	/// Returns `true` if `relPath` resolves safely and exists in the workspace.
+	pub fun Exists(self, relPath: String) -> Bool {
+		match self.Path(relPath) {
+			.Ok(full) => fs.Exists(full)
+			.Err(_) => false
+		}
+	}
+
+	/// Removes the workspace root and all of its contents.
+	pub fun Cleanup(self) -> Unit ! err.GroveError {
+		match fs.RemoveAll(self.root) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.InvalidInput => .InvalidInput
+					_ => .Io
+				}
+				.Err(err.GroveError.New(kind, "testing.workspace.cleanup", e.ToString()))
+			}
+		}
+	}
+}
+
+/// Writes a golden snapshot file, creating parent directories as needed.
+pub fun WriteSnapshotFile(snapshotPath: String, content: String) -> Unit ! err.GroveError {
+	if snapshotPath.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.snapshot.write", "snapshot path must not be empty"))
+	}
+	if HasNulByte(snapshotPath) {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.snapshot.write", "snapshot path must not contain NUL bytes"))
+	}
+	try EnsureParent(snapshotPath, "testing.snapshot.write")
+	match fs.WriteText(snapshotPath, content) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				.InvalidInput => .InvalidInput
+				.IsADirectory => .InvalidInput
+				.NotADirectory => .InvalidInput
+				_ => .Io
+			}
+			.Err(err.GroveError.New(kind, "testing.snapshot.write", e.ToString()))
+		}
+	}
+}
+
+/// Reads a golden snapshot file.
+pub fun ReadSnapshotFile(snapshotPath: String) -> String ! err.GroveError {
+	if snapshotPath.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.snapshot.read", "snapshot path must not be empty"))
+	}
+	if HasNulByte(snapshotPath) {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.snapshot.read", "snapshot path must not contain NUL bytes"))
+	}
+	match fs.ReadText(snapshotPath) {
+		.Ok(text) => .Ok(text)
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				.InvalidInput => .InvalidInput
+				.IsADirectory => .InvalidInput
+				.NotADirectory => .InvalidInput
+				_ => .Io
+			}
+			.Err(err.GroveError.New(kind, "testing.snapshot.read", e.ToString()))
+		}
+	}
+}
+
+/// Compares `actual` against a golden snapshot file.
+///
+/// When `update` is `true`, writes `actual` to `snapshotPath` (creating parent
+/// directories). Otherwise reads the snapshot, compares line-by-line, and fails
+/// the test with first-differing-line context on mismatch or I/O error.
+pub fun AssertSnapshot(t: ^testing.Test, snapshotPath: String, actual: String, update: Bool) {
+	if update {
+		match WriteSnapshotFile(snapshotPath, actual) {
+			.Ok(_) => .()
+			.Err(e) => t.Fail("AssertSnapshot: failed to update snapshot '" + snapshotPath + "': " + e.ToString())
+		}
+		return
+	}
+	let expected = match ReadSnapshotFile(snapshotPath) {
+		.Ok(text) => text
+		.Err(e) => {
+			t.Fail("AssertSnapshot: failed to read snapshot '" + snapshotPath + "': " + e.ToString() + " (set update=true to create it)")
+			return
+		}
+	}
+	if expected != actual {
+		t.Fail("AssertSnapshot mismatch for '" + snapshotPath + "':\n" + FormatStringDiff(expected, actual))
+	}
+}

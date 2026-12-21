@@ -1,0 +1,281 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.fs
+import std.strings
+import std.testing
+
+struct SampleValue {
+	pub id: I64
+	pub name: String
+}
+
+@Test
+fun TestAssertEqNeNormalPaths(t: ^testing.Test) {
+	Eq(t, 42, 42, "int eq")
+	Eq(t, "hello", "hello", "string eq")
+	Eq(t, true, true, "bool eq")
+	Eq(t, 1.5, 1.5, "float eq")
+	let a = SampleValue{ id: 1; name: "x" }
+	let b = SampleValue{ id: 1; name: "x" }
+	Eq(t, a, b, "struct eq")
+	Ne(t, 1, 2, "int ne")
+	Ne(t, "a", "b", "string ne")
+	EqFormatted(t, a, b, "formatted eq", (v: SampleValue) => v.name + ":" + v.id.ToString())
+
+	t.Equal(FormatValue(42), "42")
+	t.Equal(FormatValue("a\nb"), "\"a\\nb\"")
+	t.Equal(FormatValue(true), "true")
+	t.Equal(FormatValue(a), "<value>")
+	t.Equal(HexByte(0 as U8), "00")
+	t.Equal(HexByte(10 as U8), "0a")
+	t.Equal(HexByte(255 as U8), "ff")
+	t.Equal(ErrorKindName(err.GroveErrorKind.InvalidInput), "InvalidInput")
+	t.Equal(ErrorKindName(err.GroveErrorKind.InvalidConfig), "InvalidConfig")
+	t.Equal(ErrorKindName(err.GroveErrorKind.NotFound), "NotFound")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Parse), "Parse")
+	t.Equal(ErrorKindName(err.GroveErrorKind.LimitExceeded), "LimitExceeded")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Io), "Io")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Network), "Network")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Timeout), "Timeout")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Tls), "Tls")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Http), "Http")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Unsupported), "Unsupported")
+	t.Equal(ErrorKindName(err.GroveErrorKind.Internal), "Internal")
+}
+
+@Test
+fun TestAssertApproxEqNormalPaths(t: ^testing.Test) {
+	ApproxEq(t, 1.0, 1.0, 0.0, "exact")
+	ApproxEq(t, 1.0001, 1.0, 0.001, "within eps")
+	ApproxEq(t, -3.5, -3.5, 0.000000001, "negative exact")
+	ApproxEq(t, 0.0, 0.0, 0.0, "zero")
+	ApproxEq(t, 100.0, 101.0, 1.0, "boundary inclusive")
+}
+
+@Test
+fun TestAssertStringMatchersNormalPaths(t: ^testing.Test) {
+	Contains(t, "hello world", "world", "contains")
+	Contains(t, "abc", "", "contains empty")
+	NotContains(t, "abc", "z", "not contains")
+	NotContains(t, "abc", "abcd", "not contains longer")
+	StartsWith(t, "grove.testing", "grove", "starts")
+	StartsWith(t, "abc", "", "starts empty")
+	EndsWith(t, "grove.testing", "testing", "ends")
+	EndsWith(t, "abc", "", "ends empty")
+}
+
+@Test
+fun TestAssertBytesEqNormalPaths(t: ^testing.Test) {
+	let empty: List[U8] = []
+	BytesEq(t, empty, empty, "empty bytes")
+	let a: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
+	let b: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
+	BytesEq(t, a, b, "same bytes")
+
+	let diff = FormatBytesDiff([0 as U8, 1 as U8, 9 as U8, 3 as U8], [0 as U8, 1 as U8, 2 as U8, 3 as U8])
+	Contains(t, diff, "first differing byte at offset 2", "diagnostic")
+	Contains(t, diff, "expected length 4, actual length 4", "diagnostic")
+	Contains(t, diff, "expected: 00 01 [02] 03", "diagnostic")
+	Contains(t, diff, "actual:   00 01 [09] 03", "diagnostic")
+
+	let shortDiff = FormatBytesDiff([0 as U8, 1 as U8], [0 as U8, 1 as U8, 2 as U8])
+	Contains(t, shortDiff, "first differing byte at offset 2", "diagnostic")
+	Contains(t, shortDiff, "expected length 3, actual length 2", "diagnostic")
+	Contains(t, shortDiff, "expected: 00 01 [02]", "diagnostic")
+	Contains(t, shortDiff, "actual:   00 01 <eof>", "diagnostic")
+}
+
+@Test
+fun TestAssertResultAndOptionNormalPaths(t: ^testing.Test) {
+	let okRes: I64 ! String = .Ok(7)
+	let okVal = Ok(t, okRes, "ok result")
+	t.Equal(okVal, .Some(7))
+
+	let errRes: I64 ! String = .Err("boom")
+	let errVal = Err(t, errRes, "err result")
+	t.Equal(errVal, .Some("boom"))
+
+	let gRes: I64 ! err.GroveError = .Err(err.GroveError.New(.NotFound, "demo.op", "missing"))
+	ErrKind(t, gRes, err.GroveErrorKind.NotFound, "err kind")
+
+	let someInput: ?I64 = .Some(5)
+	let someVal = Some(t, someInput, "some")
+	t.Equal(someVal, .Some(5))
+
+	let noneInput: ?I64 = .None
+	None(t, noneInput, "none")
+}
+
+@Test
+fun TestDiagnosticFormattingHelpers(t: ^testing.Test) {
+	let diff = FormatStringDiff("line1\nline2\nline3\n", "line1\nLINE2\nline3\n")
+	Contains(t, diff, "first difference at line 2", "diagnostic")
+	Contains(t, diff, "(expected 4 lines, actual 4 lines)", "diagnostic")
+	Contains(t, diff, "> 2 expected | \"line2\"", "diagnostic")
+	Contains(t, diff, "> 2 actual   | \"LINE2\"", "diagnostic")
+	Contains(t, diff, "  1 | \"line1\"", "diagnostic")
+
+	let eofDiff = FormatStringDiff("a\nb\n", "a")
+	Contains(t, eofDiff, "first difference at line 2", "diagnostic")
+	Contains(t, eofDiff, "expected 3 lines, actual 1 lines", "diagnostic")
+	Contains(t, eofDiff, "> 2 expected | \"b\"", "diagnostic")
+	Contains(t, eofDiff, "> 2 actual   | <EOF>", "diagnostic")
+
+	t.Equal(FormatStringDiff("same", "same"), "no differences")
+	t.Equal(QuoteText("a\tb"), "\"a\\tb\"")
+	t.Equal(QuoteText("x\ny"), "\"x\\ny\"")
+	t.Equal(QuoteText("a\"b\\c"), "\"a\\\"b\\\\c\"")
+
+	let bytes: List[U8] = []
+	var i: I64 = 0
+	for i < 20 {
+		bytes.Push(i as U8)
+		i += 1
+	}
+	let win = FormatHexWindow(bytes, 10, 2)
+	t.Equal(win, "... 08 09 [0a] 0b 0c ...")
+	t.Equal(FormatBytesDiff(bytes, bytes), "bytes are equal")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestTempWorkspaceNestedReadWrite(t: ^testing.Test) {
+	let ws = TempWorkspace.New(t)
+	t.Assert(fs.IsDirectory(ws.Root()), "workspace root exists")
+
+	let textPath = match ws.WriteText("nested/a/b.txt", "hello\nworld\n") {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("WriteText nested failed: " + e.ToString())
+			""
+		}
+	}
+	t.Assert(textPath.StartsWith(ws.Root() + "/"), "full path under root")
+	t.Assert(ws.Exists("nested/a/b.txt"), "text file exists")
+	let text = match ws.ReadText("nested/a/b.txt") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ReadText nested failed: " + e.ToString())
+			""
+		}
+	}
+	t.Equal(text, "hello\nworld\n")
+
+	let data: List[U8] = [0 as U8, 1 as U8, 254 as U8, 255 as U8]
+	let binPath = match ws.WriteBytes("bin/data.bin", data) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("WriteBytes nested failed: " + e.ToString())
+			""
+		}
+	}
+	t.Assert(binPath.EndsWith("/bin/data.bin"), "binary full path")
+	t.Assert(ws.Exists("bin/data.bin"), "bytes file exists")
+	let readData = match ws.ReadBytes("bin/data.bin") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ReadBytes nested failed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+	BytesEq(t, readData, data, "binary round trip")
+
+	let missingText = ws.ReadText("nested/missing.txt")
+	ErrKind(t, missingText, err.GroveErrorKind.NotFound, "missing read text")
+	let missingBytes = ws.ReadBytes("nested/missing.bin")
+	ErrKind(t, missingBytes, err.GroveErrorKind.NotFound, "missing read bytes")
+	t.Assert(!ws.Exists("nested/missing.txt"), "missing file does not exist")
+
+	let normalized = ws.Path("nested//a/./b.txt")
+	t.Equal(Ok(t, normalized, "normalized path"), .Some(ws.Root() + "/nested/a/b.txt"))
+
+	match ws.Cleanup() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Cleanup failed: " + e.ToString())
+	}
+	t.Assert(!fs.Exists(ws.Root()), "workspace removed")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestTempWorkspaceRejectsPathTraversalAndAbsolute(t: ^testing.Test) {
+	let ws = TempWorkspace.New(t)
+	let nulByte = String.FromBytes([0 as U8])
+	let escapes: List[String] = ["../escape.txt", "a/../../escape.txt", "..\\escape.txt", "/etc/passwd", "C:\\Windows\\temp\\x.txt", "", "a/" + nulByte + "b"]
+	var i: I64 = 0
+	for i < escapes.Len() {
+		let label = "path[" + i.ToString() + "]"
+		ErrKind(t, ws.Path(escapes[i]), err.GroveErrorKind.InvalidInput, label + " Path")
+		ErrKind(t, ws.WriteText(escapes[i], "bad"), err.GroveErrorKind.InvalidInput, label + " WriteText")
+		ErrKind(t, ws.WriteBytes(escapes[i], [1 as U8]), err.GroveErrorKind.InvalidInput, label + " WriteBytes")
+		ErrKind(t, ws.ReadText(escapes[i]), err.GroveErrorKind.InvalidInput, label + " ReadText")
+		ErrKind(t, ws.ReadBytes(escapes[i]), err.GroveErrorKind.InvalidInput, label + " ReadBytes")
+		t.Assert(!ws.Exists(escapes[i]), label + " Exists false")
+		i += 1
+	}
+	t.Assert(!fs.Exists(ws.Root() + "/../escape.txt"), "no escape file created")
+	let valid = ws.Path("ok/file.txt")
+	t.Equal(Ok(t, valid, "valid path"), .Some(ws.Root() + "/ok/file.txt"))
+
+	match ws.Cleanup() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Cleanup failed: " + e.ToString())
+	}
+	t.Assert(!fs.Exists(ws.Root()), "workspace removed")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestAssertSnapshotCreateCompareAndRegression(t: ^testing.Test) {
+	let ws = TempWorkspace.New(t)
+	let snapPath = match ws.Path("snapshots/golden.txt") {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("snapshot path failed: " + e.ToString())
+			""
+		}
+	}
+	AssertSnapshot(t, snapPath, "alpha\nbeta\ngamma\n", true)
+	t.Assert(fs.Exists(snapPath), "snapshot file created")
+	let saved = match ReadSnapshotFile(snapPath) {
+		.Ok(text) => text
+		.Err(e) => {
+			t.Fail("ReadSnapshotFile failed: " + e.ToString())
+			""
+		}
+	}
+	t.Equal(saved, "alpha\nbeta\ngamma\n")
+
+	AssertSnapshot(t, snapPath, "alpha\nbeta\ngamma\n", false)
+
+	AssertSnapshot(t, snapPath, "alpha\nBETA\ngamma\n", true)
+	let updated = match ReadSnapshotFile(snapPath) {
+		.Ok(text) => text
+		.Err(e) => {
+			t.Fail("ReadSnapshotFile updated failed: " + e.ToString())
+			""
+		}
+	}
+	t.Equal(updated, "alpha\nBETA\ngamma\n")
+	AssertSnapshot(t, snapPath, "alpha\nBETA\ngamma\n", false)
+
+	let diff = FormatStringDiff(updated, "alpha\nbeta\ngamma\n")
+	Contains(t, diff, "first difference at line 2", "diagnostic")
+	Contains(t, diff, "> 2 expected | \"BETA\"", "diagnostic")
+	Contains(t, diff, "> 2 actual   | \"beta\"", "diagnostic")
+
+	let missing = ReadSnapshotFile(snapPath + ".missing")
+	ErrKind(t, missing, err.GroveErrorKind.NotFound, "missing snapshot")
+
+	let emptyWrite = WriteSnapshotFile("", "x")
+	ErrKind(t, emptyWrite, err.GroveErrorKind.InvalidInput, "empty snapshot path")
+	let emptyRead = ReadSnapshotFile("")
+	ErrKind(t, emptyRead, err.GroveErrorKind.InvalidInput, "empty snapshot read")
+
+	match ws.Cleanup() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Cleanup failed: " + e.ToString())
+	}
+	t.Assert(!fs.Exists(ws.Root()), "workspace removed")
+}

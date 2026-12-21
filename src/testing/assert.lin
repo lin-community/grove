@@ -1,0 +1,425 @@
+//! Rich diagnostic assertions for Grove tests.
+//!
+//! Every assertion formats `expected` vs `actual` (or a focused diff / hex
+//! context) before failing via `t.Fail`, so test failures point directly at the
+//! mismatch instead of a bare `Assert(false)`.
+
+import grove.err
+import std.strings
+import std.testing
+
+fun HexNibble(n: I64) -> U8 {
+	if n < 10 {
+		b'0' + n as U8
+	} else {
+		b'a' + (n - 10) as U8
+	}
+}
+
+/// Formats one byte as two lowercase hexadecimal digits (for example `0a`).
+pub fun HexByte(b: U8) -> String {
+	let v = b as I64
+	let sb = StringBuilder.New()
+	sb.AppendByte(HexNibble(v / 16))
+	sb.AppendByte(HexNibble(v % 16))
+	sb.Build()
+}
+
+/// Returns the canonical name of a `GroveErrorKind`.
+pub fun ErrorKindName(kind: err.GroveErrorKind) -> String {
+	match kind {
+		.InvalidInput => "InvalidInput"
+		.InvalidConfig => "InvalidConfig"
+		.NotFound => "NotFound"
+		.Parse => "Parse"
+		.LimitExceeded => "LimitExceeded"
+		.Io => "Io"
+		.Network => "Network"
+		.Timeout => "Timeout"
+		.Tls => "Tls"
+		.Http => "Http"
+		.Unsupported => "Unsupported"
+		.Internal => "Internal"
+	}
+}
+
+/// Quotes and escapes a string so newlines, tabs, control bytes and quotes are
+/// visible in failure messages.
+pub fun QuoteText(s: String) -> String {
+	let sb = StringBuilder.New()
+	sb.Append("\"")
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\\' {
+			sb.Append("\\\\")
+		} else if b == b'"' {
+			sb.Append("\\\"")
+		} else if b == b'\n' {
+			sb.Append("\\n")
+		} else if b == b'\r' {
+			sb.Append("\\r")
+		} else if b == b'\t' {
+			sb.Append("\\t")
+		} else if b < 0x20u8 || b == 0x7fu8 {
+			sb.Append("\\x")
+			sb.Append(HexByte(b))
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Append("\"")
+	sb.Build()
+}
+
+/// Formats a generic value for diagnostics.
+///
+/// In Lin 0.19.4 primitive types provide inherent `.ToString()` methods but do
+/// not implement the `ToString` trait, so this helper uses dynamic `Any`
+/// downcasts for built-in value types and falls back to `<value>` for other
+/// types. Use `EqFormatted` when a custom formatter is needed.
+/// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-042
+pub fun FormatValue[T](value: T) -> String {
+	let d: dyn Any = value as dyn Any
+	if let .Some(p) = d.Downcast[String]() {
+		return QuoteText(*p)
+	}
+	if let .Some(p) = d.Downcast[I64]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[I32]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[I16]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[I8]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[ISize]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[U64]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[U32]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[U16]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[U8]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[USize]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[Bool]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[F64]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[F32]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[Char]() {
+		return "'" + QuoteText((*p).ToString()) + "'"
+	}
+	if let .Some(p) = d.Downcast[err.GroveError]() {
+		return (*p).ToString()
+	}
+	if let .Some(p) = d.Downcast[err.GroveErrorKind]() {
+		return ErrorKindName(*p)
+	}
+	"<value>"
+}
+
+/// Formats the first differing line between `expected` and `actual` with
+/// surrounding line context (line numbers are 1-based).
+pub fun FormatStringDiff(expected: String, actual: String) -> String {
+	if expected == actual { return "no differences" }
+	let expectedLines = expected.Split("\n")
+	let actualLines = actual.Split("\n")
+	let expectedLen = expectedLines.Len()
+	let actualLen = actualLines.Len()
+	let maxLines = if expectedLen > actualLen { expectedLen } else { actualLen }
+	var diffLine: I64 = -1
+	var i: I64 = 0
+	for i < maxLines {
+		let bothPresent = i < expectedLen && i < actualLen
+		if !bothPresent || expectedLines[i] != actualLines[i] {
+			diffLine = i
+			break
+		}
+		i += 1
+	}
+	if diffLine < 0 {
+		diffLine = 0
+	}
+	let radius: I64 = 2
+	let start = if diffLine > radius { diffLine - radius } else { 0 }
+	let end = if diffLine + radius + 1 < maxLines { diffLine + radius + 1 } else { maxLines }
+	let sb = StringBuilder.New()
+	sb.Append("first difference at line ")
+	sb.AppendI64(diffLine + 1)
+	sb.Append(" (expected ")
+	sb.AppendI64(expectedLen)
+	sb.Append(" lines, actual ")
+	sb.AppendI64(actualLen)
+	sb.Append(" lines)")
+	var j = start
+	for j < end {
+		sb.Append("\n")
+		if j == diffLine {
+			let expectedText = if j < expectedLen { QuoteText(expectedLines[j]) } else { "<EOF>" }
+			let actualText = if j < actualLen { QuoteText(actualLines[j]) } else { "<EOF>" }
+			sb.Append("> ")
+			sb.AppendI64(j + 1)
+			sb.Append(" expected | ")
+			sb.Append(expectedText)
+			sb.Append("\n> ")
+			sb.AppendI64(j + 1)
+			sb.Append(" actual   | ")
+			sb.Append(actualText)
+		} else {
+			let expectedText = if j < expectedLen { expectedLines[j] } else { "<EOF>" }
+			let actualText = if j < actualLen { actualLines[j] } else { "<EOF>" }
+			sb.Append("  ")
+			sb.AppendI64(j + 1)
+			sb.Append(" | ")
+			if expectedText == actualText {
+				sb.Append(QuoteText(expectedText))
+			} else {
+				sb.Append("expected ")
+				sb.Append(QuoteText(expectedText))
+				sb.Append(" / actual ")
+				sb.Append(QuoteText(actualText))
+			}
+		}
+		j += 1
+	}
+	sb.Build()
+}
+
+/// Formats a hex window around `offset`, bracketing the target byte and using
+/// `...` for omitted context and `<eof>` when `offset` is at end-of-buffer.
+pub fun FormatHexWindow(data: List[U8], offset: I64, radius: I64) -> String {
+	var off = offset
+	if off < 0 {
+		off = 0
+	}
+	var rad = radius
+	if rad < 0 {
+		rad = 0
+	}
+	let len = data.Len()
+	let start = if off > rad { off - rad } else { 0 }
+	var end = off + rad + 1
+	if end > len {
+		end = len
+	}
+	let sb = StringBuilder.New()
+	if start > 0 {
+		sb.Append("... ")
+	}
+	var first = true
+	var i = start
+	for i < end {
+		if !first {
+			sb.Append(" ")
+		}
+		first = false
+		if i == off {
+			sb.Append("[")
+			sb.Append(HexByte(data[i]))
+			sb.Append("]")
+		} else {
+			sb.Append(HexByte(data[i]))
+		}
+		i += 1
+	}
+	if off >= len {
+		if !first {
+			sb.Append(" ")
+		}
+		sb.Append("<eof>")
+		first = false
+	}
+	if end < len {
+		sb.Append(" ...")
+	}
+	sb.Build()
+}
+
+/// Formats a byte-sequence mismatch: first differing offset, lengths, and hex
+/// context for expected and actual.
+pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String {
+	let minLen = if actual.Len() < expected.Len() { actual.Len() } else { expected.Len() }
+	var offset: I64 = -1
+	var i: I64 = 0
+	for i < minLen {
+		if actual[i] != expected[i] {
+			offset = i
+			break
+		}
+		i += 1
+	}
+	if offset < 0 {
+		if actual.Len() == expected.Len() { return "bytes are equal" }
+		offset = minLen
+	}
+	let sb = StringBuilder.New()
+	sb.Append("first differing byte at offset ")
+	sb.AppendI64(offset)
+	sb.Append(" (expected length ")
+	sb.AppendI64(expected.Len())
+	sb.Append(", actual length ")
+	sb.AppendI64(actual.Len())
+	sb.Append(")\nexpected: ")
+	sb.Append(FormatHexWindow(expected, offset, 8))
+	sb.Append("\nactual:   ")
+	sb.Append(FormatHexWindow(actual, offset, 8))
+	sb.Build()
+}
+
+/// Asserts `actual == expected` with expected/actual diagnostics (and a line
+/// diff when both values are strings).
+pub fun Eq[T](t: ^testing.Test, actual: T, expected: T, label: String) where T: Eq {
+	if actual.Eq(expected) { return }
+	var message = label + ": expected " + FormatValue[T](expected) + ", actual " + FormatValue[T](actual)
+	let ad: dyn Any = actual as dyn Any
+	let ed: dyn Any = expected as dyn Any
+	if let .Some(ap) = ad.Downcast[String]() {
+		if let .Some(ep) = ed.Downcast[String]() {
+			message = message + "\n" + FormatStringDiff(*ep, *ap)
+		}
+	}
+	t.Fail(message)
+}
+
+/// Asserts `actual != notExpected` with expected/actual diagnostics.
+pub fun Ne[T](t: ^testing.Test, actual: T, notExpected: T, label: String) where T: Eq {
+	if !actual.Eq(notExpected) { return }
+	t.Fail(label + ": expected value != " + FormatValue[T](notExpected) + ", actual " + FormatValue[T](actual))
+}
+
+/// Asserts `Eq` using a caller-supplied formatter (useful for custom structs in
+/// Lin 0.19.4 where primitive `ToString` trait impls are unavailable).
+pub fun EqFormatted[T](t: ^testing.Test, actual: T, expected: T, label: String, format: (T) -> String) where T: Eq {
+	if actual.Eq(expected) { return }
+	t.Fail(label + ": expected " + format(expected) + ", actual " + format(actual))
+}
+
+/// Asserts `|actual - expected| <= eps` for finite floats (NaN always fails).
+pub fun ApproxEq(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: String) {
+	if eps < 0.0 || eps != eps {
+		t.Fail(label + ": invalid epsilon " + eps.ToString() + " (must be >= 0)")
+		return
+	}
+	if actual != actual || expected != expected {
+		t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " + actual.ToString() + " (NaN is not approximately equal)")
+		return
+	}
+	if actual == expected { return }
+	let raw = actual - expected
+	let diff = if raw < 0.0 { -raw } else { raw }
+	if diff <= eps { return }
+	t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " + actual.ToString() + " (diff " + diff.ToString() + ")")
+}
+
+/// Asserts `haystack` contains `needle`.
+pub fun Contains(t: ^testing.Test, haystack: String, needle: String, label: String) {
+	if haystack.Contains(needle) { return }
+	t.Fail(label + ": expected " + QuoteText(haystack) + " to contain " + QuoteText(needle))
+}
+
+/// Asserts `haystack` does not contain `needle`.
+pub fun NotContains(t: ^testing.Test, haystack: String, needle: String, label: String) {
+	if !haystack.Contains(needle) { return }
+	t.Fail(label + ": expected " + QuoteText(haystack) + " not to contain " + QuoteText(needle))
+}
+
+/// Asserts `haystack` starts with `prefix`.
+pub fun StartsWith(t: ^testing.Test, haystack: String, prefix: String, label: String) {
+	if haystack.StartsWith(prefix) { return }
+	t.Fail(label + ": expected " + QuoteText(haystack) + " to start with " + QuoteText(prefix))
+}
+
+/// Asserts `haystack` ends with `suffix`.
+pub fun EndsWith(t: ^testing.Test, haystack: String, suffix: String, label: String) {
+	if haystack.EndsWith(suffix) { return }
+	t.Fail(label + ": expected " + QuoteText(haystack) + " to end with " + QuoteText(suffix))
+}
+
+/// Asserts two byte lists are equal; failures report first differing offset
+/// and hex context around it.
+pub fun BytesEq(t: ^testing.Test, actual: List[U8], expected: List[U8], label: String) {
+	if actual.Len() == expected.Len() {
+		var equal = true
+		var i: I64 = 0
+		for i < actual.Len() {
+			if actual[i] != expected[i] {
+				equal = false
+				break
+			}
+			i += 1
+		}
+		if equal { return }
+	}
+	t.Fail(label + ": " + FormatBytesDiff(actual, expected))
+}
+
+/// Asserts `res` is `.Ok` and returns the contained value as `.Some`.
+pub fun Ok[T, E](t: ^testing.Test, res: Result[T, E], label: String) -> ?T {
+	match res {
+		.Ok(v) => .Some(v)
+		.Err(e) => {
+			t.Fail(label + ": expected Ok, got Err(" + FormatValue[E](e) + ")")
+			.None
+		}
+	}
+}
+
+/// Asserts `res` is `.Err` and returns the contained error as `.Some`.
+pub fun Err[T, E](t: ^testing.Test, res: Result[T, E], label: String) -> ?E {
+	match res {
+		.Ok(v) => {
+			t.Fail(label + ": expected Err, got Ok(" + FormatValue[T](v) + ")")
+			.None
+		}
+		.Err(e) => .Some(e)
+	}
+}
+
+/// Asserts `res` is an error with the exact `GroveErrorKind`.
+pub fun ErrKind[T](t: ^testing.Test, res: T ! err.GroveError, expected: err.GroveErrorKind, label: String) {
+	match res {
+		.Ok(_) => t.Fail(label + ": expected error kind " + ErrorKindName(expected) + ", but operation succeeded")
+		.Err(e) => {
+			if e.kind != expected {
+				t.Fail(label + ": expected error kind " + ErrorKindName(expected) + ", actual " + ErrorKindName(e.kind) + " (" + e.ToString() + ")")
+			}
+		}
+	}
+}
+
+/// Asserts `opt` is `.Some` and returns it.
+pub fun Some[T](t: ^testing.Test, opt: ?T, label: String) -> ?T {
+	match opt {
+		.Some(v) => .Some(v)
+		.None => {
+			t.Fail(label + ": expected Some, got None")
+			.None
+		}
+	}
+}
+
+/// Asserts `opt` is `.None`.
+pub fun None[T](t: ^testing.Test, opt: ?T, label: String) {
+	match opt {
+		.Some(v) => t.Fail(label + ": expected None, got Some(" + FormatValue[T](v) + ")")
+		.None => .()
+	}
+}
