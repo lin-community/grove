@@ -78,6 +78,13 @@ fun CliCloneArgs(items: List[ArgSpec]) -> List[ArgSpec] {
 	out
 }
 
+fun CliFirstErr(existing: ?err.GroveError, next: err.GroveError) -> ?err.GroveError {
+	match existing {
+		.None => .Some(next)
+		.Some(_) => existing
+	}
+}
+
 fun CliCloneCommands(items: List[Command]) -> List[Command] {
 	let out: List[Command] = []
 	var i: I64 = 0
@@ -431,42 +438,6 @@ def App {
 
 	/// Parses `argv` (program name already excluded) into `Matches`.
 	pub fun ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError {
-		// `--help` / `--version` take priority over all validation.
-		var scan: I64 = 0
-		for scan < argv.Len() {
-			let tok = argv[scan]
-			if tok == "--" { break }
-			if tok == "--help" || tok == "-h" {
-				let values: Map[String, String] = [:]
-				CliInitDefaults(self.flags, values)
-				let argValues: Map[String, String] = [:]
-				let rest: List[String] = []
-				return .Ok(Matches{
-					subcommandName: .None
-					helpRequested: true
-					versionRequested: false
-					flagValues: values
-					argValues: argValues
-					restArgs: rest
-				})
-			}
-			if tok == "--version" || tok == "-V" {
-				let values: Map[String, String] = [:]
-				CliInitDefaults(self.flags, values)
-				let argValues: Map[String, String] = [:]
-				let rest: List[String] = []
-				return .Ok(Matches{
-					subcommandName: .None
-					helpRequested: false
-					versionRequested: true
-					flagValues: values
-					argValues: argValues
-					restArgs: rest
-				})
-			}
-			scan += 1
-		}
-
 		let flagValues: Map[String, String] = [:]
 		let providedFlags: Map[String, Bool] = [:]
 		let argValues: Map[String, String] = [:]
@@ -476,6 +447,7 @@ def App {
 		var selected: ?Command = .None
 		var subName: ?String = .None
 		var afterDash = false
+		var pendingErr: ?err.GroveError = .None
 		var i: I64 = 0
 		for i < argv.Len() {
 			let a = argv[i]
@@ -490,6 +462,45 @@ def App {
 				continue
 			}
 
+			// Help/version flags are only recognized in option position; values
+			// consumed by preceding value-taking options are never inspected here.
+			if a == "--help" || a == "-h" {
+				let values: Map[String, String] = [:]
+				CliInitDefaults(self.flags, values)
+				match selected {
+					.Some(c) => CliInitDefaults(c.flags, values)
+					.None => .()
+				}
+				let emptyArgs: Map[String, String] = [:]
+				let emptyRest: List[String] = []
+				return .Ok(Matches{
+					subcommandName: subName
+					helpRequested: true
+					versionRequested: false
+					flagValues: values
+					argValues: emptyArgs
+					restArgs: emptyRest
+				})
+			}
+			if a == "--version" || a == "-V" {
+				let values: Map[String, String] = [:]
+				CliInitDefaults(self.flags, values)
+				match selected {
+					.Some(c) => CliInitDefaults(c.flags, values)
+					.None => .()
+				}
+				let emptyArgs: Map[String, String] = [:]
+				let emptyRest: List[String] = []
+				return .Ok(Matches{
+					subcommandName: subName
+					helpRequested: false
+					versionRequested: true
+					flagValues: values
+					argValues: emptyArgs
+					restArgs: emptyRest
+				})
+			}
+
 			let appFlags = self.flags
 			let cmdFlags: List[FlagSpec] = match selected {
 				.Some(c) => c.flags
@@ -499,7 +510,9 @@ def App {
 			if a.StartsWith("--") {
 				let body = a.Slice(2, a.Len())
 				if body.Len() == 0 {
-					return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: --"))
+					pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: --"))
+					i += 1
+					continue
 				}
 				var name = body
 				var hasEq = false
@@ -515,7 +528,9 @@ def App {
 					ei += 1
 				}
 				if name.Len() == 0 {
-					return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: " + a))
+					pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "invalid flag: " + a))
+					i += 1
+					continue
 				}
 				let found = CliLookupFlag(appFlags, cmdFlags, name)
 				match found {
@@ -525,13 +540,14 @@ def App {
 							if hasEq {
 								raw = eqVal
 							}
-							let valid = match CliValidateFlagValue(spec, raw) {
-								.Ok(_) => true
-								.Err(e) => return .Err(e)
-							}
-							if valid {
-								flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
-								providedFlags.Set(spec.name, true)
+							match CliValidateFlagValue(spec, raw) {
+								.Ok(_) => {
+									flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
+									providedFlags.Set(spec.name, true)
+								}
+								.Err(e) => {
+									pendingErr = CliFirstErr(pendingErr, e)
+								}
 							}
 							i += 1
 						} else {
@@ -540,17 +556,22 @@ def App {
 								i += 1
 							} else {
 								if i + 1 >= argv.Len() {
-									return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: --" + spec.name))
+									pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: --" + spec.name))
+									i += 1
+									continue
 								}
 								val = argv[i + 1]
 								i += 2
 							}
 							match CliValidateFlagValue(spec, val) {
-								.Ok(_) => .()
-								.Err(e) => return .Err(e)
+								.Ok(_) => {
+									flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
+									providedFlags.Set(spec.name, true)
+								}
+								.Err(e) => {
+									pendingErr = CliFirstErr(pendingErr, e)
+								}
 							}
-							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
-							providedFlags.Set(spec.name, true)
 						}
 					}
 					.None => {
@@ -559,19 +580,29 @@ def App {
 							match CliLookupFlag(appFlags, cmdFlags, baseName) {
 								.Some(spec) => {
 									if spec.kind != .Bool {
-										return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "--no-" + baseName + " requires a boolean flag"))
+										pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "--no-" + baseName + " requires a boolean flag"))
+										i += 1
+										continue
 									}
 									if hasEq {
-										return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "boolean negation --no-" + baseName + " does not take a value"))
+										pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "boolean negation --no-" + baseName + " does not take a value"))
+										i += 1
+										continue
 									}
 									flagValues.Set(spec.name, "false")
 									providedFlags.Set(spec.name, true)
 									i += 1
 								}
-								.None => return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+								.None => {
+									pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+									i += 1
+									continue
+								}
 							}
 						} else {
-							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+							pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name))
+							i += 1
+							continue
 						}
 					}
 				}
@@ -602,11 +633,14 @@ def App {
 								raw = sEqVal
 							}
 							match CliValidateFlagValue(spec, raw) {
-								.Ok(_) => .()
-								.Err(e) => return .Err(e)
+								.Ok(_) => {
+									flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
+									providedFlags.Set(spec.name, true)
+								}
+								.Err(e) => {
+									pendingErr = CliFirstErr(pendingErr, e)
+								}
 							}
-							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, raw))
-							providedFlags.Set(spec.name, true)
 							i += 1
 						} else {
 							var val = sEqVal
@@ -614,17 +648,22 @@ def App {
 								i += 1
 							} else {
 								if i + 1 >= argv.Len() {
-									return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: -" + spec.short))
+									pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "missing value for flag: -" + spec.short))
+									i += 1
+									continue
 								}
 								val = argv[i + 1]
 								i += 2
 							}
 							match CliValidateFlagValue(spec, val) {
-								.Ok(_) => .()
-								.Err(e) => return .Err(e)
+								.Ok(_) => {
+									flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
+									providedFlags.Set(spec.name, true)
+								}
+								.Err(e) => {
+									pendingErr = CliFirstErr(pendingErr, e)
+								}
 							}
-							flagValues.Set(spec.name, CliNormalizeFlagValue(spec, val))
-							providedFlags.Set(spec.name, true)
 						}
 					}
 					.None => {
@@ -636,26 +675,34 @@ def App {
 								match CliLookupShortFlag(appFlags, cmdFlags, ch) {
 									.Some(spec) => {
 										if spec.kind != .Bool {
-											return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "flag -" + ch + " requires a value"))
+											pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "flag -" + ch + " requires a value"))
+											k = sbody.Len()
+										} else {
+											flagValues.Set(spec.name, "true")
+											providedFlags.Set(spec.name, true)
 										}
-										flagValues.Set(spec.name, "true")
-										providedFlags.Set(spec.name, true)
 									}
-									.None => return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + ch))
+									.None => {
+										pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + ch))
+										k = sbody.Len()
+									}
 								}
 								k += 1
 							}
 							i += 1
 						} else {
-							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + sname))
+							pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + sname))
+							i += 1
+							continue
 						}
 					}
 				}
 				continue
 			}
 
-			// Non-option token: try to select a subcommand first.
-			if subName == .None {
+			// Non-option token: try to select a subcommand first, but never after
+			// positional arguments have already been collected.
+			if subName == .None && positionals.Len() == 0 {
 				match CliFindCommand(self.subcommands, a) {
 					.Some(cmd) => {
 						selected = .Some(cmd)
@@ -665,13 +712,22 @@ def App {
 					}
 					.None => {
 						if self.subcommands.Len() > 0 && self.args.Len() == 0 {
-							return .Err(err.GroveError.New(.InvalidInput, "cli.parse", "unknown command: " + a))
+							pendingErr = CliFirstErr(pendingErr, err.GroveError.New(.InvalidInput, "cli.parse", "unknown command: " + a))
+							i += 1
+							continue
 						}
 					}
 				}
 			}
 			positionals.Push(a)
 			i += 1
+		}
+
+		// Any deferred parse error loses to `--help`/`--version` but is
+		// reported before required-flag/arg validation.
+		match pendingErr {
+			.Some(e) => return .Err(e)
+			.None => .()
 		}
 
 		// Initialize defaults for app flags and selected subcommand flags.

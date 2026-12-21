@@ -755,3 +755,178 @@ fun TestCliProgressBarAndSpinnerHelpers(t: ^testing.Test) {
 	let spinText = spin.Render()
 	t.Assert(spinText.Contains("working"))
 }
+
+@Test
+fun TestCliSubcommandHelpRequested(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Subcommand help").Flag(FlagSpec{
+		name: "global"
+		short: "g"
+		kind: .Bool
+		help: "Global"
+	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+		name: "target"
+		short: "t"
+		kind: .Str
+		defaultVal: "debug"
+		help: "Build target"
+	}))
+
+	let m1 = match app.ParseArgs(["build", "--help"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("build --help failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m1.HelpRequested(), true)
+	t.Equal(m1.VersionRequested(), false)
+	match m1.Subcommand() {
+		.Some(name) => t.Equal(name, "build")
+		.None => t.Fail("expected subcommand build")
+	}
+	t.Equal(CliOkStr(t, m1.Str("target"), "target default"), "debug")
+
+	let m2 = match app.ParseArgs(["-g", "build", "-h"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("-g build -h failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m2.HelpRequested(), true)
+	t.Equal(m2.VersionRequested(), false)
+	match m2.Subcommand() {
+		.Some(name) => t.Equal(name, "build")
+		.None => t.Fail("expected subcommand build after global flag")
+	}
+
+	let m3 = match app.ParseArgs(["build", "--version"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("build --version failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m3.HelpRequested(), false)
+	t.Equal(m3.VersionRequested(), true)
+	match m3.Subcommand() {
+		.Some(name) => t.Equal(name, "build")
+		.None => t.Fail("expected subcommand build on version request")
+	}
+}
+
+@Test
+fun TestCliOptionValueLooksLikeHelpOrVersion(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Option values").Flag(FlagSpec{
+		name: "name"
+		short: "n"
+		kind: .Str
+		defaultVal: "anon"
+		help: "Name"
+	}).Subcommand(Command.New("build", "Build project"))
+
+	let m1 = match app.ParseArgs(["--name", "-h"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("--name -h failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkStr(t, m1.Str("name"), "name -h"), "-h")
+	t.Equal(m1.HelpRequested(), false)
+	t.Equal(m1.VersionRequested(), false)
+
+	let m2 = match app.ParseArgs(["-n", "-V"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("-n -V failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkStr(t, m2.Str("name"), "name -V"), "-V")
+	t.Equal(m2.HelpRequested(), false)
+	t.Equal(m2.VersionRequested(), false)
+
+	let m3 = match app.ParseArgs(["build", "--name", "--help"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("build --name --help failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(CliOkStr(t, m3.Str("name"), "name --help"), "--help")
+	t.Equal(m3.HelpRequested(), false)
+	t.Equal(m3.VersionRequested(), false)
+	match m3.Subcommand() {
+		.Some(name) => t.Equal(name, "build")
+		.None => t.Fail("expected subcommand build with option value --help")
+	}
+}
+
+@Test
+fun TestCliPositionalThenSubcommandNameNotSubcommand(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Positionals").Arg(ArgSpec{
+		name: "input"
+		required: false
+		defaultVal: ""
+		help: "Input"
+	}).Arg(ArgSpec{
+		name: "mode"
+		required: false
+		defaultVal: ""
+		help: "Mode"
+	}).Subcommand(Command.New("build", "Build project"))
+
+	let m = match app.ParseArgs(["file.txt", "build"]) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("positional parse failed: " + e.ToString())
+			return
+		}
+	}
+	match m.Subcommand() {
+		.None => .()
+		.Some(_) => t.Fail("later positional must not be recognized as subcommand")
+	}
+	t.Equal(CliOkStr(t, m.Arg("input"), "input"), "file.txt")
+	t.Equal(CliOkStr(t, m.Arg("mode"), "mode"), "build")
+}
+
+@Test
+fun TestCliHelpAndVersionPriorityOverParseErrors(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Priority").Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		required: true
+		help: "Port"
+	}).Subcommand(Command.New("build", "Build project"))
+
+	let m1 = match app.ParseArgs(["--port", "bad", "--help"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("--port bad --help should request help: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m1.HelpRequested(), true)
+	t.Equal(m1.VersionRequested(), false)
+
+	let m2 = match app.ParseArgs(["--unknown", "--version"]) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("--unknown --version should request version: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(m2.VersionRequested(), true)
+	t.Equal(m2.HelpRequested(), false)
+
+	let e1 = CliExpectMatchesErr(t, app.ParseArgs(["--port", "bad"]), "deferred invalid int")
+	t.Equal(e1.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e1.message.Contains("invalid integer value for --port"))
+
+	let e2 = CliExpectMatchesErr(t, app.ParseArgs(["--unknown"]), "deferred unknown flag")
+	t.Equal(e2.kind, err.GroveErrorKind.InvalidInput)
+	t.Assert(e2.message.Contains("unknown flag: --unknown"))
+}
