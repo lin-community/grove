@@ -1,0 +1,263 @@
+//! Image format detection, decoding, encoding, and file IO bridges for `png` and `image`.
+
+import grove.err
+import grove.limits
+import image
+import png
+import std.fs
+import std.path
+
+/// Detects PNG, JPEG, or WebP from magic bytes. Returns `.Auto` when unknown.
+pub fun DetectFormat(data: List[U8]) -> Format {
+	let n = data.Len()
+	if n >= 8 && data[0] == 0x89 as U8 && data[1] == 0x50 as U8 && data[2] == 0x4E as U8 && data[3] == 0x47 as U8 && data[4] == 0x0D as U8 && data[5] == 0x0A as U8 && data[6] == 0x1A as U8 && data[7] == 0x0A as U8 {
+		return .Png
+	}
+	if n >= 3 && data[0] == 0xFF as U8 && data[1] == 0xD8 as U8 && data[2] == 0xFF as U8 {
+		return .Jpeg
+	}
+	if n >= 12 && data[0] == 0x52 as U8 && data[1] == 0x49 as U8 && data[2] == 0x46 as U8 && data[3] == 0x46 as U8 && data[8] == 0x57 as U8 && data[9] == 0x45 as U8 && data[10] == 0x42 as U8 && data[11] == 0x50 as U8 {
+		return .Webp
+	}
+	.Auto
+}
+
+fun ImgAsciiLower(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte((b - b'A' + b'a') as U8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ImgFormatFromPath(filePath: String) -> Format {
+	let ext = ImgAsciiLower(path.Path.New(filePath).Ext())
+	if ext == ".png" { return .Png }
+	if ext == ".jpg" || ext == ".jpeg" { return .Jpeg }
+	if ext == ".webp" { return .Webp }
+	.Auto
+}
+
+fun ImgPngReadU32BE(data: List[U8], off: I64) -> I64 {
+	data[off] as I64 << 24 | data[off + 1] as I64 << 16 | data[off + 2] as I64 << 8 | data[off + 3] as I64
+}
+
+fun ImgMapPngKind(k: png.PngErrorKind) -> err.GroveErrorKind {
+	match k {
+		.InvalidSignature => .Parse
+		.InvalidFormat => .Parse
+		.InvalidChunk => .Parse
+		.CrcMismatch => .Parse
+		.UnsupportedFeature => .Unsupported
+		.CorruptZlib => .Parse
+		.CorruptDeflate => .Parse
+		.InvalidFilter => .Parse
+		.OutOfBounds => .InvalidInput
+		.IoError => .Io
+	}
+}
+
+fun ImgContainsSubstring(haystack: String, needle: String) -> Bool {
+	if needle.Len() == 0 { return true }
+	if needle.Len() > haystack.Len() { return false }
+	var i: I64 = 0
+	for i + needle.Len() <= haystack.Len() {
+		var j: I64 = 0
+		var matched = true
+		for j < needle.Len() {
+			if haystack.ByteAt(i + j) != needle.ByteAt(j) {
+				matched = false
+				break
+			}
+			j += 1
+		}
+		if matched { return true }
+		i += 1
+	}
+	false
+}
+
+fun ImgCodecError(op: String, msg: String, defaultKind: err.GroveErrorKind) -> err.GroveError {
+	let low = ImgAsciiLower(msg)
+	let kind: err.GroveErrorKind = if ImgContainsSubstring(low, "unsupported") || ImgContainsSubstring(low, "not supported") { .Unsupported } else { defaultKind }
+	err.GroveError.New(kind, op, msg)
+}
+
+/// Pre-validates PNG IHDR dimensions against Grove limits before invoking `png.Decode`.
+/// (Locked png 0.1.0 has no `DecodeWithLimit`; png 0.1.1+ applies its own decompression cap inside `Decode`.)
+fun ImgValidatePngHeader(data: List[U8], lim: limits.Limits) -> Unit ! err.GroveError {
+	if data.Len() < 33 {
+		return .Err(err.GroveError.New(.Parse, "img.decode", "png: truncated header"))
+	}
+	if data[0] != 0x89 as U8 || data[1] != 0x50 as U8 || data[2] != 0x4E as U8 || data[3] != 0x47 as U8 || data[4] != 0x0D as U8 || data[5] != 0x0A as U8 || data[6] != 0x1A as U8 || data[7] != 0x0A as U8 {
+		return .Err(err.GroveError.New(.Parse, "img.decode", "png: invalid PNG signature"))
+	}
+	if data[12] != b'I' || data[13] != b'H' || data[14] != b'D' || data[15] != b'R' {
+		return .Err(err.GroveError.New(.Parse, "img.decode", "png: first chunk must be IHDR"))
+	}
+	let ihdrLen = ImgPngReadU32BE(data, 8)
+	if ihdrLen != 13 {
+		return .Err(err.GroveError.New(.Parse, "img.decode", "png: IHDR chunk must be 13 bytes"))
+	}
+	let width = ImgPngReadU32BE(data, 16)
+	let height = ImgPngReadU32BE(data, 20)
+	ImgValidateDims(width, height, lim, "img.decode")
+}
+
+fun ImgDecodePng(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError {
+	try ImgValidatePngHeader(data, lim)
+	let decoded = match png.Decode(data) {
+		.Ok(img) => img
+		.Err(e) => return .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.decode", e.message))
+	}
+	let rgba = match decoded.ToRGBA() {
+		.Ok(img) => img
+		.Err(e) => return .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.decode", e.message))
+	}
+	ImgFromRgbaWithLimits(rgba.width, rgba.height, rgba.pixels, lim, "img.decode")
+}
+
+fun ImgDecodeJpeg(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError {
+	match image.DecodeJpeg(data) {
+		.Ok(dep) => ImgFromRgbaWithLimits(dep.width, dep.height, dep.pixels, lim, "img.decode")
+		.Err(msg) => .Err(ImgCodecError("img.decode", msg, .Parse))
+	}
+}
+
+fun ImgDecodeWebp(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError {
+	match image.DecodeWebp(data) {
+		.Ok(dep) => ImgFromRgbaWithLimits(dep.width, dep.height, dep.pixels, lim, "img.decode")
+		.Err(msg) => .Err(ImgCodecError("img.decode", msg, .Parse))
+	}
+}
+
+fun ImgDecodeAsFormat(data: List[U8], fmt: Format, lim: limits.Limits) -> Image ! err.GroveError {
+	match fmt {
+		.Png => ImgDecodePng(data, lim)
+		.Jpeg => ImgDecodeJpeg(data, lim)
+		.Webp => ImgDecodeWebp(data, lim)
+		.Auto => .Err(err.GroveError.New(.Unsupported, "img.decode", "unable to detect image format from magic bytes"))
+	}
+}
+
+/// Decodes an encoded image using one global `Limits` value.
+pub fun DecodeWith(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError {
+	match ImgValidateLimits(lim, "img.decode") {
+		.Ok(_) => {}
+		.Err(e) => return .Err(e)
+	}
+	if data.Len() > lim.maxBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "img.decode", "encoded image exceeds maxBytes limit of " + I64ToString(lim.maxBytes)))
+	}
+	let fmt = DetectFormat(data)
+	ImgDecodeAsFormat(data, fmt, lim)
+}
+
+/// Decodes an encoded image with default Grove limits.
+pub fun Decode(data: List[U8]) -> Image ! err.GroveError {
+	DecodeWith(data, limits.Limits.Default())
+}
+
+fun ImgToDependencyImage(img: Image) -> image.Image {
+	image.Image{
+		width: img.width
+		height: img.height
+		pixels: ImgCopyBytes(img.pixels)
+	}
+}
+
+fun ImgEncodePng(img: Image) -> List[U8] ! err.GroveError {
+	let pimg = png.Image{
+		width: img.width
+		height: img.height
+		colorType: png.COLOR_RGBA
+		bitDepth: 8 as U8
+		pixels: ImgCopyBytes(img.pixels)
+		palette: []
+		trns: []
+	}
+	match png.Encode(pimg) {
+		.Ok(bytes) => .Ok(bytes)
+		.Err(e) => .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.encode", e.message))
+	}
+}
+
+fun ImgEncodeJpegDependency(img: Image, quality: I64) -> List[U8] ! err.GroveError {
+	match image.EncodeJpeg(ImgToDependencyImage(img), quality) {
+		.Ok(bytes) => .Ok(bytes)
+		.Err(msg) => .Err(ImgCodecError("img.encode", msg, .InvalidInput))
+	}
+}
+
+fun ImgEncodeWebpDependency(img: Image) -> List[U8] ! err.GroveError {
+	match image.EncodeWebpLossless(ImgToDependencyImage(img)) {
+		.Ok(bytes) => .Ok(bytes)
+		.Err(msg) => .Err(ImgCodecError("img.encode", msg, .InvalidInput))
+	}
+}
+
+def Image {
+	/// Encodes this image in an explicit format (`Png`, `Jpeg` at quality 85, or lossless `Webp`).
+	pub fun Encode(self, fmt: Format) -> List[U8] ! err.GroveError {
+		match fmt {
+			.Png => ImgEncodePng(self)
+			.Jpeg => ImgEncodeJpegDependency(self, 85)
+			.Webp => ImgEncodeWebpDependency(self)
+			.Auto => .Err(err.GroveError.New(.InvalidInput, "img.encode", "Encode requires an explicit format (Png, Jpeg, or Webp)"))
+		}
+	}
+
+	/// Encodes this image as baseline JPEG (`quality` is clamped to `1..100` by the codec).
+	pub fun EncodeJpeg(self, quality: I64) -> List[U8] ! err.GroveError {
+		ImgEncodeJpegDependency(self, quality)
+	}
+
+	/// Saves the image, selecting the format from the file extension (`.png`, `.jpg`/`.jpeg`, `.webp`).
+	@When(BuildTarget.HAS_FS)
+	pub fun Save(self, filePath: String) -> Unit ! err.GroveError {
+		let fmt = ImgFormatFromPath(filePath)
+		if fmt == .Auto {
+			return .Err(err.GroveError.New(.Unsupported, "img.save", "unsupported image file extension"))
+		}
+		let bytes = match self.Encode(fmt) {
+			.Ok(b) => b
+			.Err(e) => return .Err(e)
+		}
+		match fs.WriteBytes(filePath, bytes) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(err.GroveError.New(.Io, "img.save", e.ToString()))
+		}
+	}
+}
+
+/// Opens and decodes an image file with default Grove limits.
+@When(BuildTarget.HAS_FS)
+pub fun Open(filePath: String) -> Image ! err.GroveError {
+	OpenWith(filePath, limits.Limits.Default())
+}
+
+/// Opens and decodes an image file with explicit limits; magic bytes win over extension fallback.
+@When(BuildTarget.HAS_FS)
+pub fun OpenWith(filePath: String, lim: limits.Limits) -> Image ! err.GroveError {
+	match ImgValidateLimits(lim, "img.open") {
+		.Ok(_) => {}
+		.Err(e) => return .Err(e)
+	}
+	let data = match limits.ReadFileBounded(filePath, lim.maxBytes) {
+		.Ok(d) => d
+		.Err(e) => return .Err(err.GroveError.New(e.kind, "img.open", e.message))
+	}
+	let magic = DetectFormat(data)
+	let fmt = if magic != .Auto { magic } else { ImgFormatFromPath(filePath) }
+	if fmt == .Auto {
+		return .Err(err.GroveError.New(.Unsupported, "img.open", "unable to detect image format from magic bytes or file extension"))
+	}
+	ImgDecodeAsFormat(data, fmt, lim)
+}

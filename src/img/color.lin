@@ -1,0 +1,136 @@
+//! Color, format, and resize filter types for `grove.img`.
+
+import grove.err
+
+/// Encoded image formats supported by `grove.img`.
+pub enum Format {
+	/// Automatically detect the format from magic bytes (or a file extension).
+	Auto
+	Png
+	Jpeg
+	Webp
+}
+
+/// Pixel resampling filter used by `Image.ResizeWith`.
+pub enum Filter {
+	Nearest
+	Bilinear
+}
+
+/// An 8-bit-per-channel straight-alpha RGBA color.
+pub struct Color {
+	pub r: U8
+	pub g: U8
+	pub b: U8
+	pub a: U8
+}
+
+fun HexValue(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+	if b >= b'a' && b <= b'f' { return (b - b'a') as I64 + 10 }
+	if b >= b'A' && b <= b'F' { return (b - b'A') as I64 + 10 }
+	-1
+}
+
+fun HexError(message: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, "img.color.from_hex", message)
+}
+
+def Color {
+	/// Creates an opaque RGB color (`a = 255`).
+	pub fun Rgb(r: U8, g: U8, b: U8) -> Color {
+		Color{
+			r: r
+			g: g
+			b: b
+			a: 255 as U8
+		}
+	}
+
+	/// Creates an RGBA color with explicit alpha.
+	pub fun Rgba(r: U8, g: U8, b: U8, a: U8) -> Color {
+		Color{
+			r: r
+			g: g
+			b: b
+			a: a
+		}
+	}
+
+	/// Parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA` (case-insensitive hex digits).
+	pub fun FromHex(hex: String) -> Color ! err.GroveError {
+		let n = hex.Len()
+		if n != 4 && n != 7 && n != 9 {
+			return .Err(HexError("hex color must be #RGB, #RRGGBB, or #RRGGBBAA"))
+		}
+		if hex.ByteAt(0) != b'#' {
+			return .Err(HexError("hex color must start with '#'"))
+		}
+		if n == 4 {
+			let rv = HexValue(hex.ByteAt(1))
+			let gv = HexValue(hex.ByteAt(2))
+			let bv = HexValue(hex.ByteAt(3))
+			if rv < 0 || gv < 0 || bv < 0 {
+				return .Err(HexError("hex color contains a non-hex digit"))
+			}
+			return .Ok(Color.Rgb((rv * 17) as U8, (gv * 17) as U8, (bv * 17) as U8))
+		}
+		var channels: List[I64] = []
+		var i: I64 = 1
+		for i < n {
+			let hi = HexValue(hex.ByteAt(i))
+			let lo = HexValue(hex.ByteAt(i + 1))
+			if hi < 0 || lo < 0 {
+				return .Err(HexError("hex color contains a non-hex digit"))
+			}
+			channels.Push(hi * 16 + lo)
+			i += 2
+		}
+		if channels.Len() == 3 {
+			return .Ok(Color.Rgb(channels[0] as U8, channels[1] as U8, channels[2] as U8))
+		}
+		.Ok(Color.Rgba(channels[0] as U8, channels[1] as U8, channels[2] as U8, channels[3] as U8))
+	}
+
+	/// Returns opaque black `(0, 0, 0, 255)`.
+	pub fun Black() -> Color {
+		Color.Rgb(0 as U8, 0 as U8, 0 as U8)
+	}
+
+	/// Returns opaque white `(255, 255, 255, 255)`.
+	pub fun White() -> Color {
+		Color.Rgb(255 as U8, 255 as U8, 255 as U8)
+	}
+
+	/// Returns opaque red `(255, 0, 0, 255)`.
+	pub fun Red() -> Color {
+		Color.Rgb(255 as U8, 0 as U8, 0 as U8)
+	}
+
+	/// Returns opaque green `(0, 255, 0, 255)`.
+	pub fun Green() -> Color {
+		Color.Rgb(0 as U8, 255 as U8, 0 as U8)
+	}
+
+	/// Returns opaque blue `(0, 0, 255, 255)`.
+	pub fun Blue() -> Color {
+		Color.Rgb(0 as U8, 0 as U8, 255 as U8)
+	}
+
+	/// Returns fully transparent black `(0, 0, 0, 0)`.
+	pub fun Transparent() -> Color {
+		Color.Rgba(0 as U8, 0 as U8, 0 as U8, 0 as U8)
+	}
+
+	/// Returns `true` when all four RGBA channels equal `other`.
+	pub fun Equals(self, other: Color) -> Bool {
+		self.r == other.r && self.g == other.g && self.b == other.b && self.a == other.a
+	}
+}
+
+def Color: ToString {
+	/// Formats as `"Color(r, g, b, a)"`.
+	pub fun ToString(self) -> String {
+		"Color(${self.r}, ${self.g}, ${self.b}, ${self.a})"
+	}
+}

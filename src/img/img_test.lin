@@ -1,0 +1,770 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import grove.limits
+import std.fs
+import std.testing
+
+// --- Test helpers ---
+
+fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] { return false }
+		i += 1
+	}
+	true
+}
+
+fun T_FallbackImage() -> Image {
+	Image{ width: 1; height: 1; pixels: [0 as U8, 0 as U8, 0 as U8, 0 as U8] }
+}
+
+fun T_ExpectImageErr(t: ^testing.Test, r: Image ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_ExpectUnitErr(t: ^testing.Test, r: Unit ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_ExpectBytesErr(t: ^testing.Test, r: List[U8] ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_ExpectColorErr(t: ^testing.Test, r: Color ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_Pixel(t: ^testing.Test, img: Image, x: I64, y: I64) -> Color {
+	match img.GetPixel(x, y) {
+		.Some(c) => c
+		.None => {
+			t.Fail("pixel (" + I64ToString(x) + ", " + I64ToString(y) + ") out of bounds")
+			Color.Transparent()
+		}
+	}
+}
+
+fun T_AssertColor(t: ^testing.Test, got: Color, r: U8, g: U8, b: U8, a: U8, label: String) {
+	t.Equal(got.r, r, label + " r")
+	t.Equal(got.g, g, label + " g")
+	t.Equal(got.b, b, label + " b")
+	t.Equal(got.a, a, label + " a")
+}
+
+fun T_AssertPixel(t: ^testing.Test, img: Image, x: I64, y: I64, r: U8, g: U8, b: U8, a: U8, label: String) {
+	T_AssertColor(t, T_Pixel(t, img, x, y), r, g, b, a, label)
+}
+
+fun T_ExpectDecode(t: ^testing.Test, bytes: List[U8], label: String) -> Image {
+	match Decode(bytes) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail(label + ": decode failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+}
+
+fun T_ExpectEncode(t: ^testing.Test, img: Image, fmt: Format, label: String) -> List[U8] {
+	match img.Encode(fmt) {
+		.Ok(bytes) => bytes
+		.Err(e) => {
+			t.Fail(label + ": encode failed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+}
+
+fun T_MakeSampleImage(t: ^testing.Test) -> Image {
+	let pixels: List[U8] = [255 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8, 255 as U8, 0 as U8, 128 as U8, 0 as U8, 0 as U8, 255 as U8, 64 as U8, 10 as U8, 20 as U8, 30 as U8, 0 as U8, 200 as U8, 100 as U8, 50 as U8, 255 as U8, 1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	match Image.FromRgba(3, 2, pixels) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("T_MakeSampleImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+}
+
+fun T_Make2x2(t: ^testing.Test) -> Image {
+	let pixels: List[U8] = [255 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8, 255 as U8, 0 as U8, 255 as U8, 0 as U8, 0 as U8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, 255 as U8]
+	match Image.FromRgba(2, 2, pixels) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("T_Make2x2 failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+}
+
+fun T_RemoveTempDir(t: ^testing.Test, dir: String) {
+	match fs.RemoveAll(dir) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("failed to clean temp dir: " + e.ToString())
+	}
+}
+
+// --- Required G-4 tests ---
+
+@Test
+fun TestImageInvariantOverflowAndLimits(t: ^testing.Test) {
+	let lim = limits.Limits.Default()
+
+	// Zero / negative dimensions are invalid input.
+	t.Equal(T_ExpectImageErr(t, Image.New(0, 4, Color.Black()), "zero width").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, Image.New(4, 0, Color.Black()), "zero height").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, Image.New(-1, 4, Color.Black()), "negative width").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, Image.New(4, -2, Color.Black()), "negative height").kind, err.GroveErrorKind.InvalidInput)
+
+	// Over default maxImageDim (8192) rejected before allocation.
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(8193, 1, Color.Black(), lim), "over maxImageDim").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(1, 8193, Color.Black(), lim), "over maxImageDim height").kind, err.GroveErrorKind.LimitExceeded)
+
+	// Over default maxImagePixels (16_777_216) while each side <= 8192.
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(8192, 2049, Color.Black(), lim), "over maxImagePixels").kind, err.GroveErrorKind.LimitExceeded)
+
+	// Custom limits: exact boundary succeeds, one over fails.
+	let small = limits.Limits{ maxImageDim: 4; maxImagePixels: 12 }
+	let okImg = match Image.NewWithLimits(4, 3, Color.Rgba(1 as U8, 2 as U8, 3 as U8, 4 as U8), small) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("exact limit should succeed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Equal(okImg.Width(), 4)
+	t.Equal(okImg.Height(), 3)
+	t.Equal(okImg.Pixels().Len(), 12 * 4)
+	T_AssertPixel(t, okImg, 3, 2, 1 as U8, 2 as U8, 3 as U8, 4 as U8, "background fill")
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(5, 2, Color.Black(), small), "custom maxImageDim").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(4, 4, Color.Black(), small), "custom maxImagePixels").kind, err.GroveErrorKind.LimitExceeded)
+
+	// Invalid image limits are InvalidConfig.
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(1, 1, Color.Black(), limits.Limits{ maxImageDim: 0 }), "invalid maxImageDim").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(1, 1, Color.Black(), limits.Limits{ maxImagePixels: 0 }), "invalid maxImagePixels").kind, err.GroveErrorKind.InvalidConfig)
+
+	// Extreme dimensions with huge custom limits must still be rejected without overflow.
+	let hugeLim = limits.Limits{
+		maxImageDim: 9223372036854775807
+		maxImagePixels: 9223372036854775807
+	}
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(9223372036854775807, 2, Color.Black(), hugeLim), "huge width").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectImageErr(t, Image.NewWithLimits(4, 2305843009213693952, Color.Black(), hugeLim), "byte overflow").kind, err.GroveErrorKind.LimitExceeded)
+
+	// FromRgba length mismatch rejected; valid input is defensively copied.
+	t.Equal(T_ExpectImageErr(t, Image.FromRgba(2, 2, [0 as U8, 1 as U8, 2 as U8]), "short pixels").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, Image.FromRgba(2, 2, [0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 0 as U8, 1 as U8]), "long pixels").kind, err.GroveErrorKind.InvalidInput)
+
+	let raw: List[U8] = [10 as U8, 20 as U8, 30 as U8, 40 as U8]
+	let copied = match Image.FromRgba(1, 1, raw) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("FromRgba 1x1 failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	raw[0] = 99 as U8
+	T_AssertPixel(t, copied, 0, 0, 10 as U8, 20 as U8, 30 as U8, 40 as U8, "FromRgba defensive copy")
+
+	// Pixels() returns a defensive copy.
+	let px = okImg.Pixels()
+	px[0] = 77 as U8
+	T_AssertPixel(t, okImg, 0, 0, 1 as U8, 2 as U8, 3 as U8, 4 as U8, "Pixels defensive copy")
+}
+
+@Test
+fun TestImagePngRoundTripAndAutoDetect(t: ^testing.Test) {
+	let img = T_MakeSampleImage(t)
+	let bytes = T_ExpectEncode(t, img, .Png, "PNG encode")
+	t.Equal(DetectFormat(bytes), Format.Png)
+	t.Equal(bytes[0], 0x89 as U8)
+	t.Equal(bytes[1], 0x50 as U8)
+
+	let dec = T_ExpectDecode(t, bytes, "PNG decode")
+	t.Equal(dec.Width(), img.Width())
+	t.Equal(dec.Height(), img.Height())
+	t.Assert(T_BytesEqual(dec.Pixels(), img.Pixels()), "PNG round-trip pixels must match exactly")
+
+	// Unknown magic detects Auto and Decode rejects with Unsupported.
+	t.Equal(DetectFormat([]), Format.Auto)
+	t.Equal(DetectFormat([1 as U8, 2 as U8, 3 as U8]), Format.Auto)
+	t.Equal(T_ExpectImageErr(t, Decode([1 as U8, 2 as U8, 3 as U8]), "unknown magic").kind, err.GroveErrorKind.Unsupported)
+
+	// Truncated PNG with valid signature fails as Parse.
+	let truncated: List[U8] = [0x89 as U8, 0x50 as U8, 0x4E as U8, 0x47 as U8, 0x0D as U8, 0x0A as U8, 0x1A as U8, 0x0A as U8]
+	t.Equal(DetectFormat(truncated), Format.Png)
+	t.Equal(T_ExpectImageErr(t, Decode(truncated), "truncated PNG").kind, err.GroveErrorKind.Parse)
+
+	// Encode(.Auto) is invalid input.
+	t.Equal(T_ExpectBytesErr(t, img.Encode(.Auto), "encode auto").kind, err.GroveErrorKind.InvalidInput)
+
+	// DecodeWith respects maxBytes.
+	let eMax = T_ExpectImageErr(t, DecodeWith(bytes, limits.Limits{ maxBytes: 8 }), "decode maxBytes")
+	t.Equal(eMax.kind, err.GroveErrorKind.LimitExceeded)
+}
+
+@Test
+fun TestImageJpegAndWebpRoundTrip(t: ^testing.Test) {
+	// WebP lossless round-trip must be byte-exact, including alpha.
+	let sample = T_MakeSampleImage(t)
+	let webp = T_ExpectEncode(t, sample, .Webp, "WebP encode")
+	t.Equal(DetectFormat(webp), Format.Webp)
+	t.Equal(webp[0], 0x52 as U8)
+	t.Equal(webp[8], 0x57 as U8)
+	let webpDec = T_ExpectDecode(t, webp, "WebP decode")
+	t.Equal(webpDec.Width(), sample.Width())
+	t.Equal(webpDec.Height(), sample.Height())
+	t.Assert(T_BytesEqual(webpDec.Pixels(), sample.Pixels()), "WebP lossless round-trip must be exact")
+
+	// JPEG is lossy: verify magic, dimensions, opaque alpha, and color tolerance.
+	let solid = match Image.New(16, 16, Color.Rgb(120 as U8, 80 as U8, 200 as U8)) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create JPEG source failed: " + e.ToString())
+			sample
+		}
+	}
+	let jpg = match solid.EncodeJpeg(90) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("EncodeJpeg failed: " + e.ToString())
+			List[U8].New()
+		}
+	}
+	t.Equal(DetectFormat(jpg), Format.Jpeg)
+	t.Equal(jpg[0], 0xFF as U8)
+	t.Equal(jpg[1], 0xD8 as U8)
+	let jpgDec = T_ExpectDecode(t, jpg, "JPEG decode")
+	t.Equal(jpgDec.Width(), 16)
+	t.Equal(jpgDec.Height(), 16)
+	let center = T_Pixel(t, jpgDec, 8, 8)
+	t.Equal(center.a, 255 as U8)
+	let dr = center.r as I64 - 120
+	let dg = center.g as I64 - 80
+	let db = center.b as I64 - 200
+	t.Assert(dr <= 25 && dr >= -25, "JPEG red within tolerance")
+	t.Assert(dg <= 25 && dg >= -25, "JPEG green within tolerance")
+	t.Assert(db <= 25 && db >= -25, "JPEG blue within tolerance")
+
+	// Encode(.Jpeg) uses default quality and yields valid magic.
+	let jpgDefault = T_ExpectEncode(t, solid, .Jpeg, "Encode .Jpeg")
+	t.Equal(DetectFormat(jpgDefault), Format.Jpeg)
+	let jpgDefaultDec = T_ExpectDecode(t, jpgDefault, "default JPEG decode")
+	t.Equal(jpgDefaultDec.Width(), 16)
+	t.Equal(jpgDefaultDec.Height(), 16)
+}
+
+@Test
+fun TestImageResizeCropFlipRotateOverlay(t: ^testing.Test) {
+	let img = T_Make2x2(t)
+
+	// FlipH: [R G; B W] -> [G R; W B].
+	let fh = img.FlipH()
+	T_AssertPixel(t, fh, 0, 0, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "FlipH (0,0)")
+	T_AssertPixel(t, fh, 1, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "FlipH (1,0)")
+	T_AssertPixel(t, fh, 0, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "FlipH (0,1)")
+	T_AssertPixel(t, fh, 1, 1, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "FlipH (1,1)")
+
+	// FlipV: [R G; B W] -> [B W; R G].
+	let fv = img.FlipV()
+	T_AssertPixel(t, fv, 0, 0, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "FlipV (0,0)")
+	T_AssertPixel(t, fv, 1, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "FlipV (1,0)")
+	T_AssertPixel(t, fv, 0, 1, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "FlipV (0,1)")
+	T_AssertPixel(t, fv, 1, 1, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "FlipV (1,1)")
+
+	// Rotate90 clockwise: [R G; B W] -> [B R; W G].
+	let rot = img.Rotate90()
+	t.Equal(rot.Width(), 2)
+	t.Equal(rot.Height(), 2)
+	T_AssertPixel(t, rot, 0, 0, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "Rotate90 (0,0)")
+	T_AssertPixel(t, rot, 1, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "Rotate90 (1,0)")
+	T_AssertPixel(t, rot, 0, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Rotate90 (0,1)")
+	T_AssertPixel(t, rot, 1, 1, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "Rotate90 (1,1)")
+
+	// Crop column/row and bounds errors.
+	let col = match img.Crop(1, 0, 1, 2) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Crop column failed: " + e.ToString())
+			img
+		}
+	}
+	t.Equal(col.Width(), 1)
+	t.Equal(col.Height(), 2)
+	T_AssertPixel(t, col, 0, 0, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "Crop (0,0)")
+	T_AssertPixel(t, col, 0, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Crop (0,1)")
+	t.Equal(T_ExpectImageErr(t, img.Crop(-1, 0, 1, 1), "crop negative").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, img.Crop(2, 0, 1, 1), "crop x oob").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, img.Crop(0, 0, 0, 1), "crop zero w").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, img.Crop(1, 1, 2, 1), "crop overflow").kind, err.GroveErrorKind.InvalidInput)
+
+	// Resize nearest 2x2 -> 4x4 tiles each source pixel into a 2x2 block.
+	let near = match img.ResizeWith(4, 4, .Nearest) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Resize nearest failed: " + e.ToString())
+			img
+		}
+	}
+	T_AssertPixel(t, near, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "nearest (0,0)")
+	T_AssertPixel(t, near, 1, 1, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "nearest (1,1)")
+	T_AssertPixel(t, near, 2, 0, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "nearest (2,0)")
+	T_AssertPixel(t, near, 0, 2, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "nearest (0,2)")
+	T_AssertPixel(t, near, 3, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "nearest (3,3)")
+
+	// Bilinear identity is exact; upscaled corners preserve source corners.
+	let bilinearId = match img.ResizeWith(2, 2, .Bilinear) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Resize bilinear identity failed: " + e.ToString())
+			img
+		}
+	}
+	t.Assert(T_BytesEqual(bilinearId.Pixels(), img.Pixels()), "bilinear identity")
+	let bilinearUp = match img.Resize(4, 4) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Resize default failed: " + e.ToString())
+			img
+		}
+	}
+	T_AssertPixel(t, bilinearUp, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "bilinear corner TL")
+	T_AssertPixel(t, bilinearUp, 3, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "bilinear corner BR")
+	t.Equal(T_ExpectImageErr(t, img.Resize(0, 2), "resize zero").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, img.Resize(8193, 2), "resize over dim").kind, err.GroveErrorKind.LimitExceeded)
+
+	// Grayscale BT.601 luma while preserving alpha.
+	let colorPixels: List[U8] = [255 as U8, 0 as U8, 0 as U8, 255 as U8, 0 as U8, 255 as U8, 0 as U8, 128 as U8, 0 as U8, 0 as U8, 255 as U8, 64 as U8]
+	let colored = match Image.FromRgba(3, 1, colorPixels) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create grayscale source failed: " + e.ToString())
+			img
+		}
+	}
+	let gray = colored.Grayscale()
+	T_AssertPixel(t, gray, 0, 0, 77 as U8, 77 as U8, 77 as U8, 255 as U8, "gray red")
+	T_AssertPixel(t, gray, 1, 0, 149 as U8, 149 as U8, 149 as U8, 128 as U8, "gray green")
+	T_AssertPixel(t, gray, 2, 0, 29 as U8, 29 as U8, 29 as U8, 64 as U8, "gray blue")
+
+	// Overlay opaque dst + 128 alpha src: exact SrcOver rounding.
+	let base3 = match Image.New(3, 3, Color.Rgb(10 as U8, 20 as U8, 30 as U8)) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create overlay base failed: " + e.ToString())
+			img
+		}
+	}
+	let overlayPixels: List[U8] = [200 as U8, 150 as U8, 100 as U8, 128 as U8]
+	let overlaySrc = match Image.FromRgba(1, 1, overlayPixels) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create overlay src failed: " + e.ToString())
+			img
+		}
+	}
+	let over = base3.Overlay(overlaySrc, 1, 1)
+	T_AssertPixel(t, over, 1, 1, 105 as U8, 85 as U8, 65 as U8, 255 as U8, "overlay opaque dst")
+	T_AssertPixel(t, over, 0, 0, 10 as U8, 20 as U8, 30 as U8, 255 as U8, "overlay untouched")
+
+	// Overlay translucent dst + translucent src exact alpha/rounding.
+	let semiDstPixels: List[U8] = [100 as U8, 50 as U8, 25 as U8, 128 as U8]
+	let semiSrcPixels: List[U8] = [200 as U8, 150 as U8, 100 as U8, 128 as U8]
+	let semiDst = match Image.FromRgba(1, 1, semiDstPixels) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create semi dst failed: " + e.ToString())
+			img
+		}
+	}
+	let semiSrc = match Image.FromRgba(1, 1, semiSrcPixels) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create semi src failed: " + e.ToString())
+			img
+		}
+	}
+	let semiOver = semiDst.Overlay(semiSrc, 0, 0)
+	T_AssertPixel(t, semiOver, 0, 0, 167 as U8, 117 as U8, 75 as U8, 192 as U8, "overlay translucent dst")
+
+	// Overlay with negative offset clips safely.
+	let overlay2 = img.Overlay(img, -1, -1)
+	T_AssertPixel(t, overlay2, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "overlay clipped (0,0)")
+	T_AssertPixel(t, overlay2, 1, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "overlay clipped (1,1)")
+}
+
+@Test
+fun TestImageDrawShapes(t: ^testing.Test) {
+	let base = match Image.New(8, 8, Color.Black()) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create draw base failed: " + e.ToString())
+			return
+		}
+	}
+
+	// FillRect normal and clipped; original is unchanged (functional API).
+	let filled = base.FillRect(2, 2, 3, 3, Color.White())
+	T_AssertPixel(t, filled, 2, 2, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "FillRect TL")
+	T_AssertPixel(t, filled, 4, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "FillRect BR")
+	T_AssertPixel(t, filled, 1, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect left outside")
+	T_AssertPixel(t, filled, 5, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect right outside")
+	T_AssertPixel(t, base, 2, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect non-mutating")
+
+	let clipped = base.FillRect(-2, -2, 4, 4, Color.Red())
+	T_AssertPixel(t, clipped, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect clipped (0,0)")
+	T_AssertPixel(t, clipped, 1, 1, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect clipped (1,1)")
+	T_AssertPixel(t, clipped, 2, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect clipped (2,0)")
+	let clippedRight = base.FillRect(6, 6, 100, 100, Color.Blue())
+	T_AssertPixel(t, clippedRight, 7, 7, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "FillRect right clip")
+	T_AssertPixel(t, clippedRight, 5, 6, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "FillRect right clip outside")
+	let zeroFill = base.FillRect(0, 0, 0, 5, Color.White())
+	t.Assert(T_BytesEqual(zeroFill.Pixels(), base.Pixels()), "FillRect zero width is no-op")
+
+	// DrawRect: 1px outline, 2px outline, thickness >= dimensions, no-op cases.
+	let outline = base.DrawRect(1, 1, 5, 4, 1, Color.White())
+	T_AssertPixel(t, outline, 1, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawRect TL")
+	T_AssertPixel(t, outline, 5, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawRect TR")
+	T_AssertPixel(t, outline, 1, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawRect BL")
+	T_AssertPixel(t, outline, 5, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawRect BR")
+	T_AssertPixel(t, outline, 3, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawRect interior")
+	T_AssertPixel(t, outline, 6, 1, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawRect outside")
+
+	let thick = base.DrawRect(1, 1, 6, 6, 2, Color.Green())
+	T_AssertPixel(t, thick, 1, 1, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "DrawRect thick outer")
+	T_AssertPixel(t, thick, 2, 2, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "DrawRect thick inner")
+	T_AssertPixel(t, thick, 3, 3, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawRect thick center")
+	T_AssertPixel(t, thick, 5, 4, 0 as U8, 255 as U8, 0 as U8, 255 as U8, "DrawRect thick right")
+
+	let solidRect = base.DrawRect(0, 0, 3, 3, 100, Color.Blue())
+	var sy: I64 = 0
+	for sy < 3 {
+		var sx: I64 = 0
+		for sx < 3 {
+			T_AssertPixel(t, solidRect, sx, sy, 0 as U8, 0 as U8, 255 as U8, 255 as U8, "DrawRect thick fill")
+			sx += 1
+		}
+		sy += 1
+	}
+	t.Assert(T_BytesEqual(base.DrawRect(0, 0, 4, 4, 0, Color.White()).Pixels(), base.Pixels()), "DrawRect zero thickness no-op")
+	t.Assert(T_BytesEqual(base.DrawRect(20, 20, 4, 4, 1, Color.White()).Pixels(), base.Pixels()), "DrawRect outside no-op")
+
+	// DrawLine: horizontal, vertical, diagonal, outside, far-clipped extremes.
+	let hLine = base.DrawLine(-2, 2, 20, 2, Color.White())
+	var x: I64 = 0
+	for x < 8 {
+		T_AssertPixel(t, hLine, x, 2, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine horizontal")
+		x += 1
+	}
+	let vLine = base.DrawLine(3, -5, 3, 30, Color.White())
+	var y: I64 = 0
+	for y < 8 {
+		T_AssertPixel(t, vLine, 3, y, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine vertical")
+		y += 1
+	}
+	let dLine = base.DrawLine(0, 0, 7, 7, Color.White())
+	var k: I64 = 0
+	for k < 8 {
+		T_AssertPixel(t, dLine, k, k, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine diagonal")
+		k += 1
+	}
+	T_AssertPixel(t, dLine, 1, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawLine diagonal off")
+	t.Assert(T_BytesEqual(base.DrawLine(-5, -5, -1, -1, Color.White()).Pixels(), base.Pixels()), "DrawLine outside no-op")
+	let farH = base.DrawLine(-1000000000, 4, 1000000000, 4, Color.White())
+	T_AssertPixel(t, farH, 0, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine far horizontal start")
+	T_AssertPixel(t, farH, 7, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine far horizontal end")
+	let farDiag = base.DrawLine(-10, -10, 20, 20, Color.White())
+	var d: I64 = 0
+	for d < 8 {
+		T_AssertPixel(t, farDiag, d, d, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawLine far diagonal")
+		d += 1
+	}
+
+	// DrawCircle: radius 0, midpoint outline radius 2, negative radius, clipping, huge radius safety.
+	let dot = base.DrawCircle(5, 5, 0, Color.Red())
+	T_AssertPixel(t, dot, 5, 5, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawCircle radius 0")
+	T_AssertPixel(t, dot, 4, 5, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawCircle radius 0 neighbor")
+
+	let circle = base.DrawCircle(5, 5, 2, Color.White())
+	T_AssertPixel(t, circle, 5, 7, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle cardinal top")
+	T_AssertPixel(t, circle, 5, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle cardinal bottom")
+	T_AssertPixel(t, circle, 7, 5, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle cardinal right")
+	T_AssertPixel(t, circle, 3, 5, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle cardinal left")
+	T_AssertPixel(t, circle, 6, 7, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle octant")
+	T_AssertPixel(t, circle, 5, 5, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawCircle center hollow")
+	T_AssertPixel(t, circle, 7, 7, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "DrawCircle corner empty")
+	t.Assert(T_BytesEqual(base.DrawCircle(4, 4, -1, Color.White()).Pixels(), base.Pixels()), "DrawCircle negative radius no-op")
+
+	let edgeCircle = base.DrawCircle(6, 6, 3, Color.White())
+	T_AssertPixel(t, edgeCircle, 6, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle clipped top")
+	T_AssertPixel(t, edgeCircle, 3, 6, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "DrawCircle clipped left")
+
+	// Huge radius uses bounded fallback; center inside canvas and ring far outside -> unchanged.
+	let hugeCircle = base.DrawCircle(4, 4, 100000000, Color.White())
+	t.Assert(T_BytesEqual(hugeCircle.Pixels(), base.Pixels()), "DrawCircle huge radius bounded")
+}
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestImageOpenAndSaveTempFiles(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let img = T_MakeSampleImage(t)
+
+	// PNG save/open exact round-trip.
+	let pngPath = dir + "/sample.png"
+	match img.Save(pngPath) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("Save PNG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	t.Assert(fs.Exists(pngPath), "saved PNG file exists")
+	let openedPng = match Open(pngPath) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("Open PNG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	t.Assert(T_BytesEqual(openedPng.Pixels(), img.Pixels()), "Open PNG exact pixels")
+
+	// WebP lossless save/open exact round-trip.
+	let webpPath = dir + "/sample.webp"
+	match img.Save(webpPath) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("Save WebP failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let openedWebp = match Open(webpPath) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("Open WebP failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	t.Assert(T_BytesEqual(openedWebp.Pixels(), img.Pixels()), "Open WebP exact pixels")
+
+	// JPEG save/open by extension (lossy tolerance).
+	let jpegSrc = match Image.New(8, 8, Color.Rgb(120 as U8, 80 as U8, 200 as U8)) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("create JPEG save source failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let jpgPath = dir + "/sample.jpg"
+	match jpegSrc.Save(jpgPath) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("Save JPG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let openedJpg = match Open(jpgPath) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("Open JPG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	t.Equal(openedJpg.Width(), 8)
+	t.Equal(openedJpg.Height(), 8)
+	let jpgCenter = T_Pixel(t, openedJpg, 4, 4)
+	t.Equal(jpgCenter.a, 255 as U8)
+	t.Assert(jpgCenter.b as I64 >= 170, "saved JPEG color near source")
+
+	// Magic bytes win over a misleading extension.
+	let datPath = dir + "/disguised.dat"
+	let pngBytes = T_ExpectEncode(t, img, .Png, "PNG bytes for disguised file")
+	match fs.WriteBytes(datPath, pngBytes) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("write disguised PNG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let openedDat = match Open(datPath) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("Open disguised PNG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	t.Assert(T_BytesEqual(openedDat.Pixels(), img.Pixels()), "magic detection overrides extension")
+
+	// Extension fallback routes unknown magic to PNG decoder and reports Parse.
+	let brokenPath = dir + "/broken.png"
+	let garbage: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
+	match fs.WriteBytes(brokenPath, garbage) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("write broken PNG failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let eBroken = T_ExpectImageErr(t, Open(brokenPath), "broken png")
+	t.Equal(eBroken.kind, err.GroveErrorKind.Parse)
+
+	// Missing file maps to NotFound.
+	let eMissing = T_ExpectImageErr(t, Open(dir + "/missing.png"), "missing file")
+	t.Equal(eMissing.kind, err.GroveErrorKind.NotFound)
+
+	// OpenWith honors maxBytes.
+	let eMaxBytes = T_ExpectImageErr(t, OpenWith(pngPath, limits.Limits{ maxBytes: 4 }), "open maxBytes")
+	t.Equal(eMaxBytes.kind, err.GroveErrorKind.LimitExceeded)
+
+	// Unsupported extension on Save/Open.
+	let eSaveExt = T_ExpectUnitErr(t, img.Save(dir + "/sample.gif"), "save gif")
+	t.Equal(eSaveExt.kind, err.GroveErrorKind.Unsupported)
+	let unsupportedPath = dir + "/unknown.bin"
+	match fs.WriteBytes(unsupportedPath, garbage) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("write unknown file failed: " + e.ToString())
+			T_RemoveTempDir(t, dir)
+			return
+		}
+	}
+	let eOpenExt = T_ExpectImageErr(t, Open(unsupportedPath), "open unknown")
+	t.Equal(eOpenExt.kind, err.GroveErrorKind.Unsupported)
+
+	T_RemoveTempDir(t, dir)
+}
+
+@Test
+fun TestImageColorFromHexAndBlendEdges(t: ^testing.Test) {
+	// FromHex: #RGB, #RRGGBB, #RRGGBBAA with mixed case.
+	let short = match Color.FromHex("#f0A") {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("FromHex #f0A failed: " + e.ToString())
+			Color.Black()
+		}
+	}
+	T_AssertColor(t, short, 255 as U8, 0 as U8, 170 as U8, 255 as U8, "FromHex short")
+
+	let full = match Color.FromHex("#112233") {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("FromHex #112233 failed: " + e.ToString())
+			Color.Black()
+		}
+	}
+	T_AssertColor(t, full, 17 as U8, 34 as U8, 51 as U8, 255 as U8, "FromHex full")
+
+	let withAlpha = match Color.FromHex("#11223344") {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("FromHex #11223344 failed: " + e.ToString())
+			Color.Black()
+		}
+	}
+	T_AssertColor(t, withAlpha, 17 as U8, 34 as U8, 51 as U8, 68 as U8, "FromHex alpha")
+
+	t.Equal(T_ExpectColorErr(t, Color.FromHex("#12"), "short invalid").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectColorErr(t, Color.FromHex("112233"), "missing #").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectColorErr(t, Color.FromHex("#GGGGGG"), "bad hex").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectColorErr(t, Color.FromHex("#12345"), "bad length").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectColorErr(t, Color.FromHex(""), "empty").kind, err.GroveErrorKind.InvalidInput)
+
+	// Named constants.
+	T_AssertColor(t, Color.Black(), 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Black")
+	T_AssertColor(t, Color.White(), 255 as U8, 255 as U8, 255 as U8, 255 as U8, "White")
+	T_AssertColor(t, Color.Red(), 255 as U8, 0 as U8, 0 as U8, 255 as U8, "Red")
+	T_AssertColor(t, Color.Green(), 0 as U8, 255 as U8, 0 as U8, 255 as U8, "Green")
+	T_AssertColor(t, Color.Blue(), 0 as U8, 0 as U8, 255 as U8, 255 as U8, "Blue")
+	T_AssertColor(t, Color.Transparent(), 0 as U8, 0 as U8, 0 as U8, 0 as U8, "Transparent")
+	t.Assert(Color.Red().Equals(Color.Rgb(255 as U8, 0 as U8, 0 as U8)), "Color.Equals")
+
+	// BlendPixel edge cases.
+	var a = match Image.FromRgba(1, 1, [100 as U8, 50 as U8, 25 as U8, 128 as U8]) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("blend base failed: " + e.ToString())
+			return
+		}
+	}
+	a.BlendPixel(0, 0, Color.Rgba(200 as U8, 150 as U8, 100 as U8, 128 as U8))
+	T_AssertPixel(t, a, 0, 0, 167 as U8, 117 as U8, 75 as U8, 192 as U8, "BlendPixel translucent")
+
+	var b = match Image.New(1, 1, Color.Rgba(10 as U8, 20 as U8, 30 as U8, 255 as U8)) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("blend opaque base failed: " + e.ToString())
+			return
+		}
+	}
+	b.BlendPixel(0, 0, Color.Rgba(1 as U8, 2 as U8, 3 as U8, 0 as U8))
+	T_AssertPixel(t, b, 0, 0, 10 as U8, 20 as U8, 30 as U8, 255 as U8, "BlendPixel src alpha 0 no-op")
+	b.BlendPixel(5, 5, Color.White())
+	T_AssertPixel(t, b, 0, 0, 10 as U8, 20 as U8, 30 as U8, 255 as U8, "BlendPixel out of bounds no-op")
+	b.BlendPixel(0, 0, Color.Rgba(9 as U8, 8 as U8, 7 as U8, 255 as U8))
+	T_AssertPixel(t, b, 0, 0, 9 as U8, 8 as U8, 7 as U8, 255 as U8, "BlendPixel opaque replace")
+
+	var c = match Image.New(1, 1, Color.Transparent()) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("blend transparent base failed: " + e.ToString())
+			return
+		}
+	}
+	c.BlendPixel(0, 0, Color.Rgba(9 as U8, 8 as U8, 7 as U8, 128 as U8))
+	T_AssertPixel(t, c, 0, 0, 9 as U8, 8 as U8, 7 as U8, 128 as U8, "BlendPixel over transparent")
+
+	// SetPixel clipping.
+	var d = match Image.New(2, 2, Color.Black()) {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("setpixel base failed: " + e.ToString())
+			return
+		}
+	}
+	d.SetPixel(-1, 0, Color.White())
+	d.SetPixel(2, 2, Color.White())
+	T_AssertPixel(t, d, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "SetPixel clipped (0,0)")
+	T_AssertPixel(t, d, 1, 1, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "SetPixel clipped (1,1)")
+	d.SetPixel(1, 1, Color.Red())
+	T_AssertPixel(t, d, 1, 1, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "SetPixel in bounds")
+	t.Assert(d.GetPixel(-1, 0) == .None, "GetPixel negative returns None")
+	t.Assert(d.GetPixel(2, 2) == .None, "GetPixel oob returns None")
+}
