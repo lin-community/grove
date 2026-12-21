@@ -11,7 +11,7 @@
 "lin-community/grove" = ">=0.1.0"
 ```
 
-需要 Lin `>=0.19.2`。Grove 为纯 Lin 包：非测试源码不含 `std.ffi`、`@Extern` 或 `@Link`，且所有传递依赖均为纯 Lin。
+需要 Lin `>=0.19.3`。Grove 为纯 Lin 包：非测试源码不含 `std.ffi`、`@Extern` 或 `@Link`，且所有传递依赖均为纯 Lin。
 
 ## 模块
 
@@ -56,7 +56,7 @@ lin test --no-cache src/err
 lin test --no-cache src/limits
 ```
 
-> 注意：Lin 0.19.2 的 `lin test --no-cache .` 不会递归发现子目录测试，因此每个 `src/<module>` 目录都必须显式执行 check 与 test。
+> 注意：Lin 0.19.3 的 `lin test --no-cache .` 不会递归发现子目录测试，因此每个 `src/<module>` 目录都必须显式执行 check 与 test。
 
 ## 许可证
 

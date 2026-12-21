@@ -13,7 +13,7 @@ Pure-Lin batteries-included high-level toolkit for Lin: HTTP/HTTPS client, unifi
 "lin-community/grove" = ">=0.1.0"
 ```
 
-Requires Lin `>=0.19.2`. Grove is a pure-Lin package: non-test source code contains no `std.ffi`, `@Extern`, or `@Link`, and all transitive dependencies are pure Lin.
+Requires Lin `>=0.19.3`. Grove is a pure-Lin package: non-test source code contains no `std.ffi`, `@Extern`, or `@Link`, and all transitive dependencies are pure Lin.
 
 ## Modules
 
@@ -58,7 +58,7 @@ lin test --no-cache src/err
 lin test --no-cache src/limits
 ```
 
-> Note: `lin test --no-cache .` does not recursively discover tests in submodule directories on Lin 0.19.2, so each `src/<module>` directory must be checked and tested explicitly.
+> Note: `lin test --no-cache .` does not recursively discover tests in submodule directories on Lin 0.19.3, so each `src/<module>` directory must be checked and tested explicitly.
 
 ## License
 

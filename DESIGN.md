@@ -66,5 +66,5 @@ Planned submodules (roadmap, not yet present):
 
 ## Known Limitations
 
-- Lin 0.19.2 `lin test --no-cache .` does not recursively discover tests in submodule directories; CI and local gates check/test each `src/<module>` explicitly.
+- Lin 0.19.3 `lin test --no-cache .` does not recursively discover tests in submodule directories; CI and local gates check/test each `src/<module>` explicitly.
 - Registry versions for `dotenv` and `png` may lag the v0.1 target floors; see `lin.toml` and `lin.lock` for the actually locked versions.

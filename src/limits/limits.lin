@@ -102,8 +102,8 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 		let n = match file.Read(chunk, want) {
 			.Ok(got) => got
 			.Err(e) => {
-				file.Close()
 				if e.kind == .Interrupted { continue }
+				file.Close()
 				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
 			}
 		}
