@@ -1,0 +1,323 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import grove.limits
+import std.testing
+
+fun T_Parse(t: ^testing.Test, html: String) -> Document {
+	match Parse(html) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("Parse failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
+fun T_ParseWith(t: ^testing.Test, html: String, lim: limits.Limits) -> Document {
+	match ParseWith(html, lim) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("ParseWith failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
+fun T_ExpectParseErr(t: ^testing.Test, html: String, lim: limits.Limits) -> err.GroveError {
+	match ParseWith(html, lim) {
+		.Ok(_) => {
+			t.Fail("expected ParseWith error")
+			panic "unreachable"
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_Select(t: ^testing.Test, doc: Document, sel: String) -> List[Element] {
+	match doc.Select(sel) {
+		.Ok(xs) => xs
+		.Err(e) => {
+			t.Fail("Select(" + sel + ") failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
+fun T_SelectOne(t: ^testing.Test, doc: Document, sel: String) -> ?Element {
+	match doc.SelectOne(sel) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("SelectOne(" + sel + ") failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
+fun T_ExpectSelectorParseError(t: ^testing.Test, doc: Document, sel: String) {
+	match doc.Select(sel) {
+		.Ok(_) => t.Fail("Select should reject invalid selector: " + sel)
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "Select error kind for: " + sel)
+	}
+	match doc.SelectOne(sel) {
+		.Ok(_) => t.Fail("SelectOne should reject invalid selector: " + sel)
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "SelectOne error kind for: " + sel)
+	}
+}
+
+@Test
+fun TestHtmlParseVoidRawTextCommentsAndEntities(t: ^testing.Test) {
+	let html = "<!DOCTYPE html><!-- top --><html><head><title>Hello &amp; 世界</title></head><body><img src=x><br><input disabled><hr/><script>if (a < b && c > d) { x = 1 < 2; }</script><style>a > b { color: red; }</style><p>Tom &amp; Jerry &#x4E2D; &#20013; &lt;tag&gt; &quot;q&quot; &#39; &apos; &nbsp;</p></body></html>"
+	let doc = T_Parse(t, html)
+	t.Equal(doc.Root().Tag(), "#document")
+	t.Equal(doc.Title(), "Hello & 世界")
+
+	let imgs = T_Select(t, doc, "img")
+	t.Equal(imgs.Len(), 1)
+	t.Equal(imgs[0].Attr("src"), .Some("x"))
+	t.Equal(imgs[0].OuterHtml(), "<img src=x>")
+	t.Equal(imgs[0].InnerHtml(), "")
+
+	t.Equal(T_Select(t, doc, "br").Len(), 1)
+	let inputs = T_Select(t, doc, "input")
+	t.Equal(inputs.Len(), 1)
+	t.Assert(inputs[0].Attrs().Has("disabled"), "boolean attr should exist")
+	t.Equal(inputs[0].AttrOr("disabled", "missing"), "")
+	t.Equal(T_Select(t, doc, "hr").Len(), 1)
+
+	let scripts = T_Select(t, doc, "script")
+	t.Equal(scripts.Len(), 1)
+	t.Equal(scripts[0].Text(), "if (a < b && c > d) { x = 1 < 2; }")
+	t.Equal(scripts[0].OuterHtml(), "<script>if (a < b && c > d) { x = 1 < 2; }</script>")
+	t.Equal(T_Select(t, doc, "b").Len(), 0)
+
+	let styles = T_Select(t, doc, "style")
+	t.Equal(styles.Len(), 1)
+	t.Equal(styles[0].Text(), "a > b { color: red; }")
+
+	let ps = T_Select(t, doc, "p")
+	t.Equal(ps.Len(), 1)
+	t.Equal(ps[0].Text(), "Tom & Jerry 中 中 <tag> \"q\" ' '  ")
+	t.Assert(doc.Text().IndexOf("top") < 0, "comment text must not appear in Document.Text()")
+}
+
+@Test
+fun TestHtmlToleratesUnclosedAndMismatchedTags(t: ^testing.Test) {
+	let doc = T_Parse(t, "<div><p>one<b>two</div><span>tail")
+	let divs = T_Select(t, doc, "div")
+	t.Equal(divs.Len(), 1)
+	t.Equal(T_Select(t, doc, "p").Len(), 1)
+	t.Equal(T_Select(t, doc, "b").Len(), 1)
+	let spans = T_Select(t, doc, "span")
+	t.Equal(spans.Len(), 1)
+	t.Equal(divs[0].Text(), "onetwo")
+	t.Equal(T_Select(t, doc, "p")[0].OuterHtml(), "<p>one<b>two")
+	t.Equal(spans[0].Text(), "tail")
+	t.Equal(spans[0].Tag(), "span")
+
+	let ps = T_Select(t, doc, "p")
+	match ps[0].Parent() {
+		.Some(p) => t.Equal(p.Tag(), "div")
+		.None => t.Fail("p should have a parent div")
+	}
+	match spans[0].Parent() {
+		.Some(p) => t.Equal(p.Tag(), "#document")
+		.None => t.Fail("span should have the synthetic root as parent")
+	}
+
+	let doc2 = T_Parse(t, "<p>one<p>two<div>three")
+	let ps2 = T_Select(t, doc2, "p")
+	t.Equal(ps2.Len(), 2)
+	t.Equal(ps2[0].Text(), "one")
+	t.Equal(ps2[1].Text(), "two")
+	let divs2 = T_Select(t, doc2, "div")
+	t.Equal(divs2.Len(), 1)
+	t.Equal(divs2[0].Text(), "three")
+
+	let doc3 = T_Parse(t, "<div>ok</nope><!-- never ends")
+	t.Equal(T_Select(t, doc3, "div").Len(), 1)
+	t.Equal(T_Select(t, doc3, "div")[0].Text(), "ok")
+	t.Equal(T_Select(t, doc3, "nope").Len(), 0)
+}
+
+@Test
+fun TestHtmlCssSelectorsCombinatorsAndAttributes(t: ^testing.Test) {
+	let html = "<div id=\"main\" class=\"card active\"><h1 class=\"title\">Title</h1><p data-x=\"foo bar\">first</p><p>second</p><ul><li><a href=\"https://example.com/a.pdf\">A</a></li><li><a href=\"http://x/api.png\">B</a></li></ul></div><div class=\"card\"><h1>Other</h1><h2>Sub</h2><p>third</p></div>"
+	let doc = T_Parse(t, html)
+
+	t.Equal(T_Select(t, doc, "*").Len(), 13)
+	t.Equal(T_Select(t, doc, "div").Len(), 2)
+	t.Equal(T_Select(t, doc, "#main").Len(), 1)
+	t.Equal(T_Select(t, doc, ".card.active").Len(), 1)
+	t.Equal(T_Select(t, doc, "div.card").Len(), 2)
+	t.Equal(T_Select(t, doc, "#main.card.active").Len(), 1)
+	t.Equal(T_Select(t, doc, "h1, h2").Len(), 3)
+	t.Equal(T_Select(t, doc, "#main, .card").Len(), 2)
+
+	t.Equal(T_Select(t, doc, "[href]").Len(), 2)
+	t.Equal(T_Select(t, doc, "[href^=\"https\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, "[href$='.pdf']").Len(), 1)
+	t.Equal(T_Select(t, doc, "[href$=\".png\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, "[data-x*=\"foo\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, "[data-x=\"foo bar\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, "[data-x='foo bar']").Len(), 1)
+	t.Equal(T_Select(t, doc, "p[data-x^=\"foo\"][data-x$=\"bar\"]").Len(), 1)
+
+	t.Equal(T_Select(t, doc, "div > p").Len(), 3)
+	t.Equal(T_Select(t, doc, "ul > li").Len(), 2)
+	t.Equal(T_Select(t, doc, "ul li").Len(), 2)
+	t.Equal(T_Select(t, doc, "li a").Len(), 2)
+	t.Equal(T_Select(t, doc, "h1 + p").Len(), 1)
+	t.Equal(T_Select(t, doc, "h1 + p")[0].TrimmedText(), "first")
+	t.Equal(T_Select(t, doc, "h2 + p").Len(), 1)
+	t.Equal(T_Select(t, doc, "h1 ~ p").Len(), 3)
+	t.Equal(T_Select(t, doc, "div p").Len(), 3)
+
+	let mainDiv = T_Select(t, doc, "#main")[0]
+	let inner = match mainDiv.Select("p") {
+		.Ok(xs) => xs
+		.Err(e) => {
+			t.Fail("Element.Select failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+	t.Equal(inner.Len(), 2)
+	match mainDiv.Select("div") {
+		.Ok(xs) => t.Equal(xs.Len(), 0)
+		.Err(e) => t.Fail("Element.Select(div) failed: " + e.ToString())
+	}
+	t.Equal(mainDiv.Children().Len(), 4)
+	match mainDiv.SelectOne("ul a") {
+		.Ok(.Some(a)) => t.Equal(a.Attr("href"), .Some("https://example.com/a.pdf"))
+		.Ok(.None) => t.Fail("expected first anchor")
+		.Err(e) => t.Fail("SelectOne failed: " + e.ToString())
+	}
+	match T_SelectOne(t, doc, ".missing") {
+		.Some(_) => t.Fail("missing selector should return None")
+		.None => .()
+	}
+	match T_SelectOne(t, doc, "li a") {
+		.Some(a) => t.Equal(a.TrimmedText(), "A")
+		.None => t.Fail("expected an anchor")
+	}
+}
+
+@Test
+fun TestHtmlDepthAndSizeLimitsEnforced(t: ^testing.Test) {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < 500 {
+		sb.Append("<div>")
+		i += 1
+	}
+	sb.Append("x")
+	let nested = sb.Build()
+
+	match Parse(nested) {
+		.Ok(_) => t.Fail("500 nested divs should exceed default maxDepth")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	let depthErr = T_ExpectParseErr(t, nested, limits.Limits.Default())
+	t.Equal(depthErr.kind, err.GroveErrorKind.LimitExceeded)
+
+	let customDepthErr = T_ExpectParseErr(t, "<div><p><span>x</span></p></div>", limits.Limits{ maxDepth: 2 })
+	t.Equal(customDepthErr.kind, err.GroveErrorKind.LimitExceeded)
+
+	let okDoc = T_ParseWith(t, "<div><p>x</p></div>", limits.Limits{ maxDepth: 2 })
+	t.Equal(T_Select(t, okDoc, "p")[0].Text(), "x")
+
+	let deepDoc = T_ParseWith(t, nested, limits.Limits{ maxDepth: 1000 })
+	t.Equal(T_Select(t, deepDoc, "div").Len(), 500)
+	t.Equal(deepDoc.Text(), "x")
+
+	let sizeErr = T_ExpectParseErr(t, "<div>1234567890</div>", limits.Limits{ maxBytes: 10 })
+	t.Equal(sizeErr.kind, err.GroveErrorKind.LimitExceeded)
+
+	let exactDoc = T_ParseWith(t, "<p>ok</p>", limits.Limits{ maxBytes: 9 })
+	t.Equal(T_Select(t, exactDoc, "p")[0].Text(), "ok")
+
+	let invalidLimErr = T_ExpectParseErr(t, "<p>x</p>", limits.Limits{ maxBytes: 0 })
+	t.Equal(invalidLimErr.kind, err.GroveErrorKind.InvalidConfig)
+}
+
+@Test
+fun TestHtmlInvalidSelectorReturnsParseError(t: ^testing.Test) {
+	let doc = T_Parse(t, "<div><p class=\"a\">x</p></div>")
+	T_ExpectSelectorParseError(t, doc, "")
+	T_ExpectSelectorParseError(t, doc, "   ")
+	T_ExpectSelectorParseError(t, doc, "div >")
+	T_ExpectSelectorParseError(t, doc, "> div")
+	T_ExpectSelectorParseError(t, doc, "div > > p")
+	T_ExpectSelectorParseError(t, doc, "div,,p")
+	T_ExpectSelectorParseError(t, doc, "h1,")
+	T_ExpectSelectorParseError(t, doc, "h1, ")
+	T_ExpectSelectorParseError(t, doc, ".")
+	T_ExpectSelectorParseError(t, doc, "#")
+	T_ExpectSelectorParseError(t, doc, "[]")
+	T_ExpectSelectorParseError(t, doc, "[href")
+	T_ExpectSelectorParseError(t, doc, "[href=]")
+	T_ExpectSelectorParseError(t, doc, "[href==x]")
+	T_ExpectSelectorParseError(t, doc, "[href=\"x\"")
+	T_ExpectSelectorParseError(t, doc, "div[")
+	T_ExpectSelectorParseError(t, doc, "div +")
+	T_ExpectSelectorParseError(t, doc, "div ~")
+	T_ExpectSelectorParseError(t, doc, "div!")
+	T_ExpectSelectorParseError(t, doc, "div .")
+	T_ExpectSelectorParseError(t, doc, "div.class..x")
+}
+
+@Test
+fun TestHtmlEscapeAndUnescapeRoundTrip(t: ^testing.Test) {
+	let raw = "<a href=\"x\">Tom & 'Jerry'</a>"
+	let escaped = Escape(raw)
+	t.Equal(escaped, "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;")
+	t.Equal(Unescape(escaped), raw)
+	t.Equal(Escape("plain text"), "plain text")
+	t.Equal(Unescape("&amp;&lt;&gt;&quot;&#39;&apos;&nbsp;"), "&<>\"'' ")
+	t.Equal(Unescape("&#x4E2D;&#20013;"), "中中")
+	t.Equal(Unescape("a & b &unknown;"), "a & b &unknown;")
+	t.Equal(Unescape("&#xZZ;"), "&#xZZ;")
+	t.Equal(Unescape("&#1114112;"), "&#1114112;")
+}
+
+@Test
+fun TestHtmlAttributesTraversalAndCaseNormalization(t: ^testing.Test) {
+	let html = "<HTML><HEAD><TITLE>  My Page  </TITLE></HEAD><BODY class=\"a b\\tc\"><DIV id=\"x\" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV></BODY></HTML>"
+	let doc = T_Parse(t, html)
+	t.Equal(doc.Title(), "My Page")
+	let divs = T_Select(t, doc, "div")
+	t.Equal(divs.Len(), 1)
+	let div = divs[0]
+	t.Equal(div.Tag(), "div")
+	t.Equal(div.Id(), "x")
+	t.Equal(div.Attr("DATA-FLAG"), .Some(""))
+	t.Equal(div.Attr("missing"), .None)
+	t.Equal(div.AttrOr("missing", "fallback"), "fallback")
+	let classes = div.Classes()
+	t.Equal(classes.Len(), 2)
+	t.Equal(classes[0], "one")
+	t.Equal(classes[1], "two")
+	t.Assert(div.HasClass("one"), "HasClass one")
+	t.Assert(!div.HasClass("on"), "HasClass must match whole token")
+	let attrs = div.Attrs()
+	t.Assert(attrs.Has("id"), "id attr in Attrs")
+	t.Assert(attrs.Has("data-flag"), "boolean attr in Attrs")
+	t.Equal(attrs.Get("class"), .Some("one two"))
+	let children = div.Children()
+	t.Equal(children.Len(), 1)
+	t.Equal(children[0].Tag(), "span")
+	t.Equal(children[0].Text(), "hi")
+	match children[0].Parent() {
+		.Some(p) => t.Equal(p.Id(), "x")
+		.None => t.Fail("span should have parent div")
+	}
+	t.Equal(div.InnerHtml(), "<SPAN>hi</SPAN>text")
+	t.Equal(div.OuterHtml(), "<DIV id=\"x\" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV>")
+	t.Equal(div.TrimmedText(), "hitext")
+	match doc.Root().Parent() {
+		.Some(_) => t.Fail("root should not have a parent")
+		.None => .()
+	}
+	t.Assert(doc.Text().IndexOf("My Page") >= 0, "Document.Text should contain title text")
+	t.Assert(doc.Text().IndexOf("hitext") >= 0, "Document.Text should contain body text")
+}

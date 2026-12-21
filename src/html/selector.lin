@@ -1,0 +1,459 @@
+//! CSS selector parser and matcher for `grove.html` arena trees.
+
+import grove.err
+import std.strings
+
+enum AttrOp {
+	Exists
+	Equal
+	Prefix
+	Suffix
+	Contains
+}
+
+struct AttrCond {
+	name: String
+	op: AttrOp
+	value: String
+}
+
+struct CompoundSelector {
+	tag: String
+	ids: List[String]
+	classes: List[String]
+	attrs: List[AttrCond]
+}
+
+enum Combinator {
+	Descendant
+	Child
+	Adjacent
+	Sibling
+}
+
+struct SelectorStep {
+	combinator: Combinator
+	compound: CompoundSelector
+}
+
+struct SelectorGroup {
+	steps: List[SelectorStep]
+}
+
+struct CompoundParseResult {
+	ok: Bool
+	next: I64
+	compound: CompoundSelector
+}
+
+struct AttrParseResult {
+	ok: Bool
+	next: I64
+	cond: AttrCond
+}
+
+struct MatchState {
+	step: I64
+	elem: I64
+}
+
+fun SelectorErr(msg: String) -> err.GroveError {
+	err.GroveError.New(.Parse, "html.select", msg)
+}
+
+fun NewCompound() -> CompoundSelector {
+	let ids: List[String] = []
+	let classes: List[String] = []
+	let attrs: List[AttrCond] = []
+	CompoundSelector{
+		tag: ""
+		ids: ids
+		classes: classes
+		attrs: attrs
+	}
+}
+
+fun EmptyAttrCond() -> AttrCond {
+	AttrCond{ name: ""; op: .Exists; value: "" }
+}
+
+fun IsCssSpace(b: U8) -> Bool {
+	b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' || b == b'\x0c'
+}
+
+fun IsSelectorIdentChar(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'_' || b == b'-' || b >= 128
+}
+
+fun IsSelectorIdentStart(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b == b'_' || b == b'-' || b >= 128
+}
+
+fun IsAttrNameChar(b: U8) -> Bool {
+	IsSelectorIdentChar(b) || b == b':'
+}
+
+fun FailCompound(start: I64) -> CompoundParseResult {
+	CompoundParseResult{ ok: false; next: start; compound: NewCompound() }
+}
+
+fun FailAttr(start: I64) -> AttrParseResult {
+	AttrParseResult{ ok: false; next: start; cond: EmptyAttrCond() }
+}
+
+fun ParseAttrCond(src: String, start: I64) -> AttrParseResult {
+	let n = src.Len()
+	var pos = start
+	if pos >= n || src.ByteAt(pos) != b'[' { return FailAttr(start) }
+	pos += 1
+	for pos < n && IsCssSpace(src.ByteAt(pos)) {
+		pos += 1
+	}
+	let nameStart = pos
+	for pos < n && IsAttrNameChar(src.ByteAt(pos)) {
+		pos += 1
+	}
+	if pos == nameStart { return FailAttr(start) }
+	let name = src.Slice(nameStart, pos).ToLower()
+	for pos < n && IsCssSpace(src.ByteAt(pos)) {
+		pos += 1
+	}
+	if pos < n && src.ByteAt(pos) == b']' {
+		pos += 1
+		return AttrParseResult{
+			ok: true
+			next: pos
+			cond: AttrCond{ name: name; op: .Exists; value: "" }
+		}
+	}
+	if pos >= n { return FailAttr(start) }
+	let opByte = src.ByteAt(pos)
+	var op: AttrOp = .Equal
+	if opByte == b'=' {
+		pos += 1
+	} else if opByte == b'^' || opByte == b'$' || opByte == b'*' {
+		if pos + 1 >= n || src.ByteAt(pos + 1) != b'=' { return FailAttr(start) }
+		if opByte == b'^' {
+			op = .Prefix
+		} else if opByte == b'$' {
+			op = .Suffix
+		} else {
+			op = .Contains
+		}
+		pos += 2
+	} else {
+		return FailAttr(start)
+	}
+	for pos < n && IsCssSpace(src.ByteAt(pos)) {
+		pos += 1
+	}
+	if pos >= n { return FailAttr(start) }
+	let vb = src.ByteAt(pos)
+	var value = ""
+	if vb == b'"' || vb == b'\'' {
+		let quote = vb
+		pos += 1
+		let sb = StringBuilder.New()
+		var closed = false
+		for pos < n {
+			let c = src.ByteAt(pos)
+			if c == quote {
+				closed = true
+				pos += 1
+				break
+			}
+			if c == b'\\' && pos + 1 < n {
+				pos += 1
+				sb.AppendByte(src.ByteAt(pos))
+				pos += 1
+			} else {
+				sb.AppendByte(c)
+				pos += 1
+			}
+		}
+		if !closed { return FailAttr(start) }
+		value = sb.Build()
+	} else {
+		let vs = pos
+		for pos < n {
+			let c = src.ByteAt(pos)
+			if IsCssSpace(c) || c == b']' { break }
+			if c == b'"' || c == b'\'' || c == b'=' || c == b'[' || c == b',' || c == b'>' || c == b'+' || c == b'~' {
+				return FailAttr(start)
+			}
+			pos += 1
+		}
+		if pos == vs { return FailAttr(start) }
+		value = src.Slice(vs, pos)
+	}
+	for pos < n && IsCssSpace(src.ByteAt(pos)) {
+		pos += 1
+	}
+	if pos >= n || src.ByteAt(pos) != b']' { return FailAttr(start) }
+	pos += 1
+	AttrParseResult{
+		ok: true
+		next: pos
+		cond: AttrCond{ name: name; op: op; value: value }
+	}
+}
+
+fun ParseCompound(src: String, start: I64) -> CompoundParseResult {
+	let n = src.Len()
+	var pos = start
+	if pos >= n { return FailCompound(start) }
+	var tag = ""
+	let ids: List[String] = []
+	let classes: List[String] = []
+	let attrs: List[AttrCond] = []
+	var components = 0
+	let first = src.ByteAt(pos)
+	if first == b'*' {
+		tag = "*"
+		pos += 1
+		components += 1
+	} else if IsSelectorIdentStart(first) {
+		let ts = pos
+		pos += 1
+		for pos < n && IsSelectorIdentChar(src.ByteAt(pos)) {
+			pos += 1
+		}
+		tag = src.Slice(ts, pos).ToLower()
+		components += 1
+	}
+	for true {
+		if pos >= n { break }
+		let b = src.ByteAt(pos)
+		if b == b'#' {
+			pos += 1
+			let s = pos
+			for pos < n && IsSelectorIdentChar(src.ByteAt(pos)) {
+				pos += 1
+			}
+			if pos == s { return FailCompound(start) }
+			ids.Push(src.Slice(s, pos))
+			components += 1
+		} else if b == b'.' {
+			pos += 1
+			let s = pos
+			for pos < n && IsSelectorIdentChar(src.ByteAt(pos)) {
+				pos += 1
+			}
+			if pos == s { return FailCompound(start) }
+			classes.Push(src.Slice(s, pos))
+			components += 1
+		} else if b == b'[' {
+			let res = ParseAttrCond(src, pos)
+			if !res.ok { return FailCompound(start) }
+			attrs.Push(res.cond)
+			pos = res.next
+			components += 1
+		} else {
+			break
+		}
+	}
+	if components == 0 { return FailCompound(start) }
+	CompoundParseResult{
+		ok: true
+		next: pos
+		compound: CompoundSelector{
+			tag: tag
+			ids: ids
+			classes: classes
+			attrs: attrs
+		}
+	}
+}
+
+fun ParseSelector(selector: String) -> List[SelectorGroup] ! err.GroveError {
+	let n = selector.Len()
+	let groups: List[SelectorGroup] = []
+	var pos: I64 = 0
+	for pos < n && IsCssSpace(selector.ByteAt(pos)) {
+		pos += 1
+	}
+	if pos >= n { return .Err(SelectorErr("empty selector")) }
+	for true {
+		let first = ParseCompound(selector, pos)
+		if !first.ok {
+			return .Err(SelectorErr("invalid selector near position " + pos.ToString()))
+		}
+		let steps: List[SelectorStep] = []
+		steps.Push(SelectorStep{ combinator: .Descendant; compound: first.compound })
+		pos = first.next
+		var doneGroup = false
+		for !doneGroup {
+			if pos >= n {
+				doneGroup = true
+				break
+			}
+			let wsStart = pos
+			for pos < n && IsCssSpace(selector.ByteAt(pos)) {
+				pos += 1
+			}
+			let hadWs = pos > wsStart
+			if pos >= n {
+				doneGroup = true
+				break
+			}
+			let b = selector.ByteAt(pos)
+			if b == b',' {
+				pos += 1
+				for pos < n && IsCssSpace(selector.ByteAt(pos)) {
+					pos += 1
+				}
+				if pos >= n { return .Err(SelectorErr("trailing comma in selector")) }
+				if selector.ByteAt(pos) == b',' {
+					return .Err(SelectorErr("empty selector group"))
+				}
+				doneGroup = true
+				break
+			}
+			if b == b'>' || b == b'+' || b == b'~' {
+				let comb: Combinator = if b == b'>' {
+					.Child
+				} else if b == b'+' {
+					.Adjacent
+				} else {
+					.Sibling
+				}
+				pos += 1
+				for pos < n && IsCssSpace(selector.ByteAt(pos)) {
+					pos += 1
+				}
+				let nextRes = ParseCompound(selector, pos)
+				if !nextRes.ok {
+					return .Err(SelectorErr("expected selector after combinator"))
+				}
+				steps.Push(SelectorStep{ combinator: comb; compound: nextRes.compound })
+				pos = nextRes.next
+				continue
+			}
+			if hadWs {
+				let nextRes = ParseCompound(selector, pos)
+				if !nextRes.ok { return .Err(SelectorErr("invalid selector after whitespace")) }
+				steps.Push(SelectorStep{ combinator: .Descendant; compound: nextRes.compound })
+				pos = nextRes.next
+				continue
+			}
+			return .Err(SelectorErr("unexpected character in selector at position " + pos.ToString()))
+		}
+		groups.Push(SelectorGroup{ steps: steps })
+		if pos >= n { break }
+	}
+	.Ok(groups)
+}
+
+fun MatchAttrValue(cond: AttrCond, actual: String) -> Bool {
+	match cond.op {
+		.Exists => true
+		.Equal => actual == cond.value
+		.Prefix => actual.StartsWith(cond.value)
+		.Suffix => actual.EndsWith(cond.value)
+		.Contains => actual.Contains(cond.value)
+	}
+}
+
+fun MatchCompound(nodes: List[NodeData], elemId: I64, c: CompoundSelector) -> Bool {
+	let node = nodes[elemId]
+	if node.kind != .Element { return false }
+	if node.tag == "#document" { return false }
+	if c.tag.Len() > 0 && c.tag != "*" && node.tag != c.tag { return false }
+	var i = 0
+	for i < c.ids.Len() {
+		let want = c.ids[i]
+		if let .Some(actual) = node.attrs.Get("id") {
+			if actual != want { return false }
+		} else {
+			return false
+		}
+		i += 1
+	}
+	i = 0
+	for i < c.classes.Len() {
+		if !NodeHasClass(node, c.classes[i]) { return false }
+		i += 1
+	}
+	i = 0
+	for i < c.attrs.Len() {
+		let cond = c.attrs[i]
+		if let .Some(actual) = node.attrs.Get(cond.name) {
+			if !MatchAttrValue(cond, actual) { return false }
+		} else {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool {
+	let steps = group.steps
+	if steps.Len() == 0 { return false }
+	let last = steps.Len() - 1
+	if !MatchCompound(nodes, elemId, steps[last].compound) { return false }
+	let stack: List[MatchState] = []
+	stack.Push(MatchState{ step: last; elem: elemId })
+	for stack.Len() > 0 {
+		let st = stack.Pop()
+		if st.step == 0 { return true }
+		let comb = steps[st.step].combinator
+		let prev = st.step - 1
+		let c = steps[prev].compound
+		match comb {
+			.Child => {
+				let p = nodes[st.elem].parent
+				if p > 0 && MatchCompound(nodes, p, c) {
+					stack.Push(MatchState{ step: prev; elem: p })
+				}
+			}
+			.Descendant => {
+				var p = nodes[st.elem].parent
+				for p > 0 {
+					if MatchCompound(nodes, p, c) {
+						stack.Push(MatchState{ step: prev; elem: p })
+					}
+					p = nodes[p].parent
+				}
+			}
+			.Adjacent => {
+				let s = nodes[st.elem].prevElement
+				if s > 0 && MatchCompound(nodes, s, c) {
+					stack.Push(MatchState{ step: prev; elem: s })
+				}
+			}
+			.Sibling => {
+				var s = nodes[st.elem].prevElement
+				for s > 0 {
+					if MatchCompound(nodes, s, c) {
+						stack.Push(MatchState{ step: prev; elem: s })
+					}
+					s = nodes[s].prevElement
+				}
+			}
+		}
+	}
+	false
+}
+
+fun MatchAnyGroup(nodes: List[NodeData], elemId: I64, groups: List[SelectorGroup]) -> Bool {
+	var i = 0
+	for i < groups.Len() {
+		if MatchGroup(nodes, elemId, groups[i]) { return true }
+		i += 1
+	}
+	false
+}
+
+fun SelectIds(nodes: List[NodeData], startId: I64, groups: List[SelectorGroup]) -> List[I64] {
+	let candidates = CollectElementIds(nodes, startId, false)
+	let out: List[I64] = []
+	var i = 0
+	for i < candidates.Len() {
+		if MatchAnyGroup(nodes, candidates[i], groups) {
+			out.Push(candidates[i])
+		}
+		i += 1
+	}
+	out
+}

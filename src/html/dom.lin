@@ -1,0 +1,460 @@
+//! Arena-backed tolerant HTML DOM and HTML entity helpers.
+
+import grove.err
+import std.strings
+
+enum NodeKind {
+	Element
+	Text
+	Comment
+	Doctype
+}
+
+struct NodeData {
+	kind: NodeKind
+	tag: String
+	attrs: Map[String, String]
+	children: List[I64]
+	parent: I64
+	prevElement: I64
+	lastElementChild: I64
+	text: String
+	start: I64
+	openEnd: I64
+	innerEnd: I64
+	end: I64
+}
+
+/// A parsed HTML document backed by an arena of tree nodes.
+pub struct Document {
+	nodes: List[NodeData]
+	root: I64
+	source: String
+}
+
+/// A lightweight handle to an element inside a `Document` arena.
+pub struct Element {
+	doc: ^Document
+	id: I64
+}
+
+fun EmptyAttrs() -> Map[String, String] {
+	let m: Map[String, String] = [:]
+	m
+}
+
+fun EmptyChildren() -> List[I64] {
+	let xs: List[I64] = []
+	xs
+}
+
+fun IsHtmlSpace(b: U8) -> Bool {
+	b == b' ' || b == b'\t' || b == b'\n' || b == b'\r' || b == b'\x0c'
+}
+
+fun IsAsciiLetter(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z'
+}
+
+/// Escapes HTML text so it is safe to embed in element content or attributes.
+pub fun Escape(text: String) -> String {
+	let sb = StringBuilder.New()
+	var i = 0
+	for i < text.Len() {
+		let b = text.ByteAt(i)
+		if b == b'&' {
+			sb.Append("&amp;")
+		} else if b == b'<' {
+			sb.Append("&lt;")
+		} else if b == b'>' {
+			sb.Append("&gt;")
+		} else if b == b'"' {
+			sb.Append("&quot;")
+		} else if b == b'\'' {
+			sb.Append("&#39;")
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun HexVal(b: U8) -> ?I64 {
+	if b >= b'0' && b <= b'9' { return .Some((b - b'0') as I64) }
+	if b >= b'a' && b <= b'f' { return .Some((b - b'a' + 10) as I64) }
+	if b >= b'A' && b <= b'F' { return .Some((b - b'A' + 10) as I64) }
+	.None
+}
+
+fun DecodeEntityName(ent: String) -> ?Char {
+	if ent == "amp" { return Char.FromCode(38) }
+	if ent == "lt" { return Char.FromCode(60) }
+	if ent == "gt" { return Char.FromCode(62) }
+	if ent == "quot" { return Char.FromCode(34) }
+	if ent == "apos" { return Char.FromCode(39) }
+	if ent == "nbsp" { return Char.FromCode(160) }
+	if ent.Len() < 2 || ent.ByteAt(0) != b'#' { return .None }
+	if ent.ByteAt(1) == b'x' || ent.ByteAt(1) == b'X' {
+		if ent.Len() < 3 { return .None }
+		var v: I64 = 0
+		var k = 2
+		for k < ent.Len() {
+			let d = HexVal(ent.ByteAt(k))
+			match d {
+				.Some(dv) => {
+					v = v * 16 + dv
+					if v > 0x10FFFF { return .None }
+				}
+				.None => return .None
+			}
+			k += 1
+		}
+		return Char.FromCode(v)
+	}
+	var v: I64 = 0
+	var k = 1
+	for k < ent.Len() {
+		let b = ent.ByteAt(k)
+		if b < b'0' || b > b'9' { return .None }
+		v = v * 10 + (b - b'0') as I64
+		if v > 0x10FFFF { return .None }
+		k += 1
+	}
+	Char.FromCode(v)
+}
+
+/// Decodes common named and numeric HTML character references.
+pub fun Unescape(text: String) -> String {
+	if text.IndexOf("&") < 0 { return text }
+	let sb = StringBuilder.New()
+	var i = 0
+	let n = text.Len()
+	for i < n {
+		let b = text.ByteAt(i)
+		if b != b'&' {
+			sb.AppendByte(b)
+			i += 1
+			continue
+		}
+		var semi: I64 = -1
+		let maxJ = if i + 34 < n { i + 34 } else { n }
+		var j = i + 1
+		for j < maxJ {
+			if text.ByteAt(j) == b';' {
+				semi = j
+				break
+			}
+			j += 1
+		}
+		if semi < 0 {
+			sb.AppendByte(b'&')
+			i += 1
+			continue
+		}
+		let ent = text.Slice(i + 1, semi)
+		match DecodeEntityName(ent) {
+			.Some(ch) => {
+				sb.AppendChar(ch)
+				i = semi + 1
+			}
+			.None => {
+				sb.AppendByte(b'&')
+				i += 1
+			}
+		}
+	}
+	sb.Build()
+}
+
+fun SplitClassTokens(raw: String) -> List[String] {
+	let out: List[String] = []
+	let n = raw.Len()
+	var i = 0
+	for i < n {
+		for i < n && IsHtmlSpace(raw.ByteAt(i)) {
+			i += 1
+		}
+		if i >= n { break }
+		let start = i
+		for i < n && !IsHtmlSpace(raw.ByteAt(i)) {
+			i += 1
+		}
+		out.Push(raw.Slice(start, i))
+	}
+	out
+}
+
+fun NodeHasClass(node: NodeData, cls: String) -> Bool {
+	if cls.Len() == 0 { return false }
+	if let .Some(raw) = node.attrs.Get("class") {
+		let tokens = SplitClassTokens(raw)
+		var i = 0
+		for i < tokens.Len() {
+			if tokens[i] == cls { return true }
+			i += 1
+		}
+	}
+	false
+}
+
+fun AppendNodeToArena(nodes: List[NodeData], parentId: I64, childId: I64) {
+	var parent = nodes[parentId]
+	parent.children.Push(childId)
+	let child = nodes[childId]
+	if child.kind == .Element {
+		parent.lastElementChild = childId
+	}
+	nodes.Set(parentId, parent)
+}
+
+fun CollectElementIds(nodes: List[NodeData], startId: I64, includeStart: Bool) -> List[I64] {
+	let out: List[I64] = []
+	let stack: List[I64] = []
+	if includeStart {
+		stack.Push(startId)
+	} else {
+		let children = nodes[startId].children
+		var j = children.Len() - 1
+		for j >= 0 {
+			stack.Push(children[j])
+			j -= 1
+		}
+	}
+	for stack.Len() > 0 {
+		let id = stack.Pop()
+		let node = nodes[id]
+		if node.kind == .Element && node.tag != "#document" {
+			out.Push(id)
+		}
+		let ch = node.children
+		var j = ch.Len() - 1
+		for j >= 0 {
+			stack.Push(ch[j])
+			j -= 1
+		}
+	}
+	out
+}
+
+fun CollectTextIn(nodes: List[NodeData], startId: I64, includeSelf: Bool) -> String {
+	let sb = StringBuilder.New()
+	let stack: List[I64] = []
+	if includeSelf {
+		stack.Push(startId)
+	} else {
+		let ch = nodes[startId].children
+		var j = ch.Len() - 1
+		for j >= 0 {
+			stack.Push(ch[j])
+			j -= 1
+		}
+	}
+	for stack.Len() > 0 {
+		let id = stack.Pop()
+		let node = nodes[id]
+		if node.kind == .Text {
+			sb.Append(node.text)
+		} else if node.kind == .Element {
+			let ch = node.children
+			var j = ch.Len() - 1
+			for j >= 0 {
+				stack.Push(ch[j])
+				j -= 1
+			}
+		}
+	}
+	sb.Build()
+}
+
+fun FindTitleId(nodes: List[NodeData]) -> I64 {
+	let ids = CollectElementIds(nodes, 0, false)
+	var i = 0
+	for i < ids.Len() {
+		let node = nodes[ids[i]]
+		if node.tag == "title" { return ids[i] }
+		i += 1
+	}
+	-1
+}
+
+def Document {
+	/// Returns the synthetic document root element.
+	pub fun Root(self) -> Element {
+		Element{ doc: box self; id: self.root }
+	}
+
+	/// Returns the trimmed plain text of the first `<title>` element, or `""`.
+	pub fun Title(self) -> String {
+		let id = FindTitleId(self.nodes)
+		if id < 0 { return "" }
+		CollectTextIn(self.nodes, id, true).Trim()
+	}
+
+	/// Selects all descendant elements matching a CSS selector in document order.
+	pub fun Select(self, selector: String) -> List[Element] ! err.GroveError {
+		let groups = try ParseSelector(selector)
+		let ids = SelectIds(self.nodes, self.root, groups)
+		let d = box self
+		let out: List[Element] = []
+		var i = 0
+		for i < ids.Len() {
+			out.Push(Element{ doc: d; id: ids[i] })
+			i += 1
+		}
+		.Ok(out)
+	}
+
+	/// Selects the first descendant element matching a CSS selector.
+	pub fun SelectOne(self, selector: String) -> ?Element ! err.GroveError {
+		let groups = try ParseSelector(selector)
+		let ids = SelectIds(self.nodes, self.root, groups)
+		if ids.Len() == 0 { return .Ok(.None) }
+		.Ok(.Some(Element{ doc: box self; id: ids[0] }))
+	}
+
+	/// Returns the concatenated plain text of the entire document.
+	pub fun Text(self) -> String {
+		CollectTextIn(self.nodes, self.root, true)
+	}
+}
+
+def Element {
+	/// Returns the normalized lowercase tag name.
+	pub fun Tag(self) -> String {
+		let node = self.doc.nodes[self.id]
+		node.tag
+	}
+
+	/// Returns the decoded value of attribute `name`, if present.
+	pub fun Attr(self, name: String) -> ?String {
+		let node = self.doc.nodes[self.id]
+		node.attrs.Get(name.ToLower())
+	}
+
+	/// Returns attribute `name`, or `fallback` when it is absent.
+	pub fun AttrOr(self, name: String, fallback: String) -> String {
+		match self.Attr(name) {
+			.Some(v) => v
+			.None => fallback
+		}
+	}
+
+	/// Returns a copy of this element's attributes.
+	pub fun Attrs(self) -> Map[String, String] {
+		let node = self.doc.nodes[self.id]
+		let out: Map[String, String] = [:]
+		let keys = node.attrs.Keys()
+		var i = 0
+		for i < keys.Len() {
+			if let .Some(v) = node.attrs.Get(keys[i]) {
+				out.Set(keys[i], v)
+			}
+			i += 1
+		}
+		out
+	}
+
+	/// Returns the `id` attribute value or `""`.
+	pub fun Id(self) -> String {
+		self.AttrOr("id", "")
+	}
+
+	/// Returns the whitespace-separated class tokens of this element.
+	pub fun Classes(self) -> List[String] {
+		SplitClassTokens(self.AttrOr("class", ""))
+	}
+
+	/// Returns `true` when this element carries class token `cls`.
+	pub fun HasClass(self, cls: String) -> Bool {
+		let node = self.doc.nodes[self.id]
+		NodeHasClass(node, cls)
+	}
+
+	/// Returns the concatenated decoded plain text of this element and its descendants.
+	pub fun Text(self) -> String {
+		CollectTextIn(self.doc.nodes, self.id, true)
+	}
+
+	/// Returns `Text()` with surrounding ASCII whitespace removed.
+	pub fun TrimmedText(self) -> String {
+		self.Text().Trim()
+	}
+
+	/// Returns the raw inner HTML source of this element.
+	pub fun InnerHtml(self) -> String {
+		let node = self.doc.nodes[self.id]
+		let src = self.doc.source
+		if node.kind != .Element { return "" }
+		var a = node.openEnd
+		var b = node.innerEnd
+		if a < 0 {
+			a = 0
+		}
+		if b > src.Len() {
+			b = src.Len()
+		}
+		if a >= b { return "" }
+		src.Slice(a, b)
+	}
+
+	/// Returns the raw outer HTML source of this element.
+	pub fun OuterHtml(self) -> String {
+		let node = self.doc.nodes[self.id]
+		let src = self.doc.source
+		var a = node.start
+		var b = node.end
+		if a < 0 {
+			a = 0
+		}
+		if b > src.Len() {
+			b = src.Len()
+		}
+		if a >= b { return "" }
+		src.Slice(a, b)
+	}
+
+	/// Returns direct child elements in document order.
+	pub fun Children(self) -> List[Element] {
+		let node = self.doc.nodes[self.id]
+		let out: List[Element] = []
+		let ch = node.children
+		var i = 0
+		for i < ch.Len() {
+			let child = self.doc.nodes[ch[i]]
+			if child.kind == .Element {
+				out.Push(Element{ doc: self.doc; id: ch[i] })
+			}
+			i += 1
+		}
+		out
+	}
+
+	/// Returns this element's parent element, or `None` for the document root.
+	pub fun Parent(self) -> ?Element {
+		let node = self.doc.nodes[self.id]
+		if node.parent < 0 { return .None }
+		.Some(Element{ doc: self.doc; id: node.parent })
+	}
+
+	/// Selects all descendant elements matching a CSS selector in document order.
+	pub fun Select(self, selector: String) -> List[Element] ! err.GroveError {
+		let groups = try ParseSelector(selector)
+		let ids = SelectIds(self.doc.nodes, self.id, groups)
+		let out: List[Element] = []
+		var i = 0
+		for i < ids.Len() {
+			out.Push(Element{ doc: self.doc; id: ids[i] })
+			i += 1
+		}
+		.Ok(out)
+	}
+
+	/// Selects the first descendant element matching a CSS selector.
+	pub fun SelectOne(self, selector: String) -> ?Element ! err.GroveError {
+		let groups = try ParseSelector(selector)
+		let ids = SelectIds(self.doc.nodes, self.id, groups)
+		if ids.Len() == 0 { return .Ok(.None) }
+		.Ok(.Some(Element{ doc: self.doc; id: ids[0] }))
+	}
+}

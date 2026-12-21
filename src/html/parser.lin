@@ -1,0 +1,388 @@
+//! Tolerant HTML5-style parser producing a `Document` arena tree.
+
+import grove.err
+import grove.limits
+import std.strings
+
+/// Parses `html` with default Grove safety limits.
+pub fun Parse(html: String) -> Document ! err.GroveError {
+	ParseWith(html, limits.Limits.Default())
+}
+
+fun IsVoidTag(name: String) -> Bool {
+	name == "area" || name == "base" || name == "br" || name == "col" || name == "embed" || name == "hr" || name == "img" || name == "input" || name == "link" || name == "meta" || name == "param" || name == "source" || name == "track" || name == "wbr"
+}
+
+fun IsRawTextTag(name: String) -> Bool {
+	name == "script" || name == "style"
+}
+
+fun ClosesOpenP(name: String) -> Bool {
+	if name == "p" || name == "div" || name == "ul" || name == "ol" || name == "dl" || name == "table" || name == "section" || name == "article" || name == "aside" || name == "header" || name == "footer" || name == "nav" || name == "main" || name == "form" || name == "fieldset" || name == "blockquote" || name == "pre" || name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" || name == "hr" {
+		return true
+	}
+	false
+}
+
+fun IsTagNameByte(b: U8) -> Bool {
+	IsAsciiLetter(b) || b >= b'0' && b <= b'9' || b == b'-' || b == b':' || b == b'_' || b >= 128
+}
+
+fun IsAttrNameByte(b: U8) -> Bool {
+	IsTagNameByte(b) || b == b'.'
+}
+
+fun MatchRawCloseTag(src: String, pos: I64, tag: String) -> Bool {
+	if pos + 2 + tag.Len() > src.Len() { return false }
+	if src.ByteAt(pos) != b'<' || src.ByteAt(pos + 1) != b'/' { return false }
+	var k = 0
+	for k < tag.Len() {
+		if src.ByteAt(pos + 2 + k).ToAsciiLower() != tag.ByteAt(k) { return false }
+		k += 1
+	}
+	let after = pos + 2 + tag.Len()
+	if after >= src.Len() { return true }
+	let b = src.ByteAt(after)
+	IsHtmlSpace(b) || b == b'>' || b == b'/'
+}
+
+fun FindRawClose(src: String, from: I64, tag: String) -> I64 {
+	var p = from
+	let n = src.Len()
+	for p + 1 < n {
+		if src.ByteAt(p) == b'<' && src.ByteAt(p + 1) == b'/' && MatchRawCloseTag(src, p, tag) {
+			return p
+		}
+		p += 1
+	}
+	-1
+}
+
+fun CloseTopNodes(nodes: List[NodeData], stack: List[I64], upToLen: I64, boundary: I64) {
+	for stack.Len() > upToLen {
+		let id = stack.Pop()
+		var node = nodes[id]
+		node.innerEnd = boundary
+		node.end = boundary
+		nodes.Set(id, node)
+	}
+}
+
+/// Parses `html` using caller-supplied safety limits.
+pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError {
+	try lim.Validate()
+	let n = html.Len()
+	if n > lim.maxBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "html.parse", "input exceeds maxBytes limit of " + lim.maxBytes.ToString()))
+	}
+	let nodes: List[NodeData] = []
+	let rootChildren = EmptyChildren()
+	nodes.Push(NodeData{
+		kind: .Element
+		tag: "#document"
+		attrs: EmptyAttrs()
+		children: rootChildren
+		parent: -1
+		prevElement: -1
+		lastElementChild: -1
+		text: ""
+		start: 0
+		openEnd: 0
+		innerEnd: n
+		end: n
+	})
+	let stack: List[I64] = [0]
+	var i: I64 = 0
+	for i < n {
+		let b = html.ByteAt(i)
+		if b == b'<' {
+			let parentId = stack[stack.Len() - 1]
+			// Comment: <!-- ... -->
+			if i + 4 <= n && html.Slice(i, i + 4) == "<!--" {
+				let rel = html.Slice(i + 4, n).IndexOf("-->")
+				let endPos = if rel < 0 { n } else { i + 4 + rel + 3 }
+				let id = nodes.Len()
+				nodes.Push(NodeData{
+					kind: .Comment
+					tag: ""
+					attrs: EmptyAttrs()
+					children: EmptyChildren()
+					parent: parentId
+					prevElement: -1
+					lastElementChild: -1
+					text: html.Slice(i + 4, if rel < 0 { n } else { i + 4 + rel })
+					start: i
+					openEnd: endPos
+					innerEnd: endPos
+					end: endPos
+				})
+				AppendNodeToArena(nodes, parentId, id)
+				i = endPos
+				continue
+			}
+			// Declaration or processing instruction: <!DOCTYPE ...>, <?...>
+			if i + 1 < n && (html.ByteAt(i + 1) == b'!' || html.ByteAt(i + 1) == b'?') {
+				let gtRel = html.Slice(i + 2, n).IndexOf(">")
+				let endPos = if gtRel < 0 { n } else { i + 2 + gtRel + 1 }
+				let id = nodes.Len()
+				let kind: NodeKind = if html.ByteAt(i + 1) == b'!' { .Doctype } else { .Comment }
+				nodes.Push(NodeData{
+					kind: kind
+					tag: ""
+					attrs: EmptyAttrs()
+					children: EmptyChildren()
+					parent: parentId
+					prevElement: -1
+					lastElementChild: -1
+					text: ""
+					start: i
+					openEnd: endPos
+					innerEnd: endPos
+					end: endPos
+				})
+				AppendNodeToArena(nodes, parentId, id)
+				i = endPos
+				continue
+			}
+			// Closing tag: </name ...>
+			if i + 1 < n && html.ByteAt(i + 1) == b'/' {
+				let closeStart = i
+				var p = i + 2
+				for p < n && IsHtmlSpace(html.ByteAt(p)) {
+					p += 1
+				}
+				let nameStart = p
+				for p < n && IsTagNameByte(html.ByteAt(p)) {
+					p += 1
+				}
+				if p > nameStart {
+					let name = html.Slice(nameStart, p).ToLower()
+					let gtRel = html.Slice(p, n).IndexOf(">")
+					let closeEnd = if gtRel < 0 { n } else { p + gtRel + 1 }
+					// Find matching open element (never the synthetic root at index 0).
+					var matchIdx: I64 = -1
+					var s = stack.Len() - 1
+					for s >= 1 {
+						let sid = stack[s]
+						if nodes[sid].tag == name {
+							matchIdx = s
+							break
+						}
+						s -= 1
+					}
+					if matchIdx >= 0 {
+						CloseTopNodes(nodes, stack, matchIdx + 1, closeStart)
+						let id = stack.Pop()
+						var node = nodes[id]
+						node.innerEnd = closeStart
+						node.end = closeEnd
+						nodes.Set(id, node)
+					}
+					i = closeEnd
+					continue
+				}
+			}
+			// Opening tag: <name ...>
+			if i + 1 < n && IsAsciiLetter(html.ByteAt(i + 1)) {
+				let tagStart = i
+				var p = i + 1
+				let nameStart = p
+				for p < n && IsTagNameByte(html.ByteAt(p)) {
+					p += 1
+				}
+				let name = html.Slice(nameStart, p).ToLower()
+				let attrs = EmptyAttrs()
+				var selfClosing = false
+				var openEnd = n
+				for true {
+					for p < n && IsHtmlSpace(html.ByteAt(p)) {
+						p += 1
+					}
+					if p >= n {
+						openEnd = n
+						break
+					}
+					let c = html.ByteAt(p)
+					if c == b'>' {
+						p += 1
+						openEnd = p
+						break
+					}
+					if c == b'/' {
+						p += 1
+						if p < n && html.ByteAt(p) == b'>' {
+							selfClosing = true
+							p += 1
+							openEnd = p
+							break
+						}
+						continue
+					}
+					let anStart = p
+					for p < n && IsAttrNameByte(html.ByteAt(p)) {
+						p += 1
+					}
+					if p == anStart {
+						p += 1
+						continue
+					}
+					let attrName = html.Slice(anStart, p).ToLower()
+					for p < n && IsHtmlSpace(html.ByteAt(p)) {
+						p += 1
+					}
+					var attrVal = ""
+					if p < n && html.ByteAt(p) == b'=' {
+						p += 1
+						for p < n && IsHtmlSpace(html.ByteAt(p)) {
+							p += 1
+						}
+						if p < n && (html.ByteAt(p) == b'"' || html.ByteAt(p) == b'\'') {
+							let quote = html.ByteAt(p)
+							p += 1
+							let vs = p
+							for p < n && html.ByteAt(p) != quote {
+								p += 1
+							}
+							attrVal = Unescape(html.Slice(vs, p))
+							if p < n && html.ByteAt(p) == quote {
+								p += 1
+							}
+						} else {
+							let vs = p
+							for p < n {
+								let vb = html.ByteAt(p)
+								if IsHtmlSpace(vb) || vb == b'>' { break }
+								if vb == b'/' && p + 1 < n && html.ByteAt(p + 1) == b'>' { break }
+								p += 1
+							}
+							attrVal = Unescape(html.Slice(vs, p))
+						}
+					}
+					attrs.Set(attrName, attrVal)
+				}
+				// Basic HTML optional-end-tag recovery for common same-name siblings.
+				if stack.Len() > 1 {
+					let topId = stack[stack.Len() - 1]
+					let topTag = nodes[topId].tag
+					var autoClose = false
+					if topTag == "p" && ClosesOpenP(name) {
+						autoClose = true
+					}
+					if name == "li" && topTag == "li" {
+						autoClose = true
+					}
+					if (name == "dt" || name == "dd") && (topTag == "dt" || topTag == "dd") {
+						autoClose = true
+					}
+					if name == "tr" && topTag == "tr" {
+						autoClose = true
+					}
+					if (name == "td" || name == "th") && (topTag == "td" || topTag == "th") {
+						autoClose = true
+					}
+					if name == "option" && topTag == "option" {
+						autoClose = true
+					}
+					if autoClose {
+						CloseTopNodes(nodes, stack, stack.Len() - 1, tagStart)
+					}
+				}
+				if stack.Len() > lim.maxDepth {
+					return .Err(err.GroveError.New(.LimitExceeded, "html.parse", "HTML nesting exceeds maxDepth limit of " + lim.maxDepth.ToString()))
+				}
+				let parentId = stack[stack.Len() - 1]
+				let prevElem = nodes[parentId].lastElementChild
+				let id = nodes.Len()
+				let isVoid = selfClosing || IsVoidTag(name)
+				let nodeInnerEnd = if isVoid { openEnd } else { n }
+				let nodeEnd = if isVoid { openEnd } else { n }
+				nodes.Push(NodeData{
+					kind: .Element
+					tag: name
+					attrs: attrs
+					children: EmptyChildren()
+					parent: parentId
+					prevElement: prevElem
+					lastElementChild: -1
+					text: ""
+					start: tagStart
+					openEnd: openEnd
+					innerEnd: nodeInnerEnd
+					end: nodeEnd
+				})
+				AppendNodeToArena(nodes, parentId, id)
+				if isVoid {
+					i = openEnd
+					continue
+				}
+				stack.Push(id)
+				if IsRawTextTag(name) {
+					let closeStart = FindRawClose(html, openEnd, name)
+					var rawEnd = n
+					var elementEnd = n
+					var hasClose = false
+					if closeStart >= 0 {
+						hasClose = true
+						rawEnd = closeStart
+						let gtRel = html.Slice(closeStart, n).IndexOf(">")
+						elementEnd = if gtRel < 0 { n } else { closeStart + gtRel + 1 }
+					}
+					if rawEnd > openEnd {
+						let tid = nodes.Len()
+						nodes.Push(NodeData{
+							kind: .Text
+							tag: ""
+							attrs: EmptyAttrs()
+							children: EmptyChildren()
+							parent: id
+							prevElement: -1
+							lastElementChild: -1
+							text: html.Slice(openEnd, rawEnd)
+							start: openEnd
+							openEnd: rawEnd
+							innerEnd: rawEnd
+							end: rawEnd
+						})
+						AppendNodeToArena(nodes, id, tid)
+					}
+					var node = nodes[id]
+					node.innerEnd = rawEnd
+					node.end = elementEnd
+					nodes.Set(id, node)
+					_ = stack.Pop()
+					i = if hasClose { elementEnd } else { n }
+					continue
+				}
+				i = openEnd
+				continue
+			}
+			// Bare '<' that does not start recognized markup is text.
+		}
+		// Text run until the next '<'.
+		let textStart = i
+		let relLt = html.Slice(i + 1, n).IndexOf("<")
+		let textEnd = if relLt < 0 { n } else { i + 1 + relLt }
+		let parentId = stack[stack.Len() - 1]
+		let decoded = Unescape(html.Slice(textStart, textEnd))
+		let id = nodes.Len()
+		nodes.Push(NodeData{
+			kind: .Text
+			tag: ""
+			attrs: EmptyAttrs()
+			children: EmptyChildren()
+			parent: parentId
+			prevElement: -1
+			lastElementChild: -1
+			text: decoded
+			start: textStart
+			openEnd: textEnd
+			innerEnd: textEnd
+			end: textEnd
+		})
+		AppendNodeToArena(nodes, parentId, id)
+		i = textEnd
+	}
+	// Close any elements left open at EOF.
+	CloseTopNodes(nodes, stack, 1, n)
+	.Ok(Document{ nodes: nodes; root: 0; source: html })
+}
