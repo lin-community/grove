@@ -92,6 +92,15 @@ version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
+name = "tar"
+git = "https://github.com/lin-community/tar.git"
+requested = "version:>=0.1.6"
+rev = "3a37d79c63c546f04348402ea8a14c968d63832f"
+pkg = "lin-community/tar"
+version = "0.1.6"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
 name = "tls"
 git = "https://github.com/lin-community/tls.git"
 requested = "version:>=0.1.7"
@@ -125,4 +134,13 @@ requested = "version:>=0.1.1"
 rev = "7354063abb18da4149c46e76714e6d6e324d6c52"
 pkg = "lin-community/yaml"
 version = "0.1.1"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "zip"
+git = "https://github.com/lin-community/zip.git"
+requested = "version:>=0.1.0"
+rev = "f843dd47b3268955c8759f5aa3eac4fe6f01dbd0"
+pkg = "lin-community/zip"
+version = "0.1.0"
 registry = "https://linlang-dev.github.io/packages"
