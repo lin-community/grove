@@ -1,0 +1,209 @@
+//! Concurrency-safe HTTP/1.1 Keep-Alive idle connection pool.
+//!
+//! The pool only owns idle capacity bookkeeping behind a `Mutex`; all socket dialing,
+//! writing, reading, and closing happen outside the lock so a slow peer can never block
+//! other coroutines. Connections are isolated by a strict pool key that includes the
+//! origin, TLS verification policy, custom CA bundle hash, and socket timeouts.
+
+@file:When(BuildTarget.HAS_NET)
+
+import std.time
+
+/// A pooled idle connection together with its isolation key and idle timestamp (ms).
+struct PooledConn {
+	key: String
+	conn: ^HttpConn
+	idleSinceMs: I64
+}
+
+struct PoolInner {
+	idle: List[PooledConn]
+}
+
+/// Shared mutable pool state owned by a `Client` and copied by reference across request builders.
+struct PoolState {
+	opts: PoolOptions
+	mu: Mutex[PoolInner]
+}
+
+fun NewPoolState(opts: PoolOptions) -> ^PoolState {
+	let idle: List[PooledConn] = []
+	let inner = PoolInner{ idle: idle }
+	box PoolState{ opts: opts; mu: Mutex[PoolInner].New(inner) }
+}
+
+fun PoolNowMs() -> I64 {
+	time.NowNanos() / 1_000_000
+}
+
+fun ClosePooledItems(items: List[PooledConn]) {
+	var i: I64 = 0
+	for i < items.Len() {
+		ConnClose(items[i].conn)
+		i += 1
+	}
+}
+
+/// Borrows the newest idle connection matching `key`, evicting expired entries outside the lock.
+fun PoolBorrow(state: ^PoolState, key: String) -> ?^HttpConn {
+	if !state.opts.enabled { return .None }
+	let timeout = state.opts.idleTimeoutMs
+	let now = PoolNowMs()
+	let expired: List[PooledConn] = []
+	let found = box Option[^HttpConn].None
+	state.mu.With((inner) => {
+		let kept: List[PooledConn] = []
+		var i: I64 = 0
+		for i < (*inner).idle.Len() {
+			let e = (*inner).idle[i]
+			let age = now - e.idleSinceMs
+			if age < 0 || age >= timeout {
+				expired.Push(e)
+			} else {
+				kept.Push(e)
+			}
+			i += 1
+		}
+		var chosen: I64 = -1
+		var j: I64 = kept.Len() - 1
+		for j >= 0 {
+			if kept[j].key == key {
+				chosen = j
+				break
+			}
+			j -= 1
+		}
+		if chosen >= 0 {
+			*found = .Some(kept[chosen].conn)
+			let last = kept.Len() - 1
+			if chosen != last {
+				kept.Set(chosen, kept[last])
+			}
+			_ = kept.Pop()
+		}
+		(*inner).idle = kept
+	})
+	ClosePooledItems(expired)
+	*found
+}
+
+/// Returns a healthy connection to the pool, evicting expired or over-capacity connections
+/// and closing every rejected socket after releasing the lock.
+fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
+	if !state.opts.enabled {
+		ConnClose(conn)
+		return
+	}
+	let maxPerHost = state.opts.maxIdlePerHost
+	let maxTotal = state.opts.maxIdleTotal
+	if maxPerHost <= 0 || maxTotal <= 0 {
+		ConnClose(conn)
+		return
+	}
+	let timeout = state.opts.idleTimeoutMs
+	let now = PoolNowMs()
+	let toClose: List[PooledConn] = []
+	state.mu.With((inner) => {
+		let kept: List[PooledConn] = []
+		var i: I64 = 0
+		for i < (*inner).idle.Len() {
+			let e = (*inner).idle[i]
+			let age = now - e.idleSinceMs
+			if age < 0 || age >= timeout {
+				toClose.Push(e)
+			} else {
+				kept.Push(e)
+			}
+			i += 1
+		}
+		var sameCount: I64 = 0
+		var si: I64 = 0
+		for si < kept.Len() {
+			if kept[si].key == key {
+				sameCount += 1
+			}
+			si += 1
+		}
+		for sameCount >= maxPerHost {
+			var oldest: I64 = -1
+			var oldestTs: I64 = 9223372036854775807
+			var k: I64 = 0
+			for k < kept.Len() {
+				if kept[k].key == key && kept[k].idleSinceMs < oldestTs {
+					oldestTs = kept[k].idleSinceMs
+					oldest = k
+				}
+				k += 1
+			}
+			if oldest < 0 { break }
+			toClose.Push(kept[oldest])
+			let last = kept.Len() - 1
+			if oldest != last {
+				kept.Set(oldest, kept[last])
+			}
+			_ = kept.Pop()
+			sameCount -= 1
+		}
+		for kept.Len() >= maxTotal {
+			var oldest: I64 = 0
+			var oldestTs = kept[0].idleSinceMs
+			var k: I64 = 1
+			for k < kept.Len() {
+				if kept[k].idleSinceMs < oldestTs {
+					oldestTs = kept[k].idleSinceMs
+					oldest = k
+				}
+				k += 1
+			}
+			toClose.Push(kept[oldest])
+			let last = kept.Len() - 1
+			if oldest != last {
+				kept.Set(oldest, kept[last])
+			}
+			_ = kept.Pop()
+		}
+		kept.Push(PooledConn{ key: key; conn: conn; idleSinceMs: now })
+		(*inner).idle = kept
+	})
+	ClosePooledItems(toClose)
+}
+
+/// Drains and closes every idle connection (used by `Client.CloseIdleConnections`).
+fun PoolDrain(state: ^PoolState) {
+	let drained: List[PooledConn] = []
+	state.mu.With((inner) => {
+		var i: I64 = 0
+		for i < (*inner).idle.Len() {
+			drained.Push((*inner).idle[i])
+			i += 1
+		}
+		(*inner).idle.Clear()
+	})
+	ClosePooledItems(drained)
+}
+
+/// Counts live idle connections after purging expired entries outside the lock.
+fun PoolCount(state: ^PoolState) -> I64 {
+	let timeout = state.opts.idleTimeoutMs
+	let now = PoolNowMs()
+	let expired: List[PooledConn] = []
+	let count = box 0
+	state.mu.With((inner) => {
+		let kept: List[PooledConn] = []
+		var i: I64 = 0
+		for i < (*inner).idle.Len() {
+			let e = (*inner).idle[i]
+			let age = now - e.idleSinceMs
+			if age < 0 || age >= timeout {
+				expired.Push(e)
+			} else {
+				kept.Push(e)
+			}
+			i += 1
+		}
+		*count = kept.Len()
+		(*inner).idle = kept
+	})
+	ClosePooledItems(expired)
+	*count
+}

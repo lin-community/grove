@@ -94,6 +94,28 @@ pub struct MultipartPart {
 	pub data: List[U8] = []
 }
 
+/// Keep-Alive connection pool configuration for `grove.http.Client`.
+///
+/// All fields default to conservative production values. Setting `enabled = false` restores
+/// the legacy one-connection-per-request behavior (`Connection: close`).
+pub struct PoolOptions {
+	/// Enables persistent HTTP/1.1 keep-alive connection reuse.
+	pub enabled: Bool = true
+	/// Maximum idle connections retained per pool key (`scheme|host|port|tls|timeouts`).
+	pub maxIdlePerHost: I64 = 8
+	/// Maximum idle connections retained across all pool keys for one client.
+	pub maxIdleTotal: I64 = 64
+	/// Idle lifetime in milliseconds after which pooled connections are evicted and closed.
+	pub idleTimeoutMs: I64 = 60_000
+}
+
+def PoolOptions {
+	/// Returns the default keep-alive pool options.
+	pub fun Default() -> PoolOptions {
+		PoolOptions{}
+	}
+}
+
 /// Configuration for a `grove.http` client.
 pub struct ClientOptions {
 	pub baseUrl: String = ""
@@ -110,6 +132,7 @@ pub struct ClientOptions {
 	pub retryBaseDelayMs: I64 = 100
 	pub customRootCasPem: String = ""
 	pub insecureSkipVerify: Bool = false
+	pub pool: PoolOptions = PoolOptions{}
 }
 
 def ClientOptions {

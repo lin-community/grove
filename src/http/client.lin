@@ -6,6 +6,7 @@ import bytes as byteutil
 import grove.err
 import grove.limits
 import std.encoding
+import std.hash
 import std.json
 import std.net
 import std.strings
@@ -26,6 +27,7 @@ struct Cookie {
 pub struct Client {
 	opts: ClientOptions
 	cookies: List[Cookie]
+	pool: ^PoolState
 }
 
 /// Fluent per-request builder returned by `Client.Request`.
@@ -87,6 +89,15 @@ fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
 	if opts.retryBaseDelayMs < 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "retryBaseDelayMs must be >= 0"))
 	}
+	if opts.pool.maxIdlePerHost < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "pool.maxIdlePerHost must be >= 0"))
+	}
+	if opts.pool.maxIdleTotal < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "pool.maxIdleTotal must be >= 0"))
+	}
+	if opts.pool.idleTimeoutMs < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "pool.idleTimeoutMs must be >= 0"))
+	}
 	if !ValidateHeaderValue(opts.userAgent) {
 		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "userAgent contains invalid control bytes"))
 	}
@@ -106,10 +117,11 @@ fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
 }
 
 def Client {
-	/// Creates a default client (system root CAs, conservative limits, redirects enabled).
+	/// Creates a default client (system root CAs, conservative limits, redirects enabled, keep-alive pool on).
 	pub fun Default() -> Client {
 		let cookies: List[Cookie] = []
-		Client{ opts: ClientOptions.Default(); cookies: cookies }
+		let opts = ClientOptions.Default()
+		Client{ opts: opts; cookies: cookies; pool: NewPoolState(opts.pool) }
 	}
 
 	/// Creates a client after validating `opts`.
@@ -119,7 +131,17 @@ def Client {
 			.Err(e) => return .Err(e)
 		}
 		let cookies: List[Cookie] = []
-		.Ok(Client{ opts: opts; cookies: cookies })
+		.Ok(Client{ opts: opts; cookies: cookies; pool: NewPoolState(opts.pool) })
+	}
+
+	/// Closes every idle pooled Keep-Alive connection owned by this client, releasing FDs.
+	pub fun CloseIdleConnections(self) {
+		PoolDrain(self.pool)
+	}
+
+	/// Observability/test helper: returns the current number of live idle pooled connections.
+	pub fun IdleConnectionCount(self) -> I64 {
+		PoolCount(self.pool)
 	}
 
 	/// Starts a fluent request builder for `method` and `rawUrl`.
@@ -538,7 +560,11 @@ fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, base
 		h.Set("User-Agent", client.opts.userAgent)
 	}
 	if !h.Has("Connection") {
-		h.Set("Connection", "close")
+		if client.opts.pool.enabled {
+			h.Set("Connection", "keep-alive")
+		} else {
+			h.Set("Connection", "close")
+		}
 	}
 	if client.opts.autoDecompress && !h.Has("Accept-Encoding") {
 		h.Set("Accept-Encoding", "gzip")
@@ -637,26 +663,83 @@ fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectT
 	.Err(err.GroveError.New(.Unsupported, "http.connect", "unsupported URL scheme: " + parsed.scheme))
 }
 
+/// Only safe/idempotent methods may transparently reconnect after borrowing a stale pooled socket.
+/// POST/PUT/PATCH/DELETE (and every other non-safe method) are never replayed.
+fun IsIdempotentMethod(method: String) -> Bool {
+	method == "GET" || method == "HEAD" || method == "OPTIONS"
+}
+
+/// Strict pool isolation key: scheme, lowercase host (SNI), effective port, TLS verify mode,
+/// custom CA PEM hash, and both socket timeouts. No cross-origin or cross-TLS-config reuse.
+fun PoolKeyFor(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> String {
+	let scheme = byteutil.AsciiLower(parsed.scheme)
+	let host = byteutil.AsciiLower(parsed.host)
+	let port = parsed.EffectivePort()
+	let verify = if opts.insecureSkipVerify { "insecure" } else { "verify" }
+	let caHash = if opts.customRootCasPem.Len() > 0 { hash.Sha256Hex(opts.customRootCasPem.Bytes()) } else { "none" }
+	scheme + "|" + host + "|" + I64ToString(port) + "|" + verify + "|" + caHash + "|" + I64ToString(ioTimeoutMs) + "|" + I64ToString(connectTimeoutMs)
+}
+
 fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
-	let c0 = match ConnectHttp(parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
-		.Ok(c) => c
-		.Err(e) => return .Err(e)
-	}
-	let conn = box c0
+	let poolEnabled = client.opts.pool.enabled
+	let requestClose = HeadersHaveToken(outgoing, "Connection", "close")
+	let allowPool = poolEnabled && !requestClose
+	let key = PoolKeyFor(parsed, client.opts, ioTimeoutMs, connectTimeoutMs)
+	let safeRetry = IsIdempotentMethod(method)
 	let target = parsed.RequestUri()
-	match SendHttpRequest(conn, method, target, outgoing, body) {
-		.Ok(_) => .()
-		.Err(e) => {
-			ConnClose(conn)
-			return .Err(e)
+	var staleRetries: I64 = 0
+	var forceFresh = false
+	for true {
+		var reused = false
+		let borrowed = if allowPool && !forceFresh { PoolBorrow(client.pool, key) } else { .None }
+		let conn = match borrowed {
+			.Some(c) => {
+				reused = true
+				c
+			}
+			.None => {
+				let c0 = match ConnectHttp(parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
+					.Ok(c) => c
+					.Err(e) => return .Err(e)
+				}
+				box c0
+			}
+		}
+		match SendHttpRequest(conn, method, target, outgoing, body) {
+			.Ok(_) => .()
+			.Err(e) => {
+				ConnClose(conn)
+				if reused && safeRetry && !forceFresh && staleRetries < 1 && (e.kind == .Network || e.kind == .Tls) {
+					staleRetries += 1
+					forceFresh = true
+					continue
+				}
+				return .Err(e)
+			}
+		}
+		let meta = box HttpReadMeta{}
+		let result = ReadHttpResponseMeta(conn, method, client.opts.maxHeaderBytes, client.opts.maxResponseBytes, client.opts.autoDecompress, meta)
+		match result {
+			.Ok(resp) => {
+				if allowPool && (*meta).reusable {
+					PoolReturn(client.pool, key, conn)
+				} else {
+					ConnClose(conn)
+				}
+				return .Ok(resp)
+			}
+			.Err(e) => {
+				ConnClose(conn)
+				if reused && safeRetry && !forceFresh && staleRetries < 1 && (*meta).staleFailure && e.kind != .Timeout {
+					staleRetries += 1
+					forceFresh = true
+					continue
+				}
+				return .Err(e)
+			}
 		}
 	}
-	let result = ReadHttpResponse(conn, method, client.opts.maxHeaderBytes, client.opts.maxResponseBytes, client.opts.autoDecompress)
-	ConnClose(conn)
-	match result {
-		.Ok(resp) => .Ok(resp)
-		.Err(e) => .Err(e)
-	}
+	.Err(err.GroveError.New(.Internal, "http.request", "unreachable"))
 }
 
 fun IsRedirectStatus(status: I64) -> Bool {
@@ -813,66 +896,80 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 
 // --- Package-level convenience entry points ---
 
-/// Performs a default-client HTTP(S) GET request.
+/// Performs a default-client HTTP(S) GET request (connection pool is drained before returning).
 pub fun Get(rawUrl: String) -> Response ! err.GroveError {
-	Client.Default().Get(rawUrl)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+	client.Get(rawUrl)
 }
 
-/// Performs a default-client HTTP(S) POST with a JSON body.
+/// Performs a default-client HTTP(S) POST with a JSON body (connection pool is drained before returning).
 pub fun PostJson(rawUrl: String, jsonBody: String) -> Response ! err.GroveError {
-	Client.Default().PostJson(rawUrl, jsonBody)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+	client.PostJson(rawUrl, jsonBody)
 }
 
-/// Performs a default-client HTTP(S) POST with form fields.
+/// Performs a default-client HTTP(S) POST with form fields (connection pool is drained before returning).
 pub fun PostForm(rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError {
-	Client.Default().PostForm(rawUrl, fields)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+	client.PostForm(rawUrl, fields)
 }
 
-/// Performs a default-client HTTP(S) PUT with raw byteutil.
+/// Performs a default-client HTTP(S) PUT with raw bytes (connection pool is drained before returning).
 pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError {
-	Client.Default().Put(rawUrl, contentType, body)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+	client.Put(rawUrl, contentType, body)
 }
 
-/// Performs a default-client HTTP(S) DELETE request.
+/// Performs a default-client HTTP(S) DELETE request (connection pool is drained before returning).
 pub fun Delete(rawUrl: String) -> Response ! err.GroveError {
-	Client.Default().Delete(rawUrl)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+	client.Delete(rawUrl)
 }
 
 /// Performs a default-client GET and returns the response body as text (fails on non-2xx).
 pub fun GetText(rawUrl: String) -> String ! err.GroveError {
-	let resp = match Client.Default().Get(rawUrl) {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
 	}
-	let ok = match resp.EnsureOk() {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
-	}
+	let resp = try client.Get(rawUrl)
+	let ok = try resp.EnsureOk()
 	.Ok(ok.Text())
 }
 
 /// Performs a default-client GET and decodes the response body as JSON (fails on non-2xx or invalid JSON).
 pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError {
-	let resp = match Client.Default().Get(rawUrl) {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
 	}
-	let ok = match resp.EnsureOk() {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
-	}
+	let resp = try client.Get(rawUrl)
+	let ok = try resp.EnsureOk()
 	ok.Json()
 }
 
 /// Performs a default-client POST with a JSON body and decodes the response body as JSON.
 pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError {
-	let resp = match Client.Default().PostJson(rawUrl, jsonBody) {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
 	}
-	let ok = match resp.EnsureOk() {
-		.Ok(r) => r
-		.Err(e) => return .Err(e)
-	}
+	let resp = try client.PostJson(rawUrl, jsonBody)
+	let ok = try resp.EnsureOk()
 	ok.Json()
 }
