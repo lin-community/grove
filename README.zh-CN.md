@@ -1,18 +1,18 @@
 # grove
 
-面向 Lin 的纯 Lin 一站式高层开发套件：HTTP/HTTPS 客户端、统一配置加载、CLI 工具箱、图像处理、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
+面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified configuration, CLI toolkit, image I/O and processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
+Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.2.1` — 12 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.2.1` 新增下列 API 亮点。
+> 状态：`0.2.2` — 14 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。当前包版本为 `0.2.2`，已包含完整的 `0.3.0` 品质 API 集合（日志、Web 框架、Keep-Alive 连接池、图像文字/TrueType、Dogfood 精修），版本号待发版时统一 bump。
 
 ## 安装
 
-需要 Lin `>=0.19.3`，已使用官方 Lin `0.19.4` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin。
+需要 Lin `>=0.20.0`，已使用官方 Lin `0.20.2` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（16 个直接依赖、18 个 lock 包含传递 `hmac`/`pqc`；无 `lin-community/zip` 依赖）。
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.2.1"
+"lin-community/grove" = ">=0.2.2"
 ```
 
 ## 模块
@@ -24,27 +24,44 @@ Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, u
 | `grove` | 包版本元信息（`VERSION`、`Version()`） |
 | `grove.err` | 统一 `GroveError` / `GroveErrorKind` 错误模型 |
 | `grove.limits` | 保守安全上限、`Limits` 校验与有界文件读取（批量追加读取块） |
-| `grove.http` | 纯 Lin HTTP/1.1 + TLS 1.3 客户端（`Client`、`RequestBuilder`、`Response`、`Headers`）及一行式 `GetText`/`GetJson`/`PostJsonDecode` 辅助 |
-| `grove.config` | 统一 TOML / YAML / 严格 JSON / `.env` 配置加载，点分路径、合并与环境覆盖 |
-| `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）、`NO_COLOR` 感知终端 UI（`Panel`、`KeyValue`、`Divider`）、无头交互提示与 `App.RunArgs`/`App.Run` 运行器 |
-| `grove.img` | 统一 RGBA8 `Image` + 原地零拷贝 `Canvas`、PNG/JPEG/WebP 编解码、变换与图形绘制（抗锯齿线/圆、圆角矩形、渐变） |
+| `grove.http` | 纯 Lin HTTP/1.1 + TLS 1.3 客户端（`Client`、`RequestBuilder`、`Response`、`Headers`）、Keep-Alive 连接池（`PoolOptions`、`ClientOptions.pool`）、严格 `std.json` 解码（无 YAML）、IPv6/零拷贝传输及一行式 `GetText`/`GetJson`/`PostJsonDecode` 辅助 |
+| `grove.config` | 统一 TOML / YAML / 严格 JSON / `.env` 配置加载，点分路径、合并、环境覆盖与 `*Strict` 可选取值 |
+| `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）、`NO_COLOR` 感知终端 UI（`Panel`、`KeyValue`、`Divider`）、无头交互提示、`App.RunArgs`/`RunArgsWith`/`RunArgsWithOut`/`Run` 运行器与 `Matches.Provided` |
+| `grove.img` | 统一 RGBA8 `Image` + 原地零拷贝 `Canvas`、PNG/JPEG/WebP 编解码、变换、抗锯齿/圆角/渐变图形、5×7 `DrawAsciiText` 与平滑抗锯齿 TrueType `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` |
 | `grove.datetime` | 前推格里高利 `Date`/`Time`/`Span`、固定 `Offset`、`DateTime` 解析/格式化/运算 |
-| `grove.html` | 容错 HTML 解析、arena DOM（`Document`、`Element`）、CSS 选择器匹配与实体处理 |
-| `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件与过滤器 |
-| `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot` |
-| `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2 与 Ed25519 签名 |
-| `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算 |
+| `grove.html` | 容错 HTML 解析、arena DOM（`Document`、`Element`）、CSS 选择器匹配、实体处理与 `<title>`/`<textarea>` RCDATA |
+| `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件、过滤器、不可变 `With*` 构造器与 `Value.From*` 转换 |
+| `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot` 与 `LoopbackServer` HTTP 夹具 |
+| `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2、Ed25519 签名与严格 hex 助手（`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`） |
+| `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收 |
+| `grove.log` | 零外部依赖结构化日志：`Logger`/`Level`/`Field`/`LogOptions`，Pretty 终端输出（紧凑时间戳、固定 5 字符语义徽章、柔和 `key=value`、`NO_COLOR` 对齐）与严格 NDJSON，不可变 `With`，8 协程安全 |
+| `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架：`App`/`Group`/`Context`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`）、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
 
-部分 API 受 `BuildTarget` 门控：`grove.http` 需要 `HAS_NET`；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
+部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
-## 0.2.1 新增亮点
+## 0.2.2 新增亮点
 
-- **原地零拷贝画布（`grove.img`）**：`Canvas.New`/`NewWith` 持有可变 RGBA8 缓冲，绘制方法全部原地修改、不再每画一个图元就整图拷贝。`Canvas.ToImage()` 返回拷贝后的 `Image` 且画布仍可继续绘制；`Canvas.IntoImage()` 零拷贝转移所有权并将画布标记为已消费，后续调用被拒绝/安全 no-op，杜绝与不可变 `Image` 的别名。新增不可变 `Image` 包装：`FillCircle`、`FillRoundedRect`、`FillLinearGradient`、`DrawLineAA`、`DrawCircleAA`（全部复用 Canvas 光栅实现）。
-- **现代终端 UI + 零样板运行器（`grove.cli`）**：`ColorEnabled()` 遵循 https://no-color.org/（`NO_COLOR` 非空时关闭 ANSI，`Success`/`Warn`/`Error`/`Info`/`Muted`/`Bold` 自动降级纯文本）。`Panel`/`PanelWith`、`KeyValue`、`Divider` 统一用 `table.DisplayWidth` 计算显示宽度，中文与 ANSI 颜色精确对齐。`Ask`/`Confirm`/`Select` 封装 stdout/stdin 提示；`UiReadLine` 单行上限 64 KiB。`App.StyledHelpText`、`App.RunArgsWith`、`App.RunArgs`、`App.Run` 提供标准退出码（解析错误 `2`、帮助/版本 `0`、handler 错误 `1`）。
-- **HTTP 一行直达（`grove.http`）**：`GetText`、`GetJson`、`PostJsonDecode` 复用 `Client.Default()` + `EnsureOk`；两个 JSON 辅助返回 `std.json.JsonValue`。
-- **不可变模板上下文（`grove.tmpl`）**：`Context.WithStr/WithInt/WithFloat/WithBool/WithValue/WithList/WithMap` 拷贝 vars 映射并返回新 `Context`（无别名污染）；既有 `Set*` 原地方法 100% 兼容。
-- **更快的受限读取（`grove.limits`）**：`ReadFileBounded` 对每个 32 KiB 块使用批量 `AppendSlice`，替代逐字节循环。
-- **性能基准锁**：6 个 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`）——见[性能基线](#性能基线)。
+- **结构化日志（`grove.log`）**：零外部依赖 `Logger`，包含 `Level`（`Trace`/`Debug`/`Info`/`Warn`/`Error`，支持 `Parse`/`Name`/`Rank`）、可变参 `...Field` 构造器（`Str`/`Int`/`Float`/`Bool`/`Err`）、`LogOptions`（`Default`/`Json`、`color`、`utc`/`offsetSec`、`maxRecordBytes` 默认 64 KiB）、不可变 `With`/`WithFields`/`WithLevel`、`LogFields` 与门控全局入口。Pretty 输出包含暗灰紧凑 `HH:MM:SS.mmm` 时间戳、固定 5 字节语义徽章（`TRACE` 灰 / `DEBUG` 青 / `INFO` 绿 / `WARN` 黄 / `ERROR` 红加粗）、转义单行正文与柔和色 `key=value`；`NO_COLOR=1` 或 `color=false` 降级纯文本且列对齐一致。JSON 模式输出严格单行 NDJSON：键去重（后值覆盖、顶层保留键 `time`/`level`/`msg` 迁至 `field.*`）、`NaN`/`±Inf` → `null`、控制字符转义、UTF-8 安全 `maxRecordBytes` 截断，并在锁内整行写出，8 协程并发零交错。
+- **Web 框架（`grove.web`）**：基于纯 Lin `router` 与官方 `std.http.Server` 句柄。`App`/`Group` 路由注册（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`）、中间件链、`Context`（`Method`/`Path`/`Param`/`Query`/`Header`/`BodyJson`/`SetHeader`/`Text`/`Html`/`Json`/`JsonRaw`/`Bytes`/`Redirect`/`NoContent`）、零端口 `App.Dispatch(TestRequest)` 以及真实 `Start()`/`Serve()` 与 `RunningServer.Close()`（<500 ms、幂等）。内置 `RequestIdMiddleware`、`AccessLogMiddleware(logger)`、`SecurityHeadersMiddleware`、严格 `CorsMiddleware`（通配 `*` 绝不叠加 `Allow-Credentials`）、`BodyLimitMiddleware` 与 `RecoveryMiddleware`。默认 `exposeInternalErrors=false`、10 MiB 请求体上限（超限 `413`）；静态目录经 `fs.Lstat`/`fs.ReadLink` 拒绝穿越/编码穿越/NUL/反斜杠/盘符冒号/符号链接且不列举目录。
+- **HTTP Keep-Alive 连接池 + Lin 0.20 传输（`grove.http`）**：`PoolOptions`（`enabled`、`maxIdlePerHost`、`maxIdleTotal`、`idleTimeoutMs`）、`ClientOptions.pool`、`Client.CloseIdleConnections()`、`Client.IdleConnectionCount()`。池键严格隔离 scheme/host/port/TLS 校验策略/自定义 CA 哈希/超时；仅复用帧边界已知的 HTTP/1.1 连接（`Connection: close`、无 keep-alive 的 HTTP/1.0 与 close-delimited 绝不归还）；陈旧连接仅对 `GET`/`HEAD`/`OPTIONS` 透明重试 1 次，`POST`/`PUT`/`PATCH`/`DELETE` 绝不重放。严格 `std.json.JsonValue.Parse` 拒收重复键、尾逗号、原始控制字节与尾部垃圾，`src/http` 彻底移除 `import yaml`。传输层使用 `net.Resolve` + `TcpStream.ConnectWith`、`io.WriteAll`、零拷贝 `tcp.Read` 与方括号 IPv6（`[::1]`）。
+- **图像文字渲染（`grove.img`）**：内置零依赖 5×7 ASCII 位图字形，覆盖可打印 `0x20..0x7E`（`MeasureAsciiText`、`Canvas.DrawAsciiText`、`Image.DrawAsciiText`；整数倍缩放钳制 `1..16`、SrcOver、越界裁剪、非 ASCII → `?`）。通过 `lin-community/font >=0.1.1` 支持 TrueType/OpenType：`LoadFont`（受 limits 限制，`HAS_FS`）、`LoadFontBytes`、`MeasureText`、`Canvas.DrawText`、`Image.DrawText`，采用平滑逐像素 Alpha 覆盖抗锯齿（SrcOver），左上角布局盒与 `MeasureText` 精确一致以支持居中/右对齐，结构化错误与安全裁剪。图形/Canvas 热路径保持 `0 B/op`、`0 allocs/op`。
+- **Dogfood 精修**：`cli.App.RunArgsWithOut`（将 writer 直接交给 handler）与 `Matches.Provided`；`config.IntStrict`/`FloatStrict`/`BoolStrict`（缺失 → `.Ok(.None)`，非法/空白 → `.Err(.InvalidConfig)`）；`html` `<title>`/`<textarea>` RCDATA（实体解码、内部标记按文本处理）；`crypto.HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`/`SigningKey.PublicKeyHex`；`archive.ArchiveFormat.Name`/`ParseFormat`/`ParseArchiveFormat`；`testing.LoopbackServer`（`Start`/`BaseUrl`/`Port`/`RequestCount`/`Close`）；`tmpl.Value.FromStrMap`/`FromMap`/`FromList`。
+- **基座加固**：`grove.archive` 内置纯 Lin ZIP EOCD/Central Directory/Local Header 读写（复用 `gzip` + `std.hash.Crc32` + `core.bits`），彻底移除 `lin-community/zip` 依赖；`PackDir` 通过 `fs.Lstat`/`fs.ReadLink` 对真实文件/目录符号链接与符号链接根目录返回 `.Unsupported`。`grove.config` JSON 切换严格 `std.json`。`grove.http` 严格 JSON 取代旧 YAML 桥接。
+- **性能基准锁**：9 个测试专用 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`、`log`、`http`、`web`）——见[性能基线](#性能基线)。
+
+```lin
+import grove.err
+import grove.log
+
+pub fun Main() -> I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions{ level: .Info; format: .Pretty })
+	let req = logger.With(log.Str("svc", "api"))
+	req.Info("ready", log.Int("port", 8080))
+	let jsonLog = req.WithLevel(.Debug)
+	jsonLog.Debug("filtered at Info")
+	.Ok(0)
+}
+```
 
 ```lin
 import grove.err
@@ -55,6 +72,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	c.FillLinearGradient(0, 0, 256, 160, img.Color.Rgb(30, 50, 120), img.Color.Rgb(220, 120, 40), true)
 	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
 	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgb(255, 190, 60))
+	c.DrawAsciiText(40, 64, "GROVE 0.2", 2, img.Color.White())
 	let out = try c.IntoImage()
 	try out.Save("canvas.png")
 	Println("saved canvas.png")
@@ -63,6 +81,36 @@ pub fun Main() -> I64 ! err.GroveError {
 ```
 
 ## 快速上手
+
+### Web 服务
+
+```lin
+import grove.err
+import grove.log
+import grove.web
+import std.json
+
+pub fun Main() -> I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions{ level: .Info; format: .Json })
+	var app = web.App.New()
+	app.Use(web.RequestIdMiddleware())
+	app.Use(web.AccessLogMiddleware(logger))
+	app.Get("/health", (ctx: ^web.Context) => {
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("status", json.JsonValue.Str("ok"))
+		ctx.Json(200, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+	// 零端口测试直调：
+	let resp = app.Dispatch(web.TestRequest{ method: "GET"; path: "/health" })
+	Println(resp.Text())
+	// 或绑定 127.0.0.1:0 实际监听：
+	let srv = try app.Start()
+	Println(srv.BaseUrl())
+	srv.Close()
+	.Ok(0)
+}
+```
 
 ### HTTP
 
@@ -81,6 +129,22 @@ pub fun Main() -> I64 {
 		.Err(e) => Println(e.ToString())
 	}
 	0
+}
+```
+
+Keep-Alive 连接池默认开启；也可显式配置或观测：
+
+```lin
+import grove.err
+import grove.http
+
+pub fun Main() -> I64 ! err.GroveError {
+	let opts = http.ClientOptions{ pool: http.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
+	let client = try http.Client.New(opts)
+	let resp = try client.Get("https://example.com/")
+	Println("status=" + I64ToString(resp.status) + " idle=" + I64ToString(client.IdleConnectionCount()))
+	client.CloseIdleConnections()
+	.Ok(0)
 }
 ```
 
@@ -117,7 +181,15 @@ pub fun Main() -> I64 {
 		.Ok(v) => v
 		.Err(_) => ""
 	}
-	Println("hello " + name + ", port=" + I64ToString(cfg.IntOr("server.port", 8080)))
+	let port = match cfg.IntStrict("server.port") {
+		.Ok(.Some(v)) => v
+		.Ok(.None) => 8080
+		.Err(e) => {
+			Println(e.ToString())
+			return 1
+		}
+	}
+	Println("hello " + name + ", port=" + I64ToString(port))
 	0
 }
 ```
@@ -132,7 +204,7 @@ import grove.tmpl
 
 pub fun Main() -> I64 {
 	let im = match img.Image.New(64, 64, img.Color.White()) {
-		.Ok(v) => v.FillRect(8, 8, 48, 48, img.Color.Red()).DrawCircle(32, 32, 20, img.Color.Blue())
+		.Ok(v) => v.FillRect(8, 8, 48, 48, img.Color.Red()).DrawCircle(32, 32, 20, img.Color.Blue()).DrawAsciiText(10, 24, "G", 3, img.Color.White())
 		.Err(e) => {
 			Println(e.ToString())
 			return 1
@@ -150,7 +222,8 @@ pub fun Main() -> I64 {
 	ctx.SetStr("title", doc.Title())
 	ctx.SetStr("date", datetime.DateTime.NowUtc().FormatDate())
 	ctx.SetStr("msg", "groves")
-	match tmpl.RenderText("{{ title }} @ {{ date }}: {{ msg | upper }}", ctx) {
+	ctx.SetValue("user", tmpl.Value.FromStrMap(["name": "Ada"]))
+	match tmpl.RenderText("{{ title }} @ {{ date }}: {{ msg | upper }} ({{ user.name }})", ctx) {
 		.Ok(s) => Println(s)
 		.Err(e) => Println(e.ToString())
 	}
@@ -181,6 +254,20 @@ fun TestGreeting(t: ^testing.Test) {
 	testing.Contains(t, path, "greeting.txt", "path suffixed")
 	testing.ErrKind(t, ws.ReadText("../escape"), .InvalidInput, "traversal rejected")
 }
+
+@Test
+fun TestLoopback(t: ^testing.Test) {
+	let srv = match testing.LoopbackServer.Start((req: testing.MockRequest) => testing.MockResponse{ body: "ok:" + req.path }) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let base = srv.BaseUrl()
+	// 在测试中可用 grove.http.Get(base + "/ping") 发起请求，随后：
+	srv.Close()
+}
 ```
 
 ```lin
@@ -193,6 +280,10 @@ pub fun Main() -> I64 ! err.GroveError {
 	let plain = try crypto.DecryptText(key, token)
 	Println("plain=" + plain + " sha256=" + crypto.Sha256Text(plain))
 	Println("hmac=" + crypto.HmacSha256Text("key", plain))
+	let sk = try crypto.GenerateSigningKey()
+	let sig = try crypto.SignHex(sk.seed, [104u8, 105u8])
+	Println("pub=" + sk.PublicKeyHex() + " sig=" + sig)
+	Println("hex=" + crypto.HexEncode(try crypto.HexDecode("0aff")))
 	.Ok(0)
 }
 ```
@@ -202,6 +293,8 @@ import grove.archive
 import grove.err
 
 pub fun Main() -> I64 ! err.GroveError {
+	let fmt = try archive.ParseFormat("targz")
+	Println(fmt.Name())
 	let entries = [archive.ArchiveEntry{ path: "docs/hello.txt"; data: [104u8, 105u8] }]
 	let zipBytes = try archive.PackBytes(entries, .Zip)
 	let listed = try archive.ListEntries(zipBytes, .Auto)
@@ -219,69 +312,93 @@ pub fun Main() -> I64 ! err.GroveError {
 - `examples/03_cli_tool.lin` — `App.RunArgs` 运行器配合 `Panel` / `KeyValue` 摘要
 - `examples/04_image_shapes.lin` — `Canvas` 渐变、圆角矩形、抗锯齿线/圆、`IntoImage` 与保存 PNG
 - `examples/05_html_tmpl_datetime.lin` — HTML 解析、不可变 `Context.WithStr` 链与日期时间格式化
+- `examples/06_log.lin` — 结构化 `grove.log` Pretty/NDJSON 输出与派生字段
+- `examples/07_web.lin` — `grove.web` 路由、中间件、零端口 `Dispatch` 与优雅 `Close`
 
 面向 AI 编程请见 [`llms.txt`](llms.txt)（经源码核对的精简 API 签名与可跑食谱）。按模块导出完整文档：
 
 ```bash
-lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive
+lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive|log|web
 ```
 
 ## 已知限制
 
-- **`grove.img` 的文字绘制仍延后。** `0.2.1` 不提供 `LoadFont`、`MeasureText`、`DrawText`，需等待 `font` 包索引注册（`linlang-dev/packages#37`）通过后再补入；不包含 `lin-community/font` 依赖。图形绘制与 `Canvas`（`FillRect`、`DrawRect`、`DrawLine`、`FillCircle`、`DrawCircle`、`FillRoundedRect`、`FillLinearGradient`、`DrawLineAA`、`DrawCircleAA`）已可用。`Canvas.IntoImage` 会消费画布，需保留画布时请用 `ToImage` 拷贝。
-- **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。
-- **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
+- **`grove.img` 文字范围。** `DrawAsciiText` 为单行 5×7 位图字形，仅覆盖可打印 ASCII `0x20..0x7E`（缩放钳制 `1..16`；其他字节按 `?` 渲染）。TrueType/OpenType 文字通过 `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` 提供，仅支持单行（不含字形整形、字距调整、连字、双向文本或自动换行），依赖 `lin-community/font >=0.1.1`；缺失字形安全推进不 panic。`Canvas.IntoImage` 会消费画布，需保留画布时请用 `ToImage` 拷贝。
+- **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
+- **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2、WebSocket/SSE 流式或 ACME；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。静态服务绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
+- **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。不含采样、异步 sink 或轮转。
+- **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签（`script`/`style`）、RCDATA `<title>`/`<textarea>`（实体解码、内部标记按文本处理、不生成子元素）、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
-- **`grove.config.WithEnv` 只覆盖已存在的叶路径。** Lin `0.19.x` 的 `std.os` 没有 `Environ()` 枚举；文件中不存在的键请用 `WithEnvKeys` 或 `WithEnvMap` 注入。`.env` 解析会先做严格语法归一化再调用锁定版 `dotenv 0.1.2`（见 `src/config/config.lin` 中 `WORKAROUND(lin)`）。`LoadFiles` 使用默认上限。
+- **`grove.config.WithEnv` 只覆盖已存在的叶路径。** Lin `0.20.x` 的 `std.os` 仍无 `Environ()` 枚举；文件中不存在的键请用 `WithEnvKeys` 或 `WithEnvMap` 注入。`IntStrict`/`FloatStrict`/`BoolStrict` 区分缺失（`.Ok(.None)`）与非法（`.Err(.InvalidConfig)`，含空白）。`LoadFiles` 使用默认上限。JSON 配置使用严格 `std.json`。
 - **`grove.tmpl` 保持精简。** 支持 `{{ expr }}`、`{% if/elif/else/endif %}`、`{% for x in arr %}`（可带 `else`）、`{# 注释 #}`、`-` 空白裁剪、过滤器（`upper`、`lower`、`trim`、`length`、`default`、`join`、`replace`、`escape`、`safe`）以及 `loop.index/index0/first/last/length`；不支持模板继承/include/宏或映射遍历。
-- **`grove.img` 解码限制。** PNG 在解码前预校验 IHDR 尺寸与解压后 IDAT 扫描行上限；JPEG/WebP 在解码前预解析帧头并校验尺寸；编码输入大小始终受 `lim.maxBytes` 限制。（`png 0.1.0` 没有 `DecodeWithLimit`，Grove 通过 `gzip.ZlibDecompressWithLimit` 预检 IDAT。）
-- **`grove.archive` 已发布依赖的绕过。** 已发布 `zip 0.1.0` 没有 `ReadEntryWithLimit` 与 `IsSymlink`；Grove 自行解析 ZIP local header，用受限 `gzip.DeflateDecompressWithLimit` 解压并校验 CRC，再从 external attributes 判定符号链接。`tar 0.1.6` 与 `gzip 0.2.1` 为已发布下限（低于任务书目标 `tar >=0.1.7`/`gzip >=0.2.2`）。Lin 0.19.4 的 `std.fs` 没有 `lstat`，因此 `PackDir` 遍历前无法区分符号链接与其目标（断链会被跳过）；解压始终拒绝符号链接条目，且 `allowSymlinks=true` 会明确返回 `.Unsupported`。
-- **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 0.19.4 基元类型未实现 `ToString` trait，见 `LIN_ISSUES.md#ISSUE-042`）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。
-- **`grove.crypto` 范围。** 仅支持 Ed25519 签名；AEAD 要求 32 字节密钥并自动使用全新随机 nonce（XChaCha20-Poly1305 为 24 字节，AES-256-GCM 为 12 字节）。解密失败统一返回模糊 `.InvalidInput`；PBKDF2 拒绝低于 10,000 次迭代。
-- **Lin 0.19.x 测试发现。** `lin test --no-cache .` 不会递归发现子目录测试，需按 `src/<mod>` 显式执行 check/test。
-- **目标基线。** 本版本面向 Lin `0.19.x`（`lin >=0.19.3`，已在官方 `0.19.4` 验证），不使用 Lin `0.20`-dev 专属 API。
+- **`grove.img` 解码限制。** PNG 在解码前预校验 IHDR 尺寸与解压后 IDAT 扫描行上限；JPEG/WebP 在解码前预解析帧头并校验尺寸；编码输入大小始终受 `lim.maxBytes` 限制。（`png 0.1.1` 没有 `DecodeWithLimit`，Grove 通过 `gzip.ZlibDecompressWithLimit` 预检 IDAT。）
+- **`grove.archive` 内置 ZIP 与符号链接。** Grove 自行读写 ZIP EOCD、central directory 与 local header（无 `zip` 依赖），使用受限 `gzip.DeflateDecompressWithLimit` 解压并校验 CRC/尺寸，同时校验 LFH/CD 一致性与预算。解压始终拒绝符号链接条目，`allowSymlinks=true` 返回 `.Unsupported`。`PackDir` 现通过 `fs.Lstat`/`fs.ReadLink` 对真实文件符号链接、目录符号链接与符号链接源根目录返回 `.Unsupported`。registry 下限为 `tar >=0.1.8`、`gzip >=0.2.3`。
+- **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 基元类型未实现 `ToString` trait，见 `LIN_ISSUES.md#ISSUE-042`）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。`LoopbackServer` 受 `HAS_NET && HAS_THREADS` 门控，在 `127.0.0.1:0` 上服务 `MockRequest`/`MockResponse`。
+- **`grove.crypto` 范围。** 仅支持 Ed25519 签名；AEAD 要求 32 字节密钥并自动使用全新随机 nonce（XChaCha20-Poly1305 为 24 字节，AES-256-GCM 为 12 字节）。解密失败统一返回模糊 `.InvalidInput`；PBKDF2 拒绝低于 10,000 次迭代。`HexDecode` 严格校验（偶数长度、仅十六进制字符、不裁剪空白）。
+- **Lin 测试发现。** `lin test --no-cache .` 不会递归发现子目录测试，需按 `src/<mod>` 显式执行 check/test。`lin bench .` 在本包布局同样报告 0 个基准，需调用 `lin bench src/<mod>`。
+- **目标基线。** 本版本面向 Lin `>=0.20.0`（已在官方 `0.20.2` 验证），不使用 Lin `0.21`-dev 专属 API。
 
 ## 开发门禁
 
 ```bash
-lin --version   # 已在官方 0.19.4 验证
+lin --version   # 已在官方 0.20.2 验证
 lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
-for m in err limits http config cli img datetime html tmpl testing crypto archive; do
+lin check --bare --deny-warnings .
+for m in err limits http config cli img datetime html tmpl testing crypto archive log web; do
   lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
 done
-for m in http img crypto testing archive cli; do lin test --no-cache --race src/$m || exit 1; done
-for m in img html tmpl crypto archive cli; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
+for m in http img crypto testing archive cli log web; do lin test --no-cache --race src/$m || exit 1; done
+for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
+当前测试期望（Lin 0.20.2，2026-12-23）：14 模块共 **196 tests** — `err` 4、`limits` 6、`http` 24、`config` 15、`cli` 23、`img` 24、`datetime` 14、`html` 11、`tmpl` 17、`testing` 11、`crypto` 10、`archive` 13、`log` 6、`web` 18。竞态门禁覆盖 **8 模块**：`http` 24、`img` 24、`crypto` 10、`testing` 11、`archive` 13、`cli` 23、`log` 6、`web` 18。7 个示例（`01`–`07`）在 `--deny-warnings` 下通过类型检查。
+
 ## 性能基线
 
-2026-12-22 使用隔离官方 **Lin 0.19.4**（`aarch64-macos`）、`--samples 5`、`--time 200ms` 实测：
+2026-12-23 使用隔离官方 **Lin 0.20.2**（`aarch64-macos`）、`--samples 5`、`--time 200ms`、按模块执行（`lin bench src/<mod>`）实测。下表区间合并 C-0/C-1/C-2 验证运行结果；这些运行与工作区其他并发任务重叠，因此墙钟时间（尤其内存带宽密集的 `img` 与 TLS 握手）随主机负载明显波动。请在目标主机安静环境下运行同一命令刷新基线；回归判断以分配指标为主。
 
 ```bash
-for m in img html tmpl crypto archive cli; do
+for m in img html tmpl crypto archive cli log http web; do
   lin bench src/$m --time 200ms --samples 5
 done
 ```
 
-| 基准 | 模块 | 中位数 (ns/op) | 均值 | 吞吐 | B/op | allocs/op |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `BenchCanvas200Shapes512` | `img` | 6,300,000 (6.3 ms) | 6.4 ms | 157.7 MB/s | 0 B | 0 |
-| `BenchResizeBilinear256To128` | `img` | 2,100,000 (2.1 ms) | 2.1 ms | 118.5 MB/s | 67.2 KB | 8 |
-| `BenchPngRoundTrip256` | `img` | 108,800,000 (108.8 ms) | 108.7 ms | 2.3 MB/s | 15.5 MB | 13354 |
-| `BenchFillLinearGradient512` | `img` | 10,700,000 (10.7 ms) | 10.7 ms | 93.6 MB/s | 0 B | 0 |
-| `BenchHtmlParseDocument` | `html` | 1,100,000 (1.1 ms) | 1.1 ms | 3.7 MB/s | 181.2 KB | 1761 |
-| `BenchHtmlSelectDescendant` | `html` | 494,200 (494.2 us) | 493.9 us | — | 43.2 KB | 655 |
-| `BenchTmplRenderList100` | `tmpl` | 879,300 (879.3 us) | 918.7 us | — | 168.4 KB | 1915 |
-| `BenchSha256_64KiB` | `crypto` | 1,900,000 (1.9 ms) | 1.9 ms | 33.2 MB/s | 3 B | 0 |
-| `BenchXChaCha20EncryptDecrypt_4KiB` | `crypto` | 1,300,000 (1.3 ms) | 1.3 ms | 3.1 MB/s | 106.5 KB | 173 |
-| `BenchZipRoundTrip` | `archive` | 1,800,000 (1.8 ms) | 1.8 ms | 8.8 MB/s | 507.8 KB | 294 |
-| `BenchTarGzRoundTrip` | `archive` | 4,300,000 (4.3 ms) | 4.3 ms | 3.7 MB/s | 1.4 MB | 558 |
-| `BenchCliParseAndRenderPanelTable` | `cli` | 10,000 (10.0 us) | 10.1 us | 1.9 MB/s | 1.9 KB | 18 |
+| 基准 | 模块 | 中位数 | B/op | allocs/op | 说明 |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `BenchLogDisabledLevelFastPath` | `log` | 27.6–31.4 ns | 0 B | 0 | 禁用级别短路（目标 <50 ns） |
+| `BenchLogPrettyStructured` | `log` | 5.3 us | 223–225 B | 2 | Pretty、彩色开启、5 字段 |
+| `BenchLogJsonStructured` | `log` | 4.3–5.1 us | 224 B | 2 | NDJSON 预构造字段（<5 us 目标边缘） |
+| `BenchLogJsonStructuredWithFieldBuild` | `log` | 5.7 us | 304 B | 5 | NDJSON 含每次字段构造 |
+| `BenchHttpKeepAliveReuseGet` | `http` | 216–249 us | 40.4 KB | 244 | 环回 HTTP GET，复用连接 |
+| `BenchHttpNewConnectionGet` | `http` | 270–319 us | 40.6 KB | 240 | 每次新建连接 |
+| `BenchHttpsKeepAliveReuseGet` | `http` | 0.48–0.66 ms | 46.5 KB | 403 | 环回 TLS 1.3 GET，复用连接 |
+| `BenchHttpsNewConnectionGet` | `http` | 16.7–22.5 ms | 1.1 MB | ~5300 | 每次新建 TLS 握手（慢约 30×） |
+| `BenchCanvas200Shapes512` | `img` | 8.6–10.2 ms | 0 B | 0 | 原地 Canvas 批量绘制（零拷贝热路径） |
+| `BenchFillLinearGradient512` | `img` | 10.7–22.2 ms | 0 B | 0 | 受主机负载影响，仍零分配 |
+| `BenchDrawAsciiText512` | `img` | 1.9–3.4 ms | 0 B | 0 | 两行 ASCII（scale 2/3）+ 填充 |
+| `BenchDrawTextTrueType512` | `img` | 10.5–12.4 ms | 361.2 KB | 2548–2565 | 两行平滑抗锯齿 TrueType |
+| `BenchResizeBilinear256To128` | `img` | 2.1–2.3 ms | 67.2 KB | 8 | 双线性缩放 |
+| `BenchPngRoundTrip256` | `img` | 107–160 ms | 15.5 MB | 13344 | 编解码往返 |
+| `BenchHtmlParseDocument` | `html` | 632–719 us | — | 891 | 文档解析（C-1 运行未记录 B/op） |
+| `BenchHtmlSelectDescendant` | `html` | 495 us | — | — | 后代选择器 |
+| `BenchTmplRenderList100` | `tmpl` | 877–879 us | 168.4 KB | 1916 | 列表渲染 |
+| `BenchSha256_64KiB` | `crypto` | 4.4–4.5 ms | 0 B | 0 | 见下方依赖发布说明 |
+| `BenchXChaCha20EncryptDecrypt_4KiB` | `crypto` | 1.1 ms | 106.5 KB | 168 | 加密 + 解密 |
+| `BenchZipRoundTrip` | `archive` | 10.3–11.6 ms | — | 384 | 内置 ZIP + 已发布 `gzip`（见说明） |
+| `BenchTarGzRoundTrip` | `archive` | 4.4 ms | — | — | tar + gzip 往返 |
+| `BenchCliParseAndRenderPanelTable` | `cli` | 8.6–9.1 us | 1.9 KB | 17–18 | 解析 + Panel/Table 渲染 |
+| `BenchWebDispatchJsonRoute` | `web` | 14.0 us | 2.3 KB | 20 | 零端口 `App.Dispatch` JSON 路由 |
+| `BenchWebDispatchParamRoute` | `web` | 14.3 us | 2.7 KB | 23 | `:id` + 查询参数路由 |
+| `BenchWebMiddlewareChain` | `web` | 27.2 us | 3.2 KB | 35 | RequestId + SecurityHeaders + AccessLog（NDJSON） |
+| `BenchWebStaticFileServe` | `web` | 54.1 us | 68.9 KB | 37 | 512 字节文件，`Lstat` 遍历 + 受限读取（9.0 MB/s） |
+| `BenchWebDispatchNotFound` | `web` | 11.8 us | 2.2 KB | 19 | 合成 JSON 404 |
 
-两个零拷贝 `Canvas` 基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。请在目标主机运行同一命令刷新基线；保持 6 个 `*_bench_test.lin` 随常规测试发现共同编译通过。
+零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。
+
+**依赖发布说明：** `BenchSha256_64KiB`（4.4–4.5 ms）与 `BenchZipRoundTrip`（10.3–11.6 ms）高于 0.2.1 基线（1.9 ms 与 1.8 ms），原因是已发布 `crypto 0.1.7` 内部封装 `hmac`，且内置 ZIP 现使用已发布 `gzip 0.2.3`；测量时 Stage 0 依赖性能提交尚未发布到 registry。`TarGzRoundTrip` 约 4.4 ms，对比 0.2.1 基线 4.3 ms。这些属于依赖发布时序差异，并非 Grove 逻辑退化。
 
 ## 许可证
 

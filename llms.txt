@@ -1,14 +1,14 @@
-# grove 0.2.1 — AI Quick Reference (llms.txt)
+# grove 0.2.2 — AI Quick Reference (llms.txt)
 
-> Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities, with one error model and safe default limits.
+> Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, safe web framework, unified config, CLI toolkit, image I/O/processing and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities — with one error model and safe default limits.
 
-- Package: `lin-community/grove` `0.2.1`; requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
-- 0.2.1 additions: in-place `img.Canvas` + AA/rounded/gradient shapes, `NO_COLOR`-aware `cli.Panel`/`KeyValue`/`Divider` + `App.RunArgs`/`App.Run`, `http.GetText`/`GetJson`/`PostJsonDecode`, immutable `tmpl.Context.With*` builders, bulk `limits.ReadFileBounded`, and 6 `@Bench` suites (`README.md` Performance Baselines).
-- Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); 12 submodules: `err limits http config cli img datetime html tmpl testing crypto archive`.
+- Package: `lin-community/grove` `0.2.2`; requires Lin `>=0.20.0` (validated on official `0.20.2`); `entry = "src"`; pure Lin (no `std.ffi`/`core.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Current API set (0.3.0-quality, package version still `0.2.2`): `grove.log` structured logger, `grove.web` web framework, HTTP Keep-Alive pool + strict `std.json`/IPv6/zero-copy, `img` ASCII + TrueType smooth-AA text, dogfood refinements (`cli.RunArgsWithOut`/`Matches.Provided`, `config.*Strict`, `html` RCDATA, `crypto` hex helpers, `archive.ArchiveFormat.Name`/`ParseFormat`, `testing.LoopbackServer`, `tmpl.Value.From*`), built-in pure-Lin ZIP + `fs.Lstat` symlink rejection, and 9 `@Bench` suites.
+- Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); **14 submodules**: `err limits http config cli img datetime html tmpl testing crypto archive log web`.
 - Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`. Assertions in `grove.testing` fail via `t.Fail` instead.
-- Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
-- Published dependency floors: `crypto >=0.1.3`, `tar >=0.1.6`, `zip >=0.1.0`, `gzip >=0.2.1`; no `font` dependency in 0.2.1. Pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
-- Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive`).
+- Gates: `grove.http` requires `HAS_NET`; `grove.web` requires `HAS_NET && HAS_THREADS`; `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`; file helpers (`config` load, `img.Open`/`Save`/`LoadFont`, `limits.ReadFileBounded`) require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`/top-level levels) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` works everywhere); `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
+- Dependencies: 16 direct registry deps (`ansi`, `bytes`, `crypto`, `dotenv`, `font`, `gzip`, `image`, `png`, `progress`, `router`, `table`, `tar`, `tls`, `toml`, `url`, `yaml`); `lin.lock` resolves 18 packages including transitive `hmac`/`pqc`; all registry, zero path deps; **no `lin-community/zip`** (built-in ZIP codec); **no `yaml` import in `src/http`**.
+- Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive|log|web`).
 
 ## grove.err — unified error model
 `import grove.err`
@@ -27,20 +27,24 @@ pub fun GroveError.KindName(self) -> String; pub fun GroveError.ToString(self) -
 // Defaults: maxBytes=67_108_864 (64 MiB), maxHeaderBytes=65_536, maxDepth=128, maxImageDim=8_192, maxImagePixels=16_777_216, connectTimeoutMs=10_000, ioTimeoutMs=30_000, maxRedirects=10 (consts DEFAULT_* mirror these).
 pub struct Limits { pub maxBytes: I64 = DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = DEFAULT_MAX_HEADER_BYTES; pub maxDepth: I64 = DEFAULT_MAX_DEPTH; pub maxImageDim: I64 = DEFAULT_MAX_IMAGE_DIM; pub maxImagePixels: I64 = DEFAULT_MAX_IMAGE_PIXELS; pub connectTimeoutMs: I64 = DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = DEFAULT_IO_TIMEOUT_MS; pub maxRedirects: I64 = DEFAULT_MAX_REDIRECTS }
 pub fun Limits.Default() -> Limits; pub fun Limits.Validate(self) -> Unit ! err.GroveError
-pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // HAS_FS; 32 KiB chunks, bulk AppendSlice, closes on every path
+@When(BuildTarget.HAS_FS) pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // 32 KiB chunks, bulk AppendSlice, closes on every path
 ```
 
-## grove.http — HTTP/1.1 + TLS 1.3 client
+## grove.http — HTTP/1.1 + TLS 1.3 client with Keep-Alive pool
 `import grove.http` (`@file:When(BuildTarget.HAS_NET)`)
 ```lin
 pub struct Headers { /* private */ }
 pub fun Headers.New() -> Headers; pub fun Headers.Set(var self, name: String, value: String); pub fun Headers.Add(var self, name: String, value: String)
 pub fun Headers.Get(self, name: String) -> ?String; pub fun Headers.GetAll(self, name: String) -> List[String]; pub fun Headers.Has(self, name: String) -> Bool; pub fun Headers.Remove(var self, name: String); pub fun Headers.Entries(self) -> List[struct(String, String)]
 pub struct MultipartPart { pub name: String; pub filename: String = ""; pub contentType: String = "application/octet-stream"; pub data: List[U8] = [] }
-pub struct ClientOptions { pub baseUrl: String = ""; pub userAgent: String = "grove-http/0.1.0"; pub connectTimeoutMs: I64 = limits.DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = limits.DEFAULT_IO_TIMEOUT_MS; pub maxResponseBytes: I64 = limits.DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = limits.DEFAULT_MAX_HEADER_BYTES; pub maxRedirects: I64 = limits.DEFAULT_MAX_REDIRECTS; pub autoDecompress: Bool = true; pub followRedirects: Bool = true; pub enableCookies: Bool = false; pub maxRetries: I64 = 0; pub retryBaseDelayMs: I64 = 100; pub customRootCasPem: String = ""; pub insecureSkipVerify: Bool = false }
+// Keep-Alive pool options (all defaults; negative values rejected with .InvalidConfig)
+pub struct PoolOptions { pub enabled: Bool = true; pub maxIdlePerHost: I64 = 8; pub maxIdleTotal: I64 = 64; pub idleTimeoutMs: I64 = 60_000 }
+pub fun PoolOptions.Default() -> PoolOptions
+pub struct ClientOptions { pub baseUrl: String = ""; pub userAgent: String = "grove-http/0.1.0"; pub connectTimeoutMs: I64 = limits.DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = limits.DEFAULT_IO_TIMEOUT_MS; pub maxResponseBytes: I64 = limits.DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = limits.DEFAULT_MAX_HEADER_BYTES; pub maxRedirects: I64 = limits.DEFAULT_MAX_REDIRECTS; pub autoDecompress: Bool = true; pub followRedirects: Bool = true; pub enableCookies: Bool = false; pub maxRetries: I64 = 0; pub retryBaseDelayMs: I64 = 100; pub customRootCasPem: String = ""; pub insecureSkipVerify: Bool = false; pub pool: PoolOptions = PoolOptions{} }
 pub fun ClientOptions.Default() -> ClientOptions
 pub struct Client { /* private */ }; pub struct RequestBuilder { /* private */ }
 pub fun Client.Default() -> Client; pub fun Client.New(opts: ClientOptions) -> Client ! err.GroveError; pub fun Client.Request(self, method: String, rawUrl: String) -> RequestBuilder
+pub fun Client.CloseIdleConnections(self); pub fun Client.IdleConnectionCount(self) -> I64  // drain/observe idle pool
 pub fun Client.Get(self, rawUrl: String) -> Response ! err.GroveError; pub fun Client.PostJson(self, rawUrl: String, jsonBody: String) -> Response ! err.GroveError
 pub fun Client.PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError; pub fun Client.Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Client.Delete(self, rawUrl: String) -> Response ! err.GroveError
 pub fun RequestBuilder.Header(self, name: String, value: String) -> RequestBuilder; pub fun RequestBuilder.BearerAuth(self, token: String) -> RequestBuilder; pub fun RequestBuilder.BasicAuth(self, user: String, pass: String) -> RequestBuilder
@@ -53,28 +57,30 @@ pub fun Response.Bytes(self) -> List[U8]; pub fun Response.Json(self) -> json.Js
 pub fun Get(rawUrl: String) -> Response ! err.GroveError; pub fun PostJson(rawUrl: String, jsonBody: String) -> Response ! err.GroveError; pub fun PostForm(rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError
 pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Delete(rawUrl: String) -> Response ! err.GroveError; pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError
 pub fun GetText(rawUrl: String) -> String ! err.GroveError  // Client.Default().Get + EnsureOk + Text
-pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError  // std.json.JsonValue
-pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError  // std.json.JsonValue
+pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError  // strict std.json.JsonValue
+pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError  // strict std.json.JsonValue
 ```
+Behavior: Keep-Alive on by default; pool key isolates scheme/host/port/TLS verification policy/custom CA SHA-256/timeouts; only known-framing HTTP/1.1 responses are pooled (`Connection: close`, HTTP/1.0 without keep-alive, close-delimited never pooled); stale connection transparent retry once only for `GET`/`HEAD`/`OPTIONS`; `POST`/`PUT`/`PATCH`/`DELETE` never replayed; `Response.Json`/`GetJson`/`PostJsonDecode` use strict `std.json.JsonValue.Parse` (duplicate keys, trailing commas, raw control bytes, trailing garbage rejected with `.Parse`); transport uses `net.Resolve` + `ConnectWith` (bracketed IPv6 `[::1]`), `io.WriteAll`, zero-copy `tcp.Read`; no `yaml` import.
 
-## grove.config — unified TOML/YAML/JSON/.env config
+## grove.config — unified TOML/YAML/strict-JSON/.env config
 `import grove.config`
 ```lin
 pub enum ConfigFormat { Auto Toml Yaml Json Dotenv }
 pub enum ConfigValue { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^ConfigValue]) Obj(Map[String, ^ConfigValue]) }
 pub struct Config { /* private */ }
 pub fun Config.Empty() -> Config; pub fun Config.Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
-pub fun Config.Load(filePath: String) -> Config ! err.GroveError; pub fun Config.LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Config.LoadWith(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError  // HAS_FS
-pub fun Config.LoadFiles(paths: List[String]) -> Config ! err.GroveError; pub fun Config.LoadOptional(filePath: String) -> Config ! err.GroveError  // HAS_FS
+@When(BuildTarget.HAS_FS) pub fun Config.Load(filePath: String) -> Config ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun Config.LoadFile(filePath: String) -> Config ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun Config.LoadWith(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError
+@When(BuildTarget.HAS_FS) pub fun Config.LoadFiles(paths: List[String]) -> Config ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun Config.LoadOptional(filePath: String) -> Config ! err.GroveError
 pub fun Config.Merge(self, overlay: Config) -> Config; pub fun Config.WithEnvMap(self, prefix: String, envMap: Map[String, String]) -> Config
-pub fun Config.WithEnv(self, prefix: String) -> Config; pub fun Config.WithEnvKeys(self, prefix: String, dottedPaths: List[String]) -> Config  // HAS_PROCESS
+@When(BuildTarget.HAS_PROCESS) pub fun Config.WithEnv(self, prefix: String) -> Config; @When(BuildTarget.HAS_PROCESS) pub fun Config.WithEnvKeys(self, prefix: String, dottedPaths: List[String]) -> Config
 pub fun Config.Has(self, path: String) -> Bool; pub fun Config.Get(self, path: String) -> ?ConfigValue; pub fun Config.Keys(self) -> List[String]; pub fun Config.Str(self, path: String) -> String ! err.GroveError; pub fun Config.StrOr(self, path: String, fallback: String) -> String
-pub fun Config.Int(self, path: String) -> I64 ! err.GroveError; pub fun Config.IntOr(self, path: String, fallback: I64) -> I64
-pub fun Config.Float(self, path: String) -> F64 ! err.GroveError; pub fun Config.FloatOr(self, path: String, fallback: F64) -> F64
-pub fun Config.Bool(self, path: String) -> Bool ! err.GroveError; pub fun Config.BoolOr(self, path: String, fallback: Bool) -> Bool
+pub fun Config.Int(self, path: String) -> I64 ! err.GroveError; pub fun Config.IntStrict(self, path: String) -> ?I64 ! err.GroveError; pub fun Config.IntOr(self, path: String, fallback: I64) -> I64
+pub fun Config.Float(self, path: String) -> F64 ! err.GroveError; pub fun Config.FloatStrict(self, path: String) -> ?F64 ! err.GroveError; pub fun Config.FloatOr(self, path: String, fallback: F64) -> F64
+pub fun Config.Bool(self, path: String) -> Bool ! err.GroveError; pub fun Config.BoolStrict(self, path: String) -> ?Bool ! err.GroveError; pub fun Config.BoolOr(self, path: String, fallback: Bool) -> Bool
 pub fun Config.StrList(self, path: String) -> List[String] ! err.GroveError; pub fun Config.Sub(self, path: String) -> Config ! err.GroveError
-pub fun Load(filePath: String) -> Config ! err.GroveError; pub fun LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
+@When(BuildTarget.HAS_FS) pub fun Load(filePath: String) -> Config ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
 ```
+Strict accessors: missing key -> `.Ok(.None)`; present invalid value, wrong type, or surrounding whitespace -> `.Err(.InvalidConfig)`. JSON uses strict `std.json` (duplicate keys/trailing commas/trailing garbage rejected). `WithEnv` only overrides existing leaf paths; use `WithEnvKeys`/`WithEnvMap` for new keys.
 
 ## grove.cli — declarative CLI parser + terminal UI
 `import grove.cli`
@@ -87,9 +93,11 @@ pub fun Command.New(name: String, about: String) -> Command; pub fun Command.Fla
 pub fun App.New(name: String, version: String, about: String) -> App; pub fun App.Flag(self, spec: FlagSpec) -> App; pub fun App.Arg(self, spec: ArgSpec) -> App; pub fun App.Subcommand(self, cmd: Command) -> App
 pub fun App.HelpText(self) -> String; pub fun App.StyledHelpText(self) -> String; pub fun App.SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError; pub fun App.ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError; pub fun App.Parse(self) -> Matches ! err.GroveError
 pub fun App.RunArgsWith[W](self, argv: List[String], var out: W, handler: (Matches) -> I64 ! err.GroveError) -> I64 where W: io.Writer
+pub fun App.RunArgsWithOut[W](self, argv: List[String], var out: W, handler: (Matches, var W) -> I64 ! err.GroveError) -> I64 where W: io.Writer  // writer handed directly to handler
 @When(BuildTarget.HAS_PROCESS) pub fun App.RunArgs(self, argv: List[String], handler: (Matches) -> I64 ! err.GroveError) -> I64
 @When(BuildTarget.HAS_PROCESS) pub fun App.Run(self, handler: (Matches) -> I64 ! err.GroveError) -> I64  // argv + stdout, exit codes 0/1/2
-pub fun Matches.Subcommand(self) -> ?String; pub fun Matches.HelpRequested(self) -> Bool; pub fun Matches.VersionRequested(self) -> Bool; pub fun Matches.Str(self, name: String) -> String ! err.GroveError; pub fun Matches.StrOr(self, name: String, fallback: String) -> String; pub fun Matches.Int(self, name: String) -> I64 ! err.GroveError; pub fun Matches.IntOr(self, name: String, fallback: I64) -> I64
+pub fun Matches.Subcommand(self) -> ?String; pub fun Matches.HelpRequested(self) -> Bool; pub fun Matches.VersionRequested(self) -> Bool; pub fun Matches.Provided(self, name: String) -> Bool  // true only when explicitly supplied on argv
+pub fun Matches.Str(self, name: String) -> String ! err.GroveError; pub fun Matches.StrOr(self, name: String, fallback: String) -> String; pub fun Matches.Int(self, name: String) -> I64 ! err.GroveError; pub fun Matches.IntOr(self, name: String, fallback: I64) -> I64
 pub fun Matches.Float(self, name: String) -> F64 ! err.GroveError; pub fun Matches.FloatOr(self, name: String, fallback: F64) -> F64; pub fun Matches.Bool(self, name: String) -> Bool; pub fun Matches.Arg(self, name: String) -> String ! err.GroveError; pub fun Matches.Rest(self) -> List[String]
 @When(BuildTarget.HAS_PROCESS) pub fun ColorEnabled() -> Bool  // NO_COLOR non-empty disables ANSI
 pub fun Success(msg: String) -> String; pub fun Warn(msg: String) -> String; pub fun Error(msg: String) -> String; pub fun Info(msg: String) -> String; pub fun Muted(msg: String) -> String; pub fun Bold(msg: String) -> String
@@ -107,8 +115,8 @@ pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w:
 // UiReadLine caps single-line input at limits.DEFAULT_MAX_HEADER_BYTES (64 KiB) -> .LimitExceeded
 ```
 
-## grove.img — RGBA8 image processing
-`import grove.img` (no font dependency; no `LoadFont`/`MeasureText`/`DrawText` in 0.2.1)
+## grove.img — RGBA8 image processing, Canvas, ASCII + TrueType text
+`import grove.img` (TrueType types use `font.Font` from `lin-community/font >=0.1.1`; `import font` if you store the value explicitly)
 ```lin
 pub enum Format { Auto Png Jpeg Webp }; pub enum Filter { Nearest Bilinear }
 pub struct Color { pub r: U8; pub g: U8; pub b: U8; pub a: U8 }
@@ -126,6 +134,14 @@ pub fun Image.FillRoundedRect(self, x: I64, y: I64, w: I64, h: I64, radius: I64,
 pub fun Image.FillLinearGradient(self, x: I64, y: I64, w: I64, h: I64, start: Color, end: Color, horizontal: Bool) -> Image
 pub fun Image.DrawLineAA(self, x0: F64, y0: F64, x1: F64, y1: F64, c: Color) -> Image
 pub fun Image.DrawCircleAA(self, cx: F64, cy: F64, radius: F64, c: Color) -> Image
+// ASCII bitmap text: 5x7 glyphs for printable 0x20..0x7E, 6px advance, scale clamped 1..16, non-ASCII -> '?', SrcOver, clip-safe
+pub fun MeasureAsciiText(text: String, scale: I64) -> struct(I64, I64)  // empty -> (0, 0); else ((n*6-1)*s, 7*s)
+pub fun Image.DrawAsciiText(self, x: I64, y: I64, text: String, scale: I64, c: Color) -> Image
+// TrueType/OpenType text (font >= 0.1.1): single-line, smooth per-pixel alpha-coverage AA (SrcOver), top-left layout box matching MeasureText
+pub fun LoadFontBytes(bytes: List[U8]) -> font.Font ! err.GroveError
+@When(BuildTarget.HAS_FS) pub fun LoadFont(path: String) -> font.Font ! err.GroveError  // bounded by DEFAULT_MAX_BYTES
+pub fun MeasureText(f: font.Font, size: F64, text: String) -> struct(I64, I64)  // empty/<=0/non-finite -> (0, 0)
+pub fun Image.DrawText(self, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Image ! err.GroveError
 // In-place mutable RGBA8 Canvas (zero per-shape full-image copies; shared with Image wrappers)
 pub struct Canvas { /* private: width, height, pixels, consumed */ }
 pub fun Canvas.New(width: I64, height: I64, bg: Color) -> Canvas ! err.GroveError
@@ -139,12 +155,15 @@ pub fun Canvas.DrawCircleAA(var self, cx: F64, cy: F64, radius: F64, c: Color)
 pub fun Canvas.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, radius: I64, c: Color)
 pub fun Canvas.FillLinearGradient(var self, x: I64, y: I64, w: I64, h: I64, start: Color, end: Color, horizontal: Bool)
 pub fun Canvas.Overlay(var self, overlay: Image, x: I64, y: I64)
+pub fun Canvas.DrawAsciiText(var self, x: I64, y: I64, text: String, scale: I64, c: Color)
+pub fun Canvas.DrawText(var self, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Unit ! err.GroveError
 pub fun Canvas.ToImage(self) -> Image ! err.GroveError  // copy, canvas stays usable
-pub fun Canvas.IntoImage(var self) -> Image ! err.GroveError  // zero-copy transfer; marks consumed, later calls fail/no-op
-pub fun Image.Encode(self, fmt: Format) -> List[U8] ! err.GroveError; pub fun Image.EncodeJpeg(self, quality: I64) -> List[U8] ! err.GroveError; pub fun Image.Save(self, filePath: String) -> Unit ! err.GroveError  // Save: HAS_FS
+pub fun Canvas.IntoImage(var self) -> Image ! err.GroveError  // zero-copy transfer; marks consumed, later draws no-op, ToImage/IntoImage fail
+pub fun Image.Encode(self, fmt: Format) -> List[U8] ! err.GroveError; pub fun Image.EncodeJpeg(self, quality: I64) -> List[U8] ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun Image.Save(self, filePath: String) -> Unit ! err.GroveError
 pub fun DetectFormat(data: List[U8]) -> Format; pub fun DecodeWith(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError; pub fun Decode(data: List[U8]) -> Image ! err.GroveError
-pub fun Open(filePath: String) -> Image ! err.GroveError; pub fun OpenWith(filePath: String, lim: limits.Limits) -> Image ! err.GroveError  // HAS_FS
+@When(BuildTarget.HAS_FS) pub fun Open(filePath: String) -> Image ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun OpenWith(filePath: String, lim: limits.Limits) -> Image ! err.GroveError
 ```
+Text errors: `DrawText` rejects `size <= 0`/non-finite/oversized with `.InvalidInput`; malformed/truncated fonts `.Parse`; oversized glyph bitmaps `.LimitExceeded`; empty font bytes `.InvalidInput`; empty text is a no-op; out-of-bounds pixels clip safely. Shape/Canvas hot paths (`Canvas200Shapes512`, gradient, ASCII text) stay `0 B/op`, `0 allocs/op`.
 
 ## grove.datetime — calendar, offsets, RFC 3339
 `import grove.datetime`
@@ -181,12 +200,15 @@ pub fun Element.Id(self) -> String; pub fun Element.Classes(self) -> List[String
 pub fun Element.Text(self) -> String; pub fun Element.TrimmedText(self) -> String; pub fun Element.InnerHtml(self) -> String; pub fun Element.OuterHtml(self) -> String
 pub fun Element.Children(self) -> List[Element]; pub fun Element.Parent(self) -> ?Element; pub fun Element.Select(self, selector: String) -> List[Element] ! err.GroveError; pub fun Element.SelectOne(self, selector: String) -> ?Element ! err.GroveError
 ```
-Selectors: `tag`, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `[attr^=v]`, `[attr$=v]`, `[attr*=v]`, descendant/`>`/`+`/`~`, comma groups.
+Selectors: `tag`, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `[attr^=v]`, `[attr$=v]`, `[attr*=v]`, descendant/`>`/`+`/`~`, comma groups. `<title>`/`<textarea>` parse as HTML5 RCDATA: text until the matching close tag, entities decoded, internal markup never becomes child elements. `script`/`style` parse as RAWTEXT (no entity decoding).
 
 ## grove.tmpl — template engine
 `import grove.tmpl`
 ```lin
 pub enum Value { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^Value]) Obj(Map[String, ^Value]) }
+pub fun Value.FromStrMap(m: Map[String, String]) -> Value  // object with Str values
+pub fun Value.FromMap(m: Map[String, Value]) -> Value  // object with boxed values
+pub fun Value.FromList(xs: List[Value]) -> Value  // array with boxed values
 pub struct Context { /* private */ }; pub struct Template { /* private */ }
 pub struct RenderOptions { pub autoEscapeHtml: Bool = true; pub strictUndefined: Bool = false; pub limits: limits.Limits = limits.Limits.Default() }
 pub fun Context.New() -> Context
@@ -202,14 +224,14 @@ pub fun Render(src: String, ctx: Context) -> String ! err.GroveError; pub fun Re
 ```
 Syntax: `{{ expr }}` (auto-escaped; `| safe`), `{% if c %}...{% elif c2 %}...{% else %}...{% endif %}`, `{% for x in arr %}...{% else %}...{% endfor %}` (arrays only; `loop.index/index0/first/last/length`), `{# comment #}`, trim with `-` (`{{- -}}`, `{%- -%}`). Paths `a.b.0`; ops `== != < <= > >= and or not && || !`; filters `upper lower trim length default(x) join(sep) replace(old,new) escape safe`.
 
-## grove.testing — diagnostic assertions, temp workspace, snapshots
+## grove.testing — diagnostic assertions, temp workspace, snapshots, loopback HTTP
 `import grove.testing` (assertions take `t: ^std.testing.Test`; errors/ops format expected/actual, line diffs or hex windows before `t.Fail`)
 ```lin
 // Formatters
 pub fun HexByte(b: U8) -> String; pub fun ErrorKindName(kind: err.GroveErrorKind) -> String; pub fun QuoteText(s: String) -> String
 pub fun FormatValue[T](value: T) -> String; pub fun FormatStringDiff(expected: String, actual: String) -> String
 pub fun FormatHexWindow(data: List[U8], offset: I64, radius: I64) -> String; pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String
-// Assertions (Eq/Ne require T: Eq; use EqFormatted for custom structs; Lin 0.19.4 primitives lack ToString trait)
+// Assertions (Eq/Ne require T: Eq; use EqFormatted for custom structs)
 pub fun Eq[T](t: ^testing.Test, actual: T, expected: T, label: String) where T: Eq
 pub fun Ne[T](t: ^testing.Test, actual: T, notExpected: T, label: String) where T: Eq
 pub fun EqFormatted[T](t: ^testing.Test, actual: T, expected: T, label: String, format: (T) -> String) where T: Eq
@@ -232,9 +254,18 @@ pub fun TempWorkspace.Exists(self, relPath: String) -> Bool; pub fun TempWorkspa
 pub fun WriteSnapshotFile(snapshotPath: String, content: String) -> Unit ! err.GroveError
 pub fun ReadSnapshotFile(snapshotPath: String) -> String ! err.GroveError
 pub fun AssertSnapshot(t: ^testing.Test, snapshotPath: String, actual: String, update: Bool)
+// Loopback HTTP fixture (file @file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS))
+pub struct MockRequest { pub method: String; pub path: String; pub headers: Map[String, String]; pub body: String }
+pub struct MockResponse { pub status: I64 = 200; pub contentType: String = "text/plain"; pub headers: Map[String, String] = [:]; pub body: String = "" }
+pub struct LoopbackServer { /* private */ }
+pub fun LoopbackServer.Start(handler: (MockRequest) -> MockResponse) -> LoopbackServer ! err.GroveError  // binds 127.0.0.1:0
+pub fun LoopbackServer.BaseUrl(self) -> String  // "http://127.0.0.1:<port>"
+pub fun LoopbackServer.Port(self) -> I64; pub fun LoopbackServer.RequestCount(self) -> I64
+pub fun LoopbackServer.Close(self)  // idempotent, <500 ms even with zero requests
 ```
+Note: `LoopbackServer` uses the official `std.http.Server` handle; if a file also imports `grove.http` and hits module-name ambiguity with transitive `std.http`, alias one import explicitly (for example `import grove.http as gh`).
 
-## grove.crypto — high-level security primitives
+## grove.crypto — high-level security primitives + hex helpers
 `import grove.crypto`
 ```lin
 // Hashes (lowercase hex)
@@ -244,6 +275,8 @@ pub fun Sha512Hex(data: List[U8]) -> String; pub fun Sha512Text(text: String) ->
 pub fun HmacSha256Hex(key: List[U8], data: List[U8]) -> String; pub fun HmacSha256Text(key: String, text: String) -> String
 pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) -> Bool
 pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool
+// Strict hex helpers (lowercase output; HexDecode accepts upper/lower, rejects odd length/whitespace/non-hex with .InvalidInput)
+pub fun HexEncode(data: List[U8]) -> String; pub fun HexDecode(hex: String) -> List[U8] ! err.GroveError
 // OS CSPRNG (GenerateKey = 32 bytes; RandomBytes n in 1..1_048_576; RandomHex = nBytes*2 hex chars)
 pub fun GenerateKey() -> List[U8] ! err.GroveError; pub fun RandomBytes(n: I64) -> List[U8] ! err.GroveError; pub fun RandomHex(nBytes: I64) -> String ! err.GroveError
 // AEAD: 32-byte key required; fresh random nonce per call; decrypt failure = uniform vague .InvalidInput
@@ -259,15 +292,21 @@ pub fun DeriveKeyHkdf(ikm: List[U8], salt: List[U8], info: String, length: I64) 
 pub fun DeriveKeyPbkdf2(password: String, salt: List[U8], iterations: I64, length: I64) -> List[U8] ! err.GroveError
 // Ed25519 signatures (seed 32B; signature 64B; Verify returns false on malformed/invalid)
 pub struct SigningKey { pub seed: List[U8]; pub publicKey: List[U8] }
+pub fun SigningKey.PublicKeyHex(self) -> String  // 64 lowercase hex chars
 pub fun GenerateSigningKey() -> SigningKey ! err.GroveError
 pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError
 pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool
+pub fun SignHex(seed: List[U8], message: List[U8]) -> String ! err.GroveError  // 128-char lowercase hex signature
+pub fun VerifyHex(publicKeyHex: String, message: List[U8], signatureHex: String) -> Bool  // malformed hex/length -> false
 ```
 
 ## grove.archive — safe ZIP/TAR/TAR.GZ/GZIP utilities
-`import grove.archive` (extraction validates all paths/budgets before writing; symlinks always rejected)
+`import grove.archive` (built-in pure-Lin ZIP codec; no `zip` dependency; extraction validates all paths/budgets before writing; symlinks always rejected)
 ```lin
 pub enum ArchiveFormat { Auto Zip Tar TarGz Gz }
+pub fun ArchiveFormat.Name(self) -> String  // "auto" | "zip" | "tar" | "targz" | "gz"
+pub fun ParseFormat(name: String) -> ArchiveFormat ! err.GroveError  // auto/zip/tar/targz/tar.gz/tgz/gz/gzip, case-insensitive, no trim; invalid -> .InvalidInput
+pub fun ParseArchiveFormat(name: String) -> ArchiveFormat ! err.GroveError  // alias for ParseFormat
 pub struct ArchiveEntry { pub path: String; pub data: List[U8]; pub isDir: Bool = false; pub mode: I64 = 420 }
 // Defaults: maxEntryBytes=64 MiB, maxTotalBytes=256 MiB, maxEntries=10_000, allowSymlinks=false
 pub struct ExtractOptions { pub maxEntryBytes: I64 = limits.DEFAULT_MAX_BYTES; pub maxTotalBytes: I64 = 268_435_456; pub maxEntries: I64 = 10_000; pub allowSymlinks: Bool = false }
@@ -277,11 +316,84 @@ pub fun GzipBytes(data: List[U8]) -> List[U8]; pub fun GunzipBytes(data: List[U8
 pub fun ListEntries(archiveBytes: List[U8], fmt: ArchiveFormat) -> List[String] ! err.GroveError
 pub fun PackBytes(entries: List[ArchiveEntry], fmt: ArchiveFormat) -> List[U8] ! err.GroveError
 pub fun UnpackBytes(archiveBytes: List[U8], fmt: ArchiveFormat, opts: ExtractOptions) -> List[ArchiveEntry] ! err.GroveError
-pub fun PackDir(srcDir: String, outArchivePath: String) -> I64 ! err.GroveError  // .zip/.tar/.tar.gz/.tgz; returns file count
+pub fun PackDir(srcDir: String, outArchivePath: String) -> I64 ! err.GroveError  // .zip/.tar/.tar.gz/.tgz; returns file count; rejects symlinks via fs.Lstat/fs.ReadLink
 pub fun ExtractFile(archivePath: String, destDir: String) -> List[String] ! err.GroveError
 pub fun ExtractFileWith(archivePath: String, destDir: String, opts: ExtractOptions) -> List[String] ! err.GroveError
 ```
-Rules: paths reject empty, absolute, `..`, backslash, Windows drive/colon, NUL/control; ZIP declared sizes prechecked then actual inflate bounded per remaining budget with CRC/size checks (published `zip 0.1.0` lacks `ReadEntryWithLimit`/`IsSymlink`, so Grove parses local headers itself); TAR.GZ gunzip bounded by `maxTotalBytes + maxEntries * 1024`; raw GZIP single-stream; `PackDir` caps depth 128, 10,000 entries, 64 MiB/file, and cannot distinguish symlinks (Lin 0.19.4 `std.fs` lacks `lstat`).
+Rules: paths reject empty, absolute, `..`, backslash, Windows drive/colon, NUL/control. ZIP uses in-tree EOCD/central-directory/local-header parsing with LFH/CD consistency checks, bounded deflate (`gzip.DeflateDecompressWithLimit`), CRC32 (`std.hash.Crc32`) and size checks; encrypted ZIP -> `.Unsupported`. TAR.GZ gunzip bounded by `maxTotalBytes + maxEntries * 1024`; raw GZIP is a single stream. `PackDir` caps depth 128, 10,000 entries, 64 MiB/file and rejects real file symlinks, directory symlinks, and symlinked roots with `.Unsupported`; extraction rejects symlink entries and `allowSymlinks=true` with `.Unsupported`.
+
+## grove.log — zero-dependency structured logger (Pretty + NDJSON)
+`import grove.log`
+```lin
+pub enum Level { Trace Debug Info Warn Error }
+pub fun Level.Parse(s: String) -> Level ! err.GroveError  // ASCII case-insensitive, trims; trace/debug/info/warn/warning/error; else .InvalidInput
+pub fun Level.Name(self) -> String  // "TRACE" | "DEBUG" | "INFO" | "WARN" | "ERROR"
+pub fun Level.Rank(self) -> I64  // 0..4
+pub enum LogFormat { Pretty Json }
+pub struct Field { pub key: String; pub value: String; pub isRawJson: Bool = false }
+pub fun Str(key: String, val: String) -> Field; pub fun Int(key: String, val: I64) -> Field; pub fun Float(key: String, val: F64) -> Field; pub fun Bool(key: String, val: Bool) -> Field; pub fun Err(e: err.GroveError) -> Field  // key="error", value=e.ToString()
+pub struct LogOptions { pub level: Level = .Info; pub format: LogFormat = .Pretty; pub color: Bool = true; pub utc: Bool = true; pub offsetSec: I32 = 0; pub maxRecordBytes: I64 = 65_536 }
+pub fun LogOptions.Default() -> LogOptions  // Info/Pretty/color on/UTC/64 KiB
+pub fun LogOptions.Json() -> LogOptions  // Info/Json/color off/UTC/64 KiB
+pub struct Logger { /* private */ }
+pub fun Logger.New(opts: LogOptions) -> Logger ! err.GroveError  // stderr sink; validates maxRecordBytes > 0 and offsetSec -86400..86400
+pub fun Logger.NewWithWriter(opts: LogOptions, w: dyn io.Writer) -> Logger ! err.GroveError  // all targets; value-type writers box-copy, capture sinks should hold ^List[U8]
+pub fun Logger.With(self, fields: ...Field) -> Logger  // immutable derived context (clones fields, no aliasing)
+pub fun Logger.WithFields(self, fields: List[Field]) -> Logger
+pub fun Logger.WithLevel(self, level: Level) -> Logger
+pub fun Logger.Enabled(self, level: Level) -> Bool
+pub fun Logger.Log(self, level: Level, msg: String, fields: ...Field)
+pub fun Logger.LogFields(self, level: Level, msg: String, fields: List[Field])
+pub fun Logger.Trace(self, msg: String, fields: ...Field); pub fun Logger.Debug(self, msg: String, fields: ...Field); pub fun Logger.Info(self, msg: String, fields: ...Field); pub fun Logger.Warn(self, msg: String, fields: ...Field); pub fun Logger.Error(self, msg: String, fields: ...Field)
+// Global default logger shortcuts (all @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS))
+pub fun SetDefault(logger: Logger)
+pub fun Trace(msg: String, fields: ...Field); pub fun Debug(msg: String, fields: ...Field); pub fun Info(msg: String, fields: ...Field); pub fun Warn(msg: String, fields: ...Field); pub fun Error(msg: String, fields: ...Field)
+```
+Pretty layout: `HH:MM:SS.mmm LEVEL message key=value ...`; timestamp ANSI 90; fixed 5-byte badge (TRACE gray 90 / DEBUG cyan 36 / INFO green 32 / WARN yellow 33 / ERROR bold red 1;31, `INFO `/`WARN ` padded); message/fields escaped to one physical line; fields soft `2;37m`; `NO_COLOR` non-empty or `color=false` yields plain but identical visible alignment. JSON: strict single-line NDJSON with `time`/`level`/`msg`; fields deduped (last value wins, first-seen order), reserved keys moved to `field.time`/`field.level`/`field.msg`; `Int`/`Float`/`Bool` emitted as native JSON scalars; `NaN`/`±Inf` -> `null`; invalid raw tokens quoted safely; `maxRecordBytes` includes trailing newline, truncates on UTF-8 boundary with `...(truncated)`; whole record written under a write lock (no interleaving).
+
+## grove.web — FastAPI/Flask-style web framework on router + std.http.Server
+`import grove.web` (`@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)`)
+```lin
+pub struct ServerOptions { pub addr: String = "127.0.0.1:8080"; pub limits: limits.Limits = limits.Limits.Default(); pub maxBodyBytes: I64 = 10_485_760; pub readTimeoutMs: I64 = 15_000; pub writeTimeoutMs: I64 = 15_000; pub exposeInternalErrors: Bool = false }
+pub struct CorsOptions { pub allowOrigins: List[String] = []; pub allowMethods: List[String] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]; pub allowHeaders: List[String] = ["Content-Type", "Authorization"]; pub allowCredentials: Bool = false; pub maxAgeSeconds: I64 = 600 }
+pub type Handler = (^Context) -> Unit ! err.GroveError
+pub type Middleware = (^Context, Handler) -> Unit ! err.GroveError
+pub struct TestRequest { pub method: String = "GET"; pub path: String = "/"; pub headers: Map[String, String] = [:]; pub body: List[U8] = [] }
+pub struct TestResponse { pub status: I64; pub headers: Map[String, String]; pub body: List[U8] }
+pub fun TestResponse.Text(self) -> String; pub fun TestResponse.Header(self, name: String) -> ?String
+pub struct RunningServer { /* private */ }
+pub fun RunningServer.Addr(self) -> String  // actual bound listen address, e.g. "127.0.0.1:54321"
+pub fun RunningServer.BaseUrl(self) -> String  // "http://127.0.0.1:54321"
+pub fun RunningServer.Close(self)  // closes official std.http.Server handle, joins accept loop, idempotent, <500 ms
+pub struct App { /* private */ }; pub struct Group { /* private */ }; pub struct Context { /* private */ }
+pub fun App.New() -> App
+pub fun App.NewWith(opts: ServerOptions) -> App ! err.GroveError  // invalid maxBodyBytes/timeouts/addr/limits -> .InvalidConfig
+pub fun App.Use(var self, mw: Middleware); pub fun App.Group(var self, prefix: String) -> Group
+pub fun App.Get(var self, pattern: String, h: Handler); pub fun App.Post(var self, pattern: String, h: Handler); pub fun App.Put(var self, pattern: String, h: Handler); pub fun App.Patch(var self, pattern: String, h: Handler); pub fun App.Delete(var self, pattern: String, h: Handler)
+pub fun App.Static(var self, urlPrefix: String, rootDir: String) -> Unit ! err.GroveError  // rejects symlink/non-dir/missing root
+pub fun App.Dispatch(self, req: TestRequest) -> TestResponse  // zero-port full pipeline test client
+pub fun App.Start(self) -> RunningServer ! err.GroveError  // supports "127.0.0.1:0", hostnames, bracketed IPv6
+pub fun App.Serve(self) -> Unit ! err.GroveError  // bind and serve until closed
+pub fun Group.Use(var self, mw: Middleware); pub fun Group.Group(var self, prefix: String) -> Group
+pub fun Group.Get(var self, pattern: String, h: Handler); pub fun Group.Post(var self, pattern: String, h: Handler); pub fun Group.Put(var self, pattern: String, h: Handler); pub fun Group.Patch(var self, pattern: String, h: Handler); pub fun Group.Delete(var self, pattern: String, h: Handler)
+pub fun Context.Method(self) -> String; pub fun Context.Path(self) -> String; pub fun Context.Param(self, name: String) -> String  // absent -> ""
+pub fun Context.Query(self, name: String) -> ?String; pub fun Context.QueryOr(self, name: String, fallback: String) -> String; pub fun Context.Header(self, name: String) -> ?String
+pub fun Context.BodyBytes(self) -> List[U8] ! err.GroveError; pub fun Context.BodyText(self) -> String ! err.GroveError; pub fun Context.BodyJson(self) -> json.JsonValue ! err.GroveError  // strict std.json; over limit -> .LimitExceeded
+pub fun Context.Set(var self, key: String, val: String); pub fun Context.Get(self, key: String) -> ?String
+pub fun Context.SetHeader(var self, name: String, value: String) -> Unit ! err.GroveError  // rejects CR/LF/NUL/control bytes
+pub fun Context.Status(var self, code: I64)  // out of 100..599 -> 500
+pub fun Context.Text(var self, code: I64, text: String); pub fun Context.Html(var self, code: I64, html: String); pub fun Context.Json(var self, code: I64, val: json.JsonValue); pub fun Context.JsonRaw(var self, code: I64, rawJson: String); pub fun Context.Bytes(var self, code: I64, contentType: String, data: List[U8])
+pub fun Context.Redirect(var self, code: I64, location: String) -> Unit ! err.GroveError  // code 300..399; rejects CR/LF/NUL/control bytes
+pub fun Context.NoContent(var self)  // 204, clears Content-Type/Length
+// Built-in middleware
+pub fun RequestIdMiddleware() -> Middleware  // propagates/generates safe X-Request-Id, stores req_id
+pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware  // logs "http_request" with method/path/status/latency_ms/req_id
+pub fun SecurityHeadersMiddleware() -> Middleware  // nosniff, DENY, no-referrer
+pub fun CorsMiddleware(opts: CorsOptions) -> Middleware ! err.GroveError  // wildcard+credentials -> .InvalidConfig; preflight 204 + Vary: Origin
+pub fun BodyLimitMiddleware(maxBytes: I64) -> Middleware ! err.GroveError  // maxBytes <= 0 -> .InvalidConfig; over limit -> 413
+pub fun RecoveryMiddleware(exposeInternal: Bool) -> Middleware  // panic -> 500 (detail hidden unless true)
+```
+Pipeline: router -> Context -> app middleware (registration order) -> group middleware -> body-limit guard -> handler -> error mapping (`InvalidInput`/`Parse` -> 400, `NotFound` -> 404, `LimitExceeded` -> 413, `Timeout` -> 504, `Unsupported` -> 415, other -> 500) + panic recovery -> response. `exposeInternalErrors=false` returns `{"error":"internal server error"}` without internal paths/details. Static serving rejects `..`/encoded traversal/backslash/NUL/control/drive-colon/symlinks via `fs.Lstat`/`fs.ReadLink` (403), missing/dir -> 404 (no listing), oversized -> 413, re-checks final `Lstat` after read. `Dispatch` and real `std.http.Server` share the same pipeline; 8-coroutine concurrent dispatch is race-safe.
 
 ## Recipes (10–15 lines each)
 
@@ -299,7 +411,7 @@ pub fun Main() -> I64 ! err.GroveError {
 }
 ```
 
-### 2. Config load + env override + typed accessors
+### 2. Config load + env override + strict accessors
 ```lin
 import grove.config
 import grove.err
@@ -308,7 +420,12 @@ pub fun Main() -> I64 ! err.GroveError {
 	let cfg = try config.Load("app.toml")
 	let c = cfg.WithEnv("APP_")
 	let host = c.StrOr("server.host", "127.0.0.1")
-	Println(host + ":" + I64ToString(c.IntOr("server.port", 8080)))
+	let port = match c.IntStrict("server.port") {
+		.Ok(.Some(v)) => v
+		.Ok(.None) => 8080
+		.Err(e) => return .Err(e)
+	}
+	Println(host + ":" + I64ToString(port))
 	.Ok(0)
 }
 ```
@@ -319,7 +436,7 @@ import grove.cli
 import grove.err
 
 fun Main() -> I64 {
-	let app = cli.App.New("greet", "0.2.1", "Greet someone").Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" }).Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
+	let app = cli.App.New("greet", "0.2.2", "Greet someone").Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" }).Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
 	app.RunArgs(["--loud", "grove"], (m) => {
 		let name = match m.Arg("name") {
 			.Ok(v) => v
@@ -332,7 +449,7 @@ fun Main() -> I64 {
 }
 ```
 
-### 4. In-place Canvas: gradient, rounded rect, AA line/circle, save
+### 4. In-place Canvas: gradient, rounded rect, AA line/circle, ASCII text, save
 ```lin
 import grove.err
 import grove.img
@@ -343,6 +460,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
 	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgba(255, 190, 60, 230))
 	c.DrawCircleAA(128.0, 80.0, 34.0, img.Color.Rgba(80, 200, 255, 220))
+	c.DrawAsciiText(40, 64, "GROVE", 2, img.Color.White())
 	let out = try c.IntoImage()
 	try out.Save("out.png")
 	Println("saved out.png")
@@ -350,7 +468,25 @@ pub fun Main() -> I64 ! err.GroveError {
 }
 ```
 
-### 5. HTML parse/select + template + datetime
+### 5. TrueType text with smooth AA + MeasureText alignment
+```lin
+import grove.err
+import grove.img
+
+pub fun Main() -> I64 ! err.GroveError {
+	let f = try img.LoadFont("DejaVuSans.ttf")
+	var c = try img.Canvas.New(320, 120, img.Color.Black())
+	let dims = img.MeasureText(f, 32.0, "Grove")
+	let x = (320 - dims.0) / 2
+	let y = (120 - dims.1) / 2
+	try c.DrawText(f, x, y, 32.0, img.Color.White(), "Grove")
+	let out = try c.IntoImage()
+	try out.Save("text.png")
+	.Ok(0)
+}
+```
+
+### 6. HTML parse/select + template + datetime
 ```lin
 import grove.datetime
 import grove.err
@@ -366,16 +502,115 @@ pub fun Main() -> I64 ! err.GroveError {
 }
 ```
 
+### 7. Structured logger (Pretty + derived fields)
+```lin
+import grove.err
+import grove.log
+
+pub fun Main() -> I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions{ level: .Debug; format: .Pretty })
+	let req = logger.With(log.Str("svc", "api"))
+	req.Info("started", log.Int("port", 8080), log.Bool("tls", false))
+	req.Debug("request", log.Str("path", "/health"), log.Int("ms", 2))
+	.Ok(0)
+}
+```
+
+### 8. Web app with routes, group, middleware, Dispatch, Start/Close
+```lin
+import grove.err
+import grove.log
+import grove.web
+import std.json
+
+pub fun Main() -> I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions{ level: .Info; format: .Json })
+	var app = web.App.New()
+	app.Use(web.RequestIdMiddleware())
+	app.Use(web.AccessLogMiddleware(logger))
+	app.Get("/health", (ctx: ^web.Context) => {
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("status", json.JsonValue.Str("ok"))
+		ctx.Json(200, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+	let resp = app.Dispatch(web.TestRequest{ method: "GET"; path: "/health" })
+	Println(resp.Text())
+	let srv = try app.Start()
+	Println(srv.BaseUrl())
+	srv.Close()
+	.Ok(0)
+}
+```
+
+### 9. HTTP Keep-Alive client + loopback fixture
+```lin
+import grove.err
+import grove.http
+import grove.testing
+
+pub fun Main() -> I64 ! err.GroveError {
+	let srv = try testing.LoopbackServer.Start((req: testing.MockRequest) => testing.MockResponse{ body: "ok:" + req.path })
+	let client = try http.Client.New(http.ClientOptions{ pool: http.PoolOptions{ maxIdlePerHost: 4 } })
+	let r1 = try client.Get(srv.BaseUrl() + "/a")
+	let r2 = try client.Get(srv.BaseUrl() + "/b")
+	Println(r1.Text() + "|" + r2.Text() + "|idle=" + I64ToString(client.IdleConnectionCount()))
+	client.CloseIdleConnections()
+	srv.Close()
+	.Ok(0)
+}
+```
+
+### 10. Crypto hex + Ed25519 hex helpers
+```lin
+import grove.crypto
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	let sk = try crypto.GenerateSigningKey()
+	let msg: List[U8] = [104u8, 105u8]
+	let sig = try crypto.SignHex(sk.seed, msg)
+	let pubHex = sk.PublicKeyHex()
+	let ok = if crypto.VerifyHex(pubHex, msg, sig) { "true" } else { "false" }
+	Println(pubHex + " " + sig + " ok=" + ok)
+	let decoded = try crypto.HexDecode("0AFF")
+	Println(crypto.HexEncode(decoded))
+	.Ok(0)
+}
+```
+
+### 11. Archive format parse + built-in ZIP round-trip
+```lin
+import grove.archive
+import grove.err
+
+pub fun Main() -> I64 ! err.GroveError {
+	let fmt = try archive.ParseFormat("tar.gz")
+	Println(fmt.Name())
+	let entries = [archive.ArchiveEntry{ path: "docs/hello.txt"; data: [104u8, 105u8] }]
+	let zip = try archive.PackBytes(entries, .Zip)
+	let out = try archive.UnpackBytes(zip, .Auto, archive.ExtractOptions.Default())
+	Println("entries=" + I64ToString(out.Len()))
+	.Ok(0)
+}
+```
+
 ## Performance Benchmarks
 
-- 6 official `@Bench` suites cover `img`, `html`, `tmpl`, `crypto`, `archive`, `cli`; run per module with `lin bench src/<mod> --time 200ms --samples 5` (official `lin 0.19.4`). Measured medians and alloc metrics are in `README.md` -> Performance Baselines.
+- 9 official `@Bench` suites cover `img`, `html`, `tmpl`, `crypto`, `archive`, `cli`, `log`, `http`, `web`; run per module with `lin bench src/<mod> --samples 5 --time 200ms` (isolated official Lin `0.20.2`). `lin bench .` reports zero benchmarks in this package layout.
+- Key measured medians (host-load sensitive; see README Performance Baselines for full table and caveats): log disabled `27.6–31.4 ns / 0 B / 0 allocs`; log Pretty `5.3 us / 2a`; log JSON `4.3–5.1 us / 2a`; HTTP keep-alive reuse `216–249 us` vs new `270–319 us`; HTTPS keep-alive `0.48–0.66 ms` vs new `16.7–22.5 ms`; Canvas200Shapes512 `8.6–10.2 ms / 0 B / 0 allocs`; DrawAsciiText512 `1.9–3.4 ms / 0 B / 0 allocs`; DrawTextTrueType512 `10.5–12.4 ms / ~2550a`; web Dispatch JSON `14.0 us / 20a`, param `14.3 us / 23a`, middleware `27.2 us / 35a`, static `54.1 us / 37a`, not-found `11.8 us / 19a`.
+- Dependency-publication caveat: published `crypto 0.1.7` wraps `hmac` (SHA256 64 KiB `4.4–4.5 ms`) and built-in ZIP uses published `gzip 0.2.3` (ZipRoundTrip `10.3–11.6 ms`, TarGz `4.4 ms`); Stage 0 dependency perf commits not yet published.
 
 ## Known Limitations (0.2.x)
 
-- `grove.img` text drawing (`LoadFont`, `MeasureText`, `DrawText`) is still deferred beyond `0.2.1` after `lin-community/font` index registration (`linlang-dev/packages#37`); no font dependency. Shapes/Canvas only. `Canvas.IntoImage` consumes the canvas (later draw calls are no-ops, `ToImage`/`IntoImage` return `.InvalidInput`); use `ToImage` for a non-consuming copy.
-- `grove.http` is HTTP/1.1 + TLS 1.3 only: no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`).
-- `grove.config.WithEnv` only overrides existing leaf paths (Lin 0.19.x `std.os` has no `Environ()`); use `WithEnvKeys`/`WithEnvMap` for new keys. `LoadFiles` uses default limits.
-- `grove.html` is a tolerant parser, not a full HTML5 tree builder; `grove.datetime` uses fixed offsets only (`0001..9999`, no tzdb/DST); `grove.tmpl` has no inheritance/include/macros or map iteration.
-- `grove.archive`: published `zip 0.1.0` lacks `ReadEntryWithLimit`/`IsSymlink` (Grove parses ZIP local headers, inflates with bounded gzip + CRC/size check, and detects symlinks from external attributes); published floors are `tar 0.1.6`/`gzip 0.2.1` (below spec targets `tar >=0.1.7`/`gzip >=0.2.2`). Lin 0.19.4 `std.fs` lacks `lstat`, so `PackDir` cannot distinguish symlinks from targets before traversal (broken links skipped); extraction always rejects symlink entries, and `allowSymlinks=true` is rejected with `.Unsupported`.
-- `grove.testing.Eq` requires `T: Eq` (Lin 0.19.4 primitives lack `ToString` trait impls, `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` for custom structs. `grove.crypto` ships Ed25519 only; AEAD uses XChaCha20-Poly1305 (`Encrypt`/`Decrypt`) or AES-256-GCM (`EncryptAesGcm`/`DecryptAesGcm`), requires 32-byte keys with random nonces and uniform `.InvalidInput` decrypt failures; PBKDF2 enforces `iterations >= 10_000`. `grove.cli` `Panel`/`KeyValue`/`Divider` measure display width via `table.DisplayWidth` (CJK + ANSI safe) and honor `NO_COLOR`.
-- Lin 0.19.x: `lin test --no-cache .` does not recurse into submodule test dirs; run per `src/<mod>`. Baseline is Lin `0.19.x` (`>=0.19.3`, verified on `0.19.4`), not 0.20-dev APIs.
+- `grove.img`: ASCII text is single-line 5×7 (`0x20..0x7E`, non-ASCII `?`, scale `1..16`); TrueType text is single-line smooth-AA via `font >=0.1.1` with no shaping/kerning/wrapping; `Canvas.IntoImage` consumes the canvas (`ToImage` copies).
+- `grove.http`: HTTP/1.1 + TLS 1.3 only; no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`); pool never reuses close-delimited/`Connection: close` connections and never replays non-idempotent methods; strict JSON (duplicate keys/trailing commas/control bytes/trailing garbage rejected); no YAML.
+- `grove.web`: no ORM/session/OpenAPI/HTTP2/WebSocket/SSE/ACME; buffered responses capped at 10 MiB default; static serving rejects symlinks and never lists directories; CORS rejects wildcard+credentials; internal errors hidden by default.
+- `grove.log`: flat `Field` key/value model; Pretty/NDJSON only; non-fallible sink writes; UTF-8-safe truncation at `maxRecordBytes`; global helpers gated by process+threads; no async sink/sampling/rotation.
+- `grove.config.WithEnv` only overrides existing leaf paths (no `std.os.Environ()` in 0.20.x); use `WithEnvKeys`/`WithEnvMap` for new keys; `LoadFiles` uses default limits.
+- `grove.html` is a tolerant parser, not a full HTML5 tree builder; `<title>`/`<textarea>` are RCDATA and `script`/`style` RAWTEXT; entity table limited to `amp`/`lt`/`gt`/`quot`/`apos`/`nbsp` plus numeric references.
+- `grove.datetime` uses fixed offsets only (`0001..9999`, no tzdb/DST); `grove.tmpl` has no inheritance/include/macros or map iteration.
+- `grove.archive`: built-in pure-Lin ZIP replaces `lin-community/zip`; encrypted entries and symlink entries rejected; `PackDir` rejects real file/dir symlinks and symlinked roots via `fs.Lstat`/`fs.ReadLink`; floors `tar >=0.1.8`, `gzip >=0.2.3`.
+- `grove.testing.Eq` requires `T: Eq` (Lin primitives lack `ToString` trait impls, `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` for custom structs. `LoopbackServer` requires `HAS_NET && HAS_THREADS`.
+- `grove.crypto`: Ed25519 only; AEAD uses XChaCha20-Poly1305 (`Encrypt`/`Decrypt`) or AES-256-GCM (`EncryptAesGcm`/`DecryptAesGcm`), requires 32-byte keys with random nonces and uniform `.InvalidInput` decrypt failures; PBKDF2 enforces `iterations >= 10_000`; `HexDecode` is strict.
+- Lin 0.20.x: `lin test --no-cache .` does not recurse into submodule test dirs; run per `src/<mod>`. `lin bench .` reports 0 benchmarks; run per module. Baseline is Lin `>=0.20.0` (verified on official `0.20.2`), not 0.21-dev APIs.
