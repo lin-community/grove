@@ -1,0 +1,39 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BenchPayload(n: I64, seed: I64) -> List[U8] {
+	let out: List[U8] = []
+	var i: I64 = 0
+	for i < n {
+		out.Push((i * 31 + seed & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+@Bench
+fun BenchSha256_64KiB(b: ^testing.Bench) {
+	let data = BenchPayload(65536, 7)
+	b.SetBytes(65536)
+	b.Iter(() => { b.Keep(Sha256Hex(data)) })
+}
+
+@Bench
+fun BenchXChaCha20EncryptDecrypt_4KiB(b: ^testing.Bench) {
+	let key = BenchPayload(32, 11)
+	let plaintext = BenchPayload(4096, 19)
+	let aad: List[U8] = []
+	b.SetBytes(4096)
+	b.Iter(() => {
+		match Encrypt(key, plaintext, aad) {
+			.Ok(ct) => {
+				match Decrypt(key, ct, aad) {
+					.Ok(pt) => b.Keep(pt.Len())
+					.Err(_) => {}
+				}
+			}
+			.Err(_) => {}
+		}
+	})
+}

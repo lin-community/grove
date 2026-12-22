@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified configuration, CLI toolkit, image I/O and processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.2.0` — 12 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。
+> 状态：`0.2.0` — 12 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。下一版本 `0.2.1` 新增下列 API 亮点（`lin.toml` 在发版 bump 前仍保持 `0.2.0`）。
 
 ## 安装
 
@@ -23,11 +23,11 @@ Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, u
 | :--- | :--- |
 | `grove` | 包版本元信息（`VERSION`、`Version()`） |
 | `grove.err` | 统一 `GroveError` / `GroveErrorKind` 错误模型 |
-| `grove.limits` | 保守安全上限、`Limits` 校验与有界文件读取 |
-| `grove.http` | 纯 Lin HTTP/1.1 + TLS 1.3 客户端（`Client`、`RequestBuilder`、`Response`、`Headers`） |
+| `grove.limits` | 保守安全上限、`Limits` 校验与有界文件读取（批量追加读取块） |
+| `grove.http` | 纯 Lin HTTP/1.1 + TLS 1.3 客户端（`Client`、`RequestBuilder`、`Response`、`Headers`）及一行式 `GetText`/`GetJson`/`PostJsonDecode` 辅助 |
 | `grove.config` | 统一 TOML / YAML / 严格 JSON / `.env` 配置加载，点分路径、合并与环境覆盖 |
-| `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）与终端 UI、无头交互提示 |
-| `grove.img` | 统一 RGBA8 `Image`、PNG/JPEG/WebP 编解码、变换与图形绘制（`Color`、`Image`） |
+| `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）、`NO_COLOR` 感知终端 UI（`Panel`、`KeyValue`、`Divider`）、无头交互提示与 `App.RunArgs`/`App.Run` 运行器 |
+| `grove.img` | 统一 RGBA8 `Image` + 原地零拷贝 `Canvas`、PNG/JPEG/WebP 编解码、变换与图形绘制（抗锯齿线/圆、圆角矩形、渐变） |
 | `grove.datetime` | 前推格里高利 `Date`/`Time`/`Span`、固定 `Offset`、`DateTime` 解析/格式化/运算 |
 | `grove.html` | 容错 HTML 解析、arena DOM（`Document`、`Element`）、CSS 选择器匹配与实体处理 |
 | `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件与过滤器 |
@@ -36,6 +36,31 @@ Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, u
 | `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算 |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 需要 `HAS_NET`；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
+
+## 0.2.1 新增亮点
+
+- **原地零拷贝画布（`grove.img`）**：`Canvas.New`/`NewWith` 持有可变 RGBA8 缓冲，绘制方法全部原地修改、不再每画一个图元就整图拷贝。`Canvas.ToImage()` 返回拷贝后的 `Image` 且画布仍可继续绘制；`Canvas.IntoImage()` 零拷贝转移所有权并将画布标记为已消费，后续调用被拒绝/安全 no-op，杜绝与不可变 `Image` 的别名。新增不可变 `Image` 包装：`FillCircle`、`FillRoundedRect`、`FillLinearGradient`、`DrawLineAA`、`DrawCircleAA`（全部复用 Canvas 光栅实现）。
+- **现代终端 UI + 零样板运行器（`grove.cli`）**：`ColorEnabled()` 遵循 https://no-color.org/（`NO_COLOR` 非空时关闭 ANSI，`Success`/`Warn`/`Error`/`Info`/`Muted`/`Bold` 自动降级纯文本）。`Panel`/`PanelWith`、`KeyValue`、`Divider` 统一用 `table.DisplayWidth` 计算显示宽度，中文与 ANSI 颜色精确对齐。`Ask`/`Confirm`/`Select` 封装 stdout/stdin 提示；`UiReadLine` 单行上限 64 KiB。`App.StyledHelpText`、`App.RunArgsWith`、`App.RunArgs`、`App.Run` 提供标准退出码（解析错误 `2`、帮助/版本 `0`、handler 错误 `1`）。
+- **HTTP 一行直达（`grove.http`）**：`GetText`、`GetJson`、`PostJsonDecode` 复用 `Client.Default()` + `EnsureOk`；两个 JSON 辅助返回 `std.json.JsonValue`。
+- **不可变模板上下文（`grove.tmpl`）**：`Context.WithStr/WithInt/WithFloat/WithBool/WithValue/WithList/WithMap` 拷贝 vars 映射并返回新 `Context`（无别名污染）；既有 `Set*` 原地方法 100% 兼容。
+- **更快的受限读取（`grove.limits`）**：`ReadFileBounded` 对每个 32 KiB 块使用批量 `AppendSlice`，替代逐字节循环。
+- **性能基准锁**：6 个 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`）——见[性能基线](#性能基线)。
+
+```lin
+import grove.err
+import grove.img
+
+pub fun Main() -> I64 ! err.GroveError {
+	var c = try img.Canvas.New(256, 160, img.Color.Black())
+	c.FillLinearGradient(0, 0, 256, 160, img.Color.Rgb(30, 50, 120), img.Color.Rgb(220, 120, 40), true)
+	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
+	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgb(255, 190, 60))
+	let out = try c.IntoImage()
+	try out.Save("canvas.png")
+	Println("saved canvas.png")
+	.Ok(0)
+}
+```
 
 ## 快速上手
 
@@ -189,11 +214,11 @@ pub fun Main() -> I64 ! err.GroveError {
 
 更完整的逐模块示例位于 [`examples/`](examples/)：
 
-- `examples/01_http_json.lin` — HTTP 客户端选项与严格 JSON 响应解析
+- `examples/01_http_json.lin` — `http.GetJson` / `GetText` / `PostJsonDecode` 一行式调用
 - `examples/02_config_env.lin` — 可选 TOML 配置 + `APP_*` 环境变量覆盖
-- `examples/03_cli_tool.lin` — 声明式 CLI 应用、子命令与自动帮助
-- `examples/04_image_shapes.lin` — 图像创建、图形绘制、缩放/翻转与 PNG 保存
-- `examples/05_html_tmpl_datetime.lin` — HTML 解析、模板渲染与日期时间格式化
+- `examples/03_cli_tool.lin` — `App.RunArgs` 运行器配合 `Panel` / `KeyValue` 摘要
+- `examples/04_image_shapes.lin` — `Canvas` 渐变、圆角矩形、抗锯齿线/圆、`IntoImage` 与保存 PNG
+- `examples/05_html_tmpl_datetime.lin` — HTML 解析、不可变 `Context.WithStr` 链与日期时间格式化
 
 面向 AI 编程请见 [`llms.txt`](llms.txt)（经源码核对的精简 API 签名与可跑食谱）。按模块导出完整文档：
 
@@ -203,7 +228,7 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 
 ## 已知限制
 
-- **`grove.img` 的文字绘制延后至 `0.1.1`。** `0.1.0` 不提供 `LoadFont`、`MeasureText`、`DrawText`，需等待 `font` 包索引注册（`linlang-dev/packages#37`）通过后再补入；`0.1.0` 不包含 `lin-community/font` 依赖。基础图形绘制（`FillRect`、`DrawRect`、`DrawLine`、`DrawCircle`）已可用。
+- **`grove.img` 的文字绘制仍延后。** `0.2.1` 不提供 `LoadFont`、`MeasureText`、`DrawText`，需等待 `font` 包索引注册（`linlang-dev/packages#37`）通过后再补入；不包含 `lin-community/font` 依赖。图形绘制与 `Canvas`（`FillRect`、`DrawRect`、`DrawLine`、`FillCircle`、`DrawCircle`、`FillRoundedRect`、`FillLinearGradient`、`DrawLineAA`、`DrawCircleAA`）已可用。`Canvas.IntoImage` 会消费画布，需保留画布时请用 `ToImage` 拷贝。
 - **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。
 - **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
@@ -226,8 +251,37 @@ lin check --deny-warnings .
 for m in err limits http config cli img datetime html tmpl testing crypto archive; do
   lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
 done
+for m in http img crypto testing archive cli; do lin test --no-cache --race src/$m || exit 1; done
+for m in img html tmpl crypto archive cli; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
+
+## 性能基线
+
+2026-12-22 使用隔离官方 **Lin 0.19.4**（`aarch64-macos`）、`--samples 5`、`--time 200ms` 实测：
+
+```bash
+for m in img html tmpl crypto archive cli; do
+  lin bench src/$m --time 200ms --samples 5
+done
+```
+
+| 基准 | 模块 | 中位数 (ns/op) | 均值 | 吞吐 | B/op | allocs/op |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| `BenchCanvas200Shapes512` | `img` | 6,300,000 (6.3 ms) | 6.4 ms | 157.7 MB/s | 0 B | 0 |
+| `BenchResizeBilinear256To128` | `img` | 2,100,000 (2.1 ms) | 2.1 ms | 118.5 MB/s | 67.2 KB | 8 |
+| `BenchPngRoundTrip256` | `img` | 108,800,000 (108.8 ms) | 108.7 ms | 2.3 MB/s | 15.5 MB | 13354 |
+| `BenchFillLinearGradient512` | `img` | 10,700,000 (10.7 ms) | 10.7 ms | 93.6 MB/s | 0 B | 0 |
+| `BenchHtmlParseDocument` | `html` | 1,100,000 (1.1 ms) | 1.1 ms | 3.7 MB/s | 181.2 KB | 1761 |
+| `BenchHtmlSelectDescendant` | `html` | 494,200 (494.2 us) | 493.9 us | — | 43.2 KB | 655 |
+| `BenchTmplRenderList100` | `tmpl` | 879,300 (879.3 us) | 918.7 us | — | 168.4 KB | 1915 |
+| `BenchSha256_64KiB` | `crypto` | 1,900,000 (1.9 ms) | 1.9 ms | 33.2 MB/s | 3 B | 0 |
+| `BenchXChaCha20EncryptDecrypt_4KiB` | `crypto` | 1,300,000 (1.3 ms) | 1.3 ms | 3.1 MB/s | 106.5 KB | 173 |
+| `BenchZipRoundTrip` | `archive` | 1,800,000 (1.8 ms) | 1.8 ms | 8.8 MB/s | 507.8 KB | 294 |
+| `BenchTarGzRoundTrip` | `archive` | 4,300,000 (4.3 ms) | 4.3 ms | 3.7 MB/s | 1.4 MB | 558 |
+| `BenchCliParseAndRenderPanelTable` | `cli` | 10,000 (10.0 us) | 10.1 us | 1.9 MB/s | 1.9 KB | 18 |
+
+两个零拷贝 `Canvas` 基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。请在目标主机运行同一命令刷新基线；保持 6 个 `*_bench_test.lin` 随常规测试发现共同编译通过。
 
 ## 许可证
 

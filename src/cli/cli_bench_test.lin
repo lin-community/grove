@@ -1,0 +1,38 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchCliParseAndRenderPanelTable(b: ^testing.Bench) {
+	let app = App.New("notes", "0.2.0", "Bench CLI").Flag(FlagSpec{
+		name: "verbose"
+		short: "v"
+		kind: .Bool
+		help: "verbose output"
+	}).Subcommand(Command.New("add", "Add a note").Flag(FlagSpec{ name: "tag"; help: "Note tag" }).Arg(ArgSpec{ name: "text"; help: "Note text" }))
+	let argv = ["add", "--tag", "work", "buy", "milk"]
+	b.SetBytes(4 + 5 + 4 + 3 + 4)
+	b.Iter(() => {
+		match app.ParseArgs(argv) {
+			.Ok(m) => {
+				let cmd = match m.Subcommand() {
+					.Some(v) => v
+					.None => "none"
+				}
+				let text = match m.Arg("text") {
+					.Ok(v) => v
+					.Err(_) => ""
+				}
+				let pairs: List[KeyVal] = []
+				pairs.Push(KeyVal{ key: "command"; value: cmd })
+				pairs.Push(KeyVal{ key: "tag"; value: m.StrOr("tag", "general") })
+				pairs.Push(KeyVal{ key: "verbose"; value: m.Bool("verbose").ToString() })
+				pairs.Push(KeyVal{ key: "text"; value: text })
+				let card = Panel("Summary", KeyValue(pairs))
+				let table = RenderTable(["name", "value"], [["notes", "ready"], ["mode", "bench"]])
+				b.Keep(card.Len() + table.Len())
+			}
+			.Err(_) => {}
+		}
+	})
+}

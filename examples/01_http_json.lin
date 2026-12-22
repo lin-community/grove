@@ -1,17 +1,13 @@
-//! Call a JSON API with grove.http and inspect the decoded response body.
+//! Call JSON endpoints with grove.http one-liners and inspect decoded bodies.
+import std.strings
 import grove.err
 import grove.http
-import std.strings
 
 fun FetchStatus() -> String ! err.GroveError {
-	var opts = http.ClientOptions.Default()
-	opts.maxResponseBytes = 1_048_576
-	let client = try http.Client.New(opts)
-	let request = client.Request("GET", "https://example.com/api/status").Header("Accept", "application/json").Query("verbose", "1").TimeoutMs(5_000)
-	let resp = try request.Send()
-	let ok = try resp.EnsureOk()
-	let body = try ok.Json()
-	.Ok("status=" + ok.status.ToString() + " json=" + body.Stringify())
+	let status = try http.GetJson("https://example.com/api/status")
+	let text = try http.GetText("https://example.com/api/health")
+	let created = try http.PostJsonDecode("https://example.com/api/notes", "{\"text\":\"hello\"}")
+	.Ok("status=" + status.Stringify() + " health=" + text.Trim() + " created=" + created.Stringify())
 }
 
 fun Main() {

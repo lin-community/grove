@@ -1,0 +1,67 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun BenchEntry(path: String, size: I64, seed: I64) -> ArchiveEntry {
+	let data: List[U8] = []
+	var i: I64 = 0
+	for i < size {
+		data.Push((i * 17 + seed & 0xFF) as U8)
+		i += 1
+	}
+	ArchiveEntry{ path: path; data: data }
+}
+
+fun BenchEntries() -> List[ArchiveEntry] {
+	let entries: List[ArchiveEntry] = []
+	entries.Push(BenchEntry("docs/readme.txt", 4096, 3))
+	entries.Push(BenchEntry("src/main.lin", 8192, 7))
+	entries.Push(BenchEntry("data/values.bin", 4096, 11))
+	entries
+}
+
+fun BenchTotalBytes(entries: List[ArchiveEntry]) -> I64 {
+	var total: I64 = 0
+	var i: I64 = 0
+	for i < entries.Len() {
+		total += entries[i].data.Len()
+		i += 1
+	}
+	total
+}
+
+@Bench
+fun BenchZipRoundTrip(b: ^testing.Bench) {
+	let entries = BenchEntries()
+	let opts = ExtractOptions.Default()
+	b.SetBytes(BenchTotalBytes(entries))
+	b.Iter(() => {
+		match PackBytes(entries, .Zip) {
+			.Ok(bytes) => {
+				match UnpackBytes(bytes, .Zip, opts) {
+					.Ok(out) => b.Keep(BenchTotalBytes(out))
+					.Err(_) => {}
+				}
+			}
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchTarGzRoundTrip(b: ^testing.Bench) {
+	let entries = BenchEntries()
+	let opts = ExtractOptions.Default()
+	b.SetBytes(BenchTotalBytes(entries))
+	b.Iter(() => {
+		match PackBytes(entries, .TarGz) {
+			.Ok(bytes) => {
+				match UnpackBytes(bytes, .TarGz, opts) {
+					.Ok(out) => b.Keep(BenchTotalBytes(out))
+					.Err(_) => {}
+				}
+			}
+			.Err(_) => {}
+		}
+	})
+}

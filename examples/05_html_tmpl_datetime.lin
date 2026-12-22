@@ -1,10 +1,10 @@
-//! Parse HTML, render a template with live data, and format a future date.
+//! Parse HTML, render a template with immutable Context builders, and format dates.
 import grove.datetime
 import grove.html
 import grove.tmpl
 
 fun Main() {
-	let doc = match html.Parse("<html><head><title>Grove</title></head><body><p>0.1.0</p></body></html>") {
+	let doc = match html.Parse("<html><head><title>Grove</title></head><body><p>0.2.0</p></body></html>") {
 		.Ok(d) => d
 		.Err(e) => {
 			Println("html error: " + e.ToString())
@@ -18,11 +18,7 @@ fun Main() {
 			return
 		}
 	}
-	var ctx = tmpl.Context.New()
-	ctx.SetStr("title", doc.Title())
-	ctx.SetStr("text", doc.Text())
-	ctx.SetStr("release", base.Format("%Y-%m-%d %H:%M"))
-	ctx.SetStr("reminder", base.AddDays(7).Format("%A %Y-%m-%d"))
+	let ctx = tmpl.Context.New().WithStr("title", doc.Title()).WithStr("text", doc.Text()).WithStr("release", base.Format("%Y-%m-%d %H:%M")).WithStr("reminder", base.AddDays(7).Format("%A %Y-%m-%d"))
 	match tmpl.Render("<h1>{{ title }}</h1><p>{{ text }}</p><p>Released {{ release }}; review on {{ reminder }}</p>", ctx) {
 		.Ok(page) => Println(page)
 		.Err(e) => Println("template error: " + e.ToString())

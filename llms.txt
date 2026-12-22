@@ -1,8 +1,9 @@
-# grove 0.2.0 — AI Quick Reference (llms.txt)
+# grove 0.2.0 → 0.2.1 — AI Quick Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities, with one error model and safe default limits.
 
-- Package: `lin-community/grove` `0.2.0`; requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Package: `lin-community/grove` `0.2.0` (`0.2.1` additions documented below; `lin.toml` stays `0.2.0` until release bump); requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- 0.2.1 additions: in-place `img.Canvas` + AA/rounded/gradient shapes, `NO_COLOR`-aware `cli.Panel`/`KeyValue`/`Divider` + `App.RunArgs`/`App.Run`, `http.GetText`/`GetJson`/`PostJsonDecode`, immutable `tmpl.Context.With*` builders, bulk `limits.ReadFileBounded`, and 6 `@Bench` suites (`README.md` Performance Baselines).
 - Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); 12 submodules: `err limits http config cli img datetime html tmpl testing crypto archive`.
 - Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`. Assertions in `grove.testing` fail via `t.Fail` instead.
 - Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
@@ -26,7 +27,7 @@ pub fun GroveError.KindName(self) -> String; pub fun GroveError.ToString(self) -
 // Defaults: maxBytes=67_108_864 (64 MiB), maxHeaderBytes=65_536, maxDepth=128, maxImageDim=8_192, maxImagePixels=16_777_216, connectTimeoutMs=10_000, ioTimeoutMs=30_000, maxRedirects=10 (consts DEFAULT_* mirror these).
 pub struct Limits { pub maxBytes: I64 = DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = DEFAULT_MAX_HEADER_BYTES; pub maxDepth: I64 = DEFAULT_MAX_DEPTH; pub maxImageDim: I64 = DEFAULT_MAX_IMAGE_DIM; pub maxImagePixels: I64 = DEFAULT_MAX_IMAGE_PIXELS; pub connectTimeoutMs: I64 = DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = DEFAULT_IO_TIMEOUT_MS; pub maxRedirects: I64 = DEFAULT_MAX_REDIRECTS }
 pub fun Limits.Default() -> Limits; pub fun Limits.Validate(self) -> Unit ! err.GroveError
-pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // HAS_FS; 32 KiB chunks, closes on every path
+pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // HAS_FS; 32 KiB chunks, bulk AppendSlice, closes on every path
 ```
 
 ## grove.http — HTTP/1.1 + TLS 1.3 client
@@ -51,6 +52,9 @@ pub fun Response.Ok(self) -> Bool; pub fun Response.Header(self, name: String) -
 pub fun Response.Bytes(self) -> List[U8]; pub fun Response.Json(self) -> json.JsonValue ! err.GroveError; pub fun Response.EnsureOk(self) -> Response ! err.GroveError
 pub fun Get(rawUrl: String) -> Response ! err.GroveError; pub fun PostJson(rawUrl: String, jsonBody: String) -> Response ! err.GroveError; pub fun PostForm(rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError
 pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Delete(rawUrl: String) -> Response ! err.GroveError; pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError
+pub fun GetText(rawUrl: String) -> String ! err.GroveError  // Client.Default().Get + EnsureOk + Text
+pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError  // std.json.JsonValue
+pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError  // std.json.JsonValue
 ```
 
 ## grove.config — unified TOML/YAML/JSON/.env config
@@ -81,18 +85,30 @@ pub struct ArgSpec { pub name: String; pub required: Bool = true; pub defaultVal
 pub struct Command { /* private */ }; pub struct Matches { /* private */ }; pub struct App { /* private */ }
 pub fun Command.New(name: String, about: String) -> Command; pub fun Command.Flag(self, spec: FlagSpec) -> Command; pub fun Command.Arg(self, spec: ArgSpec) -> Command
 pub fun App.New(name: String, version: String, about: String) -> App; pub fun App.Flag(self, spec: FlagSpec) -> App; pub fun App.Arg(self, spec: ArgSpec) -> App; pub fun App.Subcommand(self, cmd: Command) -> App
-pub fun App.HelpText(self) -> String; pub fun App.SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError; pub fun App.ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError; pub fun App.Parse(self) -> Matches ! err.GroveError
+pub fun App.HelpText(self) -> String; pub fun App.StyledHelpText(self) -> String; pub fun App.SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError; pub fun App.ParseArgs(self, argv: List[String]) -> Matches ! err.GroveError; pub fun App.Parse(self) -> Matches ! err.GroveError
+pub fun App.RunArgsWith[W](self, argv: List[String], var out: W, handler: (Matches) -> I64 ! err.GroveError) -> I64 where W: io.Writer
+pub fun App.RunArgs(self, argv: List[String], handler: (Matches) -> I64 ! err.GroveError) -> I64
+@When(BuildTarget.HAS_PROCESS) pub fun App.Run(self, handler: (Matches) -> I64 ! err.GroveError) -> I64  // argv + stdout, exit codes 0/1/2
 pub fun Matches.Subcommand(self) -> ?String; pub fun Matches.HelpRequested(self) -> Bool; pub fun Matches.VersionRequested(self) -> Bool; pub fun Matches.Str(self, name: String) -> String ! err.GroveError; pub fun Matches.StrOr(self, name: String, fallback: String) -> String; pub fun Matches.Int(self, name: String) -> I64 ! err.GroveError; pub fun Matches.IntOr(self, name: String, fallback: I64) -> I64
 pub fun Matches.Float(self, name: String) -> F64 ! err.GroveError; pub fun Matches.FloatOr(self, name: String, fallback: F64) -> F64; pub fun Matches.Bool(self, name: String) -> Bool; pub fun Matches.Arg(self, name: String) -> String ! err.GroveError; pub fun Matches.Rest(self) -> List[String]
+@When(BuildTarget.HAS_PROCESS) pub fun ColorEnabled() -> Bool  // NO_COLOR non-empty disables ANSI
 pub fun Success(msg: String) -> String; pub fun Warn(msg: String) -> String; pub fun Error(msg: String) -> String; pub fun Info(msg: String) -> String; pub fun Muted(msg: String) -> String; pub fun Bold(msg: String) -> String
+pub struct KeyVal { pub key: String; pub value: String }
+pub struct PanelOptions { pub width: I64 = 0; pub padding: I64 = 1; pub color: Bool = true }
+pub fun Panel(title: String, body: String) -> String; pub fun PanelWith(title: String, body: String, opts: PanelOptions) -> String
+pub fun KeyValue(pairs: List[KeyVal]) -> String; pub fun Divider(label: String, width: I64) -> String  // width <= 0 defaults 60, table.DisplayWidth alignment
 pub fun RenderTable(headers: List[String], rows: List[List[String]]) -> String; pub fun RenderSimpleTable(headers: List[String], rows: List[List[String]]) -> String; pub fun NewBar(total: I64, label: String) -> progress.Bar; pub fun NewSpinner(msg: String) -> progress.Spinner
 pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) -> String ! err.GroveError where R: io.Reader, W: io.Writer
 pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer
 pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w: W) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer
+@When(BuildTarget.HAS_PROCESS) pub fun Ask(question: String, defaultVal: String) -> String ! err.GroveError
+@When(BuildTarget.HAS_PROCESS) pub fun Confirm(question: String, defaultYes: Bool) -> Bool ! err.GroveError
+@When(BuildTarget.HAS_PROCESS) pub fun Select(question: String, items: List[String]) -> I64 ! err.GroveError
+// UiReadLine caps single-line input at limits.DEFAULT_MAX_HEADER_BYTES (64 KiB) -> .LimitExceeded
 ```
 
 ## grove.img — RGBA8 image processing
-`import grove.img` (no font dependency; no `LoadFont`/`MeasureText`/`DrawText` in 0.1.0)
+`import grove.img` (no font dependency; no `LoadFont`/`MeasureText`/`DrawText` in 0.2.1)
 ```lin
 pub enum Format { Auto Png Jpeg Webp }; pub enum Filter { Nearest Bilinear }
 pub struct Color { pub r: U8; pub g: U8; pub b: U8; pub a: U8 }
@@ -105,6 +121,26 @@ pub fun Image.Crop(self, x: I64, y: I64, w: I64, h: I64) -> Image ! err.GroveErr
 pub fun Image.FlipH(self) -> Image; pub fun Image.FlipV(self) -> Image; pub fun Image.Rotate90(self) -> Image; pub fun Image.Grayscale(self) -> Image; pub fun Image.Overlay(self, src: Image, dstX: I64, dstY: I64) -> Image
 pub fun Image.FillRect(self, x: I64, y: I64, w: I64, h: I64, c: Color) -> Image; pub fun Image.DrawRect(self, x: I64, y: I64, w: I64, h: I64, thickness: I64, c: Color) -> Image
 pub fun Image.DrawLine(self, x0: I64, y0: I64, x1: I64, y1: I64, c: Color) -> Image; pub fun Image.DrawCircle(self, cx: I64, cy: I64, radius: I64, c: Color) -> Image
+pub fun Image.FillCircle(self, cx: I64, cy: I64, radius: I64, c: Color) -> Image
+pub fun Image.FillRoundedRect(self, x: I64, y: I64, w: I64, h: I64, radius: I64, c: Color) -> Image
+pub fun Image.FillLinearGradient(self, x: I64, y: I64, w: I64, h: I64, start: Color, end: Color, horizontal: Bool) -> Image
+pub fun Image.DrawLineAA(self, x0: F64, y0: F64, x1: F64, y1: F64, c: Color) -> Image
+pub fun Image.DrawCircleAA(self, cx: F64, cy: F64, radius: F64, c: Color) -> Image
+// In-place mutable RGBA8 Canvas (zero per-shape full-image copies; shared with Image wrappers)
+pub struct Canvas { /* private: width, height, pixels, consumed */ }
+pub fun Canvas.New(width: I64, height: I64, bg: Color) -> Canvas ! err.GroveError
+pub fun Canvas.NewWith(width: I64, height: I64, bg: Color, lim: limits.Limits) -> Canvas ! err.GroveError
+pub fun Canvas.FromImage(img: Image) -> Canvas; pub fun Canvas.Width(self) -> I64; pub fun Canvas.Height(self) -> I64
+pub fun Canvas.SetPixel(var self, x: I64, y: I64, c: Color); pub fun Canvas.BlendPixel(var self, x: I64, y: I64, c: Color)
+pub fun Canvas.FillRect(var self, x: I64, y: I64, w: I64, h: I64, c: Color); pub fun Canvas.DrawRect(var self, x: I64, y: I64, w: I64, h: I64, thickness: I64, c: Color)
+pub fun Canvas.DrawLine(var self, x0: I64, y0: I64, x1: I64, y1: I64, c: Color); pub fun Canvas.DrawLineAA(var self, x0: F64, y0: F64, x1: F64, y1: F64, c: Color)
+pub fun Canvas.FillCircle(var self, cx: I64, cy: I64, radius: I64, c: Color); pub fun Canvas.DrawCircle(var self, cx: I64, cy: I64, radius: I64, c: Color)
+pub fun Canvas.DrawCircleAA(var self, cx: F64, cy: F64, radius: F64, c: Color)
+pub fun Canvas.FillRoundedRect(var self, x: I64, y: I64, w: I64, h: I64, radius: I64, c: Color)
+pub fun Canvas.FillLinearGradient(var self, x: I64, y: I64, w: I64, h: I64, start: Color, end: Color, horizontal: Bool)
+pub fun Canvas.Overlay(var self, overlay: Image, x: I64, y: I64)
+pub fun Canvas.ToImage(self) -> Image ! err.GroveError  // copy, canvas stays usable
+pub fun Canvas.IntoImage(var self) -> Image ! err.GroveError  // zero-copy transfer; marks consumed, later calls fail/no-op
 pub fun Image.Encode(self, fmt: Format) -> List[U8] ! err.GroveError; pub fun Image.EncodeJpeg(self, quality: I64) -> List[U8] ! err.GroveError; pub fun Image.Save(self, filePath: String) -> Unit ! err.GroveError  // Save: HAS_FS
 pub fun DetectFormat(data: List[U8]) -> Format; pub fun DecodeWith(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError; pub fun Decode(data: List[U8]) -> Image ! err.GroveError
 pub fun Open(filePath: String) -> Image ! err.GroveError; pub fun OpenWith(filePath: String, lim: limits.Limits) -> Image ! err.GroveError  // HAS_FS
@@ -153,7 +189,11 @@ Selectors: `tag`, `*`, `#id`, `.class`, `[attr]`, `[attr=v]`, `[attr^=v]`, `[att
 pub enum Value { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^Value]) Obj(Map[String, ^Value]) }
 pub struct Context { /* private */ }; pub struct Template { /* private */ }
 pub struct RenderOptions { pub autoEscapeHtml: Bool = true; pub strictUndefined: Bool = false; pub limits: limits.Limits = limits.Limits.Default() }
-pub fun Context.New() -> Context; pub fun Context.SetStr(var self, key: String, val: String); pub fun Context.SetInt(var self, key: String, val: I64); pub fun Context.SetFloat(var self, key: String, val: F64); pub fun Context.SetBool(var self, key: String, val: Bool)
+pub fun Context.New() -> Context
+pub fun Context.WithStr(self, key: String, val: String) -> Context; pub fun Context.WithInt(self, key: String, val: I64) -> Context; pub fun Context.WithFloat(self, key: String, val: F64) -> Context; pub fun Context.WithBool(self, key: String, val: Bool) -> Context
+pub fun Context.WithValue(self, key: String, val: Value) -> Context; pub fun Context.WithList(self, key: String, items: List[Value]) -> Context; pub fun Context.WithMap(self, key: String, obj: Map[String, Value]) -> Context
+// With* returns a new Context with cloned vars (no aliasing); Set* below mutate in place
+pub fun Context.SetStr(var self, key: String, val: String); pub fun Context.SetInt(var self, key: String, val: I64); pub fun Context.SetFloat(var self, key: String, val: F64); pub fun Context.SetBool(var self, key: String, val: Bool)
 pub fun Context.SetValue(var self, key: String, val: Value); pub fun Context.SetList(var self, key: String, items: List[Value]); pub fun Context.SetMap(var self, key: String, obj: Map[String, Value])
 pub fun RenderOptions.Default() -> RenderOptions
 pub fun Template.Compile(src: String) -> Template ! err.GroveError; pub fun Template.CompileWith(src: String, lim: limits.Limits) -> Template ! err.GroveError
@@ -245,16 +285,16 @@ Rules: paths reject empty, absolute, `..`, backslash, Windows drive/colon, NUL/c
 
 ## Recipes (10–15 lines each)
 
-### 1. HTTP GET + EnsureOk
+### 1. HTTP GET one-liner (`GetJson` / `GetText`)
 ```lin
 import grove.err
 import grove.http
 
 pub fun Main() -> I64 ! err.GroveError {
-	let resp = try http.Get("https://example.com/")
-	let ok = try resp.EnsureOk()
-	let body = ok.Text()
-	Println(body)
+	let data = try http.GetJson("https://example.com/api/status")
+	let text = try http.GetText("https://example.com/health")
+	let created = try http.PostJsonDecode("https://example.com/api/items", "{\"name\":\"grove\"}")
+	Println(data.Stringify() + " | " + text + " | " + created.Stringify())
 	.Ok(0)
 }
 ```
@@ -273,31 +313,37 @@ pub fun Main() -> I64 ! err.GroveError {
 }
 ```
 
-### 3. CLI app with flag, positional, and help
+### 3. CLI app with zero-boilerplate runner + panel UI
 ```lin
 import grove.cli
 import grove.err
 
-pub fun Main() -> I64 ! err.GroveError {
-	var app = cli.App.New("greet", "0.1.0", "Greet someone")
-	app = app.Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" })
-	app = app.Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
-	let m = try app.ParseArgs(["--loud", "grove"])
-	let name = m.Arg("name") ?? "world"
-	Println(cli.Success(if m.Bool("loud") { cli.Bold(name) } else { name }))
-	.Ok(0)
+fun Main() -> I64 {
+	let app = cli.App.New("greet", "0.2.1", "Greet someone").Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" }).Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
+	app.RunArgs(["--loud", "grove"], (m) => {
+		let name = match m.Arg("name") {
+			.Ok(v) => v
+			.Err(_) => "world"
+		}
+		let pairs = [cli.KeyVal{ key: "name"; value: name }, cli.KeyVal{ key: "loud"; value: if m.Bool("loud") { "true" } else { "false" } }]
+		Println(cli.Panel("Greeting", cli.KeyValue(pairs)))
+		.Ok(0)
+	})
 }
 ```
 
-### 4. Image create, shapes, overlay, save
+### 4. In-place Canvas: gradient, rounded rect, AA line/circle, save
 ```lin
 import grove.err
 import grove.img
 
 pub fun Main() -> I64 ! err.GroveError {
-	let im = try img.Image.New(128, 128, img.Color.White())
-	let bg = im.FillRect(16, 16, 96, 96, img.Color.Red())
-	let out = bg.DrawCircle(64, 64, 32, img.Color.Blue()).Overlay(bg, 8, 8)
+	var c = try img.Canvas.New(256, 160, img.Color.Black())
+	c.FillLinearGradient(0, 0, 256, 160, img.Color.Rgb(30, 50, 120), img.Color.Rgb(220, 120, 40), true)
+	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
+	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgba(255, 190, 60, 230))
+	c.DrawCircleAA(128.0, 80.0, 34.0, img.Color.Rgba(80, 200, 255, 220))
+	let out = try c.IntoImage()
 	try out.Save("out.png")
 	Println("saved out.png")
 	.Ok(0)
@@ -314,21 +360,22 @@ import grove.tmpl
 pub fun Main() -> I64 ! err.GroveError {
 	let doc = try html.Parse("<title>Grove</title><p class=\"msg\">Hi</p>")
 	let sel = try doc.SelectOne("p.msg")
-	var ctx = tmpl.Context.New()
-	ctx.SetStr("title", doc.Title())
-	ctx.SetStr("when", datetime.DateTime.NowUtc().Format("%Y-%m-%d %H:%M"))
-	ctx.SetStr("who", (sel ?? doc.Root()).Text())
+	let ctx = tmpl.Context.New().WithStr("title", doc.Title()).WithStr("when", datetime.DateTime.NowUtc().Format("%Y-%m-%d %H:%M")).WithStr("who", (sel ?? doc.Root()).Text())
 	Println(try tmpl.RenderText("{{ title }} @ {{ when }}: {{ who | upper }}", ctx))
 	.Ok(0)
 }
 ```
 
-## Known Limitations (0.1.0)
+## Performance Benchmarks
 
-- `grove.img` text drawing (`LoadFont`, `MeasureText`, `DrawText`) is deferred to `0.1.1` after `lin-community/font` index registration (`linlang-dev/packages#37`); `0.1.0` has no font dependency. Shapes only.
+- 6 official `@Bench` suites cover `img`, `html`, `tmpl`, `crypto`, `archive`, `cli`; run per module with `lin bench src/<mod> --time 200ms --samples 5` (official `lin 0.19.4`). Measured medians and alloc metrics are in `README.md` -> Performance Baselines.
+
+## Known Limitations (0.2.x)
+
+- `grove.img` text drawing (`LoadFont`, `MeasureText`, `DrawText`) is still deferred beyond `0.2.1` after `lin-community/font` index registration (`linlang-dev/packages#37`); no font dependency. Shapes/Canvas only. `Canvas.IntoImage` consumes the canvas (later draw calls are no-ops, `ToImage`/`IntoImage` return `.InvalidInput`); use `ToImage` for a non-consuming copy.
 - `grove.http` is HTTP/1.1 + TLS 1.3 only: no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`).
 - `grove.config.WithEnv` only overrides existing leaf paths (Lin 0.19.x `std.os` has no `Environ()`); use `WithEnvKeys`/`WithEnvMap` for new keys. `LoadFiles` uses default limits.
 - `grove.html` is a tolerant parser, not a full HTML5 tree builder; `grove.datetime` uses fixed offsets only (`0001..9999`, no tzdb/DST); `grove.tmpl` has no inheritance/include/macros or map iteration.
 - `grove.archive`: published `zip 0.1.0` lacks `ReadEntryWithLimit`/`IsSymlink` (Grove parses ZIP local headers, inflates with bounded gzip + CRC/size check, and detects symlinks from external attributes); published floors are `tar 0.1.6`/`gzip 0.2.1` (below spec targets `tar >=0.1.7`/`gzip >=0.2.2`). Lin 0.19.4 `std.fs` lacks `lstat`, so `PackDir` cannot distinguish symlinks from targets before traversal (broken links skipped); extraction always rejects symlink entries, and `allowSymlinks=true` is rejected with `.Unsupported`.
-- `grove.testing.Eq` requires `T: Eq` (Lin 0.19.4 primitives lack `ToString` trait impls, `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` for custom structs. `grove.crypto` ships Ed25519 only; AEAD requires 32-byte keys with random nonces and uniform `.InvalidInput` decrypt failures; PBKDF2 enforces `iterations >= 10_000`.
+- `grove.testing.Eq` requires `T: Eq` (Lin 0.19.4 primitives lack `ToString` trait impls, `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` for custom structs. `grove.crypto` ships Ed25519 only; AEAD uses XChaCha20-Poly1305 (`Encrypt`/`Decrypt`) or AES-256-GCM (`EncryptAesGcm`/`DecryptAesGcm`), requires 32-byte keys with random nonces and uniform `.InvalidInput` decrypt failures; PBKDF2 enforces `iterations >= 10_000`. `grove.cli` `Panel`/`KeyValue`/`Divider` measure display width via `table.DisplayWidth` (CJK + ANSI safe) and honor `NO_COLOR`.
 - Lin 0.19.x: `lin test --no-cache .` does not recurse into submodule test dirs; run per `src/<mod>`. Baseline is Lin `0.19.x` (`>=0.19.3`, verified on `0.19.4`), not 0.20-dev APIs.
