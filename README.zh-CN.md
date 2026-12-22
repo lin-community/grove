@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified configuration, CLI toolkit, image I/O and processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.2.0` — 12 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。下一版本 `0.2.1` 新增下列 API 亮点（`lin.toml` 在发版 bump 前仍保持 `0.2.0`）。
+> 状态：`0.2.1` — 12 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.2.1` 新增下列 API 亮点。
 
 ## 安装
 
@@ -12,7 +12,7 @@ Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, u
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.2.0"
+"lin-community/grove" = ">=0.2.1"
 ```
 
 ## 模块

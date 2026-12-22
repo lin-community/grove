@@ -1,13 +1,13 @@
-# grove 0.2.0 → 0.2.1 — AI Quick Reference (llms.txt)
+# grove 0.2.1 — AI Quick Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit for Lin: HTTP/HTTPS client, unified config, CLI toolkit, image I/O/processing, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities, with one error model and safe default limits.
 
-- Package: `lin-community/grove` `0.2.0` (`0.2.1` additions documented below; `lin.toml` stays `0.2.0` until release bump); requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Package: `lin-community/grove` `0.2.1`; requires Lin `>=0.19.3` (verified on official `0.19.4`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
 - 0.2.1 additions: in-place `img.Canvas` + AA/rounded/gradient shapes, `NO_COLOR`-aware `cli.Panel`/`KeyValue`/`Divider` + `App.RunArgs`/`App.Run`, `http.GetText`/`GetJson`/`PostJsonDecode`, immutable `tmpl.Context.With*` builders, bulk `limits.ReadFileBounded`, and 6 `@Bench` suites (`README.md` Performance Baselines).
 - Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); 12 submodules: `err limits http config cli img datetime html tmpl testing crypto archive`.
 - Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`. Assertions in `grove.testing` fail via `t.Fail` instead.
 - Gates: `grove.http` requires `HAS_NET`; file helpers require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
-- Published dependency floors: `crypto >=0.1.3`, `tar >=0.1.6`, `zip >=0.1.0`, `gzip >=0.2.1`; no `font` dependency in 0.2.0. Pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Published dependency floors: `crypto >=0.1.3`, `tar >=0.1.6`, `zip >=0.1.0`, `gzip >=0.2.1`; no `font` dependency in 0.2.1. Pure Lin (no `std.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
 - Full API docs: `lin doc src/<mod> --format md` -> `.lin/doc/src.<mod>.md` (`mod` = `err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive`).
 
 ## grove.err — unified error model
