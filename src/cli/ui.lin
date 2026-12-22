@@ -2,39 +2,248 @@
 
 import ansi
 import grove.err
+import grove.limits
 import progress
 import std.io
+import std.os
 import std.strings
 import table
 
+/// Returns `true` when ANSI color output is allowed by the environment.
+///
+/// Follows the https://no-color.org/ convention: when `NO_COLOR` exists and is non-empty,
+/// color is disabled; otherwise (including non-process targets) color stays enabled.
+@When(BuildTarget.HAS_PROCESS)
+pub fun ColorEnabled() -> Bool {
+	match os.LookupEnv("NO_COLOR") {
+		.Some(v) => v.Len() == 0
+		.None => true
+	}
+}
+
+@When(!BuildTarget.HAS_PROCESS)
+pub fun ColorEnabled() -> Bool {
+	true
+}
+
 /// Formats `msg` as a green success line.
 pub fun Success(msg: String) -> String {
-	ansi.Green("✔ " + msg)
+	if ColorEnabled() {
+		ansi.Green("✔ " + msg)
+	} else {
+		"✔ " + msg
+	}
 }
 
 /// Formats `msg` as a yellow warning line.
 pub fun Warn(msg: String) -> String {
-	ansi.Yellow("⚠ " + msg)
+	if ColorEnabled() {
+		ansi.Yellow("⚠ " + msg)
+	} else {
+		"⚠ " + msg
+	}
 }
 
 /// Formats `msg` as a red error line.
 pub fun Error(msg: String) -> String {
-	ansi.Red("✘ " + msg)
+	if ColorEnabled() {
+		ansi.Red("✘ " + msg)
+	} else {
+		"✘ " + msg
+	}
 }
 
 /// Formats `msg` as a cyan informational line.
 pub fun Info(msg: String) -> String {
-	ansi.Cyan("ℹ " + msg)
+	if ColorEnabled() {
+		ansi.Cyan("ℹ " + msg)
+	} else {
+		"ℹ " + msg
+	}
 }
 
 /// Formats `msg` in dim/muted style.
 pub fun Muted(msg: String) -> String {
-	ansi.Dim(msg)
+	if ColorEnabled() {
+		ansi.Dim(msg)
+	} else {
+		msg
+	}
 }
 
 /// Formats `msg` in bold.
 pub fun Bold(msg: String) -> String {
-	ansi.Bold(msg)
+	if ColorEnabled() {
+		ansi.Bold(msg)
+	} else {
+		msg
+	}
+}
+
+/// A single key/value row rendered by `KeyValue`.
+pub struct KeyVal {
+	pub key: String
+	pub value: String
+}
+
+/// Rendering options for `PanelWith`.
+pub struct PanelOptions {
+	pub width: I64 = 0
+	pub padding: I64 = 1
+	pub color: Bool = true
+}
+
+fun CliClampPadding(padding: I64) -> I64 {
+	if padding < 0 { return 0 }
+	if padding > 8 { return 8 }
+	padding
+}
+
+/// Renders a rounded card with an optional title using default `PanelOptions`.
+pub fun Panel(title: String, body: String) -> String {
+	PanelWith(title, body, PanelOptions{})
+}
+
+/// Renders a rounded card with an optional title (`╭─ Title ───╮ ... ╰────╯`).
+///
+/// Width and padding are measured with `table.DisplayWidth`, so CJK wide characters and ANSI
+/// styled content align precisely. `width == 0` auto-fits content up to a 120-column cap;
+/// padding is clamped to `0..8`; border coloring honors `opts.color && ColorEnabled()`.
+pub fun PanelWith(title: String, body: String, opts: PanelOptions) -> String {
+	let pad = CliClampPadding(opts.padding)
+	let lines = body.Split("\n")
+	var maxContent: I64 = 0
+	var i: I64 = 0
+	for i < lines.Len() {
+		let w = table.DisplayWidth(lines[i])
+		if w > maxContent {
+			maxContent = w
+		}
+		i += 1
+	}
+	let titleW = table.DisplayWidth(title)
+	var interior = maxContent + pad * 2
+	if title.Len() > 0 {
+		let titleNeed = titleW + 3
+		if titleNeed > interior {
+			interior = titleNeed
+		}
+	}
+	var width = opts.width
+	if width <= 0 {
+		width = interior + 2
+		if width > 120 {
+			width = 120
+		}
+	}
+	let minWidth = 2 + pad * 2
+	if width < minWidth {
+		width = minWidth
+	}
+	if width < 2 {
+		width = 2
+	}
+	var contentW = width - 2 - pad * 2
+	if contentW < 0 {
+		contentW = 0
+	}
+	let useColor = opts.color && ColorEnabled()
+	let sb = StringBuilder.New()
+
+	var top = ""
+	if title.Len() > 0 && width >= 5 {
+		var dispTitle = title
+		let availTitle = width - 5
+		if table.DisplayWidth(dispTitle) > availTitle {
+			dispTitle = table.Truncate(title, availTitle)
+		}
+		let dispTitleW = table.DisplayWidth(dispTitle)
+		var rem = width - 5 - dispTitleW
+		if rem < 0 {
+			rem = 0
+		}
+		top = "╭─ " + dispTitle + " " + "─".Repeat(rem) + "╮"
+	} else {
+		top = "╭" + "─".Repeat(width - 2) + "╮"
+	}
+	if useColor {
+		sb.Append(ansi.Cyan(top))
+	} else {
+		sb.Append(top)
+	}
+	sb.Append("\n")
+
+	let bar = if useColor { ansi.Cyan("│") } else { "│" }
+	let leftPad = " ".Repeat(pad)
+	i = 0
+	for i < lines.Len() {
+		var ln = lines[i]
+		if table.DisplayWidth(ln) > contentW {
+			ln = table.Truncate(ln, contentW)
+		}
+		let gap = contentW - table.DisplayWidth(ln)
+		sb.Append(bar + leftPad + ln + " ".Repeat(if gap < 0 { 0 } else { gap }) + leftPad + bar)
+		if i + 1 < lines.Len() {
+			sb.Append("\n")
+		}
+		i += 1
+	}
+	sb.Append("\n")
+	let bottom = "╰" + "─".Repeat(width - 2) + "╯"
+	if useColor {
+		sb.Append(ansi.Cyan(bottom))
+	} else {
+		sb.Append(bottom)
+	}
+	sb.Build()
+}
+
+/// Renders an aligned key/value detail list (keys padded to the widest key display width).
+pub fun KeyValue(pairs: List[KeyVal]) -> String {
+	if pairs.Len() == 0 { return "" }
+	var maxKey: I64 = 0
+	var i: I64 = 0
+	for i < pairs.Len() {
+		let w = table.DisplayWidth(pairs[i].key)
+		if w > maxKey {
+			maxKey = w
+		}
+		i += 1
+	}
+	let sb = StringBuilder.New()
+	i = 0
+	for i < pairs.Len() {
+		sb.Append("  ")
+		sb.Append(table.Pad(pairs[i].key, maxKey, .Left))
+		sb.Append(": ")
+		sb.Append(pairs[i].value)
+		if i + 1 < pairs.Len() {
+			sb.Append("\n")
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Renders a horizontal divider (`── Label ──────`) of `width` display columns.
+/// Widths `<= 0` default to 60; labels wider than the line are safely truncated.
+pub fun Divider(label: String, width: I64) -> String {
+	var w = width
+	if w <= 0 {
+		w = 60
+	}
+	if label.Len() == 0 || w <= 4 { return "─".Repeat(w) }
+	let budget = w - 4
+	var lab = label
+	if table.DisplayWidth(lab) > budget {
+		lab = table.Truncate(lab, budget)
+	}
+	let labW = table.DisplayWidth(lab)
+	var rem = w - 4 - labW
+	if rem < 0 {
+		rem = 0
+	}
+	"── " + lab + " " + "─".Repeat(rem)
 }
 
 /// Renders `headers` and `rows` as a rounded terminal table.
@@ -96,6 +305,9 @@ fun UiReadLine[R](var r: R) -> String ! err.GroveError where R: io.Reader {
 		}
 		let b = buf[0]
 		if b == b'\n' { break }
+		if sb.Len() >= limits.DEFAULT_MAX_HEADER_BYTES && !(b == b'\r' && sb.Len() == limits.DEFAULT_MAX_HEADER_BYTES) {
+			return .Err(err.GroveError.New(.LimitExceeded, "cli.read", "line exceeds max length of " + limits.DEFAULT_MAX_HEADER_BYTES.ToString() + " bytes"))
+		}
 		sb.AppendByte(b)
 	}
 	let line = sb.Build()
@@ -180,4 +392,34 @@ pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w:
 		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "selection out of range: " + answer))
 	}
 	.Ok(idx - 1)
+}
+
+/// Writes `question` to stdout, reads one line from stdin, flushes stdout, and returns the answer.
+@When(BuildTarget.HAS_PROCESS)
+pub fun Ask(question: String, defaultVal: String) -> String ! err.GroveError {
+	var r = os.Stdin.New()
+	var w = os.Stdout.New()
+	let res = AskWith(question, defaultVal, var r, var w)
+	os.FlushStdout()
+	res
+}
+
+/// Writes a yes/no question to stdout, reads one line from stdin, flushes, and returns the answer.
+@When(BuildTarget.HAS_PROCESS)
+pub fun Confirm(question: String, defaultYes: Bool) -> Bool ! err.GroveError {
+	var r = os.Stdin.New()
+	var w = os.Stdout.New()
+	let res = ConfirmWith(question, defaultYes, var r, var w)
+	os.FlushStdout()
+	res
+}
+
+/// Writes a numbered menu to stdout, reads an index from stdin, flushes, and returns the 0-based index.
+@When(BuildTarget.HAS_PROCESS)
+pub fun Select(question: String, items: List[String]) -> I64 ! err.GroveError {
+	var r = os.Stdin.New()
+	var w = os.Stdout.New()
+	let res = SelectWith(question, items, var r, var w)
+	os.FlushStdout()
+	res
 }

@@ -2,7 +2,9 @@
 
 import ansi
 import grove.err
+import grove.limits
 import std.io
+import std.os
 import std.testing
 import table
 
@@ -148,6 +150,41 @@ fun CliOkI64(t: ^testing.Test, r: I64 ! err.GroveError) -> I64 {
 			0
 		}
 	}
+}
+
+fun CliTestSetEnv(t: ^testing.Test, name: String, value: String) {
+	match os.SetEnv(name, value) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("SetEnv failed for " + name + ": " + e.ToString())
+	}
+}
+
+fun CliTestUnsetEnv(t: ^testing.Test, name: String) {
+	match os.UnsetEnv(name) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("UnsetEnv failed for " + name + ": " + e.ToString())
+	}
+}
+
+fun CliTestRestoreEnv(name: String, prev: ?String) {
+	match prev {
+		.Some(v) => match os.SetEnv(name, v) {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+		.None => match os.UnsetEnv(name) {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+	}
+}
+
+fun CliRunPortCodeHandler(m: Matches) -> I64 ! err.GroveError {
+	.Ok(m.IntOr("port", 0))
+}
+
+fun CliRunErrHandler(m: Matches) -> I64 ! err.GroveError {
+	.Err(err.GroveError.New(.InvalidInput, "test.handler", "boom"))
 }
 
 @Test
@@ -929,4 +966,269 @@ fun TestCliHelpAndVersionPriorityOverParseErrors(t: ^testing.Test) {
 	let e2 = CliExpectMatchesErr(t, app.ParseArgs(["--unknown"]), "deferred unknown flag")
 	t.Equal(e2.kind, err.GroveErrorKind.InvalidInput)
 	t.Assert(e2.message.Contains("unknown flag: --unknown"))
+}
+
+@Test
+@When(BuildTarget.HAS_PROCESS)
+fun TestCliColorEnabledAndNoColorDegrade(t: ^testing.Test) {
+	let prev = os.LookupEnv("NO_COLOR")
+	defer {
+		CliTestRestoreEnv("NO_COLOR", prev)
+	}
+
+	CliTestUnsetEnv(t, "NO_COLOR")
+	t.Equal(ColorEnabled(), true)
+	t.Assert(Success("ok").Contains("\x1B["))
+	t.Assert(Warn("ok").Contains("\x1B["))
+	t.Assert(Error("ok").Contains("\x1B["))
+	t.Assert(Info("ok").Contains("\x1B["))
+	t.Assert(Muted("ok").Contains("\x1B["))
+	t.Assert(Bold("ok").Contains("\x1B["))
+	t.Equal(ansi.Strip(Success("ok")), "✔ ok")
+	t.Equal(ansi.Strip(Warn("ok")), "⚠ ok")
+	t.Equal(ansi.Strip(Error("ok")), "✘ ok")
+	t.Equal(ansi.Strip(Info("ok")), "ℹ ok")
+
+	let coloredPanel = PanelWith("Title", "body", PanelOptions{ color: true })
+	t.Assert(coloredPanel.Contains("\x1B["))
+	let cplines = coloredPanel.Split("\n")
+	var cw: I64 = -1
+	var ci: I64 = 0
+	for ci < cplines.Len() {
+		let w = table.DisplayWidth(cplines[ci])
+		if cw < 0 {
+			cw = w
+		} else {
+			t.Equal(w, cw)
+		}
+		ci += 1
+	}
+	t.Assert(cw > 0)
+
+	CliTestSetEnv(t, "NO_COLOR", "1")
+	t.Equal(ColorEnabled(), false)
+	t.Equal(Success("ok"), "✔ ok")
+	t.Equal(Warn("ok"), "⚠ ok")
+	t.Equal(Error("ok"), "✘ ok")
+	t.Equal(Info("ok"), "ℹ ok")
+	t.Equal(Muted("ok"), "ok")
+	t.Equal(Bold("ok"), "ok")
+	let plainPanel = PanelWith("Title", "body", PanelOptions{ color: true })
+	t.Assert(!plainPanel.Contains("\x1B["))
+	t.Equal(plainPanel, PanelWith("Title", "body", PanelOptions{ color: false }))
+
+	CliTestSetEnv(t, "NO_COLOR", "")
+	t.Equal(ColorEnabled(), true)
+	t.Assert(Success("ok").Contains("\x1B["))
+}
+
+@Test
+fun TestCliPanelBordersWidthAndPadding(t: ^testing.Test) {
+	let p = PanelWith("", "hi", PanelOptions{ padding: 0; color: false })
+	t.Equal(p, "╭──╮\n│hi│\n╰──╯")
+	let pneg = PanelWith("", "hi", PanelOptions{ padding: -5; color: false })
+	t.Equal(pneg, p)
+
+	let pbig = PanelWith("", "x", PanelOptions{ padding: 99; color: false })
+	let pbigLines = pbig.Split("\n")
+	t.Equal(pbigLines.Len(), 3)
+	t.Equal(table.DisplayWidth(pbigLines[0]), 19)
+	t.Equal(table.DisplayWidth(pbigLines[1]), 19)
+	t.Equal(table.DisplayWidth(pbigLines[2]), 19)
+	t.Equal(pbigLines[1], "│" + " ".Repeat(8) + "x" + " ".Repeat(8) + "│")
+
+	let explicit = PanelWith("", "abcd", PanelOptions{ width: 20; padding: 3; color: false })
+	let elines = explicit.Split("\n")
+	t.Equal(elines.Len(), 3)
+	t.Equal(table.DisplayWidth(elines[0]), 20)
+	t.Equal(table.DisplayWidth(elines[1]), 20)
+	t.Equal(table.DisplayWidth(elines[2]), 20)
+	t.Equal(elines[1], "│" + " ".Repeat(3) + "abcd" + " ".Repeat(11) + "│")
+}
+
+@Test
+fun TestCliPanelCjkAnsiAndAutoWidthCap(t: ^testing.Test) {
+	let body = "Hello\n中文宽字"
+	let p = PanelWith("Title", body, PanelOptions{ color: false })
+	t.Assert(p.StartsWith("╭─ Title "))
+	t.Assert(p.EndsWith("╯"))
+	let lines = p.Split("\n")
+	t.Equal(lines.Len(), 4)
+	t.Equal(table.DisplayWidth(lines[0]), 12)
+	t.Equal(table.DisplayWidth(lines[1]), 12)
+	t.Equal(table.DisplayWidth(lines[2]), 12)
+	t.Equal(table.DisplayWidth(lines[3]), 12)
+	t.Assert(p.Contains("中文宽字"))
+
+	let coloredBody = ansi.Green("ok") + " 中"
+	let p2 = PanelWith("", coloredBody, PanelOptions{ color: false })
+	let l2 = p2.Split("\n")
+	t.Equal(table.DisplayWidth(l2[0]), 9)
+	t.Equal(table.DisplayWidth(l2[1]), 9)
+	t.Equal(table.DisplayWidth(l2[2]), 9)
+	t.Assert(l2[1].Contains("\x1B["))
+
+	let longBody = "x".Repeat(200)
+	let p3 = PanelWith("", longBody, PanelOptions{ color: false })
+	let l3 = p3.Split("\n")
+	t.Equal(table.DisplayWidth(l3[0]), 120)
+	t.Equal(table.DisplayWidth(l3[1]), 120)
+	t.Equal(table.DisplayWidth(l3[2]), 120)
+}
+
+@Test
+fun TestCliKeyValueAlignment(t: ^testing.Test) {
+	let empty: List[KeyVal] = []
+	t.Equal(KeyValue(empty), "")
+	let pairs: List[KeyVal] = [KeyVal{ key: "name"; value: "grove" }, KeyVal{ key: "中文键"; value: "值" }, KeyVal{ key: "version"; value: "0.2.0" }]
+	let rendered = KeyValue(pairs)
+	let lines = rendered.Split("\n")
+	t.Equal(lines.Len(), 3)
+	t.Equal(lines[0], "  name   : grove")
+	t.Equal(lines[1], "  中文键 : 值")
+	t.Equal(lines[2], "  version: 0.2.0")
+	t.Equal(table.DisplayWidth("  name   "), 9)
+	t.Equal(table.DisplayWidth("  中文键 "), 9)
+	t.Equal(table.DisplayWidth("  version"), 9)
+}
+
+@Test
+fun TestCliDividerWidthsAndLabels(t: ^testing.Test) {
+	let d = Divider("Summary", 30)
+	t.Equal(d, "── Summary " + "─".Repeat(19))
+	t.Equal(table.DisplayWidth(d), 30)
+	let dDefault = Divider("", 0)
+	t.Equal(dDefault, "─".Repeat(60))
+	t.Equal(table.DisplayWidth(Divider("", -5)), 60)
+	let cjk = Divider("总结", 20)
+	t.Equal(table.DisplayWidth(cjk), 20)
+	t.Assert(cjk.StartsWith("── 总结 "))
+	let shortLine = Divider("longlabel", 6)
+	t.Equal(table.DisplayWidth(shortLine), 6)
+	t.Assert(!shortLine.Contains("longlabel"))
+	let longCjk = Divider("中文标题很长", 40)
+	t.Equal(table.DisplayWidth(longCjk), 40)
+	t.Assert(longCjk.StartsWith("── 中文标题很长 "))
+	t.Equal(Divider("x", 4), "────")
+	t.Equal(table.DisplayWidth(Divider("x", 3)), 3)
+}
+
+@Test
+fun TestCliReadLineLimitEnforced(t: ^testing.Test) {
+	let max = limits.DEFAULT_MAX_HEADER_BYTES
+	let exact = "a".Repeat(max)
+	var rOk = CliTestReader.FromString(exact + "\n", 64)
+	let line = CliOkStr(t, UiReadLine(var rOk), "exact max line")
+	t.Equal(line.Len(), max)
+
+	var rCrlf = CliTestReader.FromString(exact + "\r\n", 64)
+	let lineCrlf = CliOkStr(t, UiReadLine(var rCrlf), "max line with crlf")
+	t.Equal(lineCrlf.Len(), max)
+
+	var rOver = CliTestReader.FromString("a".Repeat(max + 1) + "\n", 64)
+	let eOver = CliExpectStrErr(t, UiReadLine(var rOver), "over limit line")
+	t.Equal(eOver.kind, err.GroveErrorKind.LimitExceeded)
+
+	var rNoNl = CliTestReader.FromString("a".Repeat(max + 1), 64)
+	let eNoNl = CliExpectStrErr(t, UiReadLine(var rNoNl), "over limit no newline")
+	t.Equal(eNoNl.kind, err.GroveErrorKind.LimitExceeded)
+}
+
+@Test
+@When(BuildTarget.HAS_PROCESS)
+fun TestCliStyledHelpTextColorAndCompatibility(t: ^testing.Test) {
+	let app = App.New("tool", "2.0.0", "A helpful tool").Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		help: "Port to bind"
+	}).Arg(ArgSpec{
+		name: "file"
+		required: false
+		defaultVal: "app.toml"
+		help: "Config file"
+	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+		name: "target"
+		short: "t"
+		kind: .Str
+		defaultVal: "debug"
+		help: "Build target"
+	}))
+
+	let prev = os.LookupEnv("NO_COLOR")
+	defer {
+		CliTestRestoreEnv("NO_COLOR", prev)
+	}
+	CliTestUnsetEnv(t, "NO_COLOR")
+	let plain = app.HelpText()
+	let styled = app.StyledHelpText()
+	t.Assert(styled.Contains("\x1B["))
+	t.Equal(ansi.Strip(styled), plain)
+	t.Assert(styled.Contains("Usage:"))
+	t.Assert(styled.Contains("Commands:"))
+	t.Assert(styled.Contains("Arguments:"))
+	t.Assert(styled.Contains("Options:"))
+
+	CliTestSetEnv(t, "NO_COLOR", "1")
+	t.Equal(app.StyledHelpText(), plain)
+	t.Assert(!app.StyledHelpText().Contains("\x1B["))
+}
+
+@Test
+fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
+	let app = App.New("tool", "1.2.3", "Runner test").Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		help: "Port"
+	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+		name: "target"
+		short: "t"
+		kind: .Str
+		defaultVal: "debug"
+		help: "Build target"
+	}))
+
+	var wParse = CliTestWriter.New()
+	let cParse = app.RunArgsWith(["--unknown"], var wParse, CliRunPortCodeHandler)
+	t.Equal(cParse, 2)
+	let parseOut = ansi.Strip(wParse.Output())
+	t.Assert(parseOut.Contains("unknown flag: --unknown"))
+	t.Assert(parseOut.Contains("✘ "))
+	t.Assert(parseOut.EndsWith("\n"))
+
+	var wHelp = CliTestWriter.New()
+	let cHelp = app.RunArgsWith(["--help"], var wHelp, CliRunPortCodeHandler)
+	t.Equal(cHelp, 0)
+	t.Equal(ansi.Strip(wHelp.Output()), app.HelpText())
+
+	var wSubHelp = CliTestWriter.New()
+	let cSubHelp = app.RunArgsWith(["build", "--help"], var wSubHelp, CliRunPortCodeHandler)
+	t.Equal(cSubHelp, 0)
+	let subPlain = CliOkStr(t, app.SubcommandHelpText("build"), "sub help")
+	t.Equal(ansi.Strip(wSubHelp.Output()), subPlain)
+	t.Assert(ansi.Strip(wSubHelp.Output()).Contains("tool build"))
+
+	var wVer = CliTestWriter.New()
+	let cVer = app.RunArgsWith(["--version"], var wVer, CliRunPortCodeHandler)
+	t.Equal(cVer, 0)
+	t.Equal(wVer.Output(), "tool 1.2.3\n")
+
+	var wOk = CliTestWriter.New()
+	let cOk = app.RunArgsWith(["--port", "7"], var wOk, CliRunPortCodeHandler)
+	t.Equal(cOk, 7)
+	t.Equal(wOk.Output(), "")
+
+	var wErr = CliTestWriter.New()
+	let cErr = app.RunArgsWith([], var wErr, CliRunErrHandler)
+	t.Equal(cErr, 1)
+	let errOut = ansi.Strip(wErr.Output())
+	t.Assert(errOut.Contains("boom"))
+	t.Assert(errOut.Contains("✘ "))
+	t.Assert(errOut.EndsWith("\n"))
+
+	let cRunArgs = app.RunArgs(["--port", "9"], CliRunPortCodeHandler)
+	t.Equal(cRunArgs, 9)
 }

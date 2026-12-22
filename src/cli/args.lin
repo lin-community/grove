@@ -1,6 +1,8 @@
 //! Lightweight declarative CLI argument parser with subcommands and automatic help.
 
+import ansi
 import grove.err
+import std.io
 import std.os
 import std.strings
 
@@ -280,6 +282,108 @@ fun CliAppendUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bo
 	sb.Append("\n")
 }
 
+fun CliStyle(code: String, text: String) -> String {
+	if ColorEnabled() {
+		ansi.Style(code, text)
+	} else {
+		text
+	}
+}
+
+fun CliAppendStyledUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bool, hasSubcommands: Bool) {
+	sb.Append(CliStyle("1;34", "Usage:") + " " + CliStyle("1;36", label))
+	if hasFlags {
+		sb.Append(" [options]")
+	}
+	if hasSubcommands {
+		sb.Append(" <command>")
+	}
+	if hasArgs {
+		sb.Append(" [args]")
+	}
+	sb.Append("\n")
+}
+
+fun CliAppendStyledFlagHelp(sb: StringBuilder, flags: List[FlagSpec]) {
+	var i: I64 = 0
+	for i < flags.Len() {
+		let spec = flags[i]
+		var part = "  "
+		if spec.short.Len() > 0 {
+			part = part + "-" + spec.short + ", "
+		} else {
+			part = part + "    "
+		}
+		part = part + "--" + spec.name + CliPlaceholder(spec.kind)
+		sb.Append(CliStyle("36", part))
+		if spec.required {
+			sb.Append(CliStyle("31", " (required)"))
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 && spec.kind != .Bool {
+			sb.Append(CliStyle("2", " (default: " + spec.defaultVal + ")"))
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendStyledArgHelp(sb: StringBuilder, args: List[ArgSpec]) {
+	var i: I64 = 0
+	for i < args.Len() {
+		let spec = args[i]
+		sb.Append("  " + CliStyle("33", spec.name))
+		if spec.required {
+			sb.Append(CliStyle("31", " (required)"))
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 {
+			sb.Append(CliStyle("2", " (default: " + spec.defaultVal + ")"))
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliWriteOut[W](var out: W, text: String) -> Unit where W: io.Writer {
+	match io.WriteString(var out, text) {
+		.Ok(_) => .()
+		.Err(_) => .()
+	}
+}
+
+fun CliVersionLine(app: App) -> String {
+	if app.version.Len() > 0 { return app.name + " " + app.version }
+	app.name
+}
+
+fun CliStyledSubcommandHelp(app: App, cmd: Command) -> String {
+	let label = app.name + " " + cmd.name
+	let sb = StringBuilder.New()
+	sb.Append(CliStyle("1;36", label) + "\n")
+	if cmd.about.Len() > 0 {
+		sb.Append(CliStyle("2", cmd.about) + "\n")
+	}
+	sb.Append("\n")
+	CliAppendStyledUsage(sb, label, true, cmd.args.Len() > 0, false)
+	if cmd.args.Len() > 0 {
+		sb.Append("\n" + CliStyle("1;35", "Arguments:") + "\n")
+		CliAppendStyledArgHelp(sb, cmd.args)
+	}
+	sb.Append("\n" + CliStyle("1;35", "Options:") + "\n")
+	CliAppendStyledFlagHelp(sb, cmd.flags)
+	if app.flags.Len() > 0 {
+		sb.Append("\n" + CliStyle("1;35", "Global Options:") + "\n")
+		CliAppendStyledFlagHelp(sb, app.flags)
+	}
+	sb.Append(CliStyle("36", "  -h, --help") + "  Show this help message\n")
+	sb.Build()
+}
+
 def Command {
 	/// Creates a new subcommand definition.
 	pub fun New(name: String, about: String) -> Command {
@@ -405,6 +509,44 @@ def App {
 		CliAppendFlagHelp(sb, self.flags)
 		sb.Append("  -h, --help  Show this help message\n")
 		sb.Append("  -V, --version  Show version information\n")
+		sb.Build()
+	}
+
+	/// Renders color/alignment-styled top-level help text honoring `ColorEnabled()`.
+	/// Stripping ANSI from the result yields exactly `HelpText()`.
+	pub fun StyledHelpText(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(CliStyle("1;36", self.name))
+		if self.version.Len() > 0 {
+			sb.Append(" " + CliStyle("2", self.version))
+		}
+		sb.Append("\n")
+		if self.about.Len() > 0 {
+			sb.Append(CliStyle("2", self.about) + "\n")
+		}
+		sb.Append("\n")
+		CliAppendStyledUsage(sb, self.name, true, self.args.Len() > 0, self.subcommands.Len() > 0)
+		if self.subcommands.Len() > 0 {
+			sb.Append("\n" + CliStyle("1;35", "Commands:") + "\n")
+			var i: I64 = 0
+			for i < self.subcommands.Len() {
+				let cmd = self.subcommands[i]
+				sb.Append("  " + CliStyle("32", cmd.name))
+				if cmd.about.Len() > 0 {
+					sb.Append("  " + cmd.about)
+				}
+				sb.Append("\n")
+				i += 1
+			}
+		}
+		if self.args.Len() > 0 {
+			sb.Append("\n" + CliStyle("1;35", "Arguments:") + "\n")
+			CliAppendStyledArgHelp(sb, self.args)
+		}
+		sb.Append("\n" + CliStyle("1;35", "Options:") + "\n")
+		CliAppendStyledFlagHelp(sb, self.flags)
+		sb.Append(CliStyle("36", "  -h, --help") + "  Show this help message\n")
+		sb.Append(CliStyle("36", "  -V, --version") + "  Show version information\n")
 		sb.Build()
 	}
 
@@ -785,6 +927,63 @@ def App {
 			argValues: argValues
 			restArgs: rest
 		})
+	}
+
+	/// Runs the app with `argv` writing output to injected `out` and returns the exit code.
+	///
+	/// Parse errors write `Error(e.ToString()) + "\n"` and return `2`; help/version write to
+	/// `out` and return `0`; `handler` Ok(code) returns `code`, Err(e) writes an error and returns `1`.
+	pub fun RunArgsWith[W](self, argv: List[String], var out: W, handler: (Matches) -> I64 ! err.GroveError) -> I64 where W: io.Writer {
+		let matches = match self.ParseArgs(argv) {
+			.Ok(m) => m
+			.Err(e) => {
+				CliWriteOut(var out, Error(e.ToString()) + "\n")
+				return 2
+			}
+		}
+		if matches.HelpRequested() {
+			let text = match matches.Subcommand() {
+				.Some(cmdName) => match CliFindCommand(self.subcommands, cmdName) {
+					.Some(cmd) => CliStyledSubcommandHelp(self, cmd)
+					.None => self.StyledHelpText()
+				}
+				.None => self.StyledHelpText()
+			}
+			CliWriteOut(var out, text)
+			return 0
+		}
+		if matches.VersionRequested() {
+			CliWriteOut(var out, CliVersionLine(self) + "\n")
+			return 0
+		}
+		match handler(matches) {
+			.Ok(code) => code
+			.Err(e) => {
+				CliWriteOut(var out, Error(e.ToString()) + "\n")
+				1
+			}
+		}
+	}
+
+	/// Runs the app with `argv` writing to process stdout and returns the exit code.
+	pub fun RunArgs(self, argv: List[String], handler: (Matches) -> I64 ! err.GroveError) -> I64 {
+		var out = os.Stdout.New()
+		let code = self.RunArgsWith(argv, var out, handler)
+		os.FlushStdout()
+		code
+	}
+
+	/// Zero-boilerplate runner reading process args and writing to stdout.
+	@When(BuildTarget.HAS_PROCESS)
+	pub fun Run(self, handler: (Matches) -> I64 ! err.GroveError) -> I64 {
+		let rawArgs = os.Args()
+		let argv: List[String] = []
+		var i: I64 = 1
+		for i < rawArgs.Len() {
+			argv.Push(rawArgs[i])
+			i += 1
+		}
+		self.RunArgs(argv, handler)
 	}
 
 	/// Parses process arguments from `std.os.Args()[1..]`.
