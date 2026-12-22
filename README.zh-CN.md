@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.2.2` — 14 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。当前包版本为 `0.2.2`，已包含完整的 `0.3.0` 品质 API 集合（日志、Web 框架、Keep-Alive 连接池、图像文字/TrueType、Dogfood 精修），版本号待发版时统一 bump。
+> 状态：`0.3.0` — 14 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。本版本包含完整的 `0.3.0` API 集合（日志、Web 框架、Keep-Alive 连接池、图像文字/TrueType、Dogfood 精修）。
 
 ## 安装
 
@@ -12,7 +12,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.2.2"
+"lin-community/grove" = ">=0.3.0"
 ```
 
 ## 模块
@@ -39,7 +39,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
-## 0.2.2 新增亮点
+## 0.3.0 新增亮点
 
 - **结构化日志（`grove.log`）**：零外部依赖 `Logger`，包含 `Level`（`Trace`/`Debug`/`Info`/`Warn`/`Error`，支持 `Parse`/`Name`/`Rank`）、可变参 `...Field` 构造器（`Str`/`Int`/`Float`/`Bool`/`Err`）、`LogOptions`（`Default`/`Json`、`color`、`utc`/`offsetSec`、`maxRecordBytes` 默认 64 KiB）、不可变 `With`/`WithFields`/`WithLevel`、`LogFields` 与门控全局入口。Pretty 输出包含暗灰紧凑 `HH:MM:SS.mmm` 时间戳、固定 5 字节语义徽章（`TRACE` 灰 / `DEBUG` 青 / `INFO` 绿 / `WARN` 黄 / `ERROR` 红加粗）、转义单行正文与柔和色 `key=value`；`NO_COLOR=1` 或 `color=false` 降级纯文本且列对齐一致。JSON 模式输出严格单行 NDJSON：键去重（后值覆盖、顶层保留键 `time`/`level`/`msg` 迁至 `field.*`）、`NaN`/`±Inf` → `null`、控制字符转义、UTF-8 安全 `maxRecordBytes` 截断，并在锁内整行写出，8 协程并发零交错。
 - **Web 框架（`grove.web`）**：基于纯 Lin `router` 与官方 `std.http.Server` 句柄。`App`/`Group` 路由注册（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`）、中间件链、`Context`（`Method`/`Path`/`Param`/`Query`/`Header`/`BodyJson`/`SetHeader`/`Text`/`Html`/`Json`/`JsonRaw`/`Bytes`/`Redirect`/`NoContent`）、零端口 `App.Dispatch(TestRequest)` 以及真实 `Start()`/`Serve()` 与 `RunningServer.Close()`（<500 ms、幂等）。内置 `RequestIdMiddleware`、`AccessLogMiddleware(logger)`、`SecurityHeadersMiddleware`、严格 `CorsMiddleware`（通配 `*` 绝不叠加 `Allow-Credentials`）、`BodyLimitMiddleware` 与 `RecoveryMiddleware`。默认 `exposeInternalErrors=false`、10 MiB 请求体上限（超限 `413`）；静态目录经 `fs.Lstat`/`fs.ReadLink` 拒绝穿越/编码穿越/NUL/反斜杠/盘符冒号/符号链接且不列举目录。
@@ -116,10 +116,10 @@ pub fun Main() -> I64 ! err.GroveError {
 
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh // 规避 Lin 0.20.2 + tls 0.2.0 下的 `std.http` 别名冲突
 
 pub fun Main() -> I64 {
-	match http.Get("https://example.com/") {
+	match gh.Get("https://example.com/") {
 		.Ok(resp) => {
 			match resp.EnsureOk() {
 				.Ok(ok) => Println(ok.Text())
@@ -136,11 +136,11 @@ Keep-Alive 连接池默认开启；也可显式配置或观测：
 
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh // 规避 Lin 0.20.2 + tls 0.2.0 下的 `std.http` 别名冲突
 
 pub fun Main() -> I64 ! err.GroveError {
-	let opts = http.ClientOptions{ pool: http.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
-	let client = try http.Client.New(opts)
+	let opts = gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
+	let client = try gh.Client.New(opts)
 	let resp = try client.Get("https://example.com/")
 	Println("status=" + I64ToString(resp.status) + " idle=" + I64ToString(client.IdleConnectionCount()))
 	client.CloseIdleConnections()
@@ -307,7 +307,7 @@ pub fun Main() -> I64 ! err.GroveError {
 
 更完整的逐模块示例位于 [`examples/`](examples/)：
 
-- `examples/01_http_json.lin` — `http.GetJson` / `GetText` / `PostJsonDecode` 一行式调用
+- `examples/01_http_json.lin` — `gh.GetJson` / `GetText` / `PostJsonDecode` 一行式调用
 - `examples/02_config_env.lin` — 可选 TOML 配置 + `APP_*` 环境变量覆盖
 - `examples/03_cli_tool.lin` — `App.RunArgs` 运行器配合 `Panel` / `KeyValue` 摘要
 - `examples/04_image_shapes.lin` — `Canvas` 渐变、圆角矩形、抗锯齿线/圆、`IntoImage` 与保存 PNG

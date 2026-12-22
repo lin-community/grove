@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.2.2` — all 14 submodules implemented (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. The current package version is `0.2.2`; it ships the full `0.3.0`-quality API set (logger, web framework, Keep-Alive pool, image text/TrueType, dogfood refinements) pending the release version bump.
+> Status: `0.3.0` — all 14 submodules implemented (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. This release ships the full `0.3.0` API set (logger, web framework, Keep-Alive pool, image text/TrueType, dogfood refinements).
 
 ## Installation
 
@@ -12,7 +12,7 @@ Requires Lin `>=0.20.0`; validated with official Lin `0.20.2`. Grove is a pure-L
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.2.2"
+"lin-community/grove" = ">=0.3.0"
 ```
 
 ## Modules
@@ -39,7 +39,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
-## What's New in 0.2.2
+## What's New in 0.3.0
 
 - **Structured logging (`grove.log`)**: zero-external-dependency `Logger` with `Level` (`Trace`/`Debug`/`Info`/`Warn`/`Error`, `Parse`/`Name`/`Rank`), variadic `...Field` helpers (`Str`/`Int`/`Float`/`Bool`/`Err`), `LogOptions` (`Default`/`Json`, `color`, `utc`/`offsetSec`, `maxRecordBytes` default 64 KiB), immutable `With`/`WithFields`/`WithLevel`, `LogFields`, and gated global shortcuts. Pretty output renders a dark-gray compact `HH:MM:SS.mmm` timestamp, a fixed 5-byte semantic badge (`TRACE` gray / `DEBUG` cyan / `INFO` green / `WARN` yellow / `ERROR` bold red), escaped single-line message, and soft-colored `key=value` fields; `NO_COLOR=1` or `color=false` degrades to plain text with identical column alignment. JSON mode emits strict single-line NDJSON: key dedup (last value wins, reserved `time`/`level`/`msg` moved under `field.*`), `NaN`/`±Inf` → `null`, control-byte escaping, UTF-8-safe `maxRecordBytes` truncation, and whole-record writes under a lock so concurrent coroutines never interleave.
 - **Web framework (`grove.web`)**: built on pure-Lin `router` and the official `std.http.Server` handle. `App`/`Group` route registration (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), middleware chains, `Context` (`Method`/`Path`/`Param`/`Query`/`Header`/`BodyJson`/`SetHeader`/`Text`/`Html`/`Json`/`JsonRaw`/`Bytes`/`Redirect`/`NoContent`), zero-port `App.Dispatch(TestRequest)`, and real `Start()`/`Serve()` with `RunningServer.Close()` (<500 ms, idempotent). Built-in `RequestIdMiddleware`, `AccessLogMiddleware(logger)`, `SecurityHeadersMiddleware`, strict `CorsMiddleware` (wildcard `*` never combined with `Allow-Credentials`), `BodyLimitMiddleware`, and `RecoveryMiddleware`. Defaults: `exposeInternalErrors=false`, 10 MiB body cap → `413`, static directory serving via `fs.Lstat`/`fs.ReadLink` rejecting traversal/encoded traversal/NUL/backslash/drive colons/symlinks and never listing directories.
@@ -116,10 +116,10 @@ pub fun Main() -> I64 ! err.GroveError {
 
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh // avoids `std.http` alias collision on Lin 0.20.2 + tls 0.2.0
 
 pub fun Main() -> I64 {
-	match http.Get("https://example.com/") {
+	match gh.Get("https://example.com/") {
 		.Ok(resp) => {
 			match resp.EnsureOk() {
 				.Ok(ok) => Println(ok.Text())
@@ -136,11 +136,11 @@ Keep-Alive pooling is on by default; configure or observe it explicitly:
 
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh // avoids `std.http` alias collision on Lin 0.20.2 + tls 0.2.0
 
 pub fun Main() -> I64 ! err.GroveError {
-	let opts = http.ClientOptions{ pool: http.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
-	let client = try http.Client.New(opts)
+	let opts = gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
+	let client = try gh.Client.New(opts)
 	let resp = try client.Get("https://example.com/")
 	Println("status=" + I64ToString(resp.status) + " idle=" + I64ToString(client.IdleConnectionCount()))
 	client.CloseIdleConnections()
@@ -307,7 +307,7 @@ pub fun Main() -> I64 ! err.GroveError {
 
 More complete, per-module examples live in [`examples/`](examples/):
 
-- `examples/01_http_json.lin` — `http.GetJson` / `GetText` / `PostJsonDecode` one-liners
+- `examples/01_http_json.lin` — `gh.GetJson` / `GetText` / `PostJsonDecode` one-liners
 - `examples/02_config_env.lin` — optional TOML config + `APP_*` environment overrides
 - `examples/03_cli_tool.lin` — `App.RunArgs` runner with `Panel` / `KeyValue` summary
 - `examples/04_image_shapes.lin` — `Canvas` gradient, rounded rect, AA line/circle, `IntoImage`, save PNG

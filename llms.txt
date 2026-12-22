@@ -1,9 +1,9 @@
-# grove 0.2.2 — AI Quick Reference (llms.txt)
+# grove 0.3.0 — AI Quick Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, safe web framework, unified config, CLI toolkit, image I/O/processing and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities — with one error model and safe default limits.
 
-- Package: `lin-community/grove` `0.2.2`; requires Lin `>=0.20.0` (validated on official `0.20.2`); `entry = "src"`; pure Lin (no `std.ffi`/`core.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
-- Current API set (0.3.0-quality, package version still `0.2.2`): `grove.log` structured logger, `grove.web` web framework, HTTP Keep-Alive pool + strict `std.json`/IPv6/zero-copy, `img` ASCII + TrueType smooth-AA text, dogfood refinements (`cli.RunArgsWithOut`/`Matches.Provided`, `config.*Strict`, `html` RCDATA, `crypto` hex helpers, `archive.ArchiveFormat.Name`/`ParseFormat`, `testing.LoopbackServer`, `tmpl.Value.From*`), built-in pure-Lin ZIP + `fs.Lstat` symlink rejection, and 9 `@Bench` suites.
+- Package: `lin-community/grove` `0.3.0`; requires Lin `>=0.20.0` (validated on official `0.20.2`); `entry = "src"`; pure Lin (no `std.ffi`/`core.ffi`/`@Extern`/`@Link`, no `curl`/`stty`).
+- Current API set (0.3.0): `grove.log` structured logger, `grove.web` web framework, HTTP Keep-Alive pool + strict `std.json`/IPv6/zero-copy, `img` ASCII + TrueType smooth-AA text, dogfood refinements (`cli.RunArgsWithOut`/`Matches.Provided`, `config.*Strict`, `html` RCDATA, `crypto` hex helpers, `archive.ArchiveFormat.Name`/`ParseFormat`, `testing.LoopbackServer`, `tmpl.Value.From*`), built-in pure-Lin ZIP + `fs.Lstat` symlink rejection, and 9 `@Bench` suites.
 - Imports: `import grove` -> `grove.VERSION` / `grove.Version() -> String`; import submodules directly: `import grove.<mod>` (usage: `<mod>.Type` / `<mod>.Func`); **14 submodules**: `err limits http config cli img datetime html tmpl testing crypto archive log web`.
 - Errors: fallible APIs return `T ! grove.err.GroveError`; format with `e.ToString()`; match `.Ok`/`.Err`. Assertions in `grove.testing` fail via `t.Fail` instead.
 - Gates: `grove.http` requires `HAS_NET`; `grove.web` requires `HAS_NET && HAS_THREADS`; `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`; file helpers (`config` load, `img.Open`/`Save`/`LoadFont`, `limits.ReadFileBounded`) require `HAS_FS`; `config.WithEnv*` requires `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`/top-level levels) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` works everywhere); `grove.testing.TempWorkspace` and `grove.archive` file helpers call `std.fs` at runtime.
@@ -263,7 +263,7 @@ pub fun LoopbackServer.BaseUrl(self) -> String  // "http://127.0.0.1:<port>"
 pub fun LoopbackServer.Port(self) -> I64; pub fun LoopbackServer.RequestCount(self) -> I64
 pub fun LoopbackServer.Close(self)  // idempotent, <500 ms even with zero requests
 ```
-Note: `LoopbackServer` uses the official `std.http.Server` handle; if a file also imports `grove.http` and hits module-name ambiguity with transitive `std.http`, alias one import explicitly (for example `import grove.http as gh`).
+Note: `LoopbackServer` uses the official `std.http.Server` handle. On Lin 0.20.2 with `tls 0.2.0`, a file importing `grove.http` unaliased can hit module-name ambiguity with transitive `std.http` (see LIN_ISSUES.md #ISSUE-058); use an explicit alias such as `import grove.http as gh`.
 
 ## grove.crypto — high-level security primitives + hex helpers
 `import grove.crypto`
@@ -400,12 +400,12 @@ Pipeline: router -> Context -> app middleware (registration order) -> group midd
 ### 1. HTTP GET one-liner (`GetJson` / `GetText`)
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh
 
 pub fun Main() -> I64 ! err.GroveError {
-	let data = try http.GetJson("https://example.com/api/status")
-	let text = try http.GetText("https://example.com/health")
-	let created = try http.PostJsonDecode("https://example.com/api/items", "{\"name\":\"grove\"}")
+	let data = try gh.GetJson("https://example.com/api/status")
+	let text = try gh.GetText("https://example.com/health")
+	let created = try gh.PostJsonDecode("https://example.com/api/items", "{\"name\":\"grove\"}")
 	Println(data.Stringify() + " | " + text + " | " + created.Stringify())
 	.Ok(0)
 }
@@ -436,7 +436,7 @@ import grove.cli
 import grove.err
 
 fun Main() -> I64 {
-	let app = cli.App.New("greet", "0.2.2", "Greet someone").Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" }).Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
+	let app = cli.App.New("greet", "0.3.0", "Greet someone").Flag(cli.FlagSpec{ name: "loud"; short: "l"; kind: .Bool; help: "uppercase" }).Arg(cli.ArgSpec{ name: "name"; required: true; help: "who" })
 	app.RunArgs(["--loud", "grove"], (m) => {
 		let name = match m.Arg("name") {
 			.Ok(v) => v
@@ -546,12 +546,12 @@ pub fun Main() -> I64 ! err.GroveError {
 ### 9. HTTP Keep-Alive client + loopback fixture
 ```lin
 import grove.err
-import grove.http
+import grove.http as gh
 import grove.testing
 
 pub fun Main() -> I64 ! err.GroveError {
 	let srv = try testing.LoopbackServer.Start((req: testing.MockRequest) => testing.MockResponse{ body: "ok:" + req.path })
-	let client = try http.Client.New(http.ClientOptions{ pool: http.PoolOptions{ maxIdlePerHost: 4 } })
+	let client = try gh.Client.New(gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4 } })
 	let r1 = try client.Get(srv.BaseUrl() + "/a")
 	let r2 = try client.Get(srv.BaseUrl() + "/b")
 	Println(r1.Text() + "|" + r2.Text() + "|idle=" + I64ToString(client.IdleConnectionCount()))

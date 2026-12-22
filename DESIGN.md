@@ -1,6 +1,6 @@
-# Grove Design (0.2.2 / 0.3.0-quality API set)
+# Grove Design (0.3.0)
 
-Grove is a pure-Lin, batteries-included standard extension kit. Everyday tasks should take 3–10 lines of code, with safe defaults, a single error model, and no FFI or external process calls. The current package version is `0.2.2`; the API set is the full `0.3.0`-quality surface (14 modules) pending the release version bump.
+Grove is a pure-Lin, batteries-included standard extension kit. Everyday tasks should take 3–10 lines of code, with safe defaults, a single error model, and no FFI or external process calls. The current package version is `0.3.0`; the API surface covers all 14 modules.
 
 ## Layering
 
