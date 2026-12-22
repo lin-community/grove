@@ -680,7 +680,7 @@ fun TestImageOpenAndSaveTempFiles(t: ^testing.Test) {
 	// Magic bytes win over a misleading extension.
 	let datPath = dir + "/disguised.dat"
 	let pngBytes = T_ExpectEncode(t, img, .Png, "PNG bytes for disguised file")
-	match fs.WriteBytes(datPath, pngBytes) {
+	match fs.WriteBytes(datPath, pngBytes.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => {
 			t.Fail("write disguised PNG failed: " + e.ToString())
@@ -701,7 +701,7 @@ fun TestImageOpenAndSaveTempFiles(t: ^testing.Test) {
 	// Extension fallback routes unknown magic to PNG decoder and reports Parse.
 	let brokenPath = dir + "/broken.png"
 	let garbage: List[U8] = [1 as U8, 2 as U8, 3 as U8, 4 as U8]
-	match fs.WriteBytes(brokenPath, garbage) {
+	match fs.WriteBytes(brokenPath, garbage.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => {
 			t.Fail("write broken PNG failed: " + e.ToString())
@@ -724,7 +724,7 @@ fun TestImageOpenAndSaveTempFiles(t: ^testing.Test) {
 	let eSaveExt = T_ExpectUnitErr(t, img.Save(dir + "/sample.gif"), "save gif")
 	t.Equal(eSaveExt.kind, err.GroveErrorKind.Unsupported)
 	let unsupportedPath = dir + "/unknown.bin"
-	match fs.WriteBytes(unsupportedPath, garbage) {
+	match fs.WriteBytes(unsupportedPath, garbage.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => {
 			t.Fail("write unknown file failed: " + e.ToString())

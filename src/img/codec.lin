@@ -484,7 +484,7 @@ def Image {
 			.Ok(b) => b
 			.Err(e) => return .Err(e)
 		}
-		match fs.WriteBytes(filePath, bytes) {
+		match fs.WriteBytes(filePath, bytes.AsSlice()) {
 			.Ok(_) => .Ok(.())
 			.Err(e) => .Err(err.GroveError.New(.Io, "img.save", e.ToString()))
 		}

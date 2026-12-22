@@ -277,7 +277,7 @@ def RequestBuilder {
 
 	/// Sets an `Authorization: Basic <base64(user:pass)>` header.
 	pub fun BasicAuth(self, user: String, pass: String) -> RequestBuilder {
-		let token = encoding.Base64Encode(user + ":" + pass)
+		let token = encoding.Base64Encode(byteutil.FromStringBytes(user + ":" + pass).AsSlice())
 		self.Header("Authorization", "Basic " + token)
 	}
 
@@ -415,7 +415,7 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 		let parts = setCookie.Split(";")
 		if parts.Len() == 0 { continue }
 		let first = parts[0].Trim()
-		let eq = first.IndexOf("=")
+		let eq = first.IndexOf("=") ?? -1
 		if eq <= 0 { continue }
 		let name = first.Slice(0, eq).Trim()
 		let value = first.Slice(eq + 1, first.Len()).Trim()
@@ -457,7 +457,7 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 			i += 1
 		}
 		if cookiePath.Len() == 0 {
-			let slash = reqPath.LastIndexOf("/")
+			let slash = reqPath.LastIndexOf("/") ?? -1
 			if slash <= 0 {
 				cookiePath = "/"
 			} else {
@@ -585,20 +585,24 @@ fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectT
 	if port <= 0 || port > 65535 {
 		return .Err(err.GroveError.New(.InvalidInput, "http.connect", "invalid port in URL"))
 	}
-	let ip = match net.ResolveHost(host) {
+	let addrs = match net.Resolve(host) {
 		.Ok(v) => v
-		.Err(e) => return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": " + e))
+		.Err(e) => return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": " + e.ToString()))
 	}
-	var tcp = match net.TcpStream.ConnectTimeoutMs(ip, port, connectTimeoutMs) {
+	if addrs.Len() == 0 {
+		return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": no addresses returned"))
+	}
+	let addr = net.SocketAddr.New(addrs[0], port as U16)
+	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
 		.Ok(s) => s
 		.Err(en) => {
-			let errMap = MapNetError("http.connect", en)
+			let errMap = MapNetError("http.connect", en.ToString())
 			return .Err(errMap)
 		}
 	}
 	_ = tcp.SetNoDelay(true)
-	tcp.SetReadTimeoutMs(ioTimeoutMs)
-	tcp.SetWriteTimeoutMs(ioTimeoutMs)
+	tcp.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
+	tcp.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
 	if parsed.scheme == "http" { return .Ok(HttpConn.Plain(tcp)) }
 	if parsed.scheme == "https" {
 		var cfg = tls.TlsClientConfig.Default()

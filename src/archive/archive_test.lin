@@ -67,7 +67,7 @@ fun T_WriteBytes(t: ^testing.Test, fullPath: String, data: List[U8]) {
 			}
 		}
 	}
-	match fs.WriteBytes(fullPath, data) {
+	match fs.WriteBytes(fullPath, data.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => t.Fail("failed to write test file: " + e.ToString())
 	}

@@ -154,7 +154,7 @@ fun CliFindCommand(commands: List[Command], name: String) -> ?Command {
 }
 
 fun CliParseBoolLiteral(raw: String) -> ?Bool {
-	let v = raw.Trim().ToLower()
+	let v = raw.Trim().ToAsciiLower()
 	if v == "true" || v == "1" || v == "yes" || v == "on" { return .Some(true) }
 	if v == "false" || v == "0" || v == "no" || v == "off" { return .Some(false) }
 	.None

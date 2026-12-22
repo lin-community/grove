@@ -267,7 +267,7 @@ fun ReplaceBounded(s: String, oldStr: String, newStr: String, maxBytes: I64) -> 
 		if s.Len() > maxBytes { return .Err(FilterLimitError(maxBytes)) }
 		return .Ok(s)
 	}
-	let first = s.IndexOf(oldStr)
+	let first = s.IndexOf(oldStr) ?? -1
 	if first < 0 {
 		if s.Len() > maxBytes { return .Err(FilterLimitError(maxBytes)) }
 		return .Ok(s)
@@ -278,7 +278,7 @@ fun ReplaceBounded(s: String, oldStr: String, newStr: String, maxBytes: I64) -> 
 	var start = first + oldStr.Len()
 	for start <= s.Len() {
 		let rem = s.Slice(start, s.Len())
-		let idx = rem.IndexOf(oldStr)
+		let idx = rem.IndexOf(oldStr) ?? -1
 		if idx < 0 {
 			try AppendFilterPiece(sb, rem, maxBytes)
 			break
@@ -302,11 +302,11 @@ fun EvalFilter(base: ^Expr, name: String, args: List[^Expr], ctx: Context, local
 		}
 	}
 	if name == "upper" {
-		let s = ValueToString(b.value).ToUpper()
+		let s = ValueToString(b.value).ToAsciiUpper()
 		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "lower" {
-		let s = ValueToString(b.value).ToLower()
+		let s = ValueToString(b.value).ToAsciiLower()
 		return .Ok(EvalResult{ value: .Str(s); safe: false })
 	}
 	if name == "trim" {

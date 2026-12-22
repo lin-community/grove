@@ -98,7 +98,7 @@ fun TestHtmlParseVoidRawTextCommentsAndEntities(t: ^testing.Test) {
 	let ps = T_Select(t, doc, "p")
 	t.Equal(ps.Len(), 1)
 	t.Equal(ps[0].Text(), "Tom & Jerry 中 中 <tag> \"q\" ' '  ")
-	t.Assert(doc.Text().IndexOf("top") < 0, "comment text must not appear in Document.Text()")
+	t.Assert(doc.Text().IndexOf("top") ?? -1 < 0, "comment text must not appear in Document.Text()")
 }
 
 @Test
@@ -318,8 +318,8 @@ fun TestHtmlAttributesTraversalAndCaseNormalization(t: ^testing.Test) {
 		.Some(_) => t.Fail("root should not have a parent")
 		.None => .()
 	}
-	t.Assert(doc.Text().IndexOf("My Page") >= 0, "Document.Text should contain title text")
-	t.Assert(doc.Text().IndexOf("hitext") >= 0, "Document.Text should contain body text")
+	t.Assert(doc.Text().IndexOf("My Page") ?? -1 >= 0, "Document.Text should contain title text")
+	t.Assert(doc.Text().IndexOf("hitext") ?? -1 >= 0, "Document.Text should contain body text")
 }
 
 @Test

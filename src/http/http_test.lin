@@ -32,14 +32,32 @@ fun T_CloseTcp(stream: net.TcpStream) {
 	s.Close()
 }
 
+fun T_SendAll(stream: net.TcpStream, data: List[U8]) -> Unit ! String {
+	var s = stream
+	let slice = data.AsSlice()
+	var off: I64 = 0
+	for off < slice.Len() {
+		let n = match s.Write(slice[off..slice.Len()]) {
+			.Ok(w) => w
+			.Err(e) => return .Err(e.ToString())
+		}
+		if n <= 0 { return .Err("test: short write") }
+		off += n
+	}
+	.Ok(.())
+}
+
 fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! String {
+	var s = stream
 	let buf: List[U8] = []
 	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
 	var headerEnd: I64 = -1
 	for true {
-		let chunk = try stream.Recv(16384)
-		if chunk.Len() == 0 { return .Err("test: eof while reading request headers") }
-		byteutil.AppendString(buf, chunk)
+		let n = match s.Read(buf, 16384) {
+			.Ok(k) => k
+			.Err(e) => return .Err(e.ToString())
+		}
+		if n == 0 { return .Err("test: eof while reading request headers") }
 		let idx = byteutil.FindBytes(buf, delim)
 		if idx >= 0 {
 			headerEnd = idx
@@ -53,7 +71,7 @@ fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! Str
 	var li: I64 = 1
 	for li < lines.Len() {
 		let line = lines[li]
-		let colon = line.IndexOf(":")
+		let colon = line.IndexOf(":") ?? -1
 		if colon > 0 {
 			let hname = line.Slice(0, colon).Trim()
 			if byteutil.AsciiEqualFold(hname, "Content-Length") {
@@ -65,9 +83,11 @@ fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! Str
 	}
 	let total = headerEnd + 4 + contentLength
 	for buf.Len() < total {
-		let chunk = try stream.Recv(16384)
-		if chunk.Len() == 0 { return .Err("test: eof while reading request body") }
-		byteutil.AppendString(buf, chunk)
+		let n = match s.Read(buf, 16384) {
+			.Ok(k) => k
+			.Err(e) => return .Err(e.ToString())
+		}
+		if n == 0 { return .Err("test: eof while reading request body") }
 	}
 	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
 	.Ok(.(head, body))
@@ -82,7 +102,7 @@ fun T_RequestHeader(head: String, name: String) -> ?String {
 	var li: I64 = 1
 	for li < lines.Len() {
 		let line = lines[li]
-		let colon = line.IndexOf(":")
+		let colon = line.IndexOf(":") ?? -1
 		if colon > 0 {
 			let hname = line.Slice(0, colon).Trim()
 			if byteutil.AsciiEqualFold(hname, name) {
@@ -116,8 +136,7 @@ fun T_BuildResponseBytes(status: I64, reason: String, headers: List[struct(Strin
 
 fun T_SendResponse(stream: net.TcpStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
 	let raw = T_BuildResponseBytes(status, reason, headers, body)
-	let s = byteutil.ToStringBytes(raw)
-	stream.SendAll(s)
+	T_SendAll(stream, raw)
 }
 
 // --- Mandatory tests ---
@@ -233,10 +252,10 @@ fun TestMultipartEncodingBoundaryAndHeaders(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -329,8 +348,8 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 				t.Equal(resp.Text(), jsonBody)
 				match resp.Json() {
 					.Ok(j) => {
-						match *j.Get("name") {
-							.Str(s) => t.Equal(s, "lin")
+						match j.Get("name") {
+							.Some(.Str(s)) => t.Equal(s, "lin")
 							_ => t.Fail("Response.Json() did not return name")
 						}
 					}
@@ -388,18 +407,18 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
-	var listenerA = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listenerA = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen A failed: " + e)
+			t.Fail("listen A failed: " + e.ToString())
 			return
 		}
 	}
-	var listenerB = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listenerB = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
 			listenerA.Close()
-			t.Fail("listen B failed: " + e)
+			t.Fail("listen B failed: " + e.ToString())
 			return
 		}
 	}
@@ -498,10 +517,10 @@ fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -574,10 +593,10 @@ fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackTimeoutReturnsTimeoutKind(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -621,10 +640,10 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 		}
 	}
 	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -724,8 +743,8 @@ fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
 	}
 	match valid.Json() {
 		.Ok(j) => {
-			match *j.Get("name") {
-				.Str(s) => t.Equal(s, "lin")
+			match j.Get("name") {
+				.Some(.Str(s)) => t.Equal(s, "lin")
 				_ => t.Fail("expected JsonValue.Str for name")
 			}
 		}
@@ -787,10 +806,10 @@ fun TestClientOptionsValidationAndBaseUrlResolve(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -889,10 +908,10 @@ fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackStreamingChunkedBody(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -915,9 +934,9 @@ fun TestLoopbackStreamingChunkedBody(t: ^testing.Test) {
 		}
 		let head = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n"
 		let part1 = "11\r\nhello\r\n0\r\n\r\nworld\r\n"
-		_ = stream.SendAll(head + part1)
+		_ = T_SendAll(stream, byteutil.FromStringBytes(head + part1))
 		time.SleepMillis(20)
-		_ = stream.SendAll("2\r\nfi\r\n0\r\nX-Check: ok\r\n\r\n")
+		_ = T_SendAll(stream, byteutil.FromStringBytes("2\r\nfi\r\n0\r\nX-Check: ok\r\n\r\n"))
 		T_CloseTcp(stream)
 		true
 	}
@@ -1007,10 +1026,10 @@ fun TestSecureCookieRetainedAcrossPlaintextResponse(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
-	var listener = match net.TcpListener.Listen("127.0.0.1", 0) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
-			t.Fail("listen failed: " + e)
+			t.Fail("listen failed: " + e.ToString())
 			return
 		}
 	}
@@ -1079,12 +1098,12 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 	if failMsg.Len() == 0 {
 		match GetJson(base + "/json") {
 			.Ok(j) => {
-				match *j.Get("name") {
-					.Str(s) => t.Equal(s, "lin")
+				match j.Get("name") {
+					.Some(.Str(s)) => t.Equal(s, "lin")
 					_ => t.Fail("GetJson did not return name")
 				}
-				match *j.Get("n") {
-					.Int(n) => t.Equal(n, 7)
+				match j.Get("n") {
+					.Some(.Int(n)) => t.Equal(n, 7)
 					_ => t.Fail("GetJson did not return n")
 				}
 			}
@@ -1097,8 +1116,8 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 	if failMsg.Len() == 0 {
 		match PostJsonDecode(base + "/echo-json", "{\"hello\":\"world\"}") {
 			.Ok(j) => {
-				match *j.Get("hello") {
-					.Str(s) => t.Equal(s, "world")
+				match j.Get("hello") {
+					.Some(.Str(s)) => t.Equal(s, "world")
 					_ => t.Fail("PostJsonDecode did not return hello")
 				}
 			}

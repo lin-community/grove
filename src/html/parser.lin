@@ -60,7 +60,10 @@ fun FindRawClose(src: String, from: I64, tag: String) -> I64 {
 
 fun CloseTopNodes(nodes: List[NodeData], stack: List[I64], upToLen: I64, boundary: I64) {
 	for stack.Len() > upToLen {
-		let id = stack.Pop()
+		let id = match stack.Pop() {
+			.Some(v) => v
+			.None => break
+		}
 		var node = nodes[id]
 		node.innerEnd = boundary
 		node.end = boundary
@@ -99,7 +102,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 			let parentId = stack[stack.Len() - 1]
 			// Comment: <!-- ... -->
 			if i + 4 <= n && html.Slice(i, i + 4) == "<!--" {
-				let rel = html.Slice(i + 4, n).IndexOf("-->")
+				let rel = html.Slice(i + 4, n).IndexOf("-->") ?? -1
 				let endPos = if rel < 0 { n } else { i + 4 + rel + 3 }
 				let id = nodes.Len()
 				nodes.Push(NodeData{
@@ -122,7 +125,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 			}
 			// Declaration or processing instruction: <!DOCTYPE ...>, <?...>
 			if i + 1 < n && (html.ByteAt(i + 1) == b'!' || html.ByteAt(i + 1) == b'?') {
-				let gtRel = html.Slice(i + 2, n).IndexOf(">")
+				let gtRel = html.Slice(i + 2, n).IndexOf(">") ?? -1
 				let endPos = if gtRel < 0 { n } else { i + 2 + gtRel + 1 }
 				let id = nodes.Len()
 				let kind: NodeKind = if html.ByteAt(i + 1) == b'!' { .Doctype } else { .Comment }
@@ -156,8 +159,8 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					p += 1
 				}
 				if p > nameStart {
-					let name = html.Slice(nameStart, p).ToLower()
-					let gtRel = html.Slice(p, n).IndexOf(">")
+					let name = html.Slice(nameStart, p).ToAsciiLower()
+					let gtRel = html.Slice(p, n).IndexOf(">") ?? -1
 					let closeEnd = if gtRel < 0 { n } else { p + gtRel + 1 }
 					// Find matching open element (never the synthetic root at index 0).
 					var matchIdx: I64 = -1
@@ -172,11 +175,12 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					}
 					if matchIdx >= 0 {
 						CloseTopNodes(nodes, stack, matchIdx + 1, closeStart)
-						let id = stack.Pop()
-						var node = nodes[id]
-						node.innerEnd = closeStart
-						node.end = closeEnd
-						nodes.Set(id, node)
+						if let .Some(id) = stack.Pop() {
+							var node = nodes[id]
+							node.innerEnd = closeStart
+							node.end = closeEnd
+							nodes.Set(id, node)
+						}
 					}
 					i = closeEnd
 					continue
@@ -190,7 +194,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				for p < n && IsTagNameByte(html.ByteAt(p)) {
 					p += 1
 				}
-				let name = html.Slice(nameStart, p).ToLower()
+				let name = html.Slice(nameStart, p).ToAsciiLower()
 				let attrs = EmptyAttrs()
 				var selfClosing = false
 				var openEnd = n
@@ -226,7 +230,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 						p += 1
 						continue
 					}
-					let attrName = html.Slice(anStart, p).ToLower()
+					let attrName = html.Slice(anStart, p).ToAsciiLower()
 					for p < n && IsHtmlSpace(html.ByteAt(p)) {
 						p += 1
 					}
@@ -324,7 +328,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					if closeStart >= 0 {
 						hasClose = true
 						rawEnd = closeStart
-						let gtRel = html.Slice(closeStart, n).IndexOf(">")
+						let gtRel = html.Slice(closeStart, n).IndexOf(">") ?? -1
 						elementEnd = if gtRel < 0 { n } else { closeStart + gtRel + 1 }
 					}
 					if rawEnd > openEnd {
@@ -360,7 +364,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 		}
 		// Text run until the next '<'.
 		let textStart = i
-		let relLt = html.Slice(i + 1, n).IndexOf("<")
+		let relLt = html.Slice(i + 1, n).IndexOf("<") ?? -1
 		let textEnd = if relLt < 0 { n } else { i + 1 + relLt }
 		let parentId = stack[stack.Len() - 1]
 		let decoded = Unescape(html.Slice(textStart, textEnd))

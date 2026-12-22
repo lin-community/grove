@@ -152,7 +152,7 @@ fun ScalarToBool(v: ConfigValue, path: String, op: String) -> Bool ! err.GroveEr
 	match v {
 		.Bool(b) => .Ok(b)
 		.Str(s) => {
-			let t = s.Trim().ToLower()
+			let t = s.Trim().ToAsciiLower()
 			if t == "true" || t == "1" { return .Ok(true) }
 			if t == "false" || t == "0" { return .Ok(false) }
 			.Err(InvalidConfigString(path, op, "boolean", s))
@@ -203,7 +203,7 @@ fun ScalarToStrList(v: ConfigValue, path: String, op: String) -> List[String] ! 
 fun InferEnvValue(raw: String) -> ConfigValue {
 	let t = raw.Trim()
 	if t.Len() == 0 { return .Str(raw) }
-	let lower = t.ToLower()
+	let lower = t.ToAsciiLower()
 	if lower == "true" { return .Bool(true) }
 	if lower == "false" { return .Bool(false) }
 	if let .Some(n) = I64.Parse(t) {
@@ -219,7 +219,7 @@ fun ConvertEnvForExisting(existing: ConfigValue, raw: String) -> ConfigValue {
 	let t = raw.Trim()
 	match existing {
 		.Bool(_) => {
-			let lower = t.ToLower()
+			let lower = t.ToAsciiLower()
 			if lower == "true" || lower == "1" { return .Bool(true) }
 			if lower == "false" || lower == "0" { return .Bool(false) }
 			.Str(raw)
@@ -249,7 +249,7 @@ fun EnvNameForPath(prefix: String, segments: List[String], sep: String) -> Strin
 		if i > 0 {
 			sb.Append(sep)
 		}
-		sb.Append(segments[i].ToUpper())
+		sb.Append(segments[i].ToAsciiUpper())
 		i += 1
 	}
 	sb.Build()

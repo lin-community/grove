@@ -98,7 +98,7 @@ fun FindLineEndIncludingNewline(src: String, start: I64) -> I64 {
 fun ChooseDotenvSentinel(src: String) -> String {
 	var token = "__GROVE_DOTENV_SINGLE_NL__"
 	var counter: I64 = 0
-	for src.IndexOf(token) >= 0 {
+	for src.IndexOf(token) ?? -1 >= 0 {
 		counter += 1
 		token = "__GROVE_DOTENV_SINGLE_NL_" + counter.ToString() + "__"
 	}
@@ -299,7 +299,7 @@ fun ParseDotenvStrict(src: String) -> Map[String, String] ! err.GroveError {
 	// WORKAROUND(lin): registry dotenv 0.1.2 has no ParseStrict and parses line-by-line;
 	// switch back to dotenv.ParseStrict once dotenv 0.1.4 is published.
 	let parsed = dotenv.Parse(normalized.src)
-	if normalized.src.IndexOf(normalized.singleNewlineSentinel) >= 0 {
+	if normalized.src.IndexOf(normalized.singleNewlineSentinel) ?? -1 >= 0 {
 		let restored: Map[String, String] = [:]
 		let keys = parsed.Keys()
 		var i = 0
@@ -405,21 +405,22 @@ fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigVal
 			let out: List[^ConfigValue] = []
 			var i = 0
 			for i < items.Len() {
-				let child = try JsonToConfigValue(*items[i], depth + 1, maxDepth)
+				let child = try JsonToConfigValue(items[i], depth + 1, maxDepth)
 				out.Push(box child)
 				i += 1
 			}
 			.Ok(.Arr(out))
 		}
-		.Obj(entries) => {
+		.Obj(m) => {
 			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			var ks = m.Keys()
+			ks.Sort()
 			var out: Map[String, ^ConfigValue] = [:]
-			var i = 0
-			for i < entries.Len() {
-				let e = entries[i]
-				let child = try JsonToConfigValue(*e.val, depth + 1, maxDepth)
-				out.Set(e.key, box child)
-				i += 1
+			for k in ks {
+				if let .Some(cv) = m.Get(k) {
+					let child = try JsonToConfigValue(cv, depth + 1, maxDepth)
+					out.Set(k, box child)
+				}
 			}
 			.Ok(.Obj(out))
 		}
@@ -491,8 +492,8 @@ fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Conf
 
 fun FormatFromPath(filePath: String) -> ConfigFormat ! err.GroveError {
 	let p = path.Path.New(filePath)
-	let ext = p.Ext().ToLower()
-	let base = p.Base().ToLower()
+	let ext = p.Ext().ToAsciiLower()
+	let base = p.Base().ToAsciiLower()
 	if ext == ".toml" { return .Ok(.Toml) }
 	if ext == ".yaml" || ext == ".yml" { return .Ok(.Yaml) }
 	if ext == ".json" { return .Ok(.Json) }
@@ -689,7 +690,7 @@ def Config {
 						if s.Len() == 0 {
 							valid = false
 						} else {
-							segs.Push(s.ToLower())
+							segs.Push(s.ToAsciiLower())
 						}
 						j += 1
 					}

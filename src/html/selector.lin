@@ -114,7 +114,7 @@ fun ParseAttrCond(src: String, start: I64) -> AttrParseResult {
 		pos += 1
 	}
 	if pos == nameStart { return FailAttr(start) }
-	let name = src.Slice(nameStart, pos).ToLower()
+	let name = src.Slice(nameStart, pos).ToAsciiLower()
 	for pos < n && IsCssSpace(src.ByteAt(pos)) {
 		pos += 1
 	}
@@ -218,7 +218,7 @@ fun ParseCompound(src: String, start: I64) -> CompoundParseResult {
 		for pos < n && IsSelectorIdentChar(src.ByteAt(pos)) {
 			pos += 1
 		}
-		tag = src.Slice(ts, pos).ToLower()
+		tag = src.Slice(ts, pos).ToAsciiLower()
 		components += 1
 	}
 	for true {
@@ -411,7 +411,10 @@ fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool
 	visited.Set(last * n + elemId, true)
 	stack.Push(MatchState{ step: last; elem: elemId })
 	for stack.Len() > 0 {
-		let st = stack.Pop()
+		let st = match stack.Pop() {
+			.Some(v) => v
+			.None => break
+		}
 		if st.step == 0 { return true }
 		let comb = steps[st.step].combinator
 		let prev = st.step - 1

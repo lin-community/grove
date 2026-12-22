@@ -53,7 +53,7 @@ fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
 	if safe.Len() == 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "relative path resolves to empty: " + relPath))
 	}
-	.Ok(String.Join(safe, "/"))
+	.Ok(String.Join(safe.AsSlice(), "/"))
 }
 
 fun EnsureParent(fullPath: String, op: String) -> Unit ! err.GroveError {
@@ -124,7 +124,7 @@ def TempWorkspace {
 	pub fun WriteBytes(self, relPath: String, data: List[U8]) -> String ! err.GroveError {
 		let full = try self.Path(relPath)
 		try EnsureParent(full, "testing.workspace.write_bytes")
-		match fs.WriteBytes(full, data) {
+		match fs.WriteBytes(full, data.AsSlice()) {
 			.Ok(_) => .Ok(full)
 			.Err(e) => {
 				let kind: err.GroveErrorKind = match e.kind {

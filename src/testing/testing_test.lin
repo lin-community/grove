@@ -142,7 +142,7 @@ fun TestDiagnosticFormattingHelpers(t: ^testing.Test) {
 @Test
 fun TestTempWorkspaceNestedReadWrite(t: ^testing.Test) {
 	let ws = TempWorkspace.New(t)
-	t.Assert(fs.IsDirectory(ws.Root()), "workspace root exists")
+	t.Assert(fs.IsDir(ws.Root()), "workspace root exists")
 
 	let textPath = match ws.WriteText("nested/a/b.txt", "hello\nworld\n") {
 		.Ok(p) => p

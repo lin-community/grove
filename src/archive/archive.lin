@@ -931,7 +931,7 @@ pub fun PackDir(srcDir: String, outArchivePath: String) -> I64 ! err.GroveError 
 			.Err(e) => return .Err(err.GroveError.New(.Io, op, e.ToString()))
 		}
 	}
-	match fs.WriteBytes(outArchivePath, bytes) {
+	match fs.WriteBytes(outArchivePath, bytes.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => return .Err(err.GroveError.New(.Io, op, e.ToString()))
 	}
@@ -964,7 +964,7 @@ fun WriteEntryFile(destDir: String, entry: ArchiveEntry, op: String) -> String !
 			.Err(e) => return .Err(err.GroveError.New(.Io, op, e.ToString()))
 		}
 	}
-	match fs.WriteBytes(full, entry.data) {
+	match fs.WriteBytes(full, entry.data.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => return .Err(err.GroveError.New(.Io, op, e.ToString()))
 	}

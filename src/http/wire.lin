@@ -104,13 +104,29 @@ fun EncodeRequestHead(method: String, target: String, headers: Headers) -> Strin
 	.Ok(sb.Build())
 }
 
+fun TcpWriteAll(var tcp: net.TcpStream, data: Slice[U8]) -> Unit ! err.GroveError {
+	var off: I64 = 0
+	for off < data.Len() {
+		let n = match tcp.Write(data[off..data.Len()]) {
+			.Ok(w) => w
+			.Err(e) => return .Err(MapNetError("http.send", e.ToString()))
+		}
+		if n <= 0 {
+			return .Err(err.GroveError.New(.Network, "http.send", "short write on tcp stream"))
+		}
+		off += n
+	}
+	.Ok(.())
+}
+
 fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 	match *conn {
 		.Plain(tcp) => {
-			match tcp.SendAll(text) {
-				.Ok(_) => .Ok(.())
-				.Err(msg) => .Err(MapNetError("http.send", msg))
-			}
+			var t = tcp
+			let data = byteutil.FromStringBytes(text)
+			let res = TcpWriteAll(var t, data.AsSlice())
+			*conn = HttpConn.Plain(t)
+			res
 		}
 		.Tls(stream) => {
 			var s = stream
@@ -130,21 +146,9 @@ fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 	match *conn {
 		.Plain(tcp) => {
 			var t = tcp
-			var off: I64 = 0
-			for off < data.Len() {
-				let end = if off + 16384 < data.Len() { off + 16384 } else { data.Len() }
-				let piece = byteutil.ToStringBytesRange(data, off, end)
-				match t.SendAll(piece) {
-					.Ok(_) => .()
-					.Err(msg) => {
-						*conn = HttpConn.Plain(t)
-						return .Err(MapNetError("http.send", msg))
-					}
-				}
-				off = end
-			}
+			let res = TcpWriteAll(var t, data.AsSlice())
 			*conn = HttpConn.Plain(t)
-			.Ok(.())
+			res
 		}
 		.Tls(stream) => {
 			var s = stream
@@ -165,9 +169,13 @@ fun ConnReadChunk(conn: ^HttpConn, maxBytes: I64) -> List[U8] ! err.GroveError {
 	}
 	match *conn {
 		.Plain(tcp) => {
-			match tcp.Recv(maxBytes) {
-				.Ok(s) => .Ok(byteutil.FromStringBytes(s))
-				.Err(msg) => .Err(MapNetError("http.recv", msg))
+			var t = tcp
+			let out: List[U8] = []
+			let res = t.Read(out, maxBytes)
+			*conn = HttpConn.Plain(t)
+			match res {
+				.Ok(_) => .Ok(out)
+				.Err(e) => .Err(MapNetError("http.recv", e.ToString()))
 			}
 		}
 		.Tls(stream) => {
@@ -218,7 +226,7 @@ fun SendHttpRequest(conn: ^HttpConn, method: String, target: String, headers: He
 
 fun ParseChunkSize(line: String) -> ?I64 {
 	var end = line.Len()
-	let semi = line.IndexOf(";")
+	let semi = line.IndexOf(";") ?? -1
 	if semi >= 0 {
 		end = semi
 	}
@@ -476,7 +484,7 @@ fun ReadHttpResponse(conn: ^HttpConn, method: String, maxHeaderBytes: I64, maxBo
 		return .Err(err.GroveError.New(.Http, "http.response", "missing status line"))
 	}
 	let statusLine = lines[0]
-	let sp1 = statusLine.IndexOf(" ")
+	let sp1 = statusLine.IndexOf(" ") ?? -1
 	if sp1 <= 0 {
 		return .Err(err.GroveError.New(.Http, "http.response", "malformed status line"))
 	}
@@ -485,7 +493,7 @@ fun ReadHttpResponse(conn: ^HttpConn, method: String, maxHeaderBytes: I64, maxBo
 		return .Err(err.GroveError.New(.Http, "http.response", "invalid HTTP version in status line"))
 	}
 	let rest = statusLine.Slice(sp1 + 1, statusLine.Len())
-	let sp2 = rest.IndexOf(" ")
+	let sp2 = rest.IndexOf(" ") ?? -1
 	var codeText = rest
 	var statusText = ""
 	if sp2 >= 0 {
@@ -523,7 +531,7 @@ fun ReadHttpResponse(conn: ^HttpConn, method: String, maxHeaderBytes: I64, maxBo
 		if first == b' ' || first == b'\t' {
 			return .Err(err.GroveError.New(.Http, "http.response", "obsolete folded response header rejected"))
 		}
-		let colon = line.IndexOf(":")
+		let colon = line.IndexOf(":") ?? -1
 		if colon <= 0 {
 			return .Err(err.GroveError.New(.Http, "http.response", "malformed response header line"))
 		}

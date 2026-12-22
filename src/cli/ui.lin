@@ -368,7 +368,7 @@ pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W
 		.Ok(line) => line
 		.Err(e) => return .Err(e)
 	}
-	let answer = raw.Trim().ToLower()
+	let answer = raw.Trim().ToAsciiLower()
 	if answer.Len() == 0 { return .Ok(defaultYes) }
 	if answer == "y" || answer == "yes" || answer == "true" || answer == "1" || answer == "on" {
 		return .Ok(true)

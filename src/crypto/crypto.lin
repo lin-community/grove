@@ -154,7 +154,7 @@ pub fun EncryptText(key32: List[U8], text: String) -> String ! err.GroveError {
 		.Ok(ct) => ct
 		.Err(e) => return .Err(e)
 	}
-	.Ok(encoding.Base64UrlEncode(byteutil.ToStringBytes(ciphertext)))
+	.Ok(encoding.Base64UrlEncode(ciphertext.AsSlice()))
 }
 
 /// Decodes an unpadded Base64URL token from `EncryptText` and decrypts it.
@@ -170,7 +170,7 @@ pub fun DecryptText(key32: List[U8], token: String) -> String ! err.GroveError {
 		.Ok(s) => s
 		.Err(_) => return .Err(DecryptionFailed("crypto.decrypt_text"))
 	}
-	let ciphertext = byteutil.FromStringBytes(raw)
+	let ciphertext = raw
 	let empty: List[U8] = []
 	let plaintext = match Decrypt(key32, ciphertext, empty) {
 		.Ok(pt) => pt
