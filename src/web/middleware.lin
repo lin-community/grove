@@ -1,0 +1,340 @@
+//! Built-in production middleware for `grove.web`.
+//!
+//! All middleware functions return a `Middleware` matching
+//! `(^Context, Handler) -> Unit ! err.GroveError`. Middleware pre-processes the request,
+//! invokes the downstream handler, and may post-process the shared context response.
+
+import grove.err
+import grove.log
+import std.time
+
+const WEB_REQ_ID_LIMIT: I64 = 128
+
+let WEB_REQ_SEQ_LOCK: Mutex[I64] = Mutex[I64].New(0)
+
+fun NextRequestSeq() -> I64 {
+	WEB_REQ_SEQ_LOCK.With((v) => {
+		*v = *v + 1
+		*v
+	})
+}
+
+fun WebIsSafeRequestId(s: String) -> Bool {
+	let n = s.Len()
+	if n == 0 || n > WEB_REQ_ID_LIMIT { return false }
+	var i: I64 = 0
+	for i < n {
+		let b = s.ByteAt(i)
+		if b < 0x21u8 || b > 0x7eu8 { return false }
+		i += 1
+	}
+	true
+}
+
+fun GenerateRequestId() -> String {
+	let seq = NextRequestSeq()
+	let now = time.NowNanos()
+	"req-" + I64ToString(seq) + "-" + I64ToString(now)
+}
+
+fun VaryAddOrigin(ctx: ^Context) {
+	let headers = ctx.ResponseHeaders()
+	match HeaderGetCI(headers, "Vary") {
+		.Some(existing) => {
+			// Avoid duplicating the Origin token when middleware runs more than once.
+			let lower = WebAsciiLower(existing)
+			if !lower.Contains("origin") {
+				HeaderSetCI(headers, "Vary", existing + ", Origin")
+			}
+		}
+		.None => HeaderSetCI(headers, "Vary", "Origin")
+	}
+}
+
+fun ListContainsAsciiFold(items: List[String], needle: String) -> Bool {
+	var i: I64 = 0
+	for i < items.Len() {
+		if items[i] == "*" || WebAsciiEqualFold(items[i], needle) { return true }
+		i += 1
+	}
+	false
+}
+
+fun ListContainsWildcard(items: List[String]) -> Bool {
+	var i: I64 = 0
+	for i < items.Len() {
+		if items[i] == "*" { return true }
+		i += 1
+	}
+	false
+}
+
+fun JoinHeaderList(items: List[String]) -> String {
+	let sb = StringBuilder.WithCapacity(items.Len() * 16)
+	var i: I64 = 0
+	for i < items.Len() {
+		if i > 0 {
+			sb.Append(", ")
+		}
+		sb.Append(items[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ValidateCorsOptions(opts: CorsOptions) -> Unit ! err.GroveError {
+	if opts.maxAgeSeconds < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "maxAgeSeconds must be >= 0"))
+	}
+	let wildcardOrigin = ListContainsWildcard(opts.allowOrigins)
+	if opts.allowCredentials {
+		if wildcardOrigin {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "allowOrigins '*' cannot be combined with allowCredentials = true"))
+		}
+		if ListContainsWildcard(opts.allowMethods) || ListContainsWildcard(opts.allowHeaders) {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "wildcard methods/headers cannot be combined with allowCredentials = true"))
+		}
+	}
+	if wildcardOrigin && opts.allowOrigins.Len() > 1 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "wildcard '*' origin must be the only allowOrigins entry"))
+	}
+	var i: I64 = 0
+	for i < opts.allowOrigins.Len() {
+		let origin = opts.allowOrigins[i]
+		if origin.Len() == 0 || !WebIsHeaderValue(origin) {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "invalid allowOrigins entry"))
+		}
+		var j: I64 = 0
+		for j < origin.Len() {
+			let b = origin.ByteAt(j)
+			if b <= 0x20u8 || b == 0x7fu8 {
+				return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "allowOrigins entry contains whitespace or control bytes"))
+			}
+			j += 1
+		}
+		i += 1
+	}
+	i = 0
+	for i < opts.allowMethods.Len() {
+		let m = opts.allowMethods[i]
+		if m != "*" && !WebIsHeaderName(m) {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "invalid allowMethods entry"))
+		}
+		i += 1
+	}
+	i = 0
+	for i < opts.allowHeaders.Len() {
+		let h = opts.allowHeaders[i]
+		if h != "*" && !WebIsHeaderName(h) {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.cors", "invalid allowHeaders entry"))
+		}
+		i += 1
+	}
+	.Ok(.())
+}
+
+fun CorsOriginAllowed(opts: CorsOptions, origin: String) -> Bool {
+	if origin.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < opts.allowOrigins.Len() {
+		if opts.allowOrigins[i] == "*" || opts.allowOrigins[i] == origin { return true }
+		i += 1
+	}
+	false
+}
+
+fun CorsWildcardOnly(opts: CorsOptions, origin: String) -> Bool {
+	// True when the origin is allowed solely by a wildcard entry (never with credentials).
+	var i: I64 = 0
+	for i < opts.allowOrigins.Len() {
+		if opts.allowOrigins[i] == origin { return false }
+		i += 1
+	}
+	ListContainsWildcard(opts.allowOrigins)
+}
+
+fun ApplyCorsResponseHeaders(ctx: ^Context, opts: CorsOptions, origin: String) {
+	let headers = ctx.ResponseHeaders()
+	let allowed = CorsOriginAllowed(opts, origin)
+	if !allowed {
+		VaryAddOrigin(ctx)
+		return
+	}
+	let wildcard = CorsWildcardOnly(opts, origin)
+	let allowOrigin = if wildcard { "*" } else { origin }
+	HeaderSetCI(headers, "Access-Control-Allow-Origin", allowOrigin)
+	if opts.allowCredentials && !wildcard {
+		HeaderSetCI(headers, "Access-Control-Allow-Credentials", "true")
+	}
+	VaryAddOrigin(ctx)
+}
+
+/// Returns middleware that assigns or propagates a safe `X-Request-Id` and stores it under
+/// the `"req_id"` request value for `AccessLogMiddleware` and handlers.
+pub fun RequestIdMiddleware() -> Middleware {
+	(ctx: ^Context, next: Handler) => {
+		let incoming = ctx.HeaderValue("X-Request-Id")
+		let id = if WebIsSafeRequestId(incoming) { incoming } else { GenerateRequestId() }
+		ctx.Set("req_id", id)
+		HeaderSetCI(ctx.ResponseHeaders(), "X-Request-Id", id)
+		next(ctx)
+	}
+}
+
+/// Returns middleware that logs one structured record per request through `logger`.
+///
+/// The record message is `"http_request"` with fields `method`, `path`, `status`,
+/// `latency_ms`, and `req_id`. Works with both Pretty and NDJSON `grove.log` formats.
+pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware {
+	(ctx: ^Context, next: Handler) => {
+		let start = time.Instant.Now()
+		let reqId = match ctx.Get("req_id") {
+			.Some(v) => v
+			.None => ctx.HeaderValue("X-Request-Id")
+		}
+		let outcome = recover { next(ctx) }
+		let elapsed = start.Elapsed().AsMillis()
+		match outcome {
+			.Ok(result) => match result {
+				.Ok(_) => {
+					let status = ctx.CurrentStatus()
+					logger.Info("http_request", log.Str("method", ctx.Method()), log.Str("path", ctx.Path()), log.Int("status", status), log.Int("latency_ms", elapsed), log.Str("req_id", reqId))
+					.Ok(.())
+				}
+				.Err(e) => {
+					let status = WebStatusForError(e)
+					logger.Info("http_request", log.Str("method", ctx.Method()), log.Str("path", ctx.Path()), log.Int("status", status), log.Int("latency_ms", elapsed), log.Str("req_id", reqId))
+					.Err(e)
+				}
+			}
+			.Err(panicMsg) => {
+				logger.Info("http_request", log.Str("method", ctx.Method()), log.Str("path", ctx.Path()), log.Int("status", 500), log.Int("latency_ms", elapsed), log.Str("req_id", reqId))
+				panic panicMsg
+			}
+		}
+	}
+}
+
+/// Returns middleware that adds baseline security headers to every response:
+/// `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and
+/// `Referrer-Policy: no-referrer`.
+pub fun SecurityHeadersMiddleware() -> Middleware {
+	(ctx: ^Context, next: Handler) => {
+		let result = next(ctx)
+		let headers = ctx.ResponseHeaders()
+		HeaderSetCI(headers, "X-Content-Type-Options", "nosniff")
+		HeaderSetCI(headers, "X-Frame-Options", "DENY")
+		HeaderSetCI(headers, "Referrer-Policy", "no-referrer")
+		result
+	}
+}
+
+/// Validates `opts` and returns strict CORS middleware.
+///
+/// Returns `.Err(.InvalidConfig)` when `allowCredentials = true` is combined with a
+/// wildcard `"*"` origin/method/header, when `maxAgeSeconds < 0`, or when an origin,
+/// method, or header entry is malformed. Preflight `OPTIONS` requests are answered with
+/// `204 No Content` and always carry `Vary: Origin`.
+pub fun CorsMiddleware(opts: CorsOptions) -> Middleware ! err.GroveError {
+	try ValidateCorsOptions(opts)
+	let snapshot = CorsOptions{
+		allowOrigins: CloneStringList(opts.allowOrigins)
+		allowMethods: CloneStringList(opts.allowMethods)
+		allowHeaders: CloneStringList(opts.allowHeaders)
+		allowCredentials: opts.allowCredentials
+		maxAgeSeconds: opts.maxAgeSeconds
+	}
+	let mw: Middleware = (ctx: ^Context, next: Handler) => {
+		let origin = ctx.HeaderValue("Origin")
+		let method = ctx.Method()
+		if method == "OPTIONS" && ctx.HeaderValue("Access-Control-Request-Method").Len() > 0 {
+			let requestedMethod = ctx.HeaderValue("Access-Control-Request-Method")
+			VaryAddOrigin(ctx)
+			if CorsOriginAllowed(snapshot, origin) && ListContainsAsciiFold(snapshot.allowMethods, requestedMethod) {
+				ApplyCorsResponseHeaders(ctx, snapshot, origin)
+				if snapshot.allowMethods.Len() > 0 {
+					HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Allow-Methods", JoinHeaderList(snapshot.allowMethods))
+				}
+				if snapshot.allowHeaders.Len() > 0 {
+					HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Allow-Headers", JoinHeaderList(snapshot.allowHeaders))
+				}
+				HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Max-Age", I64ToString(snapshot.maxAgeSeconds))
+			}
+			ctx.NoContent()
+			return .Ok(.())
+		}
+		let result = next(ctx)
+		ApplyCorsResponseHeaders(ctx, snapshot, origin)
+		result
+	}
+	.Ok(mw)
+}
+
+fun CloneStringList(src: List[String]) -> List[String] {
+	let out = List[String].WithCapacity(src.Len())
+	out.AppendAll(src)
+	out
+}
+
+fun ParseStrictContentLength(s: String) -> ?I64 {
+	let t = WebTrimAscii(s)
+	if t.Len() == 0 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < t.Len() {
+		let b = t.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		let d = (b - b'0') as I64
+		if acc > (9223372036854775807 - d) / 10 { return .None }
+		acc = acc * 10 + d
+		i += 1
+	}
+	.Some(acc)
+}
+
+/// Returns middleware enforcing a request body cap of `maxBytes`.
+///
+/// Returns `.Err(.InvalidConfig)` when `maxBytes <= 0`. A declared `Content-Length`
+/// exceeding the cap, or an in-memory body larger than the cap, fails with
+/// `.Err(.LimitExceeded)` which maps to HTTP `413`; malformed `Content-Length` fails
+/// with `.Err(.InvalidInput)` (`400`).
+pub fun BodyLimitMiddleware(maxBytes: I64) -> Middleware ! err.GroveError {
+	if maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.body_limit", "maxBytes must be > 0"))
+	}
+	let mw: Middleware = (ctx: ^Context, next: Handler) => {
+		let cl = ctx.HeaderValue("Content-Length")
+		if cl.Len() > 0 {
+			let parsed = match ParseStrictContentLength(cl) {
+				.Some(v) => v
+				.None => return .Err(err.GroveError.New(.InvalidInput, "web.body_limit", "invalid Content-Length header"))
+			}
+			if parsed > maxBytes {
+				return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + I64ToString(maxBytes) + " bytes"))
+			}
+		}
+		if ctx.BodyLength() > maxBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + I64ToString(maxBytes) + " bytes"))
+		}
+		ctx.SetBodyLimit(maxBytes)
+		next(ctx)
+	}
+	.Ok(mw)
+}
+
+/// Returns panic-recovery middleware converting panics into `500` JSON responses.
+///
+/// When `exposeInternal` is `false`, the response body is `{"error":"internal server error"}`
+/// and the panic detail is logged server-side; when `true`, the panic text is included.
+pub fun RecoveryMiddleware(exposeInternal: Bool) -> Middleware {
+	(ctx: ^Context, next: Handler) => {
+		let outcome = recover { next(ctx) }
+		match outcome {
+			.Ok(inner) => inner
+			.Err(panicMsg) => {
+				ApplyPanicToContext(ctx, panicMsg, exposeInternal)
+				.Ok(.())
+			}
+		}
+	}
+}
