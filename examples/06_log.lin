@@ -1,0 +1,24 @@
+//! Structured logging with grove.log: Pretty terminal records, NDJSON, and derived context.
+import grove.err
+import grove.log
+
+pub fun Main() -> I64 {
+	let pretty = match log.Logger.New(log.LogOptions{ level: .Debug; format: .Pretty; color: true }) {
+		.Ok(logger) => logger
+		.Err(e) => {
+			Println("logger error: " + e.ToString())
+			return 1
+		}
+	}
+	let req = pretty.With(log.Str("service", "billing"), log.Str("req_id", "r-42"))
+	req.Info("request started", log.Str("method", "GET"), log.Str("path", "/api/invoices"))
+	req.Warn("slow query", log.Int("latency_ms", 312), log.Bool("cached", false))
+	log.SetDefault(pretty.WithLevel(.Info))
+	log.Info("default logger ready", log.Float("sample_rate", 0.25))
+	let ndjson = match log.Logger.New(log.LogOptions.Json()) {
+		.Ok(logger) => logger
+		.Err(_) => return 1
+	}
+	ndjson.Error("job failed", log.Str("job", "invoice-sync"), log.Int("attempt", 3))
+	0
+}

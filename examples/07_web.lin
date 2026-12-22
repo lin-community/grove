@@ -1,0 +1,46 @@
+//! Build a grove.web JSON API with middleware, JSON bodies, and zero-port dispatch.
+import grove.err
+import grove.log
+import grove.web
+import std.json
+
+fun Health(ctx: ^web.Context) -> Unit ! err.GroveError {
+	let obj: Map[String, json.JsonValue] = [:]
+	obj.Set("status", json.JsonValue.Str("ok"))
+	ctx.Json(200, json.JsonValue.Obj(obj))
+	.Ok(.())
+}
+
+fun CreateItem(ctx: ^web.Context) -> Unit ! err.GroveError {
+	let body = try ctx.BodyJson()
+	let name = match body.GetStr("name") {
+		.Some(v) => v
+		.None => ""
+	}
+	if name.Len() == 0 {
+		ctx.Json(400, json.JsonValue.Str("name is required"))
+		return .Ok(.())
+	}
+	let out: Map[String, json.JsonValue] = [:]
+	out.Set("id", json.JsonValue.Int(1))
+	out.Set("name", json.JsonValue.Str(name))
+	ctx.Json(201, json.JsonValue.Obj(out))
+	.Ok(.())
+}
+
+pub fun Main() -> I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions{ level: .Info; format: .Json; color: false })
+	let app = try web.App.NewWith(web.ServerOptions{ addr: "127.0.0.1:0" })
+	var running = app
+	running.Use(web.RequestIdMiddleware())
+	running.Use(web.AccessLogMiddleware(logger))
+	running.Use(web.SecurityHeadersMiddleware())
+	running.Get("/health", Health)
+	running.Post("/items", CreateItem)
+	let resp = running.Dispatch(web.TestRequest{ method: "GET"; path: "/health" })
+	Println("dispatch status=" + resp.status.ToString() + " body=" + resp.Text())
+	let srv = try running.Start()
+	defer srv.Close()
+	Println("listening on " + srv.BaseUrl())
+	.Ok(0)
+}

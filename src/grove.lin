@@ -13,8 +13,11 @@
 //! - `import grove.testing`
 //! - `import grove.crypto`
 //! - `import grove.archive`
+//! - `import grove.log`
+//! - `import grove.web`
 
-pub const VERSION: String = "0.2.1"
+/// Package version aligned with `lin.toml` (`grove 0.2.2`).
+pub const VERSION: String = "0.2.2"
 
 pub fun Version() -> String {
 	VERSION

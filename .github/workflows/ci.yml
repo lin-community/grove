@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  LIN_VERSION: "0.20.2"
+
 jobs:
   check:
     name: Check (${{ matrix.os }})
@@ -24,7 +27,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          LIN_NO_MODIFY_PATH=1 LIN_VERSION=0.20.2 curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
 
       - name: Install Lin 0.20.2 (Windows)
@@ -32,7 +35,7 @@ jobs:
         shell: pwsh
         run: |
           $env:LIN_NO_MODIFY_PATH = "1"
-          $env:LIN_VERSION = "0.20.2"
+          $env:LIN_VERSION = "${{ env.LIN_VERSION }}"
           irm https://linlang-dev.github.io/lin/install.ps1 | iex
           "$HOME\.lin\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
@@ -55,15 +58,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli img datetime html tmpl testing crypto archive; do
+          for m in err limits http config cli img datetime html tmpl testing crypto archive log web; do
             echo "==> src/$m"
             lin check --deny-warnings "src/$m"
-            if ! out=$(lin test --no-cache "src/$m" 2>&1); then
+            if ! out=$(lin test --no-cache -v "src/$m" 2>&1); then
               printf '%s\n' "$out"
               exit 1
             fi
             printf '%s\n' "$out"
-            passed=$(printf '%s\n' "$out" | sed -n 's/.*(\([0-9][0-9]*\) passed.*/\1/p' | tail -n 1)
+            passed=$(printf '%s\n' "$out" | sed -n 's/^\([0-9][0-9]*\) passed.*/\1/p' | tail -n 1)
             if [ -z "$passed" ] || [ "$passed" -le 0 ]; then
               echo "::error::src/$m ran no tests"
               exit 1
@@ -83,7 +86,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in http img crypto testing archive cli; do
+          for m in http img crypto testing archive cli log web; do
             echo "==> race src/$m"
             lin test --no-cache --race "src/$m"
           done

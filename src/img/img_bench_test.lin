@@ -95,7 +95,7 @@ fun BenchDrawAsciiText512(b: ^testing.Bench) {
 	b.Iter(() => {
 		c.FillRect(0, 0, 512, 128, bg)
 		c.DrawAsciiText(16, 24, "GROVE PULSE 2026-12-23 04:17", 3, Color.White())
-		c.DrawAsciiText(16, 64, "LATENCY 12.4ms  UP 99.98%", 2, Color.Rgba(41, 168, 255, 255))
+		c.DrawAsciiText(16, 64, "LATENCY 12.4ms  UP 99.98%", 2, Color.Rgba(80, 200, 255, 255))
 		b.Keep(c.Width())
 	})
 }
@@ -132,7 +132,7 @@ fun BenchDrawTextTrueType512(b: ^testing.Bench) {
 			.Ok(_) => {}
 			.Err(_) => {}
 		}
-		match c.DrawText(f, 16, 72, 20.0, Color.Rgb(41, 168, 255), "Latency 12.4ms UP 99.98%") {
+		match c.DrawText(f, 16, 72, 20.0, Color.Rgb(80, 200, 255), "Latency 12.4ms UP 99.98%") {
 			.Ok(_) => {}
 			.Err(_) => {}
 		}
