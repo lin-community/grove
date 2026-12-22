@@ -834,3 +834,51 @@ fun TestArchiveBuiltinZipEntryCountAndParseLimits(t: ^testing.Test) {
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "maxEntries zero kind")
 	}
 }
+
+@Test
+fun TestArchiveFormatNameAndParseMapping(t: ^testing.Test) {
+	t.Equal(ArchiveFormat.Auto.Name(), "auto")
+	t.Equal(ArchiveFormat.Zip.Name(), "zip")
+	t.Equal(ArchiveFormat.Tar.Name(), "tar")
+	t.Equal(ArchiveFormat.TarGz.Name(), "targz")
+	t.Equal(ArchiveFormat.Gz.Name(), "gz")
+
+	// Round trip canonical names.
+	let variants: List[ArchiveFormat] = [.Auto, .Zip, .Tar, .TarGz, .Gz]
+	var i: I64 = 0
+	for i < variants.Len() {
+		let parsed = T_ExpectFormat(t, ParseFormat(variants[i].Name()), "roundtrip " + variants[i].Name())
+		t.Equal(parsed.Name(), variants[i].Name(), "roundtrip name " + i.ToString())
+		i += 1
+	}
+	// Aliases and case-insensitive spellings.
+	t.Equal(T_ExpectFormat(t, ParseFormat("tar.gz"), "tar.gz").Name(), "targz")
+	t.Equal(T_ExpectFormat(t, ParseFormat("tgz"), "tgz").Name(), "targz")
+	t.Equal(T_ExpectFormat(t, ParseFormat("targz"), "targz").Name(), "targz")
+	t.Equal(T_ExpectFormat(t, ParseFormat("ZIP"), "ZIP").Name(), "zip")
+	t.Equal(T_ExpectFormat(t, ParseFormat("Tar"), "Tar").Name(), "tar")
+	t.Equal(T_ExpectFormat(t, ParseFormat("GZ"), "GZ").Name(), "gz")
+	t.Equal(T_ExpectFormat(t, ParseFormat("AUTo"), "AUTo").Name(), "auto")
+	t.Equal(T_ExpectFormat(t, ParseArchiveFormat("tgz"), "alias tgz").Name(), "targz")
+
+	// Invalid names are rejected with InvalidInput (no whitespace trimming, no fallback).
+	let bad: List[String] = ["", "rar", "7z", "tar.bz2", " zip", "zip ", "tar gz", "tgz2", "tar.gz.zip"]
+	var bi: I64 = 0
+	for bi < bad.Len() {
+		match ParseFormat(bad[bi]) {
+			.Ok(_) => t.Fail("invalid format name accepted: '" + bad[bi] + "'")
+			.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "invalid format kind " + bi.ToString())
+		}
+		bi += 1
+	}
+}
+
+fun T_ExpectFormat(t: ^testing.Test, r: ArchiveFormat ! err.GroveError, label: String) -> ArchiveFormat {
+	match r {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(label + ": unexpected error " + e.ToString())
+			ArchiveFormat.Auto
+		}
+	}
+}

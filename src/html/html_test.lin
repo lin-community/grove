@@ -383,3 +383,75 @@ fun TestHtmlSelectorDeduplicationAvoidsExponentialBacktracking(t: ^testing.Test)
 		.Err(e) => t.Fail("sibling selector failed: " + e.ToString())
 	}
 }
+
+@Test
+fun TestHtmlTitleAndTextareaRcdataBoundaries(t: ^testing.Test) {
+	// Literal <script> inside <title> must stay text (RCDATA), never become a child element.
+	let doc = T_Parse(t, "<html><head><title>A &amp; <script>x</script></title></head><body><p>ok</p></body></html>")
+	t.Equal(doc.Title(), "A & <script>x</script>")
+	let scripts = match doc.Select("script") {
+		.Ok(xs) => xs
+		.Err(e) => {
+			t.Fail("select script failed: " + e.ToString())
+			let empty: List[Element] = []
+			empty
+		}
+	}
+	t.Equal(scripts.Len(), 0, "no script element inside title")
+
+	// Closing tag matching is case-insensitive and rejects lookalike names.
+	let docUpper = T_Parse(t, "<title>Hi</TITLE><title>Second</title>")
+	t.Equal(docUpper.Title(), "Hi")
+	let docLookalike = T_Parse(t, "<title>a</titleX>b &amp; c</title>")
+	t.Equal(docLookalike.Title(), "a</titleX>b & c")
+
+	// <textarea> is RCDATA too: markup is text, entities decode, no child elements.
+	let docTa = T_Parse(t, "<div><textarea><b>a &amp; b</b> <img src=x onerror=alert(1)></textarea></div>")
+	let tas = match docTa.Select("textarea") {
+		.Ok(xs) => xs
+		.Err(e) => {
+			t.Fail("select textarea failed: " + e.ToString())
+			let empty: List[Element] = []
+			empty
+		}
+	}
+	t.Equal(tas.Len(), 1, "one textarea parsed")
+	if tas.Len() == 1 {
+		t.Equal(tas[0].Text(), "<b>a & b</b> <img src=x onerror=alert(1)>")
+		t.Equal(tas[0].Children().Len(), 0, "textarea has no child elements")
+	}
+	let bs = match docTa.Select("b") {
+		.Ok(xs) => xs
+		.Err(_) => {
+			let empty: List[Element] = []
+			empty
+		}
+	}
+	t.Equal(bs.Len(), 0, "no <b> element inside textarea")
+	let imgs = match docTa.Select("img") {
+		.Ok(xs) => xs
+		.Err(_) => {
+			let empty: List[Element] = []
+			empty
+		}
+	}
+	t.Equal(imgs.Len(), 0, "no <img> element inside textarea")
+
+	// Raw text script/style still keeps entities undecoded (RAWTEXT, not RCDATA).
+	let docRaw = T_Parse(t, "<script>if (a &amp;&amp; b) { x = '<b>'; }</script>")
+	let scriptEls = match docRaw.Select("script") {
+		.Ok(xs) => xs
+		.Err(_) => {
+			let empty: List[Element] = []
+			empty
+		}
+	}
+	t.Equal(scriptEls.Len(), 1, "script element present")
+	if scriptEls.Len() == 1 {
+		t.Assert(scriptEls[0].Text().Contains("a &amp;&amp; b"), "script raw text not decoded")
+	}
+
+	// Unclosed RCDATA at EOF terminates safely without panic.
+	let docEof = T_Parse(t, "<title>open &amp; never closed")
+	t.Equal(docEof.Title(), "open & never closed")
+}

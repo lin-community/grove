@@ -46,6 +46,7 @@ pub struct Matches {
 	helpRequested: Bool
 	versionRequested: Bool
 	flagValues: Map[String, String]
+	providedFlags: Map[String, Bool]
 	argValues: Map[String, String]
 	restArgs: List[String]
 }
@@ -620,6 +621,7 @@ def App {
 					helpRequested: true
 					versionRequested: false
 					flagValues: values
+					providedFlags: providedFlags
 					argValues: emptyArgs
 					restArgs: emptyRest
 				})
@@ -638,6 +640,7 @@ def App {
 					helpRequested: false
 					versionRequested: true
 					flagValues: values
+					providedFlags: providedFlags
 					argValues: emptyArgs
 					restArgs: emptyRest
 				})
@@ -924,6 +927,7 @@ def App {
 			helpRequested: false
 			versionRequested: false
 			flagValues: flagValues
+			providedFlags: providedFlags
 			argValues: argValues
 			restArgs: rest
 		})
@@ -957,6 +961,42 @@ def App {
 			return 0
 		}
 		match handler(matches) {
+			.Ok(code) => code
+			.Err(e) => {
+				CliWriteOut(var out, Error(e.ToString()) + "\n")
+				1
+			}
+		}
+	}
+
+	/// Runs the app with `argv`, handing the injected `out` writer directly to `handler`.
+	///
+	/// Parse errors, help, and version still go to `out`; `handler(matches, var out)` receives
+	/// the same writer so command output shares one sink (no test-only heap box needed).
+	pub fun RunArgsWithOut[W](self, argv: List[String], var out: W, handler: (Matches, var W) -> I64 ! err.GroveError) -> I64 where W: io.Writer {
+		let matches = match self.ParseArgs(argv) {
+			.Ok(m) => m
+			.Err(e) => {
+				CliWriteOut(var out, Error(e.ToString()) + "\n")
+				return 2
+			}
+		}
+		if matches.HelpRequested() {
+			let text = match matches.Subcommand() {
+				.Some(cmdName) => match CliFindCommand(self.subcommands, cmdName) {
+					.Some(cmd) => CliStyledSubcommandHelp(self, cmd)
+					.None => self.StyledHelpText()
+				}
+				.None => self.StyledHelpText()
+			}
+			CliWriteOut(var out, text)
+			return 0
+		}
+		if matches.VersionRequested() {
+			CliWriteOut(var out, CliVersionLine(self) + "\n")
+			return 0
+		}
+		match handler(matches, var out) {
 			.Ok(code) => code
 			.Err(e) => {
 				CliWriteOut(var out, Error(e.ToString()) + "\n")
@@ -1014,6 +1054,17 @@ def Matches {
 	/// Returns `true` when `--version` / `-V` was requested.
 	pub fun VersionRequested(self) -> Bool {
 		self.versionRequested
+	}
+
+	/// Returns `true` only when flag `name` was explicitly supplied on `argv`.
+	///
+	/// A flag that merely received its default value (or an unknown/missing flag) returns
+	/// `false`, enabling one-line `CLI > env > config > default` precedence.
+	pub fun Provided(self, name: String) -> Bool {
+		match self.providedFlags.Get(name) {
+			.Some(v) => v
+			.None => false
+		}
 	}
 
 	/// Returns the string value of flag `name`.

@@ -296,8 +296,8 @@ fun ParseDotenvStrict(src: String) -> Map[String, String] ! err.GroveError {
 		return .Err(ParseError("dotenv: input is not valid UTF-8"))
 	}
 	let normalized = try NormalizeAndValidateDotenv(src)
-	// WORKAROUND(lin): registry dotenv 0.1.2 has no ParseStrict and parses line-by-line;
-	// switch back to dotenv.ParseStrict once dotenv 0.1.4 is published.
+	// Note: registry dotenv 0.1.3 still has no ParseStrict and parses line-by-line;
+	// switch back to a strict parser API if a future dotenv release exposes one.
 	let parsed = dotenv.Parse(normalized.src)
 	if normalized.src.IndexOf(normalized.singleNewlineSentinel) ?? -1 >= 0 {
 		let restored: Map[String, String] = [:]
@@ -790,6 +790,23 @@ def Config {
 		}
 	}
 
+	/// Strictly reads an optional integer at `path`.
+	///
+	/// Missing keys return `.Ok(.None)`. A present key that is not a valid integer
+	/// (wrong type, malformed text, or surrounding whitespace) returns `.Err(.InvalidConfig)`
+	/// instead of silently falling back to a default.
+	pub fun IntStrict(self, path: String) -> ?I64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match ScalarToInt(v, path, "config.int_strict") {
+					.Ok(n) => .Ok(.Some(n))
+					.Err(e) => .Err(e)
+				}
+			}
+			.None => .Ok(.None)
+		}
+	}
+
 	/// Returns the integer value at `path` or `fallback` when missing or invalid.
 	pub fun IntOr(self, path: String, fallback: I64) -> I64 {
 		match self.Int(path) {
@@ -806,6 +823,22 @@ def Config {
 		}
 	}
 
+	/// Strictly reads an optional float at `path`.
+	///
+	/// Missing keys return `.Ok(.None)`; invalid values or surrounding whitespace
+	/// return `.Err(.InvalidConfig)`.
+	pub fun FloatStrict(self, path: String) -> ?F64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match ScalarToFloat(v, path, "config.float_strict") {
+					.Ok(f) => .Ok(.Some(f))
+					.Err(e) => .Err(e)
+				}
+			}
+			.None => .Ok(.None)
+		}
+	}
+
 	/// Returns the floating-point value at `path` or `fallback` when missing or invalid.
 	pub fun FloatOr(self, path: String, fallback: F64) -> F64 {
 		match self.Float(path) {
@@ -819,6 +852,28 @@ def Config {
 		match self.Get(path) {
 			.Some(v) => ScalarToBool(v, path, "config.bool")
 			.None => .Err(MissingConfigPath(path, "config.bool"))
+		}
+	}
+
+	/// Strictly reads an optional boolean at `path`.
+	///
+	/// Only native booleans and the exact strings `true`/`false`/`1`/`0` (no
+	/// surrounding whitespace) are accepted. Missing keys return `.Ok(.None)`;
+	/// invalid values return `.Err(.InvalidConfig)`.
+	pub fun BoolStrict(self, path: String) -> ?Bool ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match v {
+					.Bool(b) => .Ok(.Some(b))
+					.Str(s) => {
+						if s == "true" || s == "1" { return .Ok(.Some(true)) }
+						if s == "false" || s == "0" { return .Ok(.Some(false)) }
+						.Err(InvalidConfigString(path, "config.bool_strict", "boolean", s))
+					}
+					_ => .Err(InvalidConfigValue(path, "config.bool_strict", "boolean", ConfigValueTypeName(v)))
+				}
+			}
+			.None => .Ok(.None)
 		}
 	}
 

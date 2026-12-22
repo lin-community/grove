@@ -801,3 +801,93 @@ fun TestConfigEnvKeysPathDepthLimitSkipsTooDeepPath(t: ^testing.Test) {
 	t.Equal(cfg.Keys().Len(), 0)
 	T_UnsetEnv(tooDeepEnvName)
 }
+
+fun T_ExpectStrictErr[T](t: ^testing.Test, r: T ! err.GroveError, kind: err.GroveErrorKind, label: String) {
+	match r {
+		.Ok(_) => t.Fail(label + ": expected error")
+		.Err(e) => t.Equal(e.kind, kind, label)
+	}
+}
+
+fun T_AssertStrictIntNone(t: ^testing.Test, r: ?I64 ! err.GroveError, label: String) {
+	match r {
+		.Ok(.None) => .()
+		.Ok(.Some(v)) => t.Fail(label + ": expected None got " + v.ToString())
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+fun T_AssertStrictInt(t: ^testing.Test, r: ?I64 ! err.GroveError, expected: I64, label: String) {
+	match r {
+		.Ok(.Some(v)) => t.Equal(v, expected, label)
+		.Ok(.None) => t.Fail(label + ": expected Some got None")
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+fun T_AssertStrictBoolNone(t: ^testing.Test, r: ?Bool ! err.GroveError, label: String) {
+	match r {
+		.Ok(.None) => .()
+		.Ok(.Some(_)) => t.Fail(label + ": expected None got Some")
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+fun T_AssertStrictBool(t: ^testing.Test, r: ?Bool ! err.GroveError, expected: Bool, label: String) {
+	match r {
+		.Ok(.Some(v)) => t.Equal(v, expected, label)
+		.Ok(.None) => t.Fail(label + ": expected Some got None")
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+fun T_AssertStrictFloatNone(t: ^testing.Test, r: ?F64 ! err.GroveError, label: String) {
+	match r {
+		.Ok(.None) => .()
+		.Ok(.Some(_)) => t.Fail(label + ": expected None got Some")
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+fun T_AssertStrictFloat(t: ^testing.Test, r: ?F64 ! err.GroveError, expected: F64, label: String) {
+	match r {
+		.Ok(.Some(v)) => t.Equal(v, expected, label)
+		.Ok(.None) => t.Fail(label + ": expected Some got None")
+		.Err(e) => t.Fail(label + ": unexpected error " + e.ToString())
+	}
+}
+
+@Test
+fun TestConfigStrictAccessorsMissingInvalidAndWhitespace(t: ^testing.Test) {
+	let cfg = T_Parse(t, "port = 8080\nratio = 1.5\nenabled = true\nlabel = \"abc\"\ntags = [\"a\"]\nws_int = \" 42 \"\nws_bool = \" true \"\nws_float = \" 1.5 \"\nbad_int = \"abc\"\nbad_bool = \"yes\"\nbad_float = \"x1\"\nstr_int = \"42\"\nstr_bool = \"0\"\n", .Toml)
+
+	// Missing -> Ok(None)
+	T_AssertStrictIntNone(t, cfg.IntStrict("missing"), "missing int")
+	T_AssertStrictBoolNone(t, cfg.BoolStrict("missing"), "missing bool")
+	T_AssertStrictFloatNone(t, cfg.FloatStrict("missing"), "missing float")
+
+	// Valid native values
+	T_AssertStrictInt(t, cfg.IntStrict("port"), 8080, "port")
+	T_AssertStrictFloat(t, cfg.FloatStrict("ratio"), 1.5, "ratio")
+	T_AssertStrictBool(t, cfg.BoolStrict("enabled"), true, "enabled")
+	T_AssertStrictInt(t, cfg.IntStrict("str_int"), 42, "str_int")
+	T_AssertStrictBool(t, cfg.BoolStrict("str_bool"), false, "str_bool")
+
+	// Invalid format -> Err(InvalidConfig)
+	T_ExpectStrictErr(t, cfg.IntStrict("bad_int"), err.GroveErrorKind.InvalidConfig, "bad_int")
+	T_ExpectStrictErr(t, cfg.BoolStrict("bad_bool"), err.GroveErrorKind.InvalidConfig, "bad_bool")
+	T_ExpectStrictErr(t, cfg.FloatStrict("bad_float"), err.GroveErrorKind.InvalidConfig, "bad_float")
+	T_ExpectStrictErr(t, cfg.IntStrict("label"), err.GroveErrorKind.InvalidConfig, "wrong type int")
+	T_ExpectStrictErr(t, cfg.BoolStrict("port"), err.GroveErrorKind.InvalidConfig, "wrong type bool")
+	T_ExpectStrictErr(t, cfg.FloatStrict("tags"), err.GroveErrorKind.InvalidConfig, "wrong type float")
+
+	// Surrounding whitespace is rejected, never trimmed
+	T_ExpectStrictErr(t, cfg.IntStrict("ws_int"), err.GroveErrorKind.InvalidConfig, "whitespace int")
+	T_ExpectStrictErr(t, cfg.BoolStrict("ws_bool"), err.GroveErrorKind.InvalidConfig, "whitespace bool")
+	T_ExpectStrictErr(t, cfg.FloatStrict("ws_float"), err.GroveErrorKind.InvalidConfig, "whitespace float")
+
+	// Existing permissive accessors keep their fallback semantics
+	t.Equal(cfg.IntOr("bad_int", 7), 7)
+	t.Equal(cfg.BoolOr("bad_bool", false), false)
+	t.Equal(cfg.FloatOr("bad_float", 2.5), 2.5)
+}

@@ -1,0 +1,227 @@
+//! TrueType font loading, layout measurement, and anti-aliased text drawing.
+//!
+//! Backed by the pure-Lin `lin-community/font` package (`font >= 0.1.1`). Glyph
+//! coverage bitmaps from the rasterizer are composited with smooth per-pixel alpha
+//! (SrcOver) so edges blend into the background with intermediate coverage values
+//! instead of binary jagged dots. `DrawText` treats `(x, y)` as the top-left of the
+//! layout box, matching `MeasureText` width/height for exact centering and right
+//! alignment.
+
+import font
+import grove.err
+import grove.limits
+
+const IMG_FONT_MAX_EM_PX: F64 = 1_000_000.0
+const IMG_FONT_REPLACEMENT: U32 = 0xFFFD as U32
+
+fun ImgFontErrMap(op: String, e: font.FontError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidConfig => .InvalidConfig
+		.TooLarge => .LimitExceeded
+		.GlyphNotFound => .NotFound
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun ImgValidateFontSize(size: F64, op: String) -> Unit ! err.GroveError {
+	if size != size || size <= 0.0 {
+		return .Err(err.GroveError.New(.InvalidInput, op, "font size must be a positive finite number"))
+	}
+	if size > IMG_FONT_MAX_EM_PX {
+		return .Err(err.GroveError.New(.InvalidInput, op, "font size exceeds safe rendering limit"))
+	}
+	.Ok(.())
+}
+
+fun ImgIsUtf8Cont(b: I64) -> Bool {
+	b >= 0x80 && b <= 0xBF
+}
+
+/// Decodes the UTF-8 code point starting at byte `pos`, returning `(codepoint, nextPos)`.
+/// Invalid sequences yield U+FFFD and advance one byte.
+fun ImgUtf8Next(s: String, pos: I64) -> struct(U32, I64) {
+	let n = s.Len()
+	if pos >= n { return .(0 as U32, pos) }
+	let b0 = s.ByteAt(pos) as I64
+	if b0 < 0x80 { return .(b0 as U32, pos + 1) }
+	if b0 >= 0xC2 && b0 <= 0xDF && pos + 1 < n {
+		let b1 = s.ByteAt(pos + 1) as I64
+		if ImgIsUtf8Cont(b1) {
+			let cp = (b0 & 0x1F) << 6 | b1 & 0x3F
+			return .(cp as U32, pos + 2)
+		}
+	}
+	if b0 >= 0xE0 && b0 <= 0xEF && pos + 2 < n {
+		let b1 = s.ByteAt(pos + 1) as I64
+		let b2 = s.ByteAt(pos + 2) as I64
+		if ImgIsUtf8Cont(b1) && ImgIsUtf8Cont(b2) {
+			let cp = (b0 & 0x0F) << 12 | (b1 & 0x3F) << 6 | b2 & 0x3F
+			if cp >= 0x800 && !(cp >= 0xD800 && cp <= 0xDFFF) {
+				return .(cp as U32, pos + 3)
+			}
+		}
+	}
+	if b0 >= 0xF0 && b0 <= 0xF4 && pos + 3 < n {
+		let b1 = s.ByteAt(pos + 1) as I64
+		let b2 = s.ByteAt(pos + 2) as I64
+		let b3 = s.ByteAt(pos + 3) as I64
+		if ImgIsUtf8Cont(b1) && ImgIsUtf8Cont(b2) && ImgIsUtf8Cont(b3) {
+			let cp = (b0 & 0x07) << 18 | (b1 & 0x3F) << 12 | (b2 & 0x3F) << 6 | b3 & 0x3F
+			if cp >= 0x10000 && cp <= 0x10FFFF { return .(cp as U32, pos + 4) }
+		}
+	}
+	.(IMG_FONT_REPLACEMENT, pos + 1)
+}
+
+fun ImgFontScale(f: font.Font, size: F64) -> F64 {
+	let upem = f.UnitsPerEm()
+	if upem <= 0 { return 0.0 }
+	size / upem as F64
+}
+
+fun ImgFontAscentPx(f: font.Font, scaleF: F64) -> I64 {
+	ImgRoundToI64(f.Ascent() as F64 * scaleF)
+}
+
+fun ImgFontDescentPx(f: font.Font, scaleF: F64) -> I64 {
+	-ImgRoundToI64(f.Descent() as F64 * scaleF)
+}
+
+fun ImgFontLineHeight(f: font.Font, scaleF: F64) -> I64 {
+	let h = ImgFontAscentPx(f, scaleF) + ImgFontDescentPx(f, scaleF)
+	if h > 0 {
+		h
+	} else {
+		ImgRoundToI64((f.Ascent() - f.Descent()) as F64 * scaleF)
+	}
+}
+
+/// Parses a TrueType font from raw bytes with structured Grove errors.
+///
+/// Empty input returns `.InvalidInput`; malformed/truncated/unsupported fonts return
+/// `.Parse` (or `.LimitExceeded` when a glyph bitmap exceeds the rasterizer cap).
+pub fun LoadFontBytes(bytes: List[U8]) -> font.Font ! err.GroveError {
+	if bytes.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "img.font.load_bytes", "font data is empty"))
+	}
+	match font.Font.Parse(bytes, font.FontOptions{}) {
+		.Ok(f) => .Ok(f)
+		.Err(e) => .Err(ImgFontErrMap("img.font.load_bytes", e))
+	}
+}
+
+/// Loads a TrueType font from `path`, bounded by `grove.limits.DEFAULT_MAX_BYTES`.
+@When(BuildTarget.HAS_FS)
+pub fun LoadFont(path: String) -> font.Font ! err.GroveError {
+	if path.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "img.font.load", "font path must not be empty"))
+	}
+	let bytes = match limits.ReadFileBounded(path, limits.DEFAULT_MAX_BYTES) {
+		.Ok(b) => b
+		.Err(e) => return .Err(err.GroveError.New(e.kind, "img.font.load", e.message))
+	}
+	LoadFontBytes(bytes)
+}
+
+/// Measures the layout box `(width, height)` of single-line `text` at `size` pixels per em.
+///
+/// Returns `(0, 0)` for empty text or non-positive/non-finite `size`. Width is the sum of
+/// rounded glyph advances; height is ascent + descent scaled to pixels, matching the box
+/// used by `Canvas.DrawText` so centering and right alignment are exact.
+pub fun MeasureText(f: font.Font, size: F64, text: String) -> struct(I64, I64) {
+	if size != size || size <= 0.0 || size > IMG_FONT_MAX_EM_PX { return .(0, 0) }
+	if text.Len() == 0 { return .(0, 0) }
+	let scaleF = ImgFontScale(f, size)
+	if scaleF <= 0.0 { return .(0, 0) }
+	var width: I64 = 0
+	var pos: I64 = 0
+	for pos < text.Len() {
+		let decoded = ImgUtf8Next(text, pos)
+		let cp = decoded.0
+		pos = decoded.1
+		let gid = f.GlyphId(cp)
+		match f.GlyphMetricsOf(gid) {
+			.Ok(m) => {
+				width += ImgRoundToI64(m.advanceWidth as F64 * scaleF)
+			}
+			.Err(_) => {}
+		}
+	}
+	let height = ImgFontLineHeight(f, scaleF)
+	.(width, height)
+}
+
+/// Draws single-line TrueType `text` in place at top-left `(x, y)` using smooth
+/// anti-aliased alpha coverage blending (SrcOver) with `color`.
+///
+/// `size <= 0`, non-finite sizes, and oversized sizes return `.InvalidInput`; a malformed
+/// glyph rasterization error is mapped to a structured Grove error. Pixels outside the
+/// canvas are clipped safely, empty text is a no-op, and missing glyphs advance through
+/// `.notdef`/empty bitmaps without panicking.
+fun ImgDrawText(canvas: ^Canvas, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Unit ! err.GroveError {
+	try ImgValidateFontSize(size, "img.font.draw_text")
+	if canvas.consumed || text.Len() == 0 { return .Ok(.()) }
+	let scaleF = ImgFontScale(f, size)
+	if scaleF <= 0.0 {
+		return .Err(err.GroveError.New(.InvalidInput, "img.font.draw_text", "font has invalid unitsPerEm"))
+	}
+	let ascentPx = ImgFontAscentPx(f, scaleF)
+	let baselineY = ImgSafeAdd(y, ascentPx)
+	let cw = canvas.width
+	let ch = canvas.height
+	let colorAlpha = color.a as I64
+	var penX = x
+	var pos: I64 = 0
+	for pos < text.Len() {
+		let decoded = ImgUtf8Next(text, pos)
+		let cp = decoded.0
+		pos = decoded.1
+		let gid = f.GlyphId(cp)
+		let bm = match f.Rasterize(gid, size) {
+			.Ok(b) => b
+			.Err(e) => return .Err(ImgFontErrMap("img.font.draw_text", e))
+		}
+		if bm.width > 0 && bm.height > 0 && bm.coverage.Len() >= bm.width * bm.height {
+			let gx = penX + bm.left
+			let gy = baselineY - bm.top
+			if gx + bm.width > 0 && gx < cw && gy + bm.height > 0 && gy < ch {
+				var row: I64 = 0
+				for row < bm.height {
+					let py = gy + row
+					if py >= 0 && py < ch {
+						let rowBase = row * bm.width
+						var col: I64 = 0
+						for col < bm.width {
+							let cov = bm.coverage[rowBase + col] as I64
+							if cov > 0 {
+								let px = gx + col
+								if px >= 0 && px < cw {
+									let alpha = if colorAlpha >= 255 {
+										cov
+									} else if cov >= 255 {
+										colorAlpha
+									} else {
+										(colorAlpha * cov + 127) / 255
+									}
+									if alpha > 0 {
+										ImgBlendPixelAt(canvas.pixels, cw, ch, px, py, Color{
+											r: color.r
+											g: color.g
+											b: color.b
+											a: ImgClampU8(alpha)
+										})
+									}
+								}
+							}
+							col += 1
+						}
+					}
+					row += 1
+				}
+			}
+		}
+		penX += bm.advancePx
+	}
+	.Ok(.())
+}

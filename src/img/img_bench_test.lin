@@ -1,6 +1,7 @@
 @file:When(BuildTarget.IS_TEST)
 
 import grove.err
+import grove.limits
 import std.testing
 
 fun BenchPatternImage256() -> Image {
@@ -79,6 +80,62 @@ fun BenchFillLinearGradient512(b: ^testing.Bench) {
 	b.SetBytes(512 * 512 * 4)
 	b.Iter(() => {
 		c.FillLinearGradient(0, 0, 512, 512, start, end, true)
+		b.Keep(c.Width())
+	})
+}
+
+@Bench
+fun BenchDrawAsciiText512(b: ^testing.Bench) {
+	let c = box (match Canvas.New(512, 128, Color.Rgb(12, 14, 20)) {
+		.Ok(v) => v
+		.Err(_) => return
+	})
+	let bg = Color.Rgb(12, 14, 20)
+	b.SetBytes(512 * 128 * 4)
+	b.Iter(() => {
+		c.FillRect(0, 0, 512, 128, bg)
+		c.DrawAsciiText(16, 24, "GROVE PULSE 2026-12-23 04:17", 3, Color.White())
+		c.DrawAsciiText(16, 64, "LATENCY 12.4ms  UP 99.98%", 2, Color.Rgba(41, 168, 255, 255))
+		b.Keep(c.Width())
+	})
+}
+
+@Bench
+fun BenchDrawTextTrueType512(b: ^testing.Bench) {
+	let candidates = [".lin/deps/font/testdata/NotoSans-Regular.ttf", "grove/.lin/deps/font/testdata/NotoSans-Regular.ttf", "../font/testdata/NotoSans-Regular.ttf"]
+	var chosen = ""
+	var i: I64 = 0
+	for i < candidates.Len() {
+		match limits.ReadFileBounded(candidates[i], limits.DEFAULT_MAX_BYTES) {
+			.Ok(_) => {
+				chosen = candidates[i]
+				break
+			}
+			.Err(_) => {}
+		}
+		i += 1
+	}
+	if chosen.Len() == 0 { return }
+	let f = match LoadFont(chosen) {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	let c = box (match Canvas.New(512, 128, Color.Rgb(12, 14, 20)) {
+		.Ok(v) => v
+		.Err(_) => return
+	})
+	let bg = Color.Rgb(12, 14, 20)
+	b.SetBytes(512 * 128 * 4)
+	b.Iter(() => {
+		c.FillRect(0, 0, 512, 128, bg)
+		match c.DrawText(f, 16, 20, 36.0, Color.White(), "Grove 0.3 Status") {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+		match c.DrawText(f, 16, 72, 20.0, Color.Rgb(41, 168, 255), "Latency 12.4ms UP 99.98%") {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
 		b.Keep(c.Width())
 	})
 }

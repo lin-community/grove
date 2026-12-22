@@ -1,0 +1,17 @@
+//! Request/response value types for the `grove.testing` loopback HTTP fixture.
+
+/// Request snapshot delivered to a `LoopbackServer` handler.
+pub struct MockRequest {
+	pub method: String
+	pub path: String
+	pub headers: Map[String, String]
+	pub body: String
+}
+
+/// Response returned by a `LoopbackServer` handler.
+pub struct MockResponse {
+	pub status: I64 = 200
+	pub contentType: String = "text/plain"
+	pub headers: Map[String, String] = [:]
+	pub body: String = ""
+}

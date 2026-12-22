@@ -7,6 +7,7 @@
 //! canvas stays usable) or `IntoImage` (zero-copy ownership transfer that marks
 //! the canvas consumed so later drawing cannot alias the immutable `Image`).
 
+import font
 import grove.err
 import grove.limits
 
@@ -756,6 +757,18 @@ def Canvas {
 			}
 			sy += 1
 		}
+	}
+
+	/// Draws single-line ASCII bitmap text in place at top-left `(x, y)` using the
+	/// built-in 5x7 font (`scale` clamped 1..16, out-of-bounds clipped, non-ASCII -> `'?'`).
+	pub fun DrawAsciiText(var self, x: I64, y: I64, text: String, scale: I64, c: Color) {
+		ImgDrawAsciiText(self, x, y, text, scale, c)
+	}
+
+	/// Draws single-line TrueType text in place at top-left `(x, y)` with smooth
+	/// anti-aliased alpha coverage blending; see `MeasureText` for layout metrics.
+	pub fun DrawText(var self, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Unit ! err.GroveError {
+		ImgDrawText(self, f, x, y, size, color, text)
 	}
 
 	/// Returns a new immutable `Image` with copied pixels; does not consume the canvas.

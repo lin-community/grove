@@ -75,11 +75,10 @@ pub fun QuoteText(s: String) -> String {
 
 /// Formats a generic value for diagnostics.
 ///
-/// In Lin 0.19.4 primitive types provide inherent `.ToString()` methods but do
-/// not implement the `ToString` trait, so this helper uses dynamic `Any`
-/// downcasts for built-in value types and falls back to `<value>` for other
-/// types. Use `EqFormatted` when a custom formatter is needed.
-/// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-042
+/// Primitive `ToString` is available on Lin 0.20.x, but `T` here is unconstrained,
+/// so this helper uses dynamic `Any` downcasts for built-in scalar types and falls
+/// back to `<value>` for other types. Use `EqFormatted` when a custom formatter is
+/// needed.
 pub fun FormatValue[T](value: T) -> String {
 	let d: dyn Any = value as dyn Any
 	if let .Some(p) = d.Downcast[String]() {
@@ -305,8 +304,8 @@ pub fun Ne[T](t: ^testing.Test, actual: T, notExpected: T, label: String) where 
 	t.Fail(label + ": expected value != " + FormatValue[T](notExpected) + ", actual " + FormatValue[T](actual))
 }
 
-/// Asserts `Eq` using a caller-supplied formatter (useful for custom structs in
-/// Lin 0.19.4 where primitive `ToString` trait impls are unavailable).
+/// Asserts `Eq` using a caller-supplied formatter (best for custom structs whose
+/// fields should be rendered with domain-specific formatting).
 pub fun EqFormatted[T](t: ^testing.Test, actual: T, expected: T, label: String, format: (T) -> String) where T: Eq {
 	if actual.Eq(expected) { return }
 	t.Fail(label + ": expected " + format(expected) + ", actual " + format(actual))

@@ -1,5 +1,6 @@
 @file:When(BuildTarget.IS_TEST)
 
+import font
 import grove.err
 import grove.limits
 import gzip
@@ -1368,4 +1369,417 @@ fun TestDrawLineAAAndCircleAAExtremesAndNaN(t: ^testing.Test) {
 	let iCAA = baseImg.DrawCircleAA(8.0, 8.0, 4.0, Color.White())
 	T_AssertPixel(t, iCAA, 8, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Image.DrawCircleAA center")
 	T_AssertPixel(t, baseImg, 8, 8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawCircleAA non-mutating")
+}
+
+// --- ASCII bitmap font + TrueType text rendering tests ---
+
+fun T_ImgFontTestPath() -> String {
+	let candidates = [".lin/deps/font/testdata/NotoSans-Regular.ttf", "grove/.lin/deps/font/testdata/NotoSans-Regular.ttf", "../font/testdata/NotoSans-Regular.ttf"]
+	var i: I64 = 0
+	for i < candidates.Len() {
+		if fs.Exists(candidates[i]) { return candidates[i] }
+		i += 1
+	}
+	".lin/deps/font/testdata/NotoSans-Regular.ttf"
+}
+
+fun T_LoadTestFont(t: ^testing.Test) -> ?font.Font {
+	let path = T_ImgFontTestPath()
+	let bytes = match limits.ReadFileBounded(path, limits.DEFAULT_MAX_BYTES) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("font testdata unavailable at " + path + ": " + e.ToString())
+			let empty: List[U8] = []
+			empty
+		}
+	}
+	if bytes.Len() == 0 { return .None }
+	match LoadFontBytes(bytes) {
+		.Ok(f) => .Some(f)
+		.Err(e) => {
+			t.Fail("LoadFontBytes failed: " + e.ToString())
+			.None
+		}
+	}
+}
+
+fun T_TextCanvasPixel(c: Canvas, x: I64, y: I64) -> Color {
+	if x < 0 || y < 0 || x >= c.width || y >= c.height { return Color.Black() }
+	let idx = (y * c.width + x) * 4
+	Color{
+		r: c.pixels[idx]
+		g: c.pixels[idx + 1]
+		b: c.pixels[idx + 2]
+		a: c.pixels[idx + 3]
+	}
+}
+
+fun T_InkBounds(t: ^testing.Test, c: Canvas, bgR: U8, bgG: U8, bgB: U8) -> struct(I64, I64, I64, I64) {
+	var minX: I64 = c.width
+	var minY: I64 = c.height
+	var maxX: I64 = -1
+	var maxY: I64 = -1
+	var y: I64 = 0
+	for y < c.height {
+		var x: I64 = 0
+		for x < c.width {
+			let px = T_TextCanvasPixel(c, x, y)
+			if px.r != bgR || px.g != bgG || px.b != bgB {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+			x += 1
+		}
+		y += 1
+	}
+	.(minX, minY, maxX, maxY)
+}
+
+@Test
+fun TestImgAsciiTextMeasureScaleClampAndBounds(t: ^testing.Test) {
+	let empty = MeasureAsciiText("", 1)
+	t.Equal(empty.0, 0, "empty width")
+	t.Equal(empty.1, 0, "empty height")
+	let one = MeasureAsciiText("H", 1)
+	t.Equal(one.0, 5, "H width")
+	t.Equal(one.1, 7, "H height")
+	let two = MeasureAsciiText("AB", 1)
+	t.Equal(two.0, 11, "AB width")
+	t.Equal(two.1, 7, "AB height")
+	let sc0 = MeasureAsciiText("AB", 0)
+	t.Equal(sc0.0, 11, "scale 0 clamps to 1 width")
+	t.Equal(sc0.1, 7, "scale 0 clamps to 1 height")
+	let sc99 = MeasureAsciiText("AB", 99)
+	t.Equal(sc99.0, 11 * 16, "scale 99 clamps to 16 width")
+	t.Equal(sc99.1, 7 * 16, "scale 99 clamps to 16 height")
+	let neg = MeasureAsciiText("AB", -5)
+	t.Equal(neg.0, 11, "negative scale clamps to 1 width")
+
+	var cv = T_CanvasOrFail(t, 40, 24, Color.Black(), "ascii measure")
+	cv.DrawAsciiText(2, 3, "H", 1, Color.White())
+	let b = T_InkBounds(t, cv, 0, 0, 0)
+	t.Equal(b.0, 2, "H ink minX == x")
+	t.Equal(b.1, 3, "H ink minY == y")
+	t.Equal(b.2, 2 + one.0 - 1, "H ink maxX == x + width - 1")
+	t.Equal(b.3, 3 + one.1 - 1, "H ink maxY == y + height - 1")
+	T_CanvasAssertPixel(t, cv, 2, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "H top-left pixel")
+	T_CanvasAssertPixel(t, cv, 6, 9, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "H bottom-right pixel")
+	T_CanvasAssertPixel(t, cv, 4, 5, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "H center hollow")
+}
+
+@Test
+fun TestImgAsciiTextIntegerScaleAliasingAndAlpha(t: ^testing.Test) {
+	var cv = T_CanvasOrFail(t, 48, 32, Color.Black(), "ascii scale 3")
+	cv.DrawAsciiText(4, 5, "H", 3, Color.White())
+	// Top-left glyph pixel becomes a uniform 3x3 block.
+	var dy: I64 = 0
+	for dy < 3 {
+		var dx: I64 = 0
+		for dx < 3 {
+			T_CanvasAssertPixel(t, cv, 4 + dx, 5 + dy, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "3x3 block opaque")
+			dx += 1
+		}
+		dy += 1
+	}
+	// Neighbouring glyph column (col 1 is blank in 'H') stays background at scale 3.
+	T_CanvasAssertPixel(t, cv, 4 + 3, 5, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "gap between glyph columns")
+	let bounds = T_InkBounds(t, cv, 0, 0, 0)
+	t.Equal(bounds.0, 4, "scaled minX")
+	t.Equal(bounds.1, 5, "scaled minY")
+	t.Equal(bounds.2, 4 + 5 * 3 - 1, "scaled maxX")
+	t.Equal(bounds.3, 5 + 7 * 3 - 1, "scaled maxY")
+
+	// Translucent ASCII color blends with SrcOver.
+	var cvA = T_CanvasOrFail(t, 16, 16, Color.Black(), "ascii alpha")
+	cvA.DrawAsciiText(0, 0, "H", 1, Color.Rgba(255, 255, 255, 128))
+	let px = T_TextCanvasPixel(cvA, 0, 0)
+	t.Assert(px.r > 100 && px.r < 160, "alpha blend intermediate red")
+}
+
+@Test
+fun TestImgAsciiTextAdversarialCoordsAndBytes(t: ^testing.Test) {
+	// Negative and far out-of-bounds coordinates must clip without panic.
+	var cvNeg = T_CanvasOrFail(t, 16, 16, Color.Black(), "ascii neg coords")
+	cvNeg.DrawAsciiText(-3, -5, "H", 1, Color.White())
+	T_CanvasAssertPixel(t, cvNeg, 1, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "clipped H col4 row5")
+	T_CanvasAssertPixel(t, cvNeg, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "clipped H hollow col3")
+	var cvFar = T_CanvasOrFail(t, 16, 16, Color.Black(), "ascii far coords")
+	cvFar.DrawAsciiText(1000, 1000, "H", 99, Color.White())
+	cvFar.DrawAsciiText(-1000, 0, "H", 0, Color.White())
+	let farBounds = T_InkBounds(t, cvFar, 0, 0, 0)
+	t.Equal(farBounds.2, -1, "far out-of-bounds draws nothing")
+
+	// Non-printable / non-ASCII bytes render as '?' placeholder.
+	let ctrl = String.FromBytes([1 as U8])
+	let nonAscii = String.FromBytes([0x80 as U8, 0xFF as U8])
+	var cvQ = T_CanvasOrFail(t, 24, 16, Color.Black(), "ascii question")
+	cvQ.DrawAsciiText(0, 0, "?", 1, Color.White())
+	var cvCtrl = T_CanvasOrFail(t, 24, 16, Color.Black(), "ascii control")
+	cvCtrl.DrawAsciiText(0, 0, ctrl, 1, Color.White())
+	var cvNa = T_CanvasOrFail(t, 24, 16, Color.Black(), "ascii nonascii")
+	cvNa.DrawAsciiText(0, 0, nonAscii, 1, Color.White())
+	let qBounds = T_InkBounds(t, cvQ, 0, 0, 0)
+	let ctrlBounds = T_InkBounds(t, cvCtrl, 0, 0, 0)
+	let naBounds = T_InkBounds(t, cvNa, 0, 0, 0)
+	t.Equal(ctrlBounds.0, qBounds.0, "control placeholder minX")
+	t.Equal(ctrlBounds.2, qBounds.2, "control placeholder maxX")
+	t.Assert(naBounds.2 > qBounds.2, "two non-ascii bytes occupy two cells")
+}
+
+@Test
+fun TestImgImageDrawAsciiTextNonMutating(t: ^testing.Test) {
+	let base = match Image.New(24, 16, Color.Black()) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("base image failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	let drawn = base.DrawAsciiText(2, 2, "G", 1, Color.White())
+	T_AssertPixel(t, base, 2, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawAsciiText non-mutating source")
+	match drawn.GetPixel(3, 2) {
+		.Some(px) => t.Assert(px.r == 255 as U8, "Image.DrawAsciiText draws on copy")
+		.None => t.Fail("Image.DrawAsciiText pixel missing")
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_FS)
+fun TestImgTrueTypeLoadMalformedAndEmpty(t: ^testing.Test) {
+	let emptyBytes: List[U8] = []
+	match LoadFontBytes(emptyBytes) {
+		.Ok(_) => t.Fail("empty font bytes accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "empty font kind")
+	}
+	let junk: List[U8] = [0 as U8, 1 as U8, 2 as U8, 3 as U8, 4 as U8, 5 as U8]
+	match LoadFontBytes(junk) {
+		.Ok(_) => t.Fail("malformed font bytes accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "malformed font kind")
+	}
+	match LoadFont("") {
+		.Ok(_) => t.Fail("empty font path accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "empty path kind")
+	}
+	let missing = "/nonexistent/grove-font-does-not-exist.ttf"
+	match LoadFont(missing) {
+		.Ok(_) => t.Fail("missing font path accepted")
+		.Err(e) => t.Assert(e.kind == .NotFound || e.kind == .Io, "missing path structured kind")
+	}
+	// Real testdata loads via both byte and path entry points.
+	let path = T_ImgFontTestPath()
+	match LoadFont(path) {
+		.Ok(f) => {
+			t.Assert(f.UnitsPerEm() > 0, "loaded font unitsPerEm positive")
+			t.Assert(f.FamilyName().Len() > 0, "loaded font family name")
+		}
+		.Err(e) => t.Fail("valid font load failed: " + e.ToString())
+	}
+}
+
+@Test
+fun TestImgTrueTypeMeasureDrawAntiAliasedAndErrors(t: ^testing.Test) {
+	let maybeFont = T_LoadTestFont(t)
+	let f = match maybeFont {
+		.Some(v) => v
+		.None => return
+	}
+	let m0 = MeasureText(f, 0.0, "Hi")
+	t.Equal(m0.0, 0, "size 0 width")
+	t.Equal(m0.1, 0, "size 0 height")
+	let mNeg = MeasureText(f, -4.0, "Hi")
+	t.Equal(mNeg.0, 0, "negative size width")
+	let mEmpty = MeasureText(f, 24.0, "")
+	t.Equal(mEmpty.0, 0, "empty text width")
+	t.Equal(mEmpty.1, 0, "empty text height")
+	let m = MeasureText(f, 24.0, "Hello Grove")
+	t.Assert(m.0 > 50, "measure width positive")
+	t.Assert(m.1 >= 20, "measure height reasonable")
+	t.Assert(f.GlyphId(72 as U32) > 0 as U32, "font maps 'H'")
+
+	var cv = T_CanvasOrFail(t, 180, 48, Color.White(), "truetype aa")
+	match cv.DrawText(f, 4, 6, 24.0, Color.Black(), "Hello Grove") {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("DrawText failed: " + e.ToString())
+			return
+		}
+	}
+	let bounds = T_InkBounds(t, cv, 255, 255, 255)
+	t.Assert(bounds.2 > bounds.0, "DrawText produced ink")
+	let textRight = 4 + m.0
+	t.Assert(bounds.2 <= textRight, "ink inside measured width")
+	// Anti-aliasing evidence: intermediate coverage pixels with multiple gray levels.
+	var intermediate: I64 = 0
+	var fullBlack: I64 = 0
+	var levelMask: I64 = 0
+	var y: I64 = 0
+	for y < cv.Height() {
+		var x: I64 = 0
+		for x < cv.Width() {
+			let px = T_TextCanvasPixel(cv, x, y)
+			t.Assert(px.r == px.g && px.g == px.b, "grayscale text pixel")
+			if px.r > 0 && px.r < 255 {
+				intermediate += 1
+				levelMask = levelMask | 1 << px.r as I64 / 32
+			} else if px.r == 0 {
+				fullBlack += 1
+			}
+			x += 1
+		}
+		y += 1
+	}
+	t.Assert(fullBlack > 0, "text has solid interior pixels")
+	t.Assert(intermediate > 20, "text has smooth intermediate AA pixels")
+	var levels: I64 = 0
+	var b: I64 = 0
+	for b < 9 {
+		if levelMask & 1 << b != 0 {
+			levels += 1
+		}
+		b += 1
+	}
+	t.Assert(levels >= 3, "text has several distinct intermediate coverage levels (not binary)")
+
+	// Invalid sizes return structured InvalidInput.
+	match cv.DrawText(f, 0, 0, 0.0, Color.Black(), "Hi") {
+		.Ok(_) => t.Fail("size 0 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "size 0 kind")
+	}
+	match cv.DrawText(f, 0, 0, -8.0, Color.Black(), "Hi") {
+		.Ok(_) => t.Fail("negative size accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "negative size kind")
+	}
+	match cv.DrawText(f, 0, 0, 0.0 / 0.0, Color.Black(), "Hi") {
+		.Ok(_) => t.Fail("NaN size accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "NaN size kind")
+	}
+	// Empty text and out-of-bounds positions are graceful no-ops.
+	let before = T_TextCanvasPixel(cv, 10, 10)
+	match cv.DrawText(f, 10, 10, 20.0, Color.Black(), "") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("empty text errored: " + e.ToString())
+	}
+	let after = T_TextCanvasPixel(cv, 10, 10)
+	t.Equal(after.r, before.r, "empty text draws nothing")
+	match cv.DrawText(f, -500, -500, 24.0, Color.Black(), "Clipped") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("negative out-of-bounds errored: " + e.ToString())
+	}
+	match cv.DrawText(f, 5000, 5000, 24.0, Color.Black(), "Clipped") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("positive out-of-bounds errored: " + e.ToString())
+	}
+	// Unmapped code point (invalid UTF-8 byte) must not panic.
+	let badStr = String.FromBytes([0x01 as U8])
+	match cv.DrawText(f, 4, 6, 24.0, Color.Black(), badStr) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("unmapped glyph errored: " + e.ToString())
+	}
+}
+
+@Test
+fun TestImgTrueTypeMeasureAlignmentCenterRight(t: ^testing.Test) {
+	let maybeFont = T_LoadTestFont(t)
+	let f = match maybeFont {
+		.Some(v) => v
+		.None => return
+	}
+	let text = "Ag7"
+	let size = 28.0
+	let m = MeasureText(f, size, text)
+	t.Assert(m.0 > 0 && m.1 > 0, "alignment measure positive")
+	let cw: I64 = 260
+	let ch: I64 = 72
+
+	// Reference drawing at (0, 0).
+	var ref = T_CanvasOrFail(t, cw, ch, Color.White(), "align ref")
+	match ref.DrawText(f, 0, 0, size, Color.Black(), text) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("ref DrawText failed: " + e.ToString())
+			return
+		}
+	}
+	let refBounds = T_InkBounds(t, ref, 255, 255, 255)
+	t.Assert(refBounds.2 >= 0, "reference has ink")
+	t.Assert(refBounds.2 < m.0, "reference ink right edge within measured width")
+	t.Assert(refBounds.3 < m.1, "reference ink bottom within measured height")
+
+	// Right aligned at xR = cw - width: every ink pixel is exactly reference shifted by xR.
+	let xR = cw - m.0
+	var cvR = T_CanvasOrFail(t, cw, ch, Color.White(), "align right")
+	match cvR.DrawText(f, xR, 0, size, Color.Black(), text) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("right DrawText failed: " + e.ToString())
+			return
+		}
+	}
+	let rBounds = T_InkBounds(t, cvR, 255, 255, 255)
+	t.Assert(rBounds.2 <= cw - 1, "right aligned ink does not overflow canvas")
+	t.Equal(rBounds.2, refBounds.2 + xR, "right aligned maxX exact shift by MeasureText width")
+	t.Equal(rBounds.0, refBounds.0 + xR, "right aligned minX exact shift by MeasureText width")
+
+	// Center aligned at xC = (cw - width) / 2.
+	let xC = (cw - m.0) / 2
+	var cvC = T_CanvasOrFail(t, cw, ch, Color.White(), "align center")
+	match cvC.DrawText(f, xC, 0, size, Color.Black(), text) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("center DrawText failed: " + e.ToString())
+			return
+		}
+	}
+	let cBounds = T_InkBounds(t, cvC, 255, 255, 255)
+	t.Equal(cBounds.2, refBounds.2 + xC, "center maxX exact shift")
+	let leftMargin = cBounds.0
+	let rightMargin = cw - 1 - cBounds.2
+	t.Assert(leftMargin - rightMargin <= 2 && rightMargin - leftMargin <= 2, "center visual margins balanced within 2px")
+
+	// Vertical alignment at yB = ch - height shifts rows exactly by yB.
+	let yB = ch - m.1
+	var cvB = T_CanvasOrFail(t, cw, ch, Color.White(), "align bottom")
+	match cvB.DrawText(f, 0, yB, size, Color.Black(), text) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("bottom DrawText failed: " + e.ToString())
+			return
+		}
+	}
+	let bBounds = T_InkBounds(t, cvB, 255, 255, 255)
+	t.Equal(bBounds.3, refBounds.3 + yB, "vertical exact shift by MeasureText height")
+	t.Assert(bBounds.3 <= ch - 1, "bottom aligned ink stays within canvas")
+
+	// Immutable Image.DrawText preserves the source and forwards errors.
+	let base = match Image.New(48, 24, Color.Black()) {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("base image failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	match base.DrawText(f, 0, 0, 0.0, Color.Black(), text) {
+		.Ok(_) => t.Fail("Image.DrawText size 0 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "Image.DrawText size 0 kind")
+	}
+	let withText = match base.DrawText(f, 0, 0, 12.0, Color.White(), "A") {
+		.Ok(img) => img
+		.Err(e) => {
+			t.Fail("Image.DrawText failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Assert(withText.Width() == base.Width(), "Image.DrawText returns same size image")
+	T_AssertPixel(t, base, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawText non-mutating source")
+	t.Assert(withText.Pixels().Len() == base.Pixels().Len(), "Image.DrawText same pixel count")
 }

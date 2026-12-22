@@ -530,3 +530,73 @@ fun TestRandomBytesGenerateKeyAndRandomHex(t: ^testing.Test) {
 	t.Assert(T_IsLowerHex(hex2), "RandomHex must emit lowercase hex")
 	t.NotEqual(hex1, hex2, "two RandomHex tokens must differ")
 }
+
+@Test
+fun TestCryptoHexEncodeDecodeStrictAndSignHex(t: ^testing.Test) {
+	t.Equal(HexEncode([]), "", "hex encode empty")
+	t.Equal(HexEncode([0 as U8, 15 as U8, 16 as U8, 255 as U8]), "000f10ff", "hex encode bytes")
+	let bytes: List[U8] = [0 as U8, 1 as U8, 127 as U8, 128 as U8, 255 as U8]
+	let enc = HexEncode(bytes)
+	t.Equal(enc, "00017f80ff", "hex encode roundtrip value")
+	match HexDecode(enc) {
+		.Ok(dec) => T_AssertBytesEqual(t, dec, bytes, "hex decode roundtrip")
+		.Err(e) => t.Fail("HexDecode failed: " + e.ToString())
+	}
+	// Uppercase is accepted; both cases decode identically.
+	match HexDecode("0AFF") {
+		.Ok(dec) => {
+			t.Equal(dec.Len(), 2, "uppercase length")
+			t.Equal(dec[0], 10 as U8, "uppercase byte 0")
+			t.Equal(dec[1], 255 as U8, "uppercase byte 1")
+		}
+		.Err(e) => t.Fail("uppercase HexDecode failed: " + e.ToString())
+	}
+	match HexDecode("") {
+		.Ok(dec) => t.Equal(dec.Len(), 0, "empty hex decodes to empty")
+		.Err(e) => t.Fail("empty HexDecode failed: " + e.ToString())
+	}
+	// Strict validation: odd length, whitespace, and invalid digits are errors.
+	let badInputs: List[String] = ["0", "0a1", " 0a", "0a ", "0x0a", "gg", "0a\n", "zz", "+1"]
+	var i: I64 = 0
+	for i < badInputs.Len() {
+		match HexDecode(badInputs[i]) {
+			.Ok(_) => t.Fail("invalid hex accepted: '" + badInputs[i] + "'")
+			.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "invalid hex kind " + i.ToString())
+		}
+		i += 1
+	}
+
+	// SigningKey.PublicKeyHex / SignHex / VerifyHex round trip.
+	let sk = match GenerateSigningKey() {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail("GenerateSigningKey failed: " + e.ToString())
+			return
+		}
+	}
+	let pubHex = sk.PublicKeyHex()
+	t.Equal(pubHex.Len(), 64, "public key hex length")
+	t.Equal(pubHex, HexEncode(sk.publicKey), "public key hex matches bytes")
+	let msg: List[U8] = [104 as U8, 105 as U8]
+	let sigHex = match SignHex(sk.seed, msg) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("SignHex failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(sigHex.Len(), 128, "signature hex length")
+	t.Assert(VerifyHex(pubHex, msg, sigHex), "VerifyHex valid signature")
+	t.Assert(!VerifyHex(pubHex, [104 as U8], sigHex), "VerifyHex rejects modified message")
+	let tampered = sigHex.Slice(0, 127) + (if sigHex.ByteAt(127) == b'0' { "1" } else { "0" })
+	t.Assert(!VerifyHex(pubHex, msg, tampered), "VerifyHex rejects tampered signature")
+	t.Assert(!VerifyHex("abc", msg, sigHex), "VerifyHex rejects malformed key hex")
+	t.Assert(!VerifyHex(pubHex, msg, "zz"), "VerifyHex rejects malformed sig hex")
+	t.Assert(!VerifyHex(HexEncode([1 as U8]), msg, sigHex), "VerifyHex rejects wrong key length")
+	let wrongLenSig = HexEncode([0 as U8, 1 as U8])
+	t.Assert(!VerifyHex(pubHex, msg, wrongLenSig), "VerifyHex rejects wrong sig length")
+	match SignHex([1 as U8, 2 as U8], msg) {
+		.Ok(_) => t.Fail("SignHex accepted short seed")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "SignHex short seed kind")
+	}
+}
