@@ -5,9 +5,9 @@ import grove.limits
 import gzip
 import std.fs
 import std.path
+import std.process
 import std.testing
 import tar
-import zip
 
 fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
 	if a.Len() != b.Len() { return false }
@@ -664,4 +664,173 @@ fun TestArchiveRejectsAllowSymlinksAndGzZeroEntries(t: ^testing.Test) {
 	t.Equal(eGz.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 explicit kind")
 	let eGzAuto = T_ExpectEntriesErr(t, UnpackBytes(gz, .Auto, ExtractOptions{ maxEntries: 0 }), "raw gz maxEntries 0 auto")
 	t.Equal(eGzAuto.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 auto kind")
+}
+
+fun T_PatchZipLocalMethod(archiveBytes: List[U8], method: I64) -> List[U8] {
+	let out = T_CopyBytes(archiveBytes)
+	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x03 as U8, 0x04 as U8]
+	let lfh = T_FindBytes(out, sig, 0)
+	if lfh < 0 { return out }
+	out[lfh + 8] = (method & 0xFF) as U8
+	out[lfh + 9] = (method >> 8 & 0xFF) as U8
+	out
+}
+
+fun T_ToWinSlashes(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		sb.AppendByte(if b == b'/' { b'\\' } else { b })
+		i += 1
+	}
+	sb.Build()
+}
+
+fun T_TryUnixSymlink(targetPath: String, linkPath: String) -> Bool {
+	var cmd = process.Command.New("ln")
+	let args = ["-s", targetPath, linkPath]
+	cmd.Args(args.AsSlice())
+	match cmd.Output() {
+		.Ok(o) => o.IsSuccess()
+		.Err(_) => false
+	}
+}
+
+fun T_TryWindowsFileSymlink(targetPath: String, linkPath: String) -> Bool {
+	var cmd = process.Command.New("cmd")
+	let args = ["/c", "mklink", T_ToWinSlashes(linkPath), T_ToWinSlashes(targetPath)]
+	cmd.Args(args.AsSlice())
+	match cmd.Output() {
+		.Ok(o) => o.IsSuccess()
+		.Err(_) => false
+	}
+}
+
+fun T_TryWindowsDirJunction(targetPath: String, linkPath: String) -> Bool {
+	var cmd = process.Command.New("cmd")
+	let args = ["/c", "mklink", "/J", T_ToWinSlashes(linkPath), T_ToWinSlashes(targetPath)]
+	cmd.Args(args.AsSlice())
+	match cmd.Output() {
+		.Ok(o) => o.IsSuccess()
+		.Err(_) => false
+	}
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+@Test
+fun TestArchivePackDirRejectsRealFileSymlink(t: ^testing.Test) {
+	let root = t.TempDir()
+	let src = root + "/src"
+	T_WriteBytes(t, src + "/target.txt", T_StrBytes("secret"))
+	let linkPath = src + "/link.txt"
+	var created = false
+	if BuildTarget.OS == .Windows {
+		created = T_TryWindowsFileSymlink(src + "/target.txt", linkPath)
+	} else if BuildTarget.IS_UNIX {
+		created = T_TryUnixSymlink(src + "/target.txt", linkPath)
+	}
+	if !created {
+		t.Skip("file symlink creation not supported in this environment")
+		T_RemoveTempDir(t, root)
+		return
+	}
+	let outPath = root + "/out.zip"
+	match PackDir(src, outPath) {
+		.Ok(_) => t.Fail("PackDir must reject real file symlink")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Unsupported, "file symlink kind")
+	}
+	t.Assert(!fs.Exists(outPath), "rejected file symlink must not produce archive")
+	T_RemoveTempDir(t, root)
+}
+
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+@Test
+fun TestArchivePackDirRejectsRealDirectorySymlink(t: ^testing.Test) {
+	let root = t.TempDir()
+	let src = root + "/src"
+	let targetDir = root + "/target-dir"
+	T_WriteBytes(t, src + "/plain.txt", T_StrBytes("plain"))
+	T_WriteBytes(t, targetDir + "/inside.txt", T_StrBytes("inside"))
+	let linkDir = src + "/linked"
+	var created = false
+	if BuildTarget.OS == .Windows {
+		created = T_TryWindowsDirJunction(targetDir, linkDir)
+	} else if BuildTarget.IS_UNIX {
+		created = T_TryUnixSymlink(targetDir, linkDir)
+	}
+	if !created {
+		t.Skip("directory symlink/junction creation not supported in this environment")
+		T_RemoveTempDir(t, root)
+		return
+	}
+	let outPath = root + "/out.zip"
+	match PackDir(src, outPath) {
+		.Ok(_) => t.Fail("PackDir must reject real directory symlink")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Unsupported, "directory symlink kind")
+	}
+	t.Assert(!fs.Exists(outPath), "rejected directory symlink must not produce archive")
+
+	let srcLink = root + "/src-link"
+	var srcLinkCreated = false
+	if BuildTarget.OS == .Windows {
+		srcLinkCreated = T_TryWindowsDirJunction(src, srcLink)
+	} else if BuildTarget.IS_UNIX {
+		srcLinkCreated = T_TryUnixSymlink(src, srcLink)
+	}
+	if srcLinkCreated {
+		match PackDir(srcLink, root + "/root-link.zip") {
+			.Ok(_) => t.Fail("PackDir must reject symlink source root")
+			.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Unsupported, "symlink source root kind")
+		}
+	}
+	T_RemoveTempDir(t, root)
+}
+
+@Test
+fun TestArchiveBuiltinZipRejectsMalformedHeaders(t: ^testing.Test) {
+	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("payload") }], .Zip), "base zip malformed")
+	match UnpackBytes([], .Zip, ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("empty zip accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "empty zip kind")
+	}
+	let truncated = T_CopyBytes(base)
+	for truncated.Len() > 22 {
+		_ = truncated.Pop()
+	}
+	match UnpackBytes(truncated, .Zip, ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("truncated zip accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "truncated zip kind")
+	}
+	let badLocalMethod = T_PatchZipLocalMethod(base, 0)
+	match UnpackBytes(badLocalMethod, .Zip, ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("zip local method mismatch accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "local method mismatch kind")
+	}
+	let badSig = T_CopyBytes(base)
+	let cdPos = T_FindCentralEntryPos(badSig, "a.txt")
+	t.Assert(cdPos > 0, "test must find central header")
+	if cdPos > 0 {
+		badSig[cdPos] = 0 as U8
+	}
+	match UnpackBytes(badSig, .Zip, ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt central signature accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "corrupt central signature kind")
+	}
+}
+
+@Test
+fun TestArchiveBuiltinZipEntryCountAndParseLimits(t: ^testing.Test) {
+	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip), "base zip limits")
+	let badEocd = T_CopyBytes(base)
+	let n = badEocd.Len()
+	badEocd[n - 22] = 0 as U8
+	match UnpackBytes(badEocd, .Zip, ExtractOptions.Default()) {
+		.Ok(_) => t.Fail("corrupt EOCD accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "corrupt EOCD kind")
+	}
+	match UnpackBytes(base, .Zip, ExtractOptions{ maxEntries: 0 }) {
+		.Ok(_) => t.Fail("maxEntries=0 accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "maxEntries zero kind")
+	}
 }

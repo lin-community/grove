@@ -65,3 +65,32 @@ fun BenchTarGzRoundTrip(b: ^testing.Bench) {
 		}
 	})
 }
+
+@Bench
+fun BenchZipPack(b: ^testing.Bench) {
+	let entries = BenchEntries()
+	b.SetBytes(BenchTotalBytes(entries))
+	b.Iter(() => {
+		match PackBytes(entries, .Zip) {
+			.Ok(bytes) => b.Keep(bytes.Len())
+			.Err(_) => {}
+		}
+	})
+}
+
+@Bench
+fun BenchZipUnpack(b: ^testing.Bench) {
+	let entries = BenchEntries()
+	let opts = ExtractOptions.Default()
+	let packed = match PackBytes(entries, .Zip) {
+		.Ok(bytes) => bytes
+		.Err(_) => return
+	}
+	b.SetBytes(BenchTotalBytes(entries))
+	b.Iter(() => {
+		match UnpackBytes(packed, .Zip, opts) {
+			.Ok(out) => b.Keep(BenchTotalBytes(out))
+			.Err(_) => {}
+		}
+	})
+}

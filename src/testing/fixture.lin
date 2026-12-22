@@ -23,6 +23,9 @@ fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
 	if HasNulByte(relPath) {
 		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "path must not contain NUL bytes"))
 	}
+	if relPath.Contains("\\") {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "backslash is not allowed: " + relPath))
+	}
 	if path.Path.New(relPath).IsAbs() {
 		return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "absolute path is not allowed: " + relPath))
 	}

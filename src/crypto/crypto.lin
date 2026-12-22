@@ -166,11 +166,10 @@ pub fun DecryptText(key32: List[U8], token: String) -> String ! err.GroveError {
 	if key32.Len() != KEY_SIZE {
 		return .Err(InvalidInput("crypto.decrypt_text", "key must be 32 bytes"))
 	}
-	let raw = match encoding.Base64UrlDecode(token) {
-		.Ok(s) => s
+	let ciphertext = match encoding.Base64UrlDecode(token) {
+		.Ok(bs) => bs
 		.Err(_) => return .Err(DecryptionFailed("crypto.decrypt_text"))
 	}
-	let ciphertext = raw
 	let empty: List[U8] = []
 	let plaintext = match Decrypt(key32, ciphertext, empty) {
 		.Ok(pt) => pt

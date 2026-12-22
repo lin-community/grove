@@ -8,27 +8,21 @@ description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件：开箱即�
 license = "Apache-2.0"
 
 [dependencies]
-# Dependency floors track published registry versions. Remaining deviations from 15a G-0 / 15c specs:
-# - bytes floor lowered >=0.3.0 -> >=0.2.0 because published gzip 0.2.1 pins bytes "0.2.0".
-# - dotenv floor lowered >=0.1.3 -> >=0.1.2 (0.1.3 unpublished).
-# - png floor lowered >=0.1.1 -> >=0.1.0 (0.1.1 unpublished).
-# - font dependency omitted (Register #37 pending; no font import in 0.1.0).
-# - crypto >=0.1.3 (15c G-10) matches the published lin-community/crypto 0.1.3.
-# - 15c G-11 requires tar >=0.1.7 and gzip >=0.2.2; registry currently publishes tar 0.1.6 and gzip 0.2.1.
-# - zip uses published >=0.1.0 (0.1.0 lacks ReadEntryWithLimit/IsSymlink; archive enforces budgets
-#   via local header parsing + bounded gzip inflate and detects symlinks from external attributes).
-"lin-community/ansi" = ">=0.1.1"
-"lin-community/bytes" = ">=0.2.0"
-"lin-community/crypto" = ">=0.1.3"
-"lin-community/dotenv" = ">=0.1.2"
-"lin-community/gzip" = ">=0.2.1"
-"lin-community/image" = ">=0.1.1"
-"lin-community/png" = ">=0.1.0"
-"lin-community/progress" = ">=0.1.3"
-"lin-community/table" = ">=0.1.2"
-"lin-community/tar" = ">=0.1.6"
+# Dependency floors track published registry versions compatible with Lin >=0.20.0.
+# 100% pure-Lin registry dependencies; archive uses a built-in ZIP codec (no lin-community/zip).
+"lin-community/ansi" = ">=0.1.2"
+"lin-community/bytes" = ">=0.3.2"
+"lin-community/crypto" = ">=0.1.7"
+"lin-community/dotenv" = ">=0.1.3"
+"lin-community/font" = ">=0.1.1"
+"lin-community/gzip" = ">=0.2.3"
+"lin-community/image" = ">=0.1.2"
+"lin-community/png" = ">=0.1.1"
+"lin-community/progress" = ">=0.1.4"
+"lin-community/router" = ">=0.1.8"
+"lin-community/table" = ">=0.1.3"
+"lin-community/tar" = ">=0.1.8"
 "lin-community/tls" = ">=0.1.9"
-"lin-community/toml" = ">=0.1.3"
-"lin-community/url" = ">=0.1.3"
-"lin-community/yaml" = ">=0.1.1"
-"lin-community/zip" = ">=0.1.0"
+"lin-community/toml" = ">=0.1.5"
+"lin-community/url" = ">=0.1.5"
+"lin-community/yaml" = ">=0.1.3"

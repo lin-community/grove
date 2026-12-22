@@ -5,18 +5,28 @@
 //! rejected. Symlink entries are always rejected. Entry counts and both declared and actual
 //! expanded byte totals are bounded by `ExtractOptions`.
 
+import core.bits
 import grove.err
 import grove.limits
 import gzip
 import std.fs
+import std.hash
 import std.path
 import tar
-import zip
 
 const ARCHIVE_I64_MAX: I64 = 9_223_372_036_854_775_807
 const ARCHIVE_DEFAULT_MAX_TOTAL: I64 = 268_435_456
 const ARCHIVE_DEFAULT_MAX_ENTRIES: I64 = 10_000
-const ARCHIVE_LOCAL_SIG: I64 = 0x04034B50
+const ZIP_SIG_LOCAL: U32 = 0x04034B50 as U32
+const ZIP_SIG_CENTRAL: U32 = 0x02014B50 as U32
+const ZIP_SIG_EOCD: U32 = 0x06054B50 as U32
+const ZIP_METHOD_STORE: U16 = 0 as U16
+const ZIP_METHOD_DEFLATE: U16 = 8 as U16
+const ZIP_FLAG_ENCRYPTED: U16 = 1 as U16
+const ZIP_FLAG_DATA_DESCRIPTOR: U16 = 8 as U16
+const ZIP_FLAG_UTF8: U16 = 0x0800 as U16
+const ZIP_VERSION: U16 = 20 as U16
+const ZIP_VERSION_MADE_BY: U16 = 0x0314 as U16
 
 /// Supported archive container formats.
 ///
@@ -53,11 +63,33 @@ def ExtractOptions {
 	}
 }
 
+struct ZipCdEntry {
+	name: String
+	flags: U16
+	method: U16
+	crc32: U32
+	compressedSize: I64
+	uncompressedSize: I64
+	externalAttr: U32
+	localHeaderOffset: I64
+}
+
 struct ZipPrepared {
-	entry: zip.Entry
+	entry: ZipCdEntry
 	path: String
 	isDir: Bool
 	mode: I64
+}
+
+struct ZipWriteEntry {
+	name: String
+	method: U16
+	crc32: U32
+	compressedSize: I64
+	uncompressedSize: I64
+	mode: I64
+	isDir: Bool
+	localHeaderOffset: I64
 }
 
 fun AsciiLower(s: String) -> String {
@@ -133,20 +165,6 @@ fun MapTarError(op: String, msg: String) -> err.GroveError {
 		return err.GroveError.New(.Unsupported, op, msg)
 	}
 	err.GroveError.New(.Parse, op, msg)
-}
-
-fun MapZipError(op: String, e: zip.ZipError) -> err.GroveError {
-	let kind: err.GroveErrorKind = match e.kind {
-		.UnsafePath => .InvalidInput
-		.UnsupportedMethod => .Unsupported
-		.IoError => .Io
-		.EntryNotFound => .NotFound
-		.InvalidFormat => .Parse
-		.CrcMismatch => .Parse
-		.SizeMismatch => .Parse
-		.CorruptDeflate => .Parse
-	}
-	err.GroveError.New(kind, op, e.message)
 }
 
 /// Validates and normalizes a relative archive path using `/` separators.
@@ -320,21 +338,35 @@ pub fun GunzipBytes(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError 
 	GunzipInternal(data, maxBytes, "archive.gunzip")
 }
 
-fun ZipEntryIsSymlink(e: zip.Entry) -> Bool {
+fun ZipU16LE(data: List[U8], off: I64) -> U16 {
+	match bits.ReadU16LE(data.AsSlice(), off) {
+		.Some(v) => v
+		.None => 0 as U16
+	}
+}
+
+fun ZipU32LE(data: List[U8], off: I64) -> U32 {
+	match bits.ReadU32LE(data.AsSlice(), off) {
+		.Some(v) => v
+		.None => 0 as U32
+	}
+}
+
+fun ZipEntryIsSymlink(e: ZipCdEntry) -> Bool {
 	let unixMode = e.externalAttr >> 16 as U32 & 0xFFFF as U32
 	unixMode & 0xF000 as U32 == 0xA000 as U32
 }
 
-fun ZipEntryIsDir(e: zip.Entry) -> Bool {
+fun ZipEntryIsDir(e: ZipCdEntry) -> Bool {
 	if e.name.EndsWith("/") { return true }
-	if e.externalAttr & 0x10 as U32 != 0 as U32 && e.uncompressedSize == 0 as U32 {
+	if e.externalAttr & 0x10 as U32 != 0 as U32 && e.uncompressedSize == 0 {
 		return true
 	}
 	let unixMode = e.externalAttr >> 16 as U32 & 0xFFFF as U32
 	unixMode & 0xF000 as U32 == 0x4000 as U32
 }
 
-fun ZipEntryMode(e: zip.Entry) -> I64 {
+fun ZipEntryMode(e: ZipCdEntry) -> I64 {
 	let unixMode = (e.externalAttr >> 16 as U32 & 0xFFFF as U32) as I64
 	let perm = unixMode & 0o7777
 	if perm > 0 {
@@ -344,56 +376,128 @@ fun ZipEntryMode(e: zip.Entry) -> I64 {
 	}
 }
 
-fun ReadU16LE(data: List[U8], off: I64) -> I64 {
-	let b0 = data[off] as I64
-	let b1 = data[off + 1] as I64
-	b0 | b1 << 8
-}
-
-fun ReadU32LE(data: List[U8], off: I64) -> I64 {
-	let b0 = data[off] as I64
-	let b1 = data[off + 1] as I64
-	let b2 = data[off + 2] as I64
-	let b3 = data[off + 3] as I64
-	b0 | b1 << 8 | b2 << 16 | b3 << 24
+fun ZipMethodName(method: U16) -> String {
+	if method == ZIP_METHOD_STORE { return "store" }
+	if method == ZIP_METHOD_DEFLATE { return "deflate" }
+	"unknown"
 }
 
 fun CopyBytesRange(data: List[U8], start: I64, endExclusive: I64) -> List[U8] {
-	let out: List[U8] = []
-	var i: I64 = start
-	for i < endExclusive && i < data.Len() {
-		out.Push(data[i])
-		i += 1
+	let limit = if endExclusive > data.Len() { data.Len() } else { endExclusive }
+	if start < 0 || start >= limit {
+		let empty: List[U8] = []
+		return empty
 	}
+	let out = List[U8].WithCapacity(limit - start)
+	out.AppendSlice(data.AsSlice()[start..limit])
 	out
+}
+
+/// Parses the End of Central Directory record and all Central Directory headers.
+fun ParseZipEntries(archiveBytes: List[U8], op: String) -> List[ZipCdEntry] ! err.GroveError {
+	let n = archiveBytes.Len()
+	if n < 22 {
+		return .Err(err.GroveError.New(.Parse, op, "zip archive too small for EOCD record"))
+	}
+	var minOff = n - 22 - 65535
+	if minOff < 0 {
+		minOff = 0
+	}
+	var eocdOff: I64 = -1
+	var scan = n - 22
+	for scan >= minOff {
+		if ZipU32LE(archiveBytes, scan) == ZIP_SIG_EOCD {
+			let commentLen = ZipU16LE(archiveBytes, scan + 20) as I64
+			if scan + 22 + commentLen == n {
+				eocdOff = scan
+				break
+			}
+		}
+		scan -= 1
+	}
+	if eocdOff < 0 {
+		return .Err(err.GroveError.New(.Parse, op, "zip End of Central Directory signature not found"))
+	}
+	let diskNum = ZipU16LE(archiveBytes, eocdOff + 4) as I64
+	let cdDisk = ZipU16LE(archiveBytes, eocdOff + 6) as I64
+	if diskNum != 0 || cdDisk != 0 {
+		return .Err(err.GroveError.New(.Parse, op, "zip multi-disk archives are not supported"))
+	}
+	let totalEntries = ZipU16LE(archiveBytes, eocdOff + 10) as I64
+	let cdSize = ZipU32LE(archiveBytes, eocdOff + 12) as I64
+	let cdOffset = ZipU32LE(archiveBytes, eocdOff + 16) as I64
+	if cdOffset < 0 || cdSize < 0 || cdOffset > eocdOff || cdSize > eocdOff - cdOffset {
+		return .Err(err.GroveError.New(.Parse, op, "zip central directory bounds out of range"))
+	}
+	let entries: List[ZipCdEntry] = []
+	var cur = cdOffset
+	let cdEnd = cdOffset + cdSize
+	var idx: I64 = 0
+	for idx < totalEntries {
+		if cur + 46 > cdEnd {
+			return .Err(err.GroveError.New(.Parse, op, "zip truncated central directory header"))
+		}
+		if ZipU32LE(archiveBytes, cur) != ZIP_SIG_CENTRAL {
+			return .Err(err.GroveError.New(.Parse, op, "zip invalid central directory header signature"))
+		}
+		let flags = ZipU16LE(archiveBytes, cur + 8)
+		let method = ZipU16LE(archiveBytes, cur + 10)
+		let crc32 = ZipU32LE(archiveBytes, cur + 16)
+		let compSize = ZipU32LE(archiveBytes, cur + 20) as I64
+		let uncompSize = ZipU32LE(archiveBytes, cur + 24) as I64
+		let nameLen = ZipU16LE(archiveBytes, cur + 28) as I64
+		let extraLen = ZipU16LE(archiveBytes, cur + 30) as I64
+		let entryCommentLen = ZipU16LE(archiveBytes, cur + 32) as I64
+		let externalAttr = ZipU32LE(archiveBytes, cur + 38)
+		let localOff = ZipU32LE(archiveBytes, cur + 42) as I64
+		let headerEnd = cur + 46 + nameLen + extraLen + entryCommentLen
+		if headerEnd > cdEnd {
+			return .Err(err.GroveError.New(.Parse, op, "zip central directory entry exceeds directory size"))
+		}
+		let nameStart = cur + 46
+		let name = String.FromBytes(archiveBytes.AsSlice()[nameStart..nameStart + nameLen])
+		entries.Push(ZipCdEntry{
+			name: name
+			flags: flags
+			method: method
+			crc32: crc32
+			compressedSize: compSize
+			uncompressedSize: uncompSize
+			externalAttr: externalAttr
+			localHeaderOffset: localOff
+		})
+		cur = headerEnd
+		idx += 1
+	}
+	.Ok(entries)
 }
 
 /// Rejects encrypted ZIP entries and verifies Local File Header metadata against the
 /// Central Directory when the data-descriptor flag (bit 3) is clear.
-fun ValidateZipLocalHeader(archiveBytes: List[U8], e: zip.Entry, op: String) -> Unit ! err.GroveError {
-	if e.flags & 1 as U16 != 0 as U16 {
+fun ValidateZipLocalHeader(archiveBytes: List[U8], e: ZipCdEntry, op: String) -> Unit ! err.GroveError {
+	if e.flags & ZIP_FLAG_ENCRYPTED != 0 as U16 {
 		return .Err(err.GroveError.New(.Unsupported, op, "encrypted zip entry is not supported: " + e.name))
 	}
-	let lfhOff = e.localHeaderOffset as I64
+	let lfhOff = e.localHeaderOffset
 	if lfhOff < 0 || lfhOff > archiveBytes.Len() - 30 {
 		return .Err(err.GroveError.New(.Parse, op, "zip local file header out of bounds"))
 	}
-	if ReadU32LE(archiveBytes, lfhOff) != ARCHIVE_LOCAL_SIG {
+	if ZipU32LE(archiveBytes, lfhOff) != ZIP_SIG_LOCAL {
 		return .Err(err.GroveError.New(.Parse, op, "zip invalid local file header signature"))
 	}
-	let localFlags = ReadU16LE(archiveBytes, lfhOff + 6)
-	if localFlags & 1 != 0 {
+	let localFlags = ZipU16LE(archiveBytes, lfhOff + 6)
+	if localFlags & ZIP_FLAG_ENCRYPTED != 0 as U16 {
 		return .Err(err.GroveError.New(.Unsupported, op, "encrypted zip entry is not supported: " + e.name))
 	}
-	let localMethod = ReadU16LE(archiveBytes, lfhOff + 8)
-	if localMethod != e.method as I64 {
+	let localMethod = ZipU16LE(archiveBytes, lfhOff + 8)
+	if localMethod != e.method {
 		return .Err(err.GroveError.New(.Parse, op, "zip local header method mismatch"))
 	}
-	if e.flags & 8 as U16 == 0 as U16 {
-		let localCrc = ReadU32LE(archiveBytes, lfhOff + 14)
-		let localComp = ReadU32LE(archiveBytes, lfhOff + 18)
-		let localUncomp = ReadU32LE(archiveBytes, lfhOff + 22)
-		if localCrc != e.crc32 as I64 || localComp != e.compressedSize as I64 || localUncomp != e.uncompressedSize as I64 {
+	if e.flags & ZIP_FLAG_DATA_DESCRIPTOR == 0 as U16 {
+		let localCrc = ZipU32LE(archiveBytes, lfhOff + 14)
+		let localComp = ZipU32LE(archiveBytes, lfhOff + 18) as I64
+		let localUncomp = ZipU32LE(archiveBytes, lfhOff + 22) as I64
+		if localCrc != e.crc32 || localComp != e.compressedSize || localUncomp != e.uncompressedSize {
 			return .Err(err.GroveError.New(.Parse, op, "zip local header metadata mismatch: " + e.name))
 		}
 	}
@@ -401,11 +505,7 @@ fun ValidateZipLocalHeader(archiveBytes: List[U8], e: zip.Entry, op: String) -> 
 }
 
 fun PrecheckZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> List[ZipPrepared] ! err.GroveError {
-	let arc = match zip.Archive.Open(archiveBytes) {
-		.Ok(a) => a
-		.Err(e) => return .Err(MapZipError(op, e))
-	}
-	let entries = arc.Entries()
+	let entries = try ParseZipEntries(archiveBytes, op)
 	if entries.Len() > opts.maxEntries {
 		return .Err(err.GroveError.New(.LimitExceeded, op, "archive entry count exceeds maxEntries limit of " + I64ToString(opts.maxEntries)))
 	}
@@ -418,11 +518,11 @@ fun PrecheckZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> Lis
 		}
 		let isDir = ZipEntryIsDir(e)
 		let clean = try ValidateRelPath(e.name, isDir)
-		if isDir && e.uncompressedSize != 0 as U32 {
+		if isDir && e.uncompressedSize != 0 {
 			return .Err(err.GroveError.New(.InvalidInput, op, "directory entry declares non-zero size: " + e.name))
 		}
 		if !isDir {
-			let declared = e.uncompressedSize as I64
+			let declared = e.uncompressedSize
 			if declared > opts.maxEntryBytes {
 				return .Err(err.GroveError.New(.LimitExceeded, op, "entry exceeds maxEntryBytes limit of " + I64ToString(opts.maxEntryBytes) + ": " + clean))
 			}
@@ -441,28 +541,26 @@ fun PrecheckZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> Lis
 	.Ok(prepared)
 }
 
-// WORKAROUND(zip): published lin-community/zip 0.1.0 has no ReadEntryWithLimit and its Inflate
-// is unbounded. Read local-header metadata ourselves and inflate with gzip bounded APIs + CRC check.
-fun ReadZipEntryBounded(archiveBytes: List[U8], entry: zip.Entry, maxBytes: I64, op: String) -> List[U8] ! err.GroveError {
+fun ReadZipEntryBounded(archiveBytes: List[U8], entry: ZipCdEntry, maxBytes: I64, op: String) -> List[U8] ! err.GroveError {
 	try ValidateZipLocalHeader(archiveBytes, entry, op)
-	let lfhOff = entry.localHeaderOffset as I64
-	let nameLen = ReadU16LE(archiveBytes, lfhOff + 26)
-	let extraLen = ReadU16LE(archiveBytes, lfhOff + 28)
+	let lfhOff = entry.localHeaderOffset
+	let nameLen = ZipU16LE(archiveBytes, lfhOff + 26) as I64
+	let extraLen = ZipU16LE(archiveBytes, lfhOff + 28) as I64
 	let dataOff = lfhOff + 30 + nameLen + extraLen
 	if dataOff < lfhOff || dataOff > archiveBytes.Len() {
 		return .Err(err.GroveError.New(.Parse, op, "zip entry data offset out of bounds"))
 	}
-	let compSize = entry.compressedSize as I64
+	let compSize = entry.compressedSize
 	if compSize < 0 || compSize > archiveBytes.Len() - dataOff {
 		return .Err(err.GroveError.New(.Parse, op, "zip compressed payload out of bounds"))
 	}
 	var payload: List[U8] = []
-	if entry.method == zip.METHOD_STORE {
+	if entry.method == ZIP_METHOD_STORE {
 		if compSize > maxBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, op, "zip entry exceeds remaining byte budget: " + entry.name))
 		}
 		payload = CopyBytesRange(archiveBytes, dataOff, dataOff + compSize)
-	} else if entry.method == zip.METHOD_DEFLATE {
+	} else if entry.method == ZIP_METHOD_DEFLATE {
 		let compressed = CopyBytesRange(archiveBytes, dataOff, dataOff + compSize)
 		match gzip.DeflateDecompressWithLimit(compressed, maxBytes) {
 			.Ok(bytes) => {
@@ -471,15 +569,16 @@ fun ReadZipEntryBounded(archiveBytes: List[U8], entry: zip.Entry, maxBytes: I64,
 			.Err(msg) => return .Err(MapGzipError(op, msg))
 		}
 	} else {
-		return .Err(err.GroveError.New(.Unsupported, op, "zip unsupported compression method: " + entry.MethodName()))
+		return .Err(err.GroveError.New(.Unsupported, op, "zip unsupported compression method: " + ZipMethodName(entry.method)))
 	}
 	if payload.Len() > maxBytes {
 		return .Err(err.GroveError.New(.LimitExceeded, op, "zip entry exceeds remaining byte budget: " + entry.name))
 	}
-	if payload.Len() != entry.uncompressedSize as I64 {
+	if payload.Len() != entry.uncompressedSize {
 		return .Err(err.GroveError.New(.Parse, op, "zip uncompressed size mismatch: " + entry.name))
 	}
-	if gzip.Crc32Bytes(payload) != entry.crc32 {
+	let actualCrc = hash.Crc32(payload.AsSlice())
+	if actualCrc != entry.crc32 {
 		return .Err(err.GroveError.New(.Parse, op, "zip CRC-32 mismatch: " + entry.name))
 	}
 	.Ok(payload)
@@ -704,76 +803,134 @@ fun ValidatePackEntries(entries: List[ArchiveEntry], op: String) -> List[String]
 	.Ok(cleanPaths)
 }
 
-fun WriteU16At(data: List[U8], off: I64, v: I64) {
-	data[off] = (v & 0xFF) as U8
-	data[off + 1] = (v >> 8 & 0xFF) as U8
+fun ZipAppendU16(out: List[U8], v: I64) {
+	out.Push((v & 0xFF) as U8)
+	out.Push((v >> 8 & 0xFF) as U8)
 }
 
-fun WriteU32At(data: List[U8], off: I64, v: I64) {
-	data[off] = (v & 0xFF) as U8
-	data[off + 1] = (v >> 8 & 0xFF) as U8
-	data[off + 2] = (v >> 16 & 0xFF) as U8
-	data[off + 3] = (v >> 24 & 0xFF) as U8
+fun ZipAppendU32(out: List[U8], v: I64) {
+	out.Push((v & 0xFF) as U8)
+	out.Push((v >> 8 & 0xFF) as U8)
+	out.Push((v >> 16 & 0xFF) as U8)
+	out.Push((v >> 24 & 0xFF) as U8)
 }
 
-fun PatchZipModes(raw: List[U8], entries: List[ArchiveEntry]) -> List[U8] {
-	if raw.Len() < 22 { return raw }
-	var eocd: I64 = raw.Len() - 22
-	for eocd >= 0 {
-		if raw[eocd] == 0x50 as U8 && raw[eocd + 1] == 0x4B as U8 && raw[eocd + 2] == 0x05 as U8 && raw[eocd + 3] == 0x06 as U8 {
-			break
-		}
-		eocd -= 1
-	}
-	if eocd < 0 { return raw }
-	let totalEntries = ReadU16LE(raw, eocd + 10)
-	let limit = if totalEntries < entries.Len() { totalEntries } else { entries.Len() }
-	var cur = ReadU32LE(raw, eocd + 16)
+fun ZipAppendString(out: List[U8], s: String) {
 	var i: I64 = 0
-	for i < limit {
-		if cur + 46 > raw.Len() { break }
-		let nameLen = ReadU16LE(raw, cur + 28)
-		let extraLen = ReadU16LE(raw, cur + 30)
-		let commentLen = ReadU16LE(raw, cur + 32)
-		let e = entries[i]
-		let perm = e.mode & 0o7777
-		let typeBits: I64 = if e.isDir { 0o040000 } else { 0o100000 }
-		let attr = (typeBits | perm) << 16
-		if e.isDir {
-			WriteU32At(raw, cur + 38, attr | 0x10)
-		} else {
-			WriteU32At(raw, cur + 38, attr)
-		}
-		WriteU16At(raw, cur + 4, 0x0314)
-		cur = cur + 46 + nameLen + extraLen + commentLen
+	for i < s.Len() {
+		out.Push(s.ByteAt(i))
 		i += 1
 	}
-	raw
+}
+
+fun ZipExternalAttr(mode: I64, isDir: Bool) -> I64 {
+	let typeBits: I64 = if isDir { 0o040000 } else { 0o100000 }
+	let perm = mode & 0o7777
+	let attr = (typeBits | perm) << 16
+	if isDir {
+		attr | 0x10
+	} else {
+		attr
+	}
 }
 
 fun PackZip(entries: List[ArchiveEntry], cleanPaths: List[String], op: String) -> List[U8] ! err.GroveError {
-	var writer = zip.Writer.New()
+	if entries.Len() > 65535 {
+		return .Err(err.GroveError.New(.LimitExceeded, op, "zip entry count exceeds 16-bit limit"))
+	}
+	var reserveCap: I64 = 256
+	var ri: I64 = 0
+	for ri < entries.Len() {
+		reserveCap += entries[ri].data.Len() + entries[ri].path.Len() + 160
+		ri += 1
+	}
+	let out: List[U8] = List[U8].WithCapacity(reserveCap)
+	let written: List[ZipWriteEntry] = List[ZipWriteEntry].WithCapacity(entries.Len())
 	var i: I64 = 0
 	for i < entries.Len() {
 		let e = entries[i]
 		let clean = cleanPaths[i]
-		if e.isDir {
-			match writer.AddDir(clean) {
-				.Ok(_) => .()
-				.Err(zipErr) => return .Err(MapZipError(op, zipErr))
-			}
-		} else {
-			match writer.AddDeflate(clean, e.data) {
-				.Ok(_) => .()
-				.Err(zipErr) => return .Err(MapZipError(op, zipErr))
-			}
+		let name = if e.isDir && !clean.EndsWith("/") { clean + "/" } else { clean }
+		let method: U16 = if e.isDir { ZIP_METHOD_STORE } else { ZIP_METHOD_DEFLATE }
+		let payload: List[U8] = if e.isDir { [] } else { gzip.DeflateCompress(e.data) }
+		let crc: U32 = if e.isDir { 0 as U32 } else { hash.Crc32(e.data.AsSlice()) }
+		if name.Len() > 65535 {
+			return .Err(err.GroveError.New(.LimitExceeded, op, "zip entry name exceeds 16-bit limit"))
 		}
+		if payload.Len() > 0xFFFFFFFF || e.data.Len() > 0xFFFFFFFF {
+			return .Err(err.GroveError.New(.LimitExceeded, op, "zip entry exceeds 32-bit size limit"))
+		}
+		let localOff = out.Len()
+		if localOff > 0xFFFFFFFF {
+			return .Err(err.GroveError.New(.LimitExceeded, op, "zip local header offset exceeds 32-bit limit"))
+		}
+		ZipAppendU32(out, ZIP_SIG_LOCAL as I64)
+		ZipAppendU16(out, ZIP_VERSION as I64)
+		ZipAppendU16(out, ZIP_FLAG_UTF8 as I64)
+		ZipAppendU16(out, method as I64)
+		ZipAppendU16(out, 0)
+		ZipAppendU16(out, 0)
+		ZipAppendU32(out, crc as I64)
+		ZipAppendU32(out, payload.Len())
+		ZipAppendU32(out, e.data.Len())
+		ZipAppendU16(out, name.Len())
+		ZipAppendU16(out, 0)
+		ZipAppendString(out, name)
+		out.AppendAll(payload)
+		written.Push(ZipWriteEntry{
+			name: name
+			method: method
+			crc32: crc
+			compressedSize: payload.Len()
+			uncompressedSize: e.data.Len()
+			mode: e.mode
+			isDir: e.isDir
+			localHeaderOffset: localOff
+		})
 		i += 1
 	}
-	match writer.Finish() {
-		.Ok(bytes) => .Ok(PatchZipModes(bytes, entries))
-		.Err(zipErr) => .Err(MapZipError(op, zipErr))
+	let cdOffset = out.Len()
+	if cdOffset > 0xFFFFFFFF {
+		return .Err(err.GroveError.New(.LimitExceeded, op, "zip central directory offset exceeds 32-bit limit"))
 	}
+	var j: I64 = 0
+	for j < written.Len() {
+		let w = written[j]
+		let versionNeeded: I64 = if w.method == ZIP_METHOD_DEFLATE { 20 } else { 10 }
+		ZipAppendU32(out, ZIP_SIG_CENTRAL as I64)
+		ZipAppendU16(out, ZIP_VERSION_MADE_BY as I64)
+		ZipAppendU16(out, versionNeeded)
+		ZipAppendU16(out, ZIP_FLAG_UTF8 as I64)
+		ZipAppendU16(out, w.method as I64)
+		ZipAppendU16(out, 0)
+		ZipAppendU16(out, 0)
+		ZipAppendU32(out, w.crc32 as I64)
+		ZipAppendU32(out, w.compressedSize)
+		ZipAppendU32(out, w.uncompressedSize)
+		ZipAppendU16(out, w.name.Len())
+		ZipAppendU16(out, 0)
+		ZipAppendU16(out, 0)
+		ZipAppendU16(out, 0)
+		ZipAppendU16(out, 0)
+		ZipAppendU32(out, ZipExternalAttr(w.mode, w.isDir))
+		ZipAppendU32(out, w.localHeaderOffset)
+		ZipAppendString(out, w.name)
+		j += 1
+	}
+	let cdSize = out.Len() - cdOffset
+	if cdSize > 0xFFFFFFFF {
+		return .Err(err.GroveError.New(.LimitExceeded, op, "zip central directory exceeds 32-bit limit"))
+	}
+	let count = written.Len()
+	ZipAppendU32(out, ZIP_SIG_EOCD as I64)
+	ZipAppendU16(out, 0)
+	ZipAppendU16(out, 0)
+	ZipAppendU16(out, count)
+	ZipAppendU16(out, count)
+	ZipAppendU32(out, cdSize)
+	ZipAppendU32(out, cdOffset)
+	ZipAppendU16(out, 0)
+	.Ok(out)
 }
 
 fun PackTar(entries: List[ArchiveEntry], cleanPaths: List[String], op: String) -> List[U8] ! err.GroveError {
@@ -864,11 +1021,16 @@ fun PackDirWalkBudget(root: String, relDir: String, depth: I64, maxEntryBytes: I
 		if name == "." || name == ".." || name.Len() == 0 { continue }
 		let rel = if relDir.Len() == 0 { name } else { relDir + "/" + name }
 		let full = JoinDest(root, rel)
-		// NOTE(lin): std.fs 0.19.4 exposes no lstat/readlink, so valid symlinks cannot be
-		// distinguished from their targets before traversal; broken links are skipped here.
-		let st = match fs.Stat(full) {
+		let st = match fs.Lstat(full) {
 			.Ok(m) => m
 			.Err(_) => continue
+		}
+		if st.isSymlink {
+			let target = match fs.ReadLink(full) {
+				.Ok(t) => t
+				.Err(_) => "<unreadable>"
+			}
+			return .Err(err.GroveError.New(.Unsupported, op, "symlink is not allowed in PackDir: " + rel + " -> " + target))
 		}
 		if st.isDir {
 			if depth + 1 > limits.DEFAULT_MAX_DEPTH {
@@ -914,9 +1076,16 @@ pub fun PackDir(srcDir: String, outArchivePath: String) -> I64 ! err.GroveError 
 	if fmt == .Auto {
 		return .Err(err.GroveError.New(.Unsupported, op, "output path must end with .zip, .tar, .tar.gz, or .tgz"))
 	}
-	let st = match fs.Stat(srcDir) {
+	let st = match fs.Lstat(srcDir) {
 		.Ok(m) => m
 		.Err(_) => return .Err(err.GroveError.New(.NotFound, op, "source directory not found: " + srcDir))
+	}
+	if st.isSymlink {
+		let target = match fs.ReadLink(srcDir) {
+			.Ok(t) => t
+			.Err(_) => "<unreadable>"
+		}
+		return .Err(err.GroveError.New(.Unsupported, op, "source path is a symlink: " + srcDir + " -> " + target))
 	}
 	if !st.isDir {
 		return .Err(err.GroveError.New(.InvalidInput, op, "source path is not a directory: " + srcDir))

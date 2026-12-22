@@ -758,10 +758,40 @@ fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
 		.Ok(_) => t.Fail("trailing JSON garbage accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
 	}
+	let duplicate = Response{ status: 200; body: byteutil.FromStringBytes("{\"a\":1,\"a\":2}") }
+	match duplicate.Json() {
+		.Ok(_) => t.Fail("duplicate JSON key accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	let trailingComma = Response{ status: 200; body: byteutil.FromStringBytes("{\"a\":1,}") }
+	match trailingComma.Json() {
+		.Ok(_) => t.Fail("trailing JSON comma accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	let arrayTrailingComma = Response{ status: 200; body: byteutil.FromStringBytes("[1,]") }
+	match arrayTrailingComma.Json() {
+		.Ok(_) => t.Fail("trailing JSON array comma accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	let rawControl = Response{
+		status: 200
+		body: byteutil.FromStringBytes("{\"a\":\"line\nbreak\"}")
+	}
+	match rawControl.Json() {
+		.Ok(_) => t.Fail("raw control byte in JSON accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
 	let truncated = Response{ status: 200; body: byteutil.FromStringBytes("{\"name\":") }
 	match truncated.Json() {
 		.Ok(_) => t.Fail("truncated JSON accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	match valid.Json() {
+		.Ok(j) => match j {
+			.Obj(_) => .()
+			_ => t.Fail("valid object JSON must decode to JsonValue.Obj(Map)")
+		}
+		.Err(_) => t.Fail("valid JSON reparse failed")
 	}
 	let notFound = Response{ status: 404; statusText: "Not Found" }
 	match notFound.EnsureOk() {
@@ -1159,4 +1189,68 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 	let srvOk = server.Join()
 	listener.Close()
 	t.Assert(srvOk, "one-liner loopback server failed")
+}
+
+@Test
+fun TestLoopbackIpv6HttpGetJson(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV6(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Skip("IPv6 loopback unavailable: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		let stream = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let req = match T_ReadRequestStream(stream) {
+			.Ok(r) => r
+			.Err(_) => {
+				T_CloseTcp(stream)
+				return false
+			}
+		}
+		let reqLine = T_RequestLine(req.0)
+		if !reqLine.StartsWith("GET /v6 ") {
+			T_CloseTcp(stream)
+			return false
+		}
+		let hostHdr = T_RequestHeader(req.0, "Host") ?? ""
+		if !hostHdr.Contains("[::1]") {
+			T_CloseTcp(stream)
+			return false
+		}
+		let b = byteutil.FromStringBytes("{\"ipv6\":true}")
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(b.Len()))]
+		_ = T_SendResponse(stream, 200, "OK", hs, b)
+		T_CloseTcp(stream)
+		true
+	}
+	let base = "http://[::1]:" + I64ToString(port)
+	var failMsg = ""
+	var gotIpv6 = false
+	match GetJson(base + "/v6") {
+		.Ok(j) => {
+			match j.Get("ipv6") {
+				.Some(.Bool(b)) => {
+					gotIpv6 = b
+				}
+				_ => t.Fail("IPv6 response JSON missing ipv6 bool")
+			}
+		}
+		.Err(e) => {
+			failMsg = "IPv6 GET failed: " + e.ToString()
+		}
+	}
+	listener.Close()
+	let srvOk = server.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Assert(gotIpv6, "IPv6 loopback JSON flag must be true")
+	t.Assert(srvOk, "IPv6 loopback server failed")
 }

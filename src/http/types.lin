@@ -1,10 +1,9 @@
 //! Core HTTP value types shared by the `grove.http` wire codec and client.
 
-import bytes as byteutil
 import grove.err
 import grove.limits
 import std.json
-import yaml
+import std.strings
 
 /// Case-insensitive HTTP header collection preserving insertion order and multiple values.
 pub struct Headers {
@@ -33,19 +32,19 @@ def Headers {
 
 	/// Returns the first value for `name` (ASCII case-insensitive), or `.None`.
 	pub fun Get(self, name: String) -> ?String {
-		let target = byteutil.AsciiLower(name)
+		let target = name.ToAsciiLower()
 		for e in self.entries {
-			if byteutil.AsciiLower(e.0) == target { return .Some(e.1) }
+			if e.0.ToAsciiLower() == target { return .Some(e.1) }
 		}
 		.None
 	}
 
 	/// Returns all values for `name` in insertion order (ASCII case-insensitive).
 	pub fun GetAll(self, name: String) -> List[String] {
-		let target = byteutil.AsciiLower(name)
+		let target = name.ToAsciiLower()
 		let out: List[String] = []
 		for e in self.entries {
-			if byteutil.AsciiLower(e.0) == target {
+			if e.0.ToAsciiLower() == target {
 				out.Push(e.1)
 			}
 		}
@@ -54,19 +53,19 @@ def Headers {
 
 	/// Returns `true` when at least one value is stored for `name`.
 	pub fun Has(self, name: String) -> Bool {
-		let target = byteutil.AsciiLower(name)
+		let target = name.ToAsciiLower()
 		for e in self.entries {
-			if byteutil.AsciiLower(e.0) == target { return true }
+			if e.0.ToAsciiLower() == target { return true }
 		}
 		false
 	}
 
 	/// Removes every value stored for `name` (ASCII case-insensitive).
 	pub fun Remove(var self, name: String) {
-		let target = byteutil.AsciiLower(name)
+		let target = name.ToAsciiLower()
 		let kept: List[struct(String, String)] = []
 		for e in self.entries {
-			if byteutil.AsciiLower(e.0) != target {
+			if e.0.ToAsciiLower() != target {
 				kept.Push(e)
 			}
 		}
@@ -142,20 +141,24 @@ def Response {
 
 	/// Returns the response body decoded as raw UTF-8/bytes text.
 	pub fun Text(self) -> String {
-		byteutil.ToStringBytes(self.body)
+		String.FromBytes(self.body.AsSlice())
 	}
 
-	/// Returns a copy of the response body byteutil.
+	/// Returns a copy of the response body bytes.
 	pub fun Bytes(self) -> List[U8] {
-		byteutil.CloneBytes(self.body)
+		let out = List[U8].WithCapacity(self.body.Len())
+		out.AppendSlice(self.body.AsSlice())
+		out
 	}
 
-	/// Strictly parses the response body as RFC 8259 JSON via `yaml.FromJson`.
+	/// Strictly parses the response body as RFC 8259 JSON via `std.json.JsonValue.Parse`.
+	///
+	/// Duplicate object keys, trailing commas, raw control bytes, and trailing garbage are rejected.
 	pub fun Json(self) -> json.JsonValue ! err.GroveError {
 		let text = self.Text()
-		match yaml.FromJson(text) {
-			.Ok(v) => .Ok(yaml.ToJsonValue(v))
-			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "http.json", "invalid JSON response body", e))
+		match json.JsonValue.Parse(text) {
+			.Ok(v) => .Ok(v)
+			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "http.json", "invalid JSON response body", e.ToString()))
 		}
 	}
 

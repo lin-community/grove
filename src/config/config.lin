@@ -444,11 +444,10 @@ fun ParseYamlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveE
 }
 
 fun ParseJsonConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
-	let yamlVal = match yaml.FromJson(src) {
+	let jsonVal = match json.JsonValue.Parse(src) {
 		.Ok(v) => v
-		.Err(msg) => return .Err(ParseError(msg))
+		.Err(e) => return .Err(ParseError("json: " + e.ToString()))
 	}
-	let jsonVal = yaml.ToJsonValue(yamlVal)
 	JsonToConfigValue(jsonVal, 0, lim.maxDepth)
 }
 

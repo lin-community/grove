@@ -475,6 +475,8 @@ fun TestConfigStrictJsonRejectsTrailingGarbage(t: ^testing.Test) {
 	t.Equal(unterminated.kind, err.GroveErrorKind.Parse)
 	let rawControl = T_ExpectParseErr(t, "{\"a\":\"line\nbreak\"}", .Json, "raw control char")
 	t.Equal(rawControl.kind, err.GroveErrorKind.Parse)
+	let duplicate = T_ExpectParseErr(t, "{\"a\":1,\"a\":2}", .Json, "duplicate key")
+	t.Equal(duplicate.kind, err.GroveErrorKind.Parse)
 
 	let ok = T_Parse(t, "{\"a\":1}", .Json)
 	t.Equal(T_Int(t, ok, "a"), 1)
