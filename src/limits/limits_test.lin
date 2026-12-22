@@ -213,3 +213,37 @@ fun TestReadFileBoundedMissingFile(t: ^testing.Test) {
 	t.Equal(e.op, "limits.read_file")
 	T_CleanupDir(t, dir)
 }
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestReadFileBoundedLargeMultiChunk(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let data = T_MakeBytes(70_000, 11)
+	let path = dir + "/large.bin"
+	match fs.WriteBytes(path, data) {
+		.Ok(_) => .()
+		.Err(e) => {
+			t.Fail("failed to write temp file: " + e.ToString())
+			return
+		}
+	}
+	let got = match ReadFileBounded(path, 70_000) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("large multi-chunk read should succeed: " + e.ToString())
+			T_CleanupDir(t, dir)
+			return
+		}
+	}
+	t.Equal(got.Len(), 70_000)
+	t.Assert(T_BytesEqual(got, data), "large multi-chunk bytes should match")
+	let e = match ReadFileBounded(path, 69_999) {
+		.Ok(_) => {
+			t.Fail("69_999 limit should exceed")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	T_CleanupDir(t, dir)
+}

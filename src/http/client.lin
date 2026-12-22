@@ -6,6 +6,7 @@ import bytes as byteutil
 import grove.err
 import grove.limits
 import std.encoding
+import std.json
 import std.net
 import std.strings
 import std.time
@@ -831,4 +832,43 @@ pub fun Put(rawUrl: String, contentType: String, body: List[U8]) -> Response ! e
 /// Performs a default-client HTTP(S) DELETE request.
 pub fun Delete(rawUrl: String) -> Response ! err.GroveError {
 	Client.Default().Delete(rawUrl)
+}
+
+/// Performs a default-client GET and returns the response body as text (fails on non-2xx).
+pub fun GetText(rawUrl: String) -> String ! err.GroveError {
+	let resp = match Client.Default().Get(rawUrl) {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	let ok = match resp.EnsureOk() {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	.Ok(ok.Text())
+}
+
+/// Performs a default-client GET and decodes the response body as JSON (fails on non-2xx or invalid JSON).
+pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError {
+	let resp = match Client.Default().Get(rawUrl) {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	let ok = match resp.EnsureOk() {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	ok.Json()
+}
+
+/// Performs a default-client POST with a JSON body and decodes the response body as JSON.
+pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError {
+	let resp = match Client.Default().PostJson(rawUrl, jsonBody) {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	let ok = match resp.EnsureOk() {
+		.Ok(r) => r
+		.Err(e) => return .Err(e)
+	}
+	ok.Json()
 }

@@ -443,3 +443,26 @@ fun TestTmplEndTagsRejectExtraTokens(t: ^testing.Test) {
 	let e4 = T_CompileErr(t, "{% for item in items %}x{% else %}y{% endfor extra %}", "for else endfor extra")
 	t.Equal(e4.kind, err.GroveErrorKind.Parse, "for else endfor extra kind")
 }
+
+@Test
+fun TestTmplContextImmutableWithChainNoAliasing(t: ^testing.Test) {
+	let a = Context.New().WithStr("k", "1")
+	let b = a.WithStr("k", "2")
+	t.Equal(T_Render(t, "{{ k }}", a, "alias base"), "1", "base context must stay unchanged")
+	t.Equal(T_Render(t, "{{ k }}", b, "alias derived"), "2", "derived context sees new value")
+
+	let base = Context.New().WithInt("i", 1)
+	let derived = base.WithInt("i", 2).WithFloat("f", 1.5).WithBool("flag", true)
+	t.Equal(T_Render(t, "{{ i }}|{{ f }}|{{ flag }}", base, "typed base"), "1||", "typed base not mutated")
+	t.Equal(T_Render(t, "{{ i }}|{{ f }}|{{ flag }}", derived, "typed derived"), "2|1.5|true", "typed chain values")
+
+	let withVal = Context.New().WithValue("v", .Str("val"))
+	let withList = withVal.WithList("items", [.Str("x"), .Int(3)])
+	var obj: Map[String, Value] = [:]
+	obj.Set("a", .Int(1))
+	let withMap = withList.WithMap("m", obj)
+	t.Equal(T_Render(t, "{{ v }}|{{ items.0 }}{{ items.1 }}|{{ m.a }}", withMap, "full chain"), "val|x3|1", "WithValue/WithList/WithMap chain")
+	t.Equal(T_Render(t, "{{ v }}|{{ items.0 }}|{{ m.a }}", withVal, "value source"), "val||", "value source not mutated")
+	t.Equal(T_Render(t, "{{ v }}|{{ items.0 }}|{{ m.a }}", withList, "list source"), "val|x|", "list source not mutated")
+	t.Equal(T_Render(t, "{{ k }}", withMap, "map source missing k"), "", "new context has no unrelated keys")
+}

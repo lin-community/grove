@@ -19,11 +19,74 @@ pub struct Context {
 	vars: Map[String, Value]
 }
 
+fun CloneVars(vars: Map[String, Value]) -> Map[String, Value] {
+	let out: Map[String, Value] = [:]
+	let ks = vars.Keys()
+	var i: I64 = 0
+	for i < ks.Len() {
+		let k = ks[i]
+		if let .Some(v) = vars.Get(k) {
+			out.Set(k, v)
+		}
+		i += 1
+	}
+	out
+}
+
 def Context {
 	/// Creates an empty context.
 	pub fun New() -> Context {
 		let vars: Map[String, Value] = [:]
 		Context{ vars: vars }
+	}
+
+	/// Returns a new context with `key` set to a string value (does not mutate `self`).
+	pub fun WithStr(self, key: String, val: String) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetStr(key, val)
+		next
+	}
+
+	/// Returns a new context with `key` set to an integer value (does not mutate `self`).
+	pub fun WithInt(self, key: String, val: I64) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetInt(key, val)
+		next
+	}
+
+	/// Returns a new context with `key` set to a float value (does not mutate `self`).
+	pub fun WithFloat(self, key: String, val: F64) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetFloat(key, val)
+		next
+	}
+
+	/// Returns a new context with `key` set to a boolean value (does not mutate `self`).
+	pub fun WithBool(self, key: String, val: Bool) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetBool(key, val)
+		next
+	}
+
+	/// Returns a new context with `key` set to an arbitrary `Value` (does not mutate `self`).
+	pub fun WithValue(self, key: String, val: Value) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetValue(key, val)
+		next
+	}
+
+	/// Returns a new context with `key` set to an array value (does not mutate `self`).
+	pub fun WithList(self, key: String, items: List[Value]) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetList(key, items)
+		next
+	}
+
+	/// Returns a new context with `key` set to an object value (does not mutate `self`).
+	pub fun WithMap(self, key: String, obj: Map[String, Value]) -> Context {
+		var next = Context{ vars: CloneVars(self.vars) }
+		next.SetMap(key, obj)
+		next
 	}
 
 	/// Sets `key` to a string value.
