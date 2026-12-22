@@ -1,0 +1,1387 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+
+import grove.err
+import grove.http
+import grove.log
+import std.fs
+import std.io
+import std.json
+import std.net
+import std.os
+import std.process
+import std.strings
+import std.testing
+import std.time
+
+// --- Helpers ---
+
+struct W_CaptureWriter {
+	buf: ^List[U8]
+}
+
+def W_CaptureWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let buf = self.buf
+		(*buf).AppendSlice(data)
+		.Ok(data.Len())
+	}
+}
+
+fun W_CaptureLogger(opts: log.LogOptions) -> struct(log.Logger, ^List[U8]) {
+	let buf = box List[U8].New()
+	let writer = W_CaptureWriter{ buf: buf }
+	match log.Logger.NewWithWriter(opts, writer) {
+		.Ok(l) => .(l, buf)
+		.Err(e) => panic ("web test logger failed: " + e.ToString())
+	}
+}
+
+fun W_Text(buf: ^List[U8]) -> String {
+	String.FromBytes((*buf).AsSlice())
+}
+
+fun W_Reset(buf: ^List[U8]) {
+	(*buf).Clear()
+}
+
+fun W_Bytes(s: String) -> List[U8] {
+	let out: List[U8] = []
+	out.AppendSlice(s.Bytes())
+	out
+}
+
+fun W_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] { return false }
+		i += 1
+	}
+	true
+}
+
+fun W_Header(t: ^testing.Test, resp: TestResponse, name: String, label: String) -> String {
+	match resp.Header(name) {
+		.Some(v) => v
+		.None => {
+			t.Fail(label + ": missing header " + name)
+			""
+		}
+	}
+}
+
+fun W_IntOf(t: ^testing.Test, s: String, label: String) -> I64 {
+	match I64.Parse(s) {
+		.Some(v) => v
+		.None => {
+			t.Fail(label + ": failed to parse int from '" + s + "'")
+			-1
+		}
+	}
+}
+
+fun W_PortOf(t: ^testing.Test, addr: String) -> I64 {
+	match addr.LastIndexOf(":") {
+		.Some(idx) => W_IntOf(t, addr.Slice(idx + 1, addr.Len()), "port")
+		.None => {
+			t.Fail("addr missing port: " + addr)
+			0
+		}
+	}
+}
+
+fun W_CountAnsi(s: String) -> I64 {
+	var n: I64 = 0
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == 0x1bu8 {
+			n += 1
+		}
+		i += 1
+	}
+	n
+}
+
+fun W_RestoreEnv(name: String, prev: ?String) {
+	match prev {
+		.Some(v) => {
+			_ = os.SetEnv(name, v)
+		}
+		.None => {
+			_ = os.UnsetEnv(name)
+		}
+	}
+}
+
+fun W_RemoveDir(dir: String) {
+	match fs.RemoveAll(dir) {
+		.Ok(_) => {}
+		.Err(_) => {}
+	}
+}
+
+fun W_ToWinSlashes(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		sb.AppendByte(if b == b'/' { b'\\' } else { b })
+		i += 1
+	}
+	sb.Build()
+}
+
+fun W_MakeSymlink(target: String, linkPath: String) -> Bool {
+	if BuildTarget.OS == .Windows {
+		var cmd = process.Command.New("cmd")
+		let args = ["/c", "mklink", "/J", W_ToWinSlashes(linkPath), W_ToWinSlashes(target)]
+		cmd.Args(args.AsSlice())
+		if let .Ok(out) = cmd.Output() {
+			return out.IsSuccess()
+		}
+		return false
+	}
+	if BuildTarget.IS_UNIX {
+		var cmd = process.Command.New("ln")
+		let args = ["-s", target, linkPath]
+		cmd.Args(args.AsSlice())
+		if let .Ok(out) = cmd.Output() {
+			return out.IsSuccess()
+		}
+		return false
+	}
+	false
+}
+
+fun W_RawHttp(host: String, port: I64, raw: String) -> String {
+	let addrs = match net.Resolve(host) {
+		.Ok(xs) => xs
+		.Err(_) => {
+			return ""
+		}
+	}
+	if addrs.Len() == 0 { return "" }
+	let sa = net.SocketAddr.New(addrs[0], port as U16)
+	var conn = match net.TcpStream.ConnectWith(sa, net.ConnectOptions{
+		timeout: time.Duration.FromMillis(2000)
+		noDelay: true
+		keepAlive: false
+	}) {
+		.Ok(c) => c
+		.Err(_) => return ""
+	}
+	defer {
+		conn.Close()
+	}
+	conn.SetReadTimeout(time.Duration.FromMillis(3000))
+	conn.SetWriteTimeout(time.Duration.FromMillis(3000))
+	match io.WriteAll[net.TcpStream](var conn, raw.Bytes()) {
+		.Ok(_) => {}
+		.Err(_) => return ""
+	}
+	_ = conn.Shutdown(.Write)
+	let buf: List[U8] = []
+	for true {
+		let n = match conn.Read(buf, 4096) {
+			.Ok(k) => k
+			.Err(_) => break
+		}
+		if n == 0 { break }
+		if buf.Len() > 131072 { break }
+	}
+	String.FromBytes(buf.AsSlice())
+}
+
+fun W_ExpectHttpOk(t: ^testing.Test, resp: http.Response, label: String) -> http.Response {
+	if resp.status < 100 {
+		t.Fail(label + ": empty response")
+	}
+	resp
+}
+
+fun W_PanicSecret(ctx: ^Context) -> Unit ! err.GroveError {
+	_ = ctx
+	panic "boom-secret-stack- /private/path"
+}
+
+fun W_PanicVisible(ctx: ^Context) -> Unit ! err.GroveError {
+	_ = ctx
+	panic "visible-panic"
+}
+
+fun W_PanicLoopback(ctx: ^Context) -> Unit ! err.GroveError {
+	_ = ctx
+	panic "secret-panic-detail"
+}
+
+// --- Zero-port App.Dispatch: routing, middleware, errors ---
+
+@Test
+fun TestWebDispatchRoutingParamsQueryAndJson(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/hello", (ctx: ^Context) => {
+		let name = ctx.QueryOr("name", "world")
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("message", json.JsonValue.Str("hello " + name))
+		ctx.Json(200, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+	app.Get("/items/:id", (ctx: ^Context) => {
+		ctx.Text(200, ctx.Param("id") + ":" + ctx.QueryOr("q", ""))
+		.Ok(.())
+	})
+	app.Post("/json/:id", (ctx: ^Context) => {
+		let v = try ctx.BodyJson()
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("id", json.JsonValue.Str(ctx.Param("id")))
+		obj.Set("echo", v)
+		ctx.Json(201, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+
+	let r1 = app.Dispatch(TestRequest{ method: "GET"; path: "/hello?name=lin" })
+	t.Equal(r1.status, 200, "GET /hello status")
+	let v1 = t.AssertOk(json.JsonValue.Parse(r1.Text()))
+	t.Equal(v1.GetStr("message"), .Some("hello lin"), "GET JSON message")
+	t.Assert(W_Header(t, r1, "Content-Type", "json ctype").StartsWith("application/json"), "json content type")
+
+	let r2 = app.Dispatch(TestRequest{ method: "GET"; path: "/items/42?q=abc%20d" })
+	t.Equal(r2.status, 200, "param route status")
+	t.Equal(r2.Text(), "42:abc d", "param + decoded query")
+
+	let r3 = app.Dispatch(TestRequest{ method: "POST"; path: "/json/7"; body: W_Bytes("{\"n\":3}") })
+	t.Equal(r3.status, 201, "POST JSON status")
+	let v3 = t.AssertOk(json.JsonValue.Parse(r3.Text()))
+	t.Equal(v3.GetStr("id"), .Some("7"), "POST param id")
+	let v3echo = t.AssertSome(v3.Get("echo"))
+	t.Equal(v3echo.GetInt("n"), .Some(3), "POST body echo field")
+
+	let missingQuery = app.Dispatch(TestRequest{ method: "GET"; path: "/items/9" })
+	t.Equal(missingQuery.Text(), "9:", "absent query defaults empty")
+}
+
+@Test
+fun TestWebDispatchNotFoundMethodNotAllowedAndMiddlewareCoverage(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/only-get", (ctx: ^Context) => {
+		ctx.Text(200, "get")
+		.Ok(.())
+	})
+	// Register middleware after routes: shared middleware list must still apply.
+	app.Use(RequestIdMiddleware())
+	app.Use(SecurityHeadersMiddleware())
+
+	let nf = app.Dispatch(TestRequest{ method: "GET"; path: "/does-not-exist" })
+	t.Equal(nf.status, 404, "404 status")
+	t.Assert(nf.Text().Contains("\"error\":\"not found\""), "404 JSON body")
+	t.Assert(W_Header(t, nf, "X-Request-Id", "404 req id").Len() > 0, "404 carries request id")
+	t.Equal(W_Header(t, nf, "X-Content-Type-Options", "404 nosniff"), "nosniff", "404 nosniff")
+	t.Equal(W_Header(t, nf, "X-Frame-Options", "404 frame"), "DENY", "404 frame deny")
+	t.Equal(W_Header(t, nf, "Referrer-Policy", "404 referrer"), "no-referrer", "404 referrer policy")
+
+	let na = app.Dispatch(TestRequest{ method: "POST"; path: "/only-get" })
+	t.Equal(na.status, 405, "405 status")
+	t.Assert(na.Text().Contains("\"error\":\"method not allowed\""), "405 JSON body")
+	let allow = W_Header(t, na, "Allow", "405 allow")
+	t.Assert(allow.Contains("GET"), "Allow includes GET: " + allow)
+	t.Assert(allow.Contains("HEAD"), "Allow includes HEAD: " + allow)
+	t.Assert(W_Header(t, na, "X-Request-Id", "405 req id").Len() > 0, "405 carries request id")
+	t.Equal(W_Header(t, na, "X-Content-Type-Options", "405 nosniff"), "nosniff", "405 nosniff")
+
+	let ok = app.Dispatch(TestRequest{ method: "GET"; path: "/only-get" })
+	t.Equal(ok.status, 200, "GET ok")
+	t.Equal(ok.Text(), "get", "GET body")
+	t.Assert(W_Header(t, ok, "X-Request-Id", "ok req id").Len() > 0, "GET carries request id")
+}
+
+@Test
+fun TestWebDispatchGroupsAndMiddlewareOrder(t: ^testing.Test) {
+	var app = App.New()
+	app.Use((ctx: ^Context, next: Handler) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "a>")
+		let r = next(ctx)
+		let after = ctx.Get("trace") ?? ""
+		ctx.Set("trace", after + "<a")
+		r
+	})
+	app.Get("/outside", (ctx: ^Context) => {
+		ctx.Text(200, "outside")
+		.Ok(.())
+	})
+	var api = app.Group("/api")
+	api.Use((ctx: ^Context, next: Handler) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "g>")
+		let r = next(ctx)
+		let after = ctx.Get("trace") ?? ""
+		ctx.Set("trace", after + "<g")
+		r
+	})
+	api.Get("/items/:id", (ctx: ^Context) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "h:" + ctx.Param("id"))
+		ctx.Text(200, ctx.Get("trace") ?? "")
+		.Ok(.())
+	})
+	var v1 = api.Group("/v1")
+	v1.Get("/ping", (ctx: ^Context) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "v1")
+		.Ok(.())
+	})
+
+	let rOut = app.Dispatch(TestRequest{ method: "GET"; path: "/outside" })
+	t.Equal(rOut.status, 200, "outside status")
+	t.Equal(rOut.Text(), "outside", "outside body")
+
+	let rApi = app.Dispatch(TestRequest{ method: "GET"; path: "/api/items/9" })
+	t.Equal(rApi.status, 200, "group status")
+	t.Equal(rApi.Text(), "a>g>h:9", "group middleware trace observed inside handler")
+	// App post-phase runs after group post-phase and rewrites the body response? Body was
+	// captured by ctx.Text inside the handler before post phase; trace header proves order
+	// in TestWebMiddlewareOrderTraceThroughHeader, here verify routing/params work.
+	let rNested = app.Dispatch(TestRequest{ method: "GET"; path: "/api/v1/ping" })
+	t.Equal(rNested.status, 200, "nested group status")
+	let rMiss = app.Dispatch(TestRequest{ method: "GET"; path: "/api/nope" })
+	t.Equal(rMiss.status, 404, "group 404")
+}
+
+@Test
+fun TestWebMiddlewareOrderTraceThroughHeader(t: ^testing.Test) {
+	var app = App.New()
+	app.Use((ctx: ^Context, next: Handler) => {
+		ctx.Set("trace", "a>")
+		let r = next(ctx)
+		let cur = ctx.Get("trace") ?? ""
+		try ctx.SetHeader("X-Trace", cur + "<a")
+		r
+	})
+	var api = app.Group("/api")
+	api.Use((ctx: ^Context, next: Handler) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "g>")
+		let r = next(ctx)
+		let after = ctx.Get("trace") ?? ""
+		ctx.Set("trace", after + "<g")
+		r
+	})
+	api.Get("/x", (ctx: ^Context) => {
+		let cur = ctx.Get("trace") ?? ""
+		ctx.Set("trace", cur + "h")
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let r = app.Dispatch(TestRequest{ method: "GET"; path: "/api/x" })
+	t.Equal(r.status, 200, "trace route status")
+	t.Equal(W_Header(t, r, "X-Trace", "trace header"), "a>g>h<g<a", "middleware pre/post order")
+}
+
+@Test
+fun TestWebErrorStatusMappingAndHiddenInternals(t: ^testing.Test) {
+	let secretPath = "/private/secret/db-password.lin"
+	var app = App.New()
+	app.Get("/err/invalid-input", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.InvalidInput, "op", "bad input detail"))
+	})
+	app.Get("/err/parse", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Parse, "op", "parse detail"))
+	})
+	app.Get("/err/not-found", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.NotFound, "op", "missing detail"))
+	})
+	app.Get("/err/limit", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.LimitExceeded, "op", "limit detail"))
+	})
+	app.Get("/err/timeout", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Timeout, "op", "timeout detail"))
+	})
+	app.Get("/err/unsupported", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Unsupported, "op", "unsupported detail"))
+	})
+	app.Get("/err/internal", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Internal, "secret-op", secretPath))
+	})
+
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/invalid-input" }).status, 400, "InvalidInput -> 400")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/parse" }).status, 400, "Parse -> 400")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/not-found" }).status, 404, "NotFound -> 404")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/limit" }).status, 413, "LimitExceeded -> 413")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/timeout" }).status, 504, "Timeout -> 504")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/err/unsupported" }).status, 415, "Unsupported -> 415")
+
+	// Capture default logger to prove hidden internal errors are logged.
+	let cap = W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false })
+	log.SetDefault(cap.0)
+	defer {
+		log.SetDefault(W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false }).0)
+	}
+	let hidden = app.Dispatch(TestRequest{ method: "GET"; path: "/err/internal" })
+	t.Equal(hidden.status, 500, "Internal -> 500")
+	t.Equal(hidden.Text(), "{\"error\":\"internal server error\"}", "hidden internal body")
+	t.Assert(!hidden.Text().Contains(secretPath), "hidden body must not leak path")
+	t.Assert(!hidden.Text().Contains("secret-op"), "hidden body must not leak op")
+	let logged = W_Text(cap.1)
+	t.Assert(logged.Contains(secretPath), "internal error detail logged server-side: " + logged)
+	t.Assert(logged.Contains("secret-op"), "internal error op logged")
+
+	var exposedApp = match App.NewWith(ServerOptions{ exposeInternalErrors: true }) {
+		.Ok(a) => a
+		.Err(_) => panic "exposed app"
+	}
+	exposedApp.Get("/err/internal", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Internal, "secret-op", secretPath))
+	})
+	let exposed = exposedApp.Dispatch(TestRequest{ method: "GET"; path: "/err/internal" })
+	t.Equal(exposed.status, 500, "exposed internal status")
+	t.Assert(exposed.Text().Contains(secretPath), "exposeInternalErrors=true includes detail")
+}
+
+@Test
+fun TestWebRecoveryMiddlewarePanicHiding(t: ^testing.Test) {
+	var app = App.New()
+	app.Use(RecoveryMiddleware(false))
+	app.Get("/panic", W_PanicSecret)
+	app.Get("/ok", (ctx: ^Context) => {
+		ctx.Text(200, "alive")
+		.Ok(.())
+	})
+	let cap = W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false })
+	log.SetDefault(cap.0)
+	defer {
+		log.SetDefault(W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false }).0)
+	}
+	let r = app.Dispatch(TestRequest{ method: "GET"; path: "/panic" })
+	t.Equal(r.status, 500, "panic status 500")
+	t.Assert(!r.Text().Contains("boom-secret-stack"), "panic detail hidden")
+	t.Assert(!r.Text().Contains("/private/path"), "panic path hidden")
+	t.Assert(W_Text(cap.1).Contains("boom-secret-stack"), "panic logged server-side")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/ok" }).Text(), "alive", "app survives panic")
+
+	var exposed = App.New()
+	exposed.Use(RecoveryMiddleware(true))
+	exposed.Get("/panic", W_PanicVisible)
+	let r2 = exposed.Dispatch(TestRequest{ method: "GET"; path: "/panic" })
+	t.Equal(r2.status, 500, "exposed panic status")
+	t.Assert(r2.Text().Contains("visible-panic"), "exposed panic contains detail")
+}
+
+@Test
+fun TestWebHeaderInjectionAndRedirectValidation(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/bad-header", (ctx: ^Context) => {
+		try ctx.SetHeader("X-Test", "ok\r\nX-Injected: 1")
+		ctx.Text(200, "should not reach")
+		.Ok(.())
+	})
+	app.Get("/bad-nul", (ctx: ^Context) => {
+		try ctx.SetHeader("X-Test", "a\0b")
+		ctx.Text(200, "should not reach")
+		.Ok(.())
+	})
+	app.Get("/bad-name", (ctx: ^Context) => {
+		try ctx.SetHeader("Bad Name", "v")
+		ctx.Text(200, "should not reach")
+		.Ok(.())
+	})
+	app.Get("/redirect", (ctx: ^Context) => {
+		try ctx.Redirect(302, "/target")
+		.Ok(.())
+	})
+	app.Get("/redirect-crlf", (ctx: ^Context) => {
+		try ctx.Redirect(302, "/ok\r\nX-Injected: 1")
+		.Ok(.())
+	})
+	app.Get("/redirect-nul", (ctx: ^Context) => {
+		try ctx.Redirect(302, "/ok\0")
+		.Ok(.())
+	})
+	app.Get("/redirect-code", (ctx: ^Context) => {
+		try ctx.Redirect(200, "/ok")
+		.Ok(.())
+	})
+	app.Get("/valid-header", (ctx: ^Context) => {
+		try ctx.SetHeader("X-Custom", "fine")
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+
+	let bad = app.Dispatch(TestRequest{ method: "GET"; path: "/bad-header" })
+	t.Equal(bad.status, 400, "CRLF header fails with 400")
+	t.Assert(bad.Header("X-Injected").IsNone(), "no injected header emitted")
+	t.Assert(!bad.Text().Contains("should not reach"), "handler aborted on SetHeader error")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/bad-nul" }).status, 400, "NUL header fails 400")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/bad-name" }).status, 400, "bad header name fails 400")
+
+	let red = app.Dispatch(TestRequest{ method: "GET"; path: "/redirect" })
+	t.Equal(red.status, 302, "valid redirect status")
+	t.Equal(W_Header(t, red, "Location", "redirect location"), "/target", "redirect location")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-crlf" }).status, 400, "redirect CRLF fails 400")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-nul" }).status, 400, "redirect NUL fails 400")
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-code" }).status, 400, "invalid redirect code fails 400")
+
+	let good = app.Dispatch(TestRequest{ method: "GET"; path: "/valid-header" })
+	t.Equal(good.status, 200, "valid header status")
+	t.Equal(W_Header(t, good, "X-Custom", "custom header"), "fine", "custom header value")
+}
+
+@Test
+fun TestWebMalformedBodiesAndPathsRejected(t: ^testing.Test) {
+	var app = App.New()
+	app.Post("/json", (ctx: ^Context) => {
+		let v = try ctx.BodyJson()
+		ctx.Json(200, v)
+		.Ok(.())
+	})
+	app.Get("/static-test/*rest", (ctx: ^Context) => {
+		ctx.Text(200, ctx.Param("rest"))
+		.Ok(.())
+	})
+
+	let badBodies: List[String] = ["", "{", "{\"a\":1,}", "{\"a\":1,\"a\":2}", "{\"a\":1} extra", "{\"a\":01}", "{\"a\":\"raw\x01\"}"]
+	var i: I64 = 0
+	for i < badBodies.Len() {
+		let resp = app.Dispatch(TestRequest{ method: "POST"; path: "/json"; body: W_Bytes(badBodies[i]) })
+		t.Equal(resp.status, 400, "malformed JSON rejected: " + badBodies[i])
+		t.Assert(!resp.Text().Contains("internal server error"), "parse error not internal")
+		i += 1
+	}
+	let good = app.Dispatch(TestRequest{ method: "POST"; path: "/json"; body: W_Bytes("{\"ok\":[1,2,3]}") })
+	t.Equal(good.status, 200, "valid JSON accepted")
+	let goodVal = t.AssertOk(json.JsonValue.Parse(good.Text()))
+	let okArr = t.AssertSome(goodVal.GetArr("ok"))
+	t.Equal(okArr.Len(), 3, "valid JSON array length")
+	t.Equal(okArr[0].AsInt(), .Some(1), "valid JSON array roundtrip")
+
+	let badPaths: List[String] = ["/static-test/%2e%2e/secret", "/static-test/%ZZ", "/static-test/a%5cb", "/static-test/a\\b", "/static-test/a\0b"]
+	i = 0
+	for i < badPaths.Len() {
+		let resp = app.Dispatch(TestRequest{ method: "GET"; path: badPaths[i] })
+		t.Equal(resp.status, 400, "malformed path rejected: " + badPaths[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestWebCorsStrictConfigurationAndPreflight(t: ^testing.Test) {
+	let invalid1 = CorsMiddleware(CorsOptions{ allowOrigins: ["*"]; allowCredentials: true })
+	match invalid1 {
+		.Ok(_) => t.Fail("wildcard origin + credentials must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "wildcard+credentials InvalidConfig")
+	}
+	let invalid2 = CorsMiddleware(CorsOptions{
+		allowOrigins: ["https://app.example.com"]
+		allowCredentials: true
+		allowMethods: ["*"]
+	})
+	match invalid2 {
+		.Ok(_) => t.Fail("wildcard methods + credentials must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "wildcard method+credentials InvalidConfig")
+	}
+	match CorsMiddleware(CorsOptions{ allowOrigins: ["*"]; allowCredentials: false; maxAgeSeconds: -1 }) {
+		.Ok(_) => t.Fail("negative maxAge must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "negative maxAge InvalidConfig")
+	}
+
+	// Explicit origin + credentials.
+	var app = App.New()
+	let mw = t.AssertOk(CorsMiddleware(CorsOptions{ allowOrigins: ["https://app.example.com"]; allowCredentials: true }))
+	app.Use(mw)
+	app.Get("/cors", (ctx: ^Context) => {
+		ctx.Text(200, "cors ok")
+		.Ok(.())
+	})
+	let pre = app.Dispatch(TestRequest{
+		method: "OPTIONS"
+		path: "/cors"
+		headers: ["Origin": "https://app.example.com", "Access-Control-Request-Method": "POST"]
+	})
+	t.Equal(pre.status, 204, "preflight 204")
+	t.Equal(W_Header(t, pre, "Access-Control-Allow-Origin", "pre acao"), "https://app.example.com", "explicit origin echoed")
+	t.Equal(W_Header(t, pre, "Access-Control-Allow-Credentials", "pre acac"), "true", "credentials allowed")
+	let preMethods = W_Header(t, pre, "Access-Control-Allow-Methods", "pre methods")
+	t.Assert(preMethods.Contains("POST"), "preflight methods include POST: " + preMethods)
+	let preHeaders = W_Header(t, pre, "Access-Control-Allow-Headers", "pre headers")
+	t.Assert(preHeaders.Contains("Content-Type"), "preflight headers include Content-Type: " + preHeaders)
+	t.Equal(W_Header(t, pre, "Access-Control-Max-Age", "pre maxage"), "600", "preflight max age")
+	let vary = W_Header(t, pre, "Vary", "pre vary")
+	t.Assert(vary.Contains("Origin"), "preflight Vary Origin")
+
+	let getOk = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/cors"
+		headers: ["Origin": "https://app.example.com"]
+	})
+	t.Equal(getOk.status, 200, "cors GET status")
+	t.Equal(W_Header(t, getOk, "Access-Control-Allow-Origin", "get acao"), "https://app.example.com", "GET echoed origin")
+	t.Equal(W_Header(t, getOk, "Access-Control-Allow-Credentials", "get acac"), "true", "GET credentials")
+
+	let getDenied = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/cors"
+		headers: ["Origin": "https://evil.example.com"]
+	})
+	t.Equal(getDenied.status, 200, "denied origin still serves")
+	t.Assert(getDenied.Header("Access-Control-Allow-Origin").IsNone(), "disallowed origin gets no ACAO")
+	t.Assert(getDenied.Header("Access-Control-Allow-Credentials").IsNone(), "disallowed origin gets no ACAC")
+
+	// Wildcard origin without credentials.
+	var wild = App.New()
+	let wmw = t.AssertOk(CorsMiddleware(CorsOptions{ allowOrigins: ["*"]; allowCredentials: false }))
+	wild.Use(wmw)
+	wild.Get("/w", (ctx: ^Context) => {
+		ctx.Text(200, "w")
+		.Ok(.())
+	})
+	let wget = wild.Dispatch(TestRequest{
+		method: "GET"
+		path: "/w"
+		headers: ["Origin": "https://any.example"]
+	})
+	t.Equal(W_Header(t, wget, "Access-Control-Allow-Origin", "wild acao"), "*", "wildcard ACAO")
+	t.Assert(wget.Header("Access-Control-Allow-Credentials").IsNone(), "wildcard never emits credentials")
+	let wpre = wild.Dispatch(TestRequest{
+		method: "OPTIONS"
+		path: "/w"
+		headers: ["Origin": "https://any.example", "Access-Control-Request-Method": "GET"]
+	})
+	t.Equal(wpre.status, 204, "wildcard preflight 204")
+	t.Equal(W_Header(t, wpre, "Access-Control-Allow-Origin", "wild pre acao"), "*", "wildcard preflight ACAO")
+	t.Assert(wpre.Header("Access-Control-Allow-Credentials").IsNone(), "wildcard preflight no credentials")
+	t.Assert(W_Header(t, wpre, "Vary", "wild pre vary").Contains("Origin"), "wildcard preflight Vary Origin")
+
+	// Disallowed preflight method yields no allow headers.
+	var app2 = App.New()
+	let mw2 = t.AssertOk(CorsMiddleware(CorsOptions{ allowOrigins: ["https://app.example.com"]; allowMethods: ["GET"] }))
+	app2.Use(mw2)
+	let badPre = app2.Dispatch(TestRequest{
+		method: "OPTIONS"
+		path: "/x"
+		headers: ["Origin": "https://app.example.com", "Access-Control-Request-Method": "DELETE"]
+	})
+	t.Equal(badPre.status, 204, "disallowed method preflight still 204")
+	t.Assert(badPre.Header("Access-Control-Allow-Methods").IsNone(), "disallowed method gets no allow methods")
+}
+
+@Test
+fun TestWebBodyLimitMiddlewareAndDefaultTenMebibyteCap(t: ^testing.Test) {
+	match BodyLimitMiddleware(0) {
+		.Ok(_) => t.Fail("zero limit must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "zero limit InvalidConfig")
+	}
+	match BodyLimitMiddleware(-5) {
+		.Ok(_) => t.Fail("negative limit must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "negative limit InvalidConfig")
+	}
+
+	let defaults = ServerOptions{}
+	t.Equal(defaults.maxBodyBytes, 10_485_760, "default 10 MiB body cap")
+	t.Equal(defaults.exposeInternalErrors, false, "exposeInternalErrors defaults false")
+	t.Assert(defaults.addr == "127.0.0.1:8080", "default addr")
+
+	var app = App.New()
+	let mw = t.AssertOk(BodyLimitMiddleware(8))
+	app.Use(mw)
+	app.Post("/echo", (ctx: ^Context) => {
+		let b = try ctx.BodyBytes()
+		ctx.Text(200, I64ToString(b.Len()))
+		.Ok(.())
+	})
+	let over = app.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes("123456789") })
+	t.Equal(over.status, 413, "body over middleware limit -> 413")
+	t.Assert(over.Text().Contains("payload too large"), "413 JSON error body")
+	let exact = app.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes("12345678") })
+	t.Equal(exact.status, 200, "exact limit accepted")
+	t.Equal(exact.Text(), "8", "body bytes length")
+
+	let withBadCl: Map[String, String] = ["Content-Length": "12x"]
+	let badCl = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/echo"
+		headers: withBadCl
+		body: W_Bytes("1")
+	})
+	t.Equal(badCl.status, 400, "malformed Content-Length -> 400")
+	let withBigCl: Map[String, String] = ["Content-Length": "100"]
+	let bigCl = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/echo"
+		headers: withBigCl
+		body: W_Bytes("1")
+	})
+	t.Equal(bigCl.status, 413, "declared Content-Length over limit -> 413")
+
+	// Default app cap: 10 MiB + 1 byte is rejected with 413 before the handler runs.
+	var defaultApp = App.New()
+	defaultApp.Post("/raw", (ctx: ^Context) => {
+		ctx.Text(200, "accepted")
+		.Ok(.())
+	})
+	let huge = List[U8].WithCapacity(10_485_761)
+	var i: I64 = 0
+	for i < 10_485_761 {
+		huge.Push(65u8)
+		i += 1
+	}
+	let tooBig = defaultApp.Dispatch(TestRequest{ method: "POST"; path: "/raw"; body: huge })
+	t.Equal(tooBig.status, 413, "10 MiB default cap returns 413")
+	t.Assert(!tooBig.Text().Contains("accepted"), "handler did not run for oversized body")
+}
+
+@Test
+fun TestWebAccessLogIntegrationJsonAndPrettyNoColor(t: ^testing.Test) {
+	let jsonCap = W_CaptureLogger(log.LogOptions{ level: .Info; format: .Json; color: false })
+	var app = App.New()
+	app.Use(RequestIdMiddleware())
+	app.Use(AccessLogMiddleware(jsonCap.0))
+	app.Use(SecurityHeadersMiddleware())
+	app.Get("/log-json", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let r = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/log-json"
+		headers: ["X-Request-Id": "req-abc-1"]
+	})
+	t.Equal(r.status, 200, "json log route status")
+	t.Equal(W_Header(t, r, "X-Request-Id", "req id header"), "req-abc-1", "valid incoming request id preserved")
+	let lines = W_Text(jsonCap.1).Split("\n")
+	var logLine = ""
+	var li: I64 = 0
+	for li < lines.Len() {
+		if lines[li].Len() > 0 {
+			logLine = lines[li]
+		}
+		li += 1
+	}
+	t.Assert(logLine.Len() > 0, "access log emitted a line")
+	let parsed = t.AssertOk(json.JsonValue.Parse(logLine))
+	t.Equal(parsed.GetStr("msg"), .Some("http_request"), "access log msg")
+	t.Equal(parsed.GetStr("method"), .Some("GET"), "access log method")
+	t.Equal(parsed.GetStr("path"), .Some("/log-json"), "access log path")
+	t.Equal(parsed.GetInt("status"), .Some(200), "access log status")
+	t.Assert(parsed.GetInt("latency_ms").IsSome(), "access log latency_ms present")
+	t.Equal(parsed.GetStr("req_id"), .Some("req-abc-1"), "access log req_id")
+
+	// Invalid incoming request id (control byte) is replaced with a generated safe id.
+	let badReqId = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/log-json"
+		headers: ["X-Request-Id": "bad\r\nid"]
+	})
+	let genId = W_Header(t, badReqId, "X-Request-Id", "generated req id")
+	t.Assert(genId.StartsWith("req-"), "unsafe request id replaced: " + genId)
+	t.Assert(!genId.Contains("\r") && !genId.Contains("\n"), "generated id has no control bytes")
+
+	// Pretty with NO_COLOR = 1: aligned plain text, zero ANSI, fields present.
+	let prev = os.LookupEnv("NO_COLOR")
+	defer {
+		W_RestoreEnv("NO_COLOR", prev)
+	}
+	_ = os.SetEnv("NO_COLOR", "1")
+	let prettyCap = W_CaptureLogger(log.LogOptions{ level: .Info; format: .Pretty; color: true })
+	var papp = App.New()
+	papp.Use(RequestIdMiddleware())
+	papp.Use(AccessLogMiddleware(prettyCap.0))
+	papp.Get("/log-pretty", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let pr = papp.Dispatch(TestRequest{
+		method: "GET"
+		path: "/log-pretty"
+		headers: ["X-Request-Id": "req-pretty-1"]
+	})
+	t.Equal(pr.status, 200, "pretty route status")
+	let pretty = W_Text(prettyCap.1)
+	t.Equal(W_CountAnsi(pretty), 0, "NO_COLOR pretty output has zero ANSI")
+	t.Assert(pretty.Contains("INFO "), "pretty line has fixed 5-byte level badge")
+	t.Assert(pretty.Contains("http_request"), "pretty line has message")
+	t.Assert(pretty.Contains("method=GET"), "pretty line method field")
+	t.Assert(pretty.Contains("path=/log-pretty"), "pretty line path field")
+	t.Assert(pretty.Contains("status=200"), "pretty line status field")
+	t.Assert(pretty.Contains("latency_ms="), "pretty line latency field")
+	t.Assert(pretty.Contains("req_id=req-pretty-1"), "pretty line req_id field")
+
+	// Error response also logged with mapped status.
+	let errCap = W_CaptureLogger(log.LogOptions{ level: .Info; format: .Json; color: false })
+	var eapp = match App.NewWith(ServerOptions{}) {
+		.Ok(a) => a
+		.Err(_) => panic "eapp"
+	}
+	eapp.Use(AccessLogMiddleware(errCap.0))
+	eapp.Get("/boom", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.NotFound, "op", "missing"))
+	})
+	let er = eapp.Dispatch(TestRequest{ method: "GET"; path: "/boom" })
+	t.Equal(er.status, 404, "error route status")
+	let eline = W_Text(errCap.1)
+	t.Assert(eline.Contains("\"status\":404"), "access log records mapped error status 404")
+}
+
+@Test
+fun TestWebOptionsValidation(t: ^testing.Test) {
+	match App.NewWith(ServerOptions{ maxBodyBytes: 0 }) {
+		.Ok(_) => t.Fail("maxBodyBytes=0 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "maxBodyBytes invalid")
+	}
+	match App.NewWith(ServerOptions{ readTimeoutMs: 0 }) {
+		.Ok(_) => t.Fail("readTimeoutMs=0 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "readTimeoutMs invalid")
+	}
+	match App.NewWith(ServerOptions{ writeTimeoutMs: -1 }) {
+		.Ok(_) => t.Fail("writeTimeoutMs<0 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "writeTimeoutMs invalid")
+	}
+	match App.NewWith(ServerOptions{ addr: "" }) {
+		.Ok(_) => t.Fail("empty addr must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "addr invalid")
+	}
+}
+
+// --- Static file serving, traversal, and symlink escape ---
+
+@Test
+fun TestWebStaticServingTraversalAndSymlinkEscape(t: ^testing.Test) {
+	let base = t.TempDir()
+	defer {
+		W_RemoveDir(base)
+	}
+	let pubDir = base + "/public"
+	if let .Err(e) = fs.EnsureDir(pubDir) {
+		t.Fail("EnsureDir public failed: " + e.ToString())
+		return
+	}
+	if let .Err(e) = fs.WriteText(pubDir + "/index.html", "<h1>hello</h1>") {
+		t.Fail("WriteText index failed: " + e.ToString())
+		return
+	}
+	_ = fs.WriteText(pubDir + "/app.js", "console.log(1)")
+	_ = fs.WriteText(pubDir + "/data.json", "{\"a\":1}")
+	_ = fs.WriteText(pubDir + "/style.css", "body{}")
+	let blob: List[U8] = [0u8, 1u8, 2u8, 255u8]
+	_ = fs.WriteBytes(pubDir + "/blob.bin", blob.AsSlice())
+	let big = List[U8].WithCapacity(2000)
+	var bi: I64 = 0
+	for bi < 2000 {
+		big.Push(66u8)
+		bi += 1
+	}
+	_ = fs.WriteBytes(pubDir + "/big.bin", big.AsSlice())
+	_ = fs.WriteText(base + "/secret.txt", "TOP-SECRET-OUTSIDE-ROOT")
+	let outsideDir = base + "/outside"
+	if let .Err(e) = fs.EnsureDir(outsideDir) {
+		t.Fail("EnsureDir outside failed: " + e.ToString())
+		return
+	}
+	_ = fs.WriteText(outsideDir + "/secret.txt", "TOP-SECRET-OUTSIDE-ROOT")
+
+	// Directory symlink/junction (works with `ln -s` on Unix and `mklink /J` on Windows).
+	let linkDir = pubDir + "/escape"
+	if !W_MakeSymlink(outsideDir, linkDir) {
+		t.Skip("symlink creation not supported in this environment")
+		return
+	}
+	match fs.Lstat(linkDir) {
+		.Ok(meta) => t.Assert(meta.isSymlink, "test symlink reported by Lstat")
+		.Err(e) => {
+			t.Fail("Lstat symlink failed: " + e.ToString())
+			return
+		}
+	}
+
+	var app = match App.NewWith(ServerOptions{ maxBodyBytes: 1500 }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("App.NewWith failed: " + e.ToString())
+			return
+		}
+	}
+	match app.Static("/assets", pubDir) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("app.Static failed: " + e.ToString())
+			return
+		}
+	}
+
+	let html = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/index.html" })
+	t.Equal(html.status, 200, "static html status")
+	t.Equal(html.Text(), "<h1>hello</h1>", "static html body")
+	t.Equal(W_Header(t, html, "Content-Type", "html ctype"), "text/html; charset=utf-8", "html content type")
+
+	let js = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/app.js" })
+	t.Equal(js.status, 200, "static js status")
+	t.Equal(W_Header(t, js, "Content-Type", "js ctype"), "application/javascript; charset=utf-8", "js content type")
+	let jsonFile = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/data.json" })
+	t.Equal(W_Header(t, jsonFile, "Content-Type", "json file ctype"), "application/json; charset=utf-8", "json file ctype")
+	let css = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/style.css" })
+	t.Equal(W_Header(t, css, "Content-Type", "css ctype"), "text/css; charset=utf-8", "css content type")
+	let bin = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/blob.bin" })
+	t.Equal(bin.status, 200, "static bin status")
+	t.Equal(W_Header(t, bin, "Content-Type", "bin ctype"), "application/octet-stream", "bin content type")
+	t.Assert(W_BytesEqual(bin.body, blob), "static binary body exact")
+
+	let missing = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/nope.txt" })
+	t.Equal(missing.status, 404, "missing static file 404")
+	let dir1 = app.Dispatch(TestRequest{ method: "GET"; path: "/assets" })
+	t.Equal(dir1.status, 404, "directory path without slash not listed")
+	t.Assert(!dir1.Text().Contains("index.html"), "no directory listing on /assets")
+	let dir2 = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/" })
+	t.Equal(dir2.status, 404, "directory path with slash not listed")
+	t.Assert(!dir2.Text().Contains("index.html"), "no directory listing on /assets/")
+
+	let bigResp = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/big.bin" })
+	t.Equal(bigResp.status, 413, "oversized static file 413")
+
+	// Real symlink escape rejection (directory link into outside root).
+	let escape = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/escape/secret.txt" })
+	t.Equal(escape.status, 403, "symlink escaping root rejected with 403")
+	t.Assert(!escape.Text().Contains("TOP-SECRET"), "symlink target content not leaked")
+
+	// Traversal variants: 400/403/404 only, never secret content.
+	let traversals: List[String] = ["/assets/../secret.txt", "/assets/%2e%2e/secret.txt", "/assets/..%5csecret.txt", "/assets/%252e%252e/secret.txt", "/assets//../secret.txt", "/assets/a/../../secret.txt", "/assets/\0secret.txt", "/assets/sub/../../../secret.txt"]
+	var ti: I64 = 0
+	for ti < traversals.Len() {
+		let r = app.Dispatch(TestRequest{ method: "GET"; path: traversals[ti] })
+		t.Assert(r.status == 400 || r.status == 403 || r.status == 404, "traversal rejected with 400/403/404: " + traversals[ti] + " got " + r.status.ToString())
+		t.Assert(!r.Text().Contains("TOP-SECRET"), "traversal leaked secret: " + traversals[ti])
+		ti += 1
+	}
+
+	// Static registration validation.
+	var app2 = App.New()
+	match app2.Static("/bad*prefix", pubDir) {
+		.Ok(_) => t.Fail("wildcard prefix must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "bad prefix InvalidConfig")
+	}
+	match app2.Static("/x", base + "/no-such-dir") {
+		.Ok(_) => t.Fail("missing root must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound, "missing root NotFound")
+	}
+	match app2.Static("/x", base + "/secret.txt") {
+		.Ok(_) => t.Fail("file root must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "file root InvalidConfig")
+	}
+	// Symlinked root directory itself must be rejected.
+	let rootLink = base + "/public-link"
+	if W_MakeSymlink(pubDir, rootLink) {
+		match app2.Static("/x", rootLink) {
+			.Ok(_) => t.Fail("symlink root must fail")
+			.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig, "symlink root InvalidConfig")
+		}
+	}
+}
+
+// --- Real loopback HTTP server ---
+
+@Test
+fun TestWebLoopbackServerGetPostStaticCorsAndHeaders(t: ^testing.Test) {
+	let base = t.TempDir()
+	defer {
+		W_RemoveDir(base)
+	}
+	_ = fs.WriteText(base + "/hello.txt", "static hello")
+	let cap = W_CaptureLogger(log.LogOptions{ level: .Info; format: .Json; color: false })
+	let errCap = W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false })
+	log.SetDefault(errCap.0)
+	defer {
+		log.SetDefault(W_CaptureLogger(log.LogOptions{ level: .Error; format: .Json; color: false }).0)
+	}
+
+	var app = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("App.NewWith failed: " + e.ToString())
+			return
+		}
+	}
+	app.Use(RequestIdMiddleware())
+	app.Use(AccessLogMiddleware(cap.0))
+	app.Use(SecurityHeadersMiddleware())
+	let cors = t.AssertOk(CorsMiddleware(CorsOptions{ allowOrigins: ["https://app.example.com"] }))
+	app.Use(cors)
+	app.Get("/hello", (ctx: ^Context) => {
+		ctx.Text(200, "hello " + ctx.QueryOr("name", "world"))
+		.Ok(.())
+	})
+	app.Post("/echo/:id", (ctx: ^Context) => {
+		let v = try ctx.BodyJson()
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("id", json.JsonValue.Str(ctx.Param("id")))
+		obj.Set("echo", v)
+		ctx.Json(201, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+	match app.Static("/files", base) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("Static failed: " + e.ToString())
+			return
+		}
+	}
+	app.Get("/panic", W_PanicLoopback)
+	app.Get("/internal", (ctx: ^Context) => {
+		_ = ctx
+		.Err(err.GroveError.New(.Internal, "secret-op", "/private/secret-config.lin"))
+	})
+
+	let srv = match app.Start() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("App.Start failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		srv.Close()
+	}
+	let baseUrl = srv.BaseUrl()
+	t.Assert(baseUrl.StartsWith("http://127.0.0.1:"), "loopback base url: " + baseUrl)
+	t.Assert(srv.Addr().Len() > 0, "server addr non-empty")
+	t.Assert(W_PortOf(t, srv.Addr()) > 0, "ephemeral port assigned")
+
+	let g = t.AssertOk(http.Get(baseUrl + "/hello?name=web"))
+	t.Equal(g.status, 200, "loopback GET status")
+	t.Equal(g.Text(), "hello web", "loopback GET body")
+	t.Assert(g.Header("X-Request-Id").IsSome(), "loopback GET request id header")
+	t.Equal(g.Header("X-Content-Type-Options"), .Some("nosniff"), "loopback GET nosniff")
+	t.Equal(g.Header("X-Frame-Options"), .Some("DENY"), "loopback GET frame deny")
+
+	let p = t.AssertOk(http.Client.Default().Request("POST", baseUrl + "/echo/9").JsonBody("{\"v\":5}").Send())
+	t.Equal(p.status, 201, "loopback POST status")
+	let pv = t.AssertOk(json.JsonValue.Parse(p.Text()))
+	t.Equal(pv.GetStr("id"), .Some("9"), "loopback POST param")
+	let pvecho = t.AssertSome(pv.Get("echo"))
+	t.Equal(pvecho.GetInt("v"), .Some(5), "loopback POST JSON echo")
+
+	let sf = t.AssertOk(http.Get(baseUrl + "/files/hello.txt"))
+	t.Equal(sf.status, 200, "loopback static status")
+	t.Equal(sf.Text(), "static hello", "loopback static body")
+	t.Equal(sf.Header("Content-Type"), .Some("text/plain; charset=utf-8"), "loopback static content type")
+
+	// CORS preflight over real server.
+	let pre = t.AssertOk(http.Client.Default().Request("OPTIONS", baseUrl + "/hello").Header("Origin", "https://app.example.com").Header("Access-Control-Request-Method", "POST").Send())
+	t.Equal(pre.status, 204, "loopback preflight status")
+	t.Equal(pre.Header("Access-Control-Allow-Origin"), .Some("https://app.example.com"), "loopback preflight ACAO")
+	t.Assert(pre.Header("Vary").IsSome() && (pre.Header("Vary") ?? "").Contains("Origin"), "loopback preflight Vary")
+	let corsGet = t.AssertOk(http.Client.Default().Request("GET", baseUrl + "/hello").Header("Origin", "https://app.example.com").Send())
+	t.Equal(corsGet.Header("Access-Control-Allow-Origin"), .Some("https://app.example.com"), "loopback GET CORS header")
+	t.Assert(corsGet.Header("Access-Control-Allow-Credentials").IsNone(), "loopback non-credential CORS no ACAC")
+
+	// Hidden internal error and panic over the wire, then server still serves.
+	let ir = t.AssertOk(http.Get(baseUrl + "/internal"))
+	t.Equal(ir.status, 500, "loopback internal error 500")
+	t.Assert(!ir.Text().Contains("/private/secret-config.lin"), "loopback hidden internal body")
+	t.Assert(!ir.Text().Contains("secret-op"), "loopback hidden internal op")
+	let pr = t.AssertOk(http.Get(baseUrl + "/panic"))
+	t.Equal(pr.status, 500, "loopback panic 500")
+	t.Assert(!pr.Text().Contains("secret-panic-detail"), "loopback hidden panic detail")
+	let after = t.AssertOk(http.Get(baseUrl + "/hello"))
+	t.Equal(after.status, 200, "server alive after panic/error")
+	t.Assert(W_Text(errCap.1).Contains("secret-op"), "loopback internal error logged")
+	t.Assert(W_Text(errCap.1).Contains("secret-panic-detail"), "loopback panic logged")
+
+	// Access log captured multiple JSON records, each parseable.
+	let lines = W_Text(cap.1).Split("\n")
+	var count = 0
+	var i: I64 = 0
+	for i < lines.Len() {
+		if lines[i].Len() > 0 {
+			_ = t.AssertOk(json.JsonValue.Parse(lines[i]))
+			count += 1
+		}
+		i += 1
+	}
+	t.Assert(count >= 6, "access log record count: " + count.ToString())
+}
+
+@Test
+fun TestWebLoopback413BodyLimitAndMalformedWireRequests(t: ^testing.Test) {
+	var app = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0"; maxBodyBytes: 128 }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("App.NewWith failed: " + e.ToString())
+			return
+		}
+	}
+	app.Post("/echo", (ctx: ^Context) => {
+		let b = try ctx.BodyBytes()
+		ctx.Text(200, "len=" + b.Len().ToString())
+		.Ok(.())
+	})
+	app.Get("/ok", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let srv = match app.Start() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("Start failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		srv.Close()
+	}
+	let baseUrl = srv.BaseUrl()
+	let port = W_PortOf(t, srv.Addr())
+
+	// Oversized body via standard client: std.http server enforces maxBodyBytes -> 413.
+	let bigBody: List[U8] = []
+	var i: I64 = 0
+	for i < 200 {
+		bigBody.Push(97u8)
+		i += 1
+	}
+	let bigResp = t.AssertOk(http.Client.Default().Request("POST", baseUrl + "/echo").BytesBody("application/octet-stream", bigBody).Send())
+	t.Equal(bigResp.status, 413, "loopback oversized body 413")
+
+	// Default 10 MiB cap over raw wire: oversized Content-Length is rejected before body read -> 413.
+	var defaultApp = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }) {
+		.Ok(a) => a
+		.Err(_) => panic "default app"
+	}
+	defaultApp.Post("/echo", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let defaultSrv = t.AssertOk(defaultApp.Start())
+	let defaultBase = defaultSrv.BaseUrl()
+	let defaultPort = W_PortOf(t, defaultSrv.Addr())
+	let overDefault = W_RawHttp("127.0.0.1", defaultPort, "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\n")
+	t.Assert(overDefault.StartsWith("HTTP/1.1 413"), "10 MiB+1 Content-Length raw 413, got: " + overDefault)
+	defaultSrv.Close()
+
+	// Malformed wire requests rejected by std.http strict framing; server stays alive.
+	let badRequestCases: List[String] = ["GET /ok HTTP/1.1\r\nBadHeaderNoColon\r\nConnection: close\r\n\r\n", "GET /ok HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", "BADVER /ok\r\n\r\n", "GET /ok HTTP/1.1\r\nFold: a\r\n b\r\nConnection: close\r\n\r\n", "POST /echo HTTP/1.1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabc"]
+	i = 0
+	for i < badRequestCases.Len() {
+		let raw = W_RawHttp("127.0.0.1", port, badRequestCases[i])
+		t.Assert(raw.StartsWith("HTTP/1.1 400") || raw.StartsWith("HTTP/1.1 413") || raw.Len() == 0, "malformed wire request rejected: " + badRequestCases[i] + " => " + raw)
+		i += 1
+	}
+	let stillOk = t.AssertOk(http.Get(baseUrl + "/ok"))
+	t.Equal(stillOk.status, 200, "server alive after malformed wire requests")
+	t.Assert(defaultBase.StartsWith("http://127.0.0.1:"), "default base url")
+
+	// BodyLimitMiddleware over real wire: header-declared over-limit response is our JSON 413.
+	var mwApp = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }) {
+		.Ok(a) => a
+		.Err(_) => panic "mw app"
+	}
+	let bl = t.AssertOk(BodyLimitMiddleware(4))
+	mwApp.Use(bl)
+	mwApp.Post("/t", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let mwSrv = t.AssertOk(mwApp.Start())
+	let mwPort = W_PortOf(t, mwSrv.Addr())
+	let mwRaw = W_RawHttp("127.0.0.1", mwPort, "POST /t HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789")
+	t.Assert(mwRaw.StartsWith("HTTP/1.1 413"), "middleware body limit raw 413, got: " + mwRaw)
+	t.Assert(mwRaw.Contains("payload too large"), "middleware 413 JSON body")
+	mwSrv.Close()
+}
+
+@Test
+fun TestWebLoopbackCloseUnder500msZeroAndWithRequests(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/ping", (ctx: ^Context) => {
+		ctx.Text(200, "pong")
+		.Ok(.())
+	})
+	let srv0 = t.AssertOk(app.Start())
+	let start0 = time.Instant.Now()
+	srv0.Close()
+	let elapsed0 = start0.Elapsed().AsMillis()
+	t.Log("close zero-request elapsed_ms=" + elapsed0.ToString())
+	t.Assert(elapsed0 < 500, "zero-request Close took " + elapsed0.ToString() + "ms")
+	srv0.Close()
+	t.Assert(srv0.BaseUrl().StartsWith("http://127.0.0.1:"), "base url readable after close")
+
+	let srv1 = t.AssertOk(app.Start())
+	let base = srv1.BaseUrl()
+	// Keep a client pool with idle keep-alive connections open when closing.
+	let client = http.Client.Default()
+	let ping = t.AssertOk(client.Request("GET", base + "/ping").Send())
+	t.Equal(ping.status, 200, "keep-alive ping status")
+	let start1 = time.Instant.Now()
+	srv1.Close()
+	let elapsed1 = start1.Elapsed().AsMillis()
+	t.Log("close with-requests elapsed_ms=" + elapsed1.ToString())
+	t.Assert(elapsed1 < 500, "Close with requests took " + elapsed1.ToString() + "ms")
+	t.Assert(elapsed1 >= 0, "close elapsed nonnegative")
+	client.CloseIdleConnections()
+
+	// Graceful shutdown: after close new connections cannot be served.
+	let afterClose = http.Get(base + "/ping")
+	match afterClose {
+		.Ok(r) => t.Fail("request after close should fail, got status " + r.status.ToString())
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestWebLoopbackIpv6BindingWhenAvailable(t: ^testing.Test) {
+	var app = match App.NewWith(ServerOptions{ addr: "[::1]:0" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("App.NewWith IPv6 failed: " + e.ToString())
+			return
+		}
+	}
+	app.Get("/v6", (ctx: ^Context) => {
+		ctx.Text(200, "ipv6-ok")
+		.Ok(.())
+	})
+	let srv = match app.Start() {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Skip("IPv6 loopback unavailable: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		srv.Close()
+	}
+	t.Assert(srv.BaseUrl().StartsWith("http://[::1]:"), "IPv6 base url: " + srv.BaseUrl())
+	let r = match http.Get(srv.BaseUrl() + "/v6") {
+		.Ok(resp) => resp
+		.Err(e) => {
+			t.Skip("IPv6 client request unavailable: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(r.status, 200, "IPv6 GET status")
+	t.Equal(r.Text(), "ipv6-ok", "IPv6 GET body")
+}
+
+// --- Concurrency / race test (8 coroutines) ---
+
+@Test
+fun TestWebConcurrentEightCoroutinesRaceSafe(t: ^testing.Test) {
+	let cap = W_CaptureLogger(log.LogOptions{ level: .Info; format: .Json; color: false })
+	var app = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }) {
+		.Ok(a) => a
+		.Err(_) => panic "race app"
+	}
+	app.Use(RequestIdMiddleware())
+	app.Use(AccessLogMiddleware(cap.0))
+	app.Use(SecurityHeadersMiddleware())
+	app.Get("/items/:id", (ctx: ^Context) => {
+		ctx.Text(200, ctx.Param("id") + ":" + ctx.QueryOr("v", ""))
+		.Ok(.())
+	})
+	app.Post("/echo", (ctx: ^Context) => {
+		let b = try ctx.BodyBytes()
+		let obj: Map[String, json.JsonValue] = [:]
+		obj.Set("len", json.JsonValue.Int(b.Len() as I64))
+		ctx.Json(200, json.JsonValue.Obj(obj))
+		.Ok(.())
+	})
+
+	// 8 coroutines dispatch concurrently through the in-memory pipeline.
+	let dispatchTasks: List[Task[Bool]] = []
+	var ci: I64 = 0
+	for ci < 8 {
+		let appRef = app
+		let idx = ci
+		dispatchTasks.Push(spawn {
+			var ok = true
+			var j: I64 = 0
+			for j < 20 {
+				let id = idx.ToString() + "-" + j.ToString()
+				let r = appRef.Dispatch(TestRequest{ method: "GET"; path: "/items/" + id + "?v=" + idx.ToString() })
+				if r.status != 200 || r.Text() != id + ":" + idx.ToString() {
+					ok = false
+				}
+				let pr = appRef.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes("{\"n\":1}") })
+				if pr.status != 200 {
+					ok = false
+				}
+				j += 1
+			}
+			ok
+		})
+		ci += 1
+	}
+	var di: I64 = 0
+	for di < dispatchTasks.Len() {
+		t.Assert(dispatchTasks[di].Join(), "concurrent dispatch task " + di.ToString())
+		di += 1
+	}
+	// Access log lines written concurrently are never torn and all parse as JSON.
+	let dLines = W_Text(cap.1).Split("\n")
+	var parsedCount = 0
+	var li: I64 = 0
+	for li < dLines.Len() {
+		if dLines[li].Len() > 0 {
+			_ = t.AssertOk(json.JsonValue.Parse(dLines[li]))
+			parsedCount += 1
+		}
+		li += 1
+	}
+	t.Assert(parsedCount >= 320, "concurrent access log records parsed: " + parsedCount.ToString())
+
+	// 8 coroutines concurrently hit the real loopback server.
+	let srv = t.AssertOk(app.Start())
+	defer {
+		srv.Close()
+	}
+	let base = srv.BaseUrl()
+	let httpTasks: List[Task[Bool]] = []
+	ci = 0
+	for ci < 8 {
+		let idx = ci
+		let urlBase = base
+		httpTasks.Push(spawn {
+			var ok = true
+			var j: I64 = 0
+			for j < 4 {
+				let id = idx.ToString() + "-" + j.ToString()
+				match http.Get(urlBase + "/items/" + id + "?v=" + idx.ToString()) {
+					.Ok(r) => {
+						if r.status != 200 || r.Text() != id + ":" + idx.ToString() {
+							ok = false
+						}
+						if r.Header("X-Request-Id").IsNone() {
+							ok = false
+						}
+					}
+					.Err(_) => {
+						ok = false
+					}
+				}
+				match http.Client.Default().Request("POST", urlBase + "/echo").JsonBody("{\"n\":2}").Send() {
+					.Ok(r) => {
+						if r.status != 200 {
+							ok = false
+						}
+					}
+					.Err(_) => {
+						ok = false
+					}
+				}
+				j += 1
+			}
+			ok
+		})
+		ci += 1
+	}
+	var hi: I64 = 0
+	for hi < httpTasks.Len() {
+		t.Assert(httpTasks[hi].Join(), "concurrent HTTP task " + hi.ToString())
+		hi += 1
+	}
+}

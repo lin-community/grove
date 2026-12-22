@@ -1,0 +1,209 @@
+//! Secure static directory serving for `grove.web`.
+//!
+//! Security invariant: a request path is validated segment-by-segment (rejecting `"."`,
+//! `".."`, backslashes, NUL/control bytes, drive/ADS colons, `%` double-encoding, and
+//! absolute paths), every resolved filesystem component under the root is checked with
+//! `fs.Lstat` (and any symbolic link is rejected after confirming with `fs.ReadLink`),
+//! directories are never listed, and file reads are bounded by the effective
+//! `maxBodyBytes` cap.
+
+import grove.err
+import grove.limits
+import std.fs
+
+/// Validates and normalizes a static root directory, rejecting missing roots and
+/// symbolic-link roots. Returns the normalized root path (no trailing slash except `"/"`).
+fun ValidateStaticRoot(rootDir: String) -> String ! err.GroveError {
+	if rootDir.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory must not be empty"))
+	}
+	var hasControl = false
+	var i: I64 = 0
+	for i < rootDir.Len() {
+		let b = rootDir.ByteAt(i)
+		if b == 0u8 || b < 0x20u8 || b == 0x7fu8 {
+			hasControl = true
+			break
+		}
+		i += 1
+	}
+	if hasControl {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory contains control bytes"))
+	}
+	let meta = match fs.Lstat(rootDir) {
+		.Ok(m) => m
+		.Err(e) => return .Err(err.GroveError.New(.NotFound, "web.static", "static root directory not found: " + e.ToString()))
+	}
+	if meta.isSymlink {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory must not be a symbolic link"))
+	}
+	if !meta.isDir {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root path is not a directory"))
+	}
+	// Normalize trailing separators so the join is unambiguous.
+	var end = rootDir.Len()
+	for end > 1 && (rootDir.ByteAt(end - 1) == b'/' || rootDir.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	.Ok(rootDir.Slice(0, end))
+}
+
+/// Returns `true` when any segment of `rel` attempts traversal, absolute paths,
+/// backslashes, drive prefixes, percent re-encoding, or control bytes.
+fun StaticPathIsUnsafe(rel: String) -> Bool {
+	if rel.Len() == 0 { return false }
+	if rel.ByteAt(0) == b'/' || rel.ByteAt(0) == b'\\' { return true }
+	var i: I64 = 0
+	for i < rel.Len() {
+		let b = rel.ByteAt(i)
+		if b == 0u8 || b < 0x20u8 || b == 0x7fu8 || b == b'\\' || b == b':' || b == b'%' {
+			return true
+		}
+		i += 1
+	}
+	let segs = rel.Split("/")
+	i = 0
+	for i < segs.Len() {
+		let seg = segs[i]
+		if seg.Len() == 0 || seg == "." || seg == ".." { return true }
+		i += 1
+	}
+	false
+}
+
+/// Checks every path component under `root` for `rel` using `fs.Lstat` (rejecting all
+/// symbolic links) and returns the final file metadata.
+fun StaticCheckComponents(root: String, rel: String) -> fs.Metadata ! err.GroveError {
+	let segs = rel.Split("/")
+	var cur = root
+	var last: ?fs.Metadata = .None
+	var i: I64 = 0
+	for i < segs.Len() {
+		let seg = segs[i]
+		cur = if cur == "/" { "/" + seg } else { cur + "/" + seg }
+		let meta = match fs.Lstat(cur) {
+			.Ok(m) => m
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.NotADirectory => .NotFound
+					.InvalidInput => .InvalidInput
+					_ => .Io
+				}
+				return .Err(err.GroveError.New(kind, "web.static", "static path not accessible: " + e.ToString()))
+			}
+		}
+		if meta.isSymlink {
+			// Consult ReadLink so diagnostics can distinguish in-root vs escaping links;
+			// all symbolic links are rejected outright to prevent root escape.
+			let target = match fs.ReadLink(cur) {
+				.Ok(t) => t
+				.Err(_) => ""
+			}
+			_ = target
+			return .Err(err.GroveError.New(.InvalidInput, "web.static", "symbolic links are not served"))
+		}
+		last = .Some(meta)
+		i += 1
+	}
+	match last {
+		.Some(m) => .Ok(m)
+		.None => .Err(err.GroveError.New(.NotFound, "web.static", "empty static path"))
+	}
+}
+
+/// Maps a served filename extension to an HTTP `Content-Type` header value.
+fun StaticContentType(rel: String) -> String {
+	var lastSlash: I64 = -1
+	var i: I64 = 0
+	for i < rel.Len() {
+		if rel.ByteAt(i) == b'/' {
+			lastSlash = i
+		}
+		i += 1
+	}
+	let name = rel.Slice(lastSlash + 1, rel.Len())
+	let dotOpt = name.LastIndexOf(".")
+	let ext = match dotOpt {
+		.Some(d) => WebAsciiLower(name.Slice(d + 1, name.Len()))
+		.None => ""
+	}
+	if ext == "html" || ext == "htm" { return "text/html; charset=utf-8" }
+	if ext == "css" { return "text/css; charset=utf-8" }
+	if ext == "js" || ext == "mjs" {
+		return "application/javascript; charset=utf-8"
+	}
+	if ext == "json" { return "application/json; charset=utf-8" }
+	if ext == "txt" || ext == "md" { return "text/plain; charset=utf-8" }
+	if ext == "svg" { return "image/svg+xml" }
+	if ext == "png" { return "image/png" }
+	if ext == "jpg" || ext == "jpeg" { return "image/jpeg" }
+	if ext == "gif" { return "image/gif" }
+	if ext == "webp" { return "image/webp" }
+	if ext == "ico" { return "image/x-icon" }
+	if ext == "wasm" { return "application/wasm" }
+	if ext == "xml" { return "application/xml" }
+	if ext == "pdf" { return "application/pdf" }
+	"application/octet-stream"
+}
+
+/// Creates a handler serving files under `root` for the wildcard param `"rest"`.
+///
+/// Missing files and directory requests return `404` without any directory listing;
+/// unsafe traversal and symbolic links return `403`; files larger than the effective
+/// body limit return `.Err(.LimitExceeded)` (`413`).
+fun StaticServeHandler(root: String) -> Handler {
+	(ctx: ^Context) => {
+		let rel = ctx.Param("rest")
+		if rel.Len() == 0 || ctx.Path().Len() == 0 || ctx.Path().ByteAt(ctx.Path().Len() - 1) == b'/' {
+			ctx.Text(404, "not found")
+			return .Ok(.())
+		}
+		if StaticPathIsUnsafe(rel) {
+			ctx.Text(403, "forbidden")
+			return .Ok(.())
+		}
+		let meta = match StaticCheckComponents(root, rel) {
+			.Ok(m) => m
+			.Err(e) => match e.kind {
+				.InvalidInput => {
+					ctx.Text(403, "forbidden")
+					return .Ok(.())
+				}
+				.NotFound => {
+					ctx.Text(404, "not found")
+					return .Ok(.())
+				}
+				_ => return .Err(e)
+			}
+		}
+		if !meta.isFile {
+			ctx.Text(404, "not found")
+			return .Ok(.())
+		}
+		let limit = ctx.EffectiveBodyLimit()
+		if meta.size > limit {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.static", "static file exceeds maxBodyBytes"))
+		}
+		let fullPath = if root == "/" { "/" + rel } else { root + "/" + rel }
+		let data = match limits.ReadFileBounded(fullPath, limit) {
+			.Ok(d) => d
+			.Err(e) => return .Err(e)
+		}
+		// Re-check the final path after reading to catch a symlink swap during the read.
+		match fs.Lstat(fullPath) {
+			.Ok(after) => {
+				if after.isSymlink || !after.isFile {
+					ctx.Text(403, "forbidden")
+					return .Ok(.())
+				}
+			}
+			.Err(_) => {
+				ctx.Text(404, "not found")
+				return .Ok(.())
+			}
+		}
+		ctx.Bytes(200, StaticContentType(rel), data)
+		.Ok(.())
+	}
+}

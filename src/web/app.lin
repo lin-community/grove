@@ -1,0 +1,610 @@
+//! `grove.web` application router, middleware pipeline, in-memory dispatch, and
+//! `std.http.Server`-backed loopback server with deterministic graceful shutdown.
+//!
+//! Routing is delegated to `lin-community/router` (trie matching, parameter capture,
+//! path normalization, and strict percent-decoding rejection). Every matched route and
+//! the synthesized `404`/`405` handlers run the same application middleware pipeline,
+//! so CORS, security headers, request ids, body limits, recovery, and access logging
+//! apply consistently to every response.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import grove.err
+import grove.limits
+import router
+import std.http
+import std.json
+import std.net
+import std.time
+
+const WEB_MAX_PORT: I64 = 65535
+
+/// A configured `grove.web` application (route table + middleware + server options).
+pub struct App {
+	opts: ServerOptions
+	r: router.Router
+	mws: List[Middleware]
+	patternMethods: Map[String, List[String]]
+	patternFallbacks: Map[String, Bool]
+}
+
+/// A route group sharing a URL prefix and its own middleware chain.
+pub struct Group {
+	r: router.Router
+	prefix: String
+	mws: List[Middleware]
+	appMws: List[Middleware]
+	patternMethods: Map[String, List[String]]
+	patternFallbacks: Map[String, Bool]
+	opts: ServerOptions
+}
+
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub struct RunningServer {
+	srv: http.Server
+	addr: String
+	baseUrl: String
+	closed: Mutex[Bool]
+	task: Task[Bool]
+}
+
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+def RunningServer {
+	/// Returns the actual bound listen address (for example `"127.0.0.1:54321"`).
+	pub fun Addr(self) -> String {
+		self.addr
+	}
+
+	/// Returns the base URL for clients (for example `"http://127.0.0.1:54321"`).
+	pub fun BaseUrl(self) -> String {
+		self.baseUrl
+	}
+
+	/// Gracefully closes the official `std.http.Server` listener and waits for the accept
+	/// loop to exit. Idempotent and completes in well under 500 ms even with zero requests.
+	pub fun Close(self) {
+		let already = self.closed.With((b) => {
+			if *b { return true }
+			*b = true
+			false
+		})
+		if already { return }
+		var s = self.srv
+		s.Close()
+		_ = self.task.Join()
+	}
+}
+
+// --- Shared internal helpers ---
+
+fun WebJoinPattern(prefix: String, pattern: String) -> String {
+	let np = router.CleanPath(prefix)
+	let ns = router.CleanPath(pattern)
+	if np == "/" { return ns }
+	if ns == "/" { return np }
+	np + ns
+}
+
+fun CloneWebMiddlewares(src: List[Middleware]) -> List[Middleware] {
+	let out = List[Middleware].WithCapacity(src.Len())
+	out.AppendAll(src)
+	out
+}
+
+fun CloneWebStringList(src: List[String]) -> List[String] {
+	let out = List[String].WithCapacity(src.Len())
+	out.AppendAll(src)
+	out
+}
+
+fun RecordPatternMethod(patternMethods: Map[String, List[String]], fullPattern: String, method: String) {
+	let list = match patternMethods.Get(fullPattern) {
+		.Some(existing) => existing
+		.None => {
+			let fresh: List[String] = []
+			patternMethods.Set(fullPattern, fresh)
+			fresh
+		}
+	}
+	var i: I64 = 0
+	for i < list.Len() {
+		if list[i] == method { return }
+		i += 1
+	}
+	list.Push(method)
+}
+
+fun BuildAllowHeader(patternMethods: Map[String, List[String]], fullPattern: String) -> String {
+	let registered = match patternMethods.Get(fullPattern) {
+		.Some(list) => CloneWebStringList(list)
+		.None => {
+			let empty: List[String] = []
+			empty
+		}
+	}
+	var hasGet = false
+	var hasHead = false
+	var i: I64 = 0
+	for i < registered.Len() {
+		if registered[i] == "GET" {
+			hasGet = true
+		}
+		if registered[i] == "HEAD" {
+			hasHead = true
+		}
+		i += 1
+	}
+	if hasGet && !hasHead {
+		registered.Push("HEAD")
+	}
+	registered.Sort()
+	let sb = StringBuilder.WithCapacity(registered.Len() * 8)
+	i = 0
+	for i < registered.Len() {
+		if i > 0 {
+			sb.Append(", ")
+		}
+		sb.Append(registered[i])
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ComposeWebChain(mws: List[Middleware], target: Handler) -> Handler {
+	var chain = target
+	var i = mws.Len() - 1
+	for i >= 0 {
+		let mw = mws[i]
+		let next = chain
+		let composed: Handler = (ctx: ^Context) => mw(ctx, next)
+		chain = composed
+		i -= 1
+	}
+	chain
+}
+
+fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> ^Context {
+	NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, rctx.req.headers, rctx.req.body, opts.maxBodyBytes)
+}
+
+fun BuildHttpResponse(ctx: ^Context) -> http.Response {
+	let status = ctx.CurrentStatus()
+	http.Response{
+		status: status
+		statusText: WebStatusText(status)
+		headers: ctx.ResponseHeaders()
+		body: ctx.ResponseBody()
+	}
+}
+
+/// Runs the application middleware chain plus `groupMws` around `target`, mapping
+/// errors and panics into responses honoring `opts.exposeInternalErrors`.
+fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions) -> http.Response {
+	let ctx = ContextFromRouter(rctx, opts)
+	let appLen = appMws.Len()
+	let groupLen = groupMws.Len()
+	if appLen == 0 && groupLen == 0 {
+		let outcome = recover {
+			if ctx.BodyLength() > ctx.EffectiveBodyLimit() {
+				.Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(ctx.EffectiveBodyLimit()) + " bytes"))
+			} else {
+				target(ctx)
+			}
+		}
+		match outcome {
+			.Ok(inner) => match inner {
+				.Ok(_) => {}
+				.Err(e) => ApplyErrorToContext(ctx, e, opts.exposeInternalErrors)
+			}
+			.Err(panicMsg) => ApplyPanicToContext(ctx, panicMsg, opts.exposeInternalErrors)
+		}
+	} else {
+		let combined = if groupLen == 0 {
+			appMws
+		} else if appLen == 0 {
+			groupMws
+		} else {
+			let merged = List[Middleware].WithCapacity(appLen + groupLen)
+			merged.AppendAll(appMws)
+			merged.AppendAll(groupMws)
+			merged
+		}
+		let guardedTarget: Handler = (c: ^Context) => {
+			if c.BodyLength() > c.EffectiveBodyLimit() {
+				return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(c.EffectiveBodyLimit()) + " bytes"))
+			}
+			target(c)
+		}
+		let chain = ComposeWebChain(combined, guardedTarget)
+		let outcome = recover { chain(ctx) }
+		match outcome {
+			.Ok(inner) => match inner {
+				.Ok(_) => {}
+				.Err(e) => ApplyErrorToContext(ctx, e, opts.exposeInternalErrors)
+			}
+			.Err(panicMsg) => ApplyPanicToContext(ctx, panicMsg, opts.exposeInternalErrors)
+		}
+	}
+	BuildHttpResponse(ctx)
+}
+
+fun NotFoundTarget() -> Handler {
+	(ctx: ^Context) => {
+		ctx.JsonRaw(404, "{\"error\":\"not found\"}")
+		.Ok(.())
+	}
+}
+
+fun MethodNotAllowedTarget(patternMethods: Map[String, List[String]], fullPattern: String) -> Handler {
+	(ctx: ^Context) => {
+		HeaderSetCI(ctx.ResponseHeaders(), "Allow", BuildAllowHeader(patternMethods, fullPattern))
+		ctx.JsonRaw(405, "{\"error\":\"method not allowed\"}")
+		.Ok(.())
+	}
+}
+
+fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool]) {
+	if patternFallbacks.Has(fullPattern) { return }
+	patternFallbacks.Set(fullPattern, true)
+	let methodsMap = patternMethods
+	let full = fullPattern
+	let target = MethodNotAllowedTarget(methodsMap, full)
+	let groupSnapshot = CloneWebMiddlewares(groupMws)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts)
+	r.Handle("*", pattern, handler)
+}
+
+fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], target: Handler) {
+	let full = WebJoinPattern(prefix, pattern)
+	RecordPatternMethod(patternMethods, full, method)
+	let groupSnapshot = CloneWebMiddlewares(groupMws)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts)
+	r.Handle(method, pattern, handler)
+	EnsureMethodFallback(var r, pattern, full, groupSnapshot, appMws, opts, patternMethods, patternFallbacks)
+}
+
+fun ValidateServerOptions(opts: ServerOptions) -> Unit ! err.GroveError {
+	if opts.maxBodyBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.options", "maxBodyBytes must be > 0"))
+	}
+	if opts.readTimeoutMs <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.options", "readTimeoutMs must be > 0"))
+	}
+	if opts.writeTimeoutMs <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.options", "writeTimeoutMs must be > 0"))
+	}
+	if opts.addr.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.options", "addr must not be empty"))
+	}
+	try opts.limits.Validate()
+	.Ok(.())
+}
+
+fun ParseWebPort(portStr: String) -> ?I64 {
+	if portStr.Len() == 0 || portStr.Len() > 5 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < portStr.Len() {
+		let b = portStr.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		acc = acc * 10 + (b - b'0') as I64
+		i += 1
+	}
+	if acc > WEB_MAX_PORT { return .None }
+	.Some(acc)
+}
+
+fun ParseWebListenAddr(addr: String, op: String) -> net.SocketAddr ! err.GroveError {
+	let s = WebTrimAscii(addr)
+	if s.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, op, "listen address must not be empty"))
+	}
+	if s.ByteAt(0) == b'[' {
+		var closeIdx: I64 = -1
+		var i: I64 = 1
+		for i < s.Len() {
+			if s.ByteAt(i) == b']' {
+				closeIdx = i
+				break
+			}
+			i += 1
+		}
+		if closeIdx <= 1 || closeIdx + 2 >= s.Len() || s.ByteAt(closeIdx + 1) != b':' {
+			return .Err(err.GroveError.New(.InvalidConfig, op, "invalid bracketed IPv6 listen address"))
+		}
+		let ipStr = s.Slice(1, closeIdx)
+		let ip = match net.IpAddr.Parse(ipStr) {
+			.Some(v) => v
+			.None => return .Err(err.GroveError.New(.InvalidConfig, op, "invalid IPv6 listen address: " + ipStr))
+		}
+		if !ip.IsV6() {
+			return .Err(err.GroveError.New(.InvalidConfig, op, "bracketed listen address must be IPv6"))
+		}
+		let port = match ParseWebPort(s.Slice(closeIdx + 2, s.Len())) {
+			.Some(p) => p
+			.None => return .Err(err.GroveError.New(.InvalidConfig, op, "invalid port in listen address"))
+		}
+		return .Ok(net.SocketAddr.New(ip, port as U16))
+	}
+	var colon: I64 = -1
+	var ci: I64 = 0
+	for ci < s.Len() {
+		if s.ByteAt(ci) == b':' {
+			if colon >= 0 {
+				return .Err(err.GroveError.New(.InvalidConfig, op, "unbracketed IPv6 listen address requires brackets"))
+			}
+			colon = ci
+		}
+		ci += 1
+	}
+	if colon <= 0 || colon + 1 >= s.Len() {
+		return .Err(err.GroveError.New(.InvalidConfig, op, "listen address must be host:port"))
+	}
+	let host = s.Slice(0, colon)
+	let port = match ParseWebPort(s.Slice(colon + 1, s.Len())) {
+		.Some(p) => p
+		.None => return .Err(err.GroveError.New(.InvalidConfig, op, "invalid port in listen address"))
+	}
+	if let .Some(sock) = net.SocketAddr.FromHostPort(host, port as U16) {
+		return .Ok(sock)
+	}
+	let addrs = match net.Resolve(host) {
+		.Ok(xs) => xs
+		.Err(e) => return .Err(err.GroveError.New(.Network, op, e.ToString()))
+	}
+	if addrs.Len() == 0 {
+		return .Err(err.GroveError.New(.Network, op, "host did not resolve: " + host))
+	}
+	.Ok(net.SocketAddr.New(addrs[0], port as U16))
+}
+
+fun StaticPrefixPattern(urlPrefix: String) -> String ! err.GroveError {
+	var i: I64 = 0
+	for i < urlPrefix.Len() {
+		let b = urlPrefix.ByteAt(i)
+		if b <= 0x20u8 || b == 0x7fu8 || b == b'*' || b == b':' || b == b'?' || b == b'#' || b == b'\\' {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.static", "invalid static URL prefix"))
+		}
+		i += 1
+	}
+	let norm = router.CleanPath(urlPrefix)
+	if norm == "/" {
+		.Ok("/*rest")
+	} else {
+		.Ok(norm + "/*rest")
+	}
+}
+
+def App {
+	/// Creates an application with default `ServerOptions` (`127.0.0.1:8080`,
+	/// `exposeInternalErrors = false`, 10 MiB body cap).
+	pub fun New() -> App {
+		match App.NewWith(ServerOptions{}) {
+			.Ok(app) => app
+			.Err(_) => panic "grove.web: default ServerOptions must be valid"
+		}
+	}
+
+	/// Creates an application with explicit `ServerOptions`.
+	///
+	/// Returns `.Err(.InvalidConfig)` when `maxBodyBytes`, `readTimeoutMs`, or
+	/// `writeTimeoutMs` is non-positive, when `addr` is empty, or when `limits` fails
+	/// validation.
+	pub fun NewWith(opts: ServerOptions) -> App ! err.GroveError {
+		try ValidateServerOptions(opts)
+		var r = router.Router.New()
+		let mws: List[Middleware] = []
+		let patternMethods: Map[String, List[String]] = [:]
+		let patternFallbacks: Map[String, Bool] = [:]
+		let appMws = mws
+		let notFoundTarget = NotFoundTarget()
+		r.SetNotFound((rctx: router.Context) => RunWebPipeline(rctx, appMws, [], notFoundTarget, opts))
+		.Ok(App{
+			opts: opts
+			r: r
+			mws: mws
+			patternMethods: patternMethods
+			patternFallbacks: patternFallbacks
+		})
+	}
+
+	/// Appends an application-wide middleware (outermost order is registration order).
+	///
+	/// The middleware applies to every route including synthesized `404`/`405` responses.
+	pub fun Use(var self, mw: Middleware) {
+		self.mws.Push(mw)
+	}
+
+	/// Returns a route group scoped to `prefix` with an empty group middleware list.
+	pub fun Group(var self, prefix: String) -> Group {
+		let scoped = self.r.WithPrefix(prefix)
+		Group{
+			r: scoped
+			prefix: WebJoinPattern("/", prefix)
+			mws: []
+			appMws: self.mws
+			patternMethods: self.patternMethods
+			patternFallbacks: self.patternFallbacks
+			opts: self.opts
+		}
+	}
+
+	/// Registers a `GET` route handler.
+	pub fun Get(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `POST` route handler.
+	pub fun Post(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "POST", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `PUT` route handler.
+	pub fun Put(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "PUT", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `PATCH` route handler.
+	pub fun Patch(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "PATCH", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `DELETE` route handler.
+	pub fun Delete(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "DELETE", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Mounts a static directory at `urlPrefix`, serving files under `rootDir` for `GET`/`HEAD`.
+	///
+	/// Returns `.Err(.InvalidConfig)` for malformed prefixes or a symlinked/non-directory
+	/// root and `.Err(.NotFound)` when `rootDir` does not exist. Traversal attempts and
+	/// symbolic links under the root are rejected at request time with `403`; missing files
+	/// and directory requests return `404` without listing; oversized files return `413`.
+	pub fun Static(var self, urlPrefix: String, rootDir: String) -> Unit ! err.GroveError {
+		let pattern = try StaticPrefixPattern(urlPrefix)
+		let root = try ValidateStaticRoot(rootDir)
+		let handler = StaticServeHandler(root)
+		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, handler)
+		.Ok(.())
+	}
+
+	/// Dispatches `req` in memory through the full middleware chain and route table.
+	///
+	/// This zero-port test client exercises identical routing, parsing, body limits,
+	/// error mapping, recovery, and response construction as the real server.
+	pub fun Dispatch(self, req: TestRequest) -> TestResponse {
+		let method = WebAsciiUpper(WebTrimAscii(req.method))
+		let rawPath = if req.path.Len() == 0 { "/" } else { req.path }
+		let headers: Map[String, String] = [:]
+		for k, v in req.headers {
+			headers.Set(k, v)
+		}
+		let body = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
+		let hreq = http.Request{
+			method: method
+			path: rawPath
+			headers: headers
+			body: body
+		}
+		let resp = self.r.Dispatch(hreq)
+		let outHeaders: Map[String, String] = [:]
+		for k, v in resp.headers {
+			outHeaders.Set(k, v)
+		}
+		let emptyOutBody: List[U8] = []
+		let outBody = if resp.body.Len() == 0 { emptyOutBody } else { WebCopyBytes(resp.body.Bytes()) }
+		TestResponse{ status: resp.status; headers: outHeaders; body: outBody }
+	}
+
+	/// Binds the configured listen address and starts a concurrent `std.http.Server`
+	/// (spawning a background accept task), returning a `RunningServer` handle.
+	///
+	/// Supports ephemeral port `0` (`"127.0.0.1:0"`) and bracketed IPv6 (`"[::1]:0"`),
+	/// plus hostnames resolved through `net.Resolve`. `RunningServer.Close()` gracefully
+	/// closes the official server handle and joins the accept loop in `<500 ms`.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun Start(self) -> RunningServer ! err.GroveError {
+		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.start")
+		let httpOpts = http.ServerOptions{
+			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
+			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
+			maxHeaderBytes: self.opts.limits.maxHeaderBytes
+			maxBodyBytes: self.opts.maxBodyBytes
+		}
+		let srv = match http.Server.Bind(sockAddr, httpOpts) {
+			.Ok(s) => s
+			.Err(e) => return .Err(err.GroveError.New(.Network, "web.start", e.ToString()))
+		}
+		let local = srv.LocalAddr()
+		let localStr = local.ToString()
+		let closed = Mutex[Bool].New(false)
+		let r = self.r
+		let serveSrv = srv
+		let task = spawn {
+			let handler = (req: http.Request) => r.Dispatch(req)
+			match serveSrv.Serve(handler) {
+				.Ok(_) => {}
+				.Err(_) => {}
+			}
+			true
+		}
+		.Ok(RunningServer{
+			srv: srv
+			addr: localStr
+			baseUrl: "http://" + localStr
+			closed: closed
+			task: task
+		})
+	}
+
+	/// Binds the configured listen address and serves requests until the listener is closed.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun Serve(self) -> Unit ! err.GroveError {
+		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.serve")
+		let httpOpts = http.ServerOptions{
+			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
+			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
+			maxHeaderBytes: self.opts.limits.maxHeaderBytes
+			maxBodyBytes: self.opts.maxBodyBytes
+		}
+		var srv = match http.Server.Bind(sockAddr, httpOpts) {
+			.Ok(s) => s
+			.Err(e) => return .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
+		}
+		defer {
+			srv.Close()
+		}
+		let r = self.r
+		match srv.Serve((req: http.Request) => r.Dispatch(req)) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
+		}
+	}
+}
+
+def Group {
+	/// Appends middleware to this group (applies only to routes registered in this group
+	/// after the middleware is added).
+	pub fun Use(var self, mw: Middleware) {
+		self.mws.Push(mw)
+	}
+
+	/// Creates a nested group under this group's prefix, inheriting its middleware list.
+	pub fun Group(var self, prefix: String) -> Group {
+		let scoped = self.r.WithPrefix(prefix)
+		Group{
+			r: scoped
+			prefix: WebJoinPattern(self.prefix, prefix)
+			mws: CloneWebMiddlewares(self.mws)
+			appMws: self.appMws
+			patternMethods: self.patternMethods
+			patternFallbacks: self.patternFallbacks
+			opts: self.opts
+		}
+	}
+
+	/// Registers a `GET` route handler inside this group.
+	pub fun Get(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "GET", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `POST` route handler inside this group.
+	pub fun Post(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "POST", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `PUT` route handler inside this group.
+	pub fun Put(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "PUT", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `PATCH` route handler inside this group.
+	pub fun Patch(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "PATCH", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+
+	/// Registers a `DELETE` route handler inside this group.
+	pub fun Delete(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "DELETE", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+	}
+}

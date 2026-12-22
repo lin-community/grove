@@ -1,0 +1,10 @@
+//! Process-threaded internal-error logging helper for `grove.web`.
+
+@file:When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+
+import grove.log
+
+/// Logs an internal server error detail through the default `grove.log` logger.
+fun LogWebInternalError(method: String, path: String, detail: String) {
+	log.Error("internal server error", log.Str("method", method), log.Str("path", path), log.Str("error", detail))
+}

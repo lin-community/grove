@@ -1,0 +1,742 @@
+//! `grove.web` — FastAPI/Flask-style pure-Lin web framework built on
+//! `lin-community/router`, `std.http.Server`, `grove.log`, and strict `std.json`.
+//!
+//! Design highlights:
+//! - Safe defaults: `exposeInternalErrors = false`, a 10 MiB request body hard cap
+//!   returning `413`, strict CORS configuration (wildcard `*` can never combine with
+//!   credentials), and static directory serving that rejects `..`, backslashes, NUL
+//!   bytes, encoded traversal, directory listings, and symlink escapes via `fs.Lstat`.
+//! - Zero-port testing: `App.Dispatch(TestRequest)` runs the complete route table,
+//!   middleware chain, error mapping, and recovery in memory without opening a socket.
+//! - Real server: `App.Start()` binds on `127.0.0.1:0` (or any address) and returns a
+//!   `RunningServer` whose `Close()` closes the official `std.http.Server` handle and
+//!   joins the accept loop in well under 500 ms — even with zero requests.
+//! - Pure Lin only: no FFI, no external packages beyond the pure registry dependency
+//!   `lin-community/router`, zero-copy `String` body storage, and no hard-coded logo assets.
+
+import grove.err
+import grove.limits
+import std.json
+import std.strings
+
+/// Options controlling a `grove.web` application and its built-in HTTP server.
+pub struct ServerOptions {
+	/// Listen address (`"host:port"`). Use port `0` for an ephemeral loopback port.
+	pub addr: String = "127.0.0.1:8080"
+	/// Conservative safety limits shared with the rest of Grove.
+	pub limits: limits.Limits = limits.Limits.Default()
+	/// Hard maximum request body size in bytes (default 10 MiB). Larger requests get `413`.
+	pub maxBodyBytes: I64 = 10_485_760
+	/// Per-connection read timeout in milliseconds.
+	pub readTimeoutMs: I64 = 15_000
+	/// Per-connection write timeout in milliseconds.
+	pub writeTimeoutMs: I64 = 15_000
+	/// When `false` (default) internal errors and panics are hidden from clients and
+	/// logged server-side; when `true` the error detail is included in the response body.
+	pub exposeInternalErrors: Bool = false
+}
+
+/// Strict cross-origin resource sharing configuration.
+///
+/// `allowOrigins` defaults to empty (no cross-origin access). Setting
+/// `allowCredentials = true` together with a wildcard `"*"` origin/method/header is
+/// rejected with `.Err(.InvalidConfig)`; wildcard responses never emit
+/// `Access-Control-Allow-Credentials`.
+pub struct CorsOptions {
+	/// Explicit allowed origins (for example `"https://app.example.com"`), or `["*"]`.
+	pub allowOrigins: List[String] = []
+	/// Allowed methods advertised on preflight responses.
+	pub allowMethods: List[String] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+	/// Allowed request headers advertised on preflight responses.
+	pub allowHeaders: List[String] = ["Content-Type", "Authorization"]
+	/// Whether credentialed cross-origin requests are allowed. Never combined with `"*"`.
+	pub allowCredentials: Bool = false
+	/// Preflight cache lifetime in seconds (must be `>= 0`).
+	pub maxAgeSeconds: I64 = 600
+}
+
+/// Request handler type receiving a shared mutable `Context`.
+pub type Handler = (^Context) -> Unit ! err.GroveError
+
+/// Middleware type receiving the current `Context` and the downstream handler.
+pub type Middleware = (^Context, Handler) -> Unit ! err.GroveError
+
+/// In-memory request description used with `App.Dispatch` for zero-port tests.
+pub struct TestRequest {
+	/// HTTP method (for example `"GET"` or `"POST"`).
+	pub method: String = "GET"
+	/// Request target path and optional query string (for example `"/items/1?x=1"`).
+	pub path: String = "/"
+	/// Request headers (lookup is ASCII case-insensitive).
+	pub headers: Map[String, String] = [:]
+	/// Raw request body bytes.
+	pub body: List[U8] = []
+}
+
+/// In-memory response produced by `App.Dispatch`.
+pub struct TestResponse {
+	/// HTTP status code.
+	pub status: I64
+	/// Response headers.
+	pub headers: Map[String, String]
+	/// Raw response body bytes.
+	pub body: List[U8]
+}
+
+def TestResponse {
+	/// Decodes the response body bytes as UTF-8/raw text.
+	pub fun Text(self) -> String {
+		String.FromBytes(self.body.AsSlice())
+	}
+
+	/// Looks up a response header ASCII case-insensitively.
+	pub fun Header(self, name: String) -> ?String {
+		HeaderGetCI(self.headers, name)
+	}
+}
+
+/// Per-request execution context shared between middleware and handlers.
+///
+/// `Context` is a managed handle to request/response state; copies refer to the same
+/// request, so middleware can store values with `Set`/`Get` and post-process status,
+/// headers, and body after calling the downstream handler.
+pub struct Context {
+	method: String
+	path: String
+	rawQuery: String
+	params: Map[String, String]
+	headers: Map[String, String]
+	body: String
+	bodyLimit: I64
+	vars: ?Map[String, String] = .None
+	status: I64 = 200
+	respHeaders: Map[String, String]
+	respBody: String = ""
+}
+
+// --- Shared internal helpers (used by middleware.lin, static.lin, and app.lin) ---
+
+const WEB_MAX_STATUS: I64 = 599
+const WEB_MIN_STATUS: I64 = 100
+
+fun WebAsciiLower(s: String) -> String {
+	var hasUpper = false
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			hasUpper = true
+			break
+		}
+		i += 1
+	}
+	if !hasUpper { return s }
+	let sb = StringBuilder.WithCapacity(s.Len())
+	i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun WebAsciiUpper(s: String) -> String {
+	var hasLower = false
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'a' && b <= b'z' {
+			hasLower = true
+			break
+		}
+		i += 1
+	}
+	if !hasLower { return s }
+	let sb = StringBuilder.WithCapacity(s.Len())
+	i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'a' && b <= b'z' {
+			sb.AppendByte(b - 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun WebAsciiEqualFold(a: String, b: String) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		var ca = a.ByteAt(i)
+		var cb = b.ByteAt(i)
+		if ca >= b'A' && ca <= b'Z' {
+			ca += 32u8
+		}
+		if cb >= b'A' && cb <= b'Z' {
+			cb += 32u8
+		}
+		if ca != cb { return false }
+		i += 1
+	}
+	true
+}
+
+fun WebTrimAscii(s: String) -> String {
+	var a: I64 = 0
+	var b: I64 = s.Len()
+	for a < b {
+		let c = s.ByteAt(a)
+		if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+			a += 1
+		} else {
+			break
+		}
+	}
+	for b > a {
+		let c = s.ByteAt(b - 1)
+		if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+			b -= 1
+		} else {
+			break
+		}
+	}
+	if a == 0 && b == s.Len() { return s }
+	s[a..b]
+}
+
+/// Returns `true` when `name` is a valid RFC 9110 HTTP token (non-empty header name).
+fun WebIsHeaderName(name: String) -> Bool {
+	let n = name.Len()
+	if n == 0 { return false }
+	var i: I64 = 0
+	for i < n {
+		let b = name.ByteAt(i)
+		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == b'`' || b == b'|' || b == b'~'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` when `value` is safe as an HTTP header value (no CR, LF, NUL, or controls).
+fun WebIsHeaderValue(value: String) -> Bool {
+	var i: I64 = 0
+	for i < value.Len() {
+		let b = value.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b == 0x7fu8 { return false }
+		if b < 0x20u8 && b != b'\t' { return false }
+		i += 1
+	}
+	true
+}
+
+fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
+	for k, v in headers {
+		if WebAsciiEqualFold(k, name) { return .Some(v) }
+	}
+	.None
+}
+
+fun HeaderSetCI(headers: Map[String, String], name: String, value: String) {
+	if headers.Len() == 0 {
+		headers.Set(name, value)
+		return
+	}
+	var hasStale = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) && k != name {
+			hasStale = true
+			break
+		}
+	}
+	if hasStale {
+		let stale: List[String] = []
+		for k, _ in headers {
+			if WebAsciiEqualFold(k, name) && k != name {
+				stale.Push(k)
+			}
+		}
+		for k in stale {
+			_ = headers.Delete(k)
+		}
+	}
+	headers.Set(name, value)
+}
+
+fun HeaderRemoveCI(headers: Map[String, String], name: String) {
+	if headers.Len() == 0 { return }
+	var hasMatch = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			hasMatch = true
+			break
+		}
+	}
+	if !hasMatch { return }
+	let stale: List[String] = []
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			stale.Push(k)
+		}
+	}
+	for k in stale {
+		_ = headers.Delete(k)
+	}
+}
+
+fun WebCopyBytes(src: Slice[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(src.Len())
+	if src.Len() > 0 {
+		out.AppendSlice(src)
+	}
+	out
+}
+
+/// Canonical reason phrase for common HTTP status codes.
+fun WebStatusText(code: I64) -> String {
+	if code == 200 { return "OK" }
+	if code == 201 { return "Created" }
+	if code == 202 { return "Accepted" }
+	if code == 204 { return "No Content" }
+	if code == 206 { return "Partial Content" }
+	if code == 301 { return "Moved Permanently" }
+	if code == 302 { return "Found" }
+	if code == 303 { return "See Other" }
+	if code == 307 { return "Temporary Redirect" }
+	if code == 308 { return "Permanent Redirect" }
+	if code == 400 { return "Bad Request" }
+	if code == 401 { return "Unauthorized" }
+	if code == 403 { return "Forbidden" }
+	if code == 404 { return "Not Found" }
+	if code == 405 { return "Method Not Allowed" }
+	if code == 409 { return "Conflict" }
+	if code == 413 { return "Payload Too Large" }
+	if code == 415 { return "Unsupported Media Type" }
+	if code == 422 { return "Unprocessable Entity" }
+	if code == 429 { return "Too Many Requests" }
+	if code == 431 { return "Request Header Fields Too Large" }
+	if code == 500 { return "Internal Server Error" }
+	if code == 501 { return "Not Implemented" }
+	if code == 502 { return "Bad Gateway" }
+	if code == 503 { return "Service Unavailable" }
+	if code == 504 { return "Gateway Timeout" }
+	if code >= 200 && code < 300 { return "OK" }
+	if code >= 300 && code < 400 { return "Redirect" }
+	if code >= 400 && code < 500 { return "Client Error" }
+	"Server Error"
+}
+
+/// Maps a `GroveErrorKind` to its HTTP status code.
+fun WebStatusForKind(kind: err.GroveErrorKind) -> I64 {
+	match kind {
+		.InvalidInput => 400
+		.Parse => 400
+		.NotFound => 404
+		.LimitExceeded => 413
+		.Timeout => 504
+		.Unsupported => 415
+		_ => 500
+	}
+}
+
+/// Maps a structured error to the HTTP status code used by `App.Dispatch` and `AccessLogMiddleware`.
+fun WebStatusForError(e: err.GroveError) -> I64 {
+	WebStatusForKind(e.kind)
+}
+
+/// Returns the default, information-safe message for an HTTP status code.
+fun WebDefaultErrorMessage(status: I64) -> String {
+	if status == 400 { return "bad request" }
+	if status == 401 { return "unauthorized" }
+	if status == 403 { return "forbidden" }
+	if status == 404 { return "not found" }
+	if status == 405 { return "method not allowed" }
+	if status == 413 { return "payload too large" }
+	if status == 415 { return "unsupported media type" }
+	if status == 429 { return "too many requests" }
+	if status == 504 { return "gateway timeout" }
+	"internal server error"
+}
+
+/// Serializes a single-field JSON error object using strict `std.json`.
+fun WebJsonErrorBody(message: String) -> String {
+	let obj: Map[String, json.JsonValue] = [:]
+	obj.Set("error", json.JsonValue.Str(message))
+	json.JsonValue.Obj(obj).StringifyWith(json.StringifyOptions{ sortKeys: true })
+}
+
+/// Builds an escaped JSON error body; uses a precomputed literal for safe default messages.
+fun WebDefaultErrorBody(status: I64) -> String {
+	let msg = WebDefaultErrorMessage(status)
+	if msg == "bad request" { return "{\"error\":\"bad request\"}" }
+	if msg == "unauthorized" { return "{\"error\":\"unauthorized\"}" }
+	if msg == "forbidden" { return "{\"error\":\"forbidden\"}" }
+	if msg == "not found" { return "{\"error\":\"not found\"}" }
+	if msg == "method not allowed" { return "{\"error\":\"method not allowed\"}" }
+	if msg == "payload too large" { return "{\"error\":\"payload too large\"}" }
+	if msg == "unsupported media type" {
+		return "{\"error\":\"unsupported media type\"}"
+	}
+	if msg == "too many requests" { return "{\"error\":\"too many requests\"}" }
+	if msg == "gateway timeout" { return "{\"error\":\"gateway timeout\"}" }
+	"{\"error\":\"internal server error\"}"
+}
+
+fun WebDecodeQueryComponent(s: String) -> String {
+	var needsWork = false
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'%' || b == b'+' {
+			needsWork = true
+			break
+		}
+		i += 1
+	}
+	if !needsWork { return s }
+	let sb = StringBuilder.WithCapacity(s.Len())
+	i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'+' {
+			sb.AppendByte(b' ')
+			i += 1
+		} else if b == b'%' && i + 2 < s.Len() {
+			let hi = WebHexVal(s.ByteAt(i + 1))
+			let lo = WebHexVal(s.ByteAt(i + 2))
+			if hi >= 0 && lo >= 0 {
+				sb.AppendByte((hi << 4 | lo) as U8)
+				i += 3
+			} else {
+				sb.AppendByte(b)
+				i += 1
+			}
+		} else {
+			sb.AppendByte(b)
+			i += 1
+		}
+	}
+	sb.Build()
+}
+
+fun WebHexVal(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+	if b >= b'a' && b <= b'f' { return 10 + (b - b'a') as I64 }
+	if b >= b'A' && b <= b'F' { return 10 + (b - b'A') as I64 }
+	-1
+}
+
+/// Looks up the first decoded query value for `name` without allocating a map.
+fun LookupWebQuery(rawQuery: String, name: String) -> ?String {
+	if rawQuery.Len() == 0 { return .None }
+	var i: I64 = 0
+	let n = rawQuery.Len()
+	for i < n {
+		var amp = i
+		for amp < n && rawQuery.ByteAt(amp) != b'&' {
+			amp += 1
+		}
+		let part = rawQuery.Slice(i, amp)
+		if part.Len() > 0 {
+			var eq: I64 = -1
+			var k: I64 = 0
+			for k < part.Len() {
+				if part.ByteAt(k) == b'=' {
+					eq = k
+					break
+				}
+				k += 1
+			}
+			let rawKey = if eq >= 0 { part.Slice(0, eq) } else { part }
+			let key = WebDecodeQueryComponent(rawKey)
+			if key == name {
+				if eq >= 0 {
+					return .Some(WebDecodeQueryComponent(part.Slice(eq + 1, part.Len())))
+				}
+				return .Some("")
+			}
+		}
+		i = amp + 1
+	}
+	.None
+}
+
+fun NewWebContext(method: String, path: String, rawQuery: String, params: Map[String, String], headers: Map[String, String], body: String, bodyLimit: I64) -> ^Context {
+	let responseHeaders: Map[String, String] = [:]
+	box Context{
+		method: method
+		path: path
+		rawQuery: rawQuery
+		params: params
+		headers: headers
+		body: body
+		bodyLimit: bodyLimit
+		respHeaders: responseHeaders
+	}
+}
+
+fun ApplyErrorToContext(ctx: ^Context, e: err.GroveError, exposeInternal: Bool) {
+	let status = WebStatusForError(e)
+	let body: String = if status >= 500 && !exposeInternal {
+		LogWebInternalError(ctx.method, ctx.path, e.ToString())
+		if status == 504 {
+			"{\"error\":\"gateway timeout\"}"
+		} else {
+			"{\"error\":\"internal server error\"}"
+		}
+	} else if exposeInternal {
+		let detail = e.ToString()
+		if status >= 500 {
+			LogWebInternalError(ctx.method, ctx.path, detail)
+		}
+		WebJsonErrorBody(detail)
+	} else {
+		WebDefaultErrorBody(status)
+	}
+	(*ctx).status = status
+	HeaderSetCI(ctx.respHeaders, "Content-Type", "application/json; charset=utf-8")
+	(*ctx).respBody = body
+}
+
+fun ApplyPanicToContext(ctx: ^Context, panicMsg: String, exposeInternal: Bool) {
+	let detail = "panic: " + panicMsg
+	LogWebInternalError(ctx.method, ctx.path, detail)
+	let body: String = if exposeInternal { WebJsonErrorBody(detail) } else { "{\"error\":\"internal server error\"}" }
+	(*ctx).status = 500
+	HeaderSetCI(ctx.respHeaders, "Content-Type", "application/json; charset=utf-8")
+	(*ctx).respBody = body
+}
+
+def Context {
+	/// Returns the normalized uppercase request method.
+	pub fun Method(self) -> String {
+		self.method
+	}
+
+	/// Returns the normalized request path (without query string).
+	pub fun Path(self) -> String {
+		self.path
+	}
+
+	/// Returns the decoded path parameter captured by a `:name` or `*name` route segment.
+	///
+	/// Returns `""` when the parameter is absent.
+	pub fun Param(self, name: String) -> String {
+		self.params.GetOr(name, "")
+	}
+
+	/// Looks up decoded query parameter `name`, returning `.None` when absent.
+	pub fun Query(self, name: String) -> ?String {
+		LookupWebQuery(self.rawQuery, name)
+	}
+
+	/// Returns query parameter `name`, or `fallback` when absent.
+	pub fun QueryOr(self, name: String, fallback: String) -> String {
+		match self.Query(name) {
+			.Some(v) => v
+			.None => fallback
+		}
+	}
+
+	/// Looks up request header `name` ASCII case-insensitively, returning `.None` when absent.
+	pub fun Header(self, name: String) -> ?String {
+		HeaderGetCI(self.headers, name)
+	}
+
+	/// Returns raw request body bytes.
+	///
+	/// Returns `.Err(.LimitExceeded)` when the body exceeds the effective body limit
+	/// (`ServerOptions.maxBodyBytes` or a tighter `BodyLimitMiddleware`).
+	pub fun BodyBytes(self) -> List[U8] ! err.GroveError {
+		if self.body.Len() > self.bodyLimit {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(self.bodyLimit) + " bytes"))
+		}
+		.Ok(WebCopyBytes(self.body.Bytes()))
+	}
+
+	/// Returns the request body decoded as text.
+	pub fun BodyText(self) -> String ! err.GroveError {
+		if self.body.Len() > self.bodyLimit {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(self.bodyLimit) + " bytes"))
+		}
+		.Ok(self.body)
+	}
+
+	/// Strictly parses the request body as RFC 8259 JSON (`std.json.JsonValue.Parse`).
+	///
+	/// Duplicate keys, trailing commas, raw control bytes, and trailing garbage are rejected
+	/// with `.Err(.Parse)`.
+	pub fun BodyJson(self) -> json.JsonValue ! err.GroveError {
+		let text = try self.BodyText()
+		match json.JsonValue.Parse(text) {
+			.Ok(v) => .Ok(v)
+			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "web.body_json", "invalid JSON request body", e.ToString()))
+		}
+	}
+
+	/// Stores a request-scoped value visible to downstream handlers and outer middleware.
+	pub fun Set(var self, key: String, val: String) {
+		match self.vars {
+			.Some(m) => m.Set(key, val)
+			.None => {
+				let m: Map[String, String] = [:]
+				m.Set(key, val)
+				self.vars = .Some(m)
+			}
+		}
+	}
+
+	/// Retrieves a request-scoped value set with `Set`.
+	pub fun Get(self, key: String) -> ?String {
+		match self.vars {
+			.Some(m) => m.Get(key)
+			.None => .None
+		}
+	}
+
+	/// Sets a response header, replacing any existing value with the same ASCII case-insensitive name.
+	///
+	/// Returns `.Err(.InvalidInput)` for invalid header names or values containing CR, LF, NUL,
+	/// or other control bytes (response-splitting protection).
+	pub fun SetHeader(var self, name: String, value: String) -> Unit ! err.GroveError {
+		if !WebIsHeaderName(name) {
+			return .Err(err.GroveError.New(.InvalidInput, "web.header.name", "invalid header name"))
+		}
+		if !WebIsHeaderValue(value) {
+			return .Err(err.GroveError.New(.InvalidInput, "web.header.value", "invalid header value"))
+		}
+		HeaderSetCI(self.respHeaders, name, value)
+		.Ok(.())
+	}
+
+	/// Sets the response status code (clamped to `100..599`).
+	pub fun Status(var self, code: I64) {
+		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {
+			self.status = 500
+		} else {
+			self.status = code
+		}
+	}
+
+	/// Writes a plain-text response (`text/plain; charset=utf-8`).
+	pub fun Text(var self, code: I64, text: String) {
+		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {
+			self.status = 500
+		} else {
+			self.status = code
+		}
+		HeaderSetCI(self.respHeaders, "Content-Type", "text/plain; charset=utf-8")
+		self.respBody = text
+	}
+
+	/// Writes an HTML response (`text/html; charset=utf-8`).
+	pub fun Html(var self, code: I64, html: String) {
+		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {
+			self.status = 500
+		} else {
+			self.status = code
+		}
+		HeaderSetCI(self.respHeaders, "Content-Type", "text/html; charset=utf-8")
+		self.respBody = html
+	}
+
+	/// Serializes `val` with strict `std.json` and writes a JSON response (`application/json`).
+	pub fun Json(var self, code: I64, val: json.JsonValue) {
+		// `StringifyWith` is infallible (non-finite floats and excess depth become `null`),
+		// producing strict RFC 8259 output compatible with strict `JsonValue.Parse`.
+		self.JsonRaw(code, val.StringifyWith(json.StringifyOptions{}))
+	}
+
+	/// Writes pre-serialized JSON text with a JSON content type.
+	pub fun JsonRaw(var self, code: I64, rawJson: String) {
+		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {
+			self.status = 500
+		} else {
+			self.status = code
+		}
+		HeaderSetCI(self.respHeaders, "Content-Type", "application/json; charset=utf-8")
+		self.respBody = rawJson
+	}
+
+	/// Writes raw bytes with the given `contentType`.
+	pub fun Bytes(var self, code: I64, contentType: String, data: List[U8]) {
+		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {
+			self.status = 500
+		} else {
+			self.status = code
+		}
+		if contentType.Len() > 0 && WebIsHeaderValue(contentType) {
+			HeaderSetCI(self.respHeaders, "Content-Type", contentType)
+		}
+		self.respBody = if data.Len() == 0 { "" } else { String.FromBytes(data.AsSlice()) }
+	}
+
+	/// Sends a redirect (`code` must be in `300..399`) with a validated `Location` header.
+	///
+	/// Returns `.Err(.InvalidInput)` for an invalid status code or a location containing
+	/// CR, LF, NUL, or control characters.
+	pub fun Redirect(var self, code: I64, location: String) -> Unit ! err.GroveError {
+		if code < 300 || code > 399 {
+			return .Err(err.GroveError.New(.InvalidInput, "web.redirect", "redirect status must be in 300..399"))
+		}
+		if location.Len() == 0 || !WebIsHeaderValue(location) {
+			return .Err(err.GroveError.New(.InvalidInput, "web.redirect", "invalid redirect location"))
+		}
+		self.status = code
+		HeaderSetCI(self.respHeaders, "Location", location)
+		HeaderRemoveCI(self.respHeaders, "Content-Type")
+		self.respBody = ""
+		.Ok(.())
+	}
+
+	/// Writes an empty `204 No Content` response.
+	pub fun NoContent(var self) {
+		self.status = 204
+		HeaderRemoveCI(self.respHeaders, "Content-Type")
+		HeaderRemoveCI(self.respHeaders, "Content-Length")
+		self.respBody = ""
+	}
+
+	// --- Internal accessors used by middleware and the app pipeline ---
+
+	fun CurrentStatus(self) -> I64 {
+		self.status
+	}
+
+	fun BodyLength(self) -> I64 {
+		self.body.Len()
+	}
+
+	fun EffectiveBodyLimit(self) -> I64 {
+		self.bodyLimit
+	}
+
+	fun SetBodyLimit(var self, limit: I64) {
+		if limit >= 0 && limit < self.bodyLimit {
+			self.bodyLimit = limit
+		}
+	}
+
+	fun ResponseHeaders(self) -> Map[String, String] {
+		self.respHeaders
+	}
+
+	fun ResponseBody(self) -> String {
+		self.respBody
+	}
+
+	fun HeaderValue(self, name: String) -> String {
+		match HeaderGetCI(self.headers, name) {
+			.Some(v) => v
+			.None => ""
+		}
+	}
+}
