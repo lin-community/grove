@@ -81,6 +81,67 @@ fun ImgCopyImage(src: Image) -> Image {
 	}
 }
 
+/// Shared bounds-checked raw pixel write used by `Image` and `Canvas`.
+fun ImgSetPixelAt(pixels: List[U8], width: I64, height: I64, x: I64, y: I64, c: Color) {
+	if x < 0 || y < 0 || x >= width || y >= height { return }
+	let idx = (y * width + x) * 4
+	pixels[idx] = c.r
+	pixels[idx + 1] = c.g
+	pixels[idx + 2] = c.b
+	pixels[idx + 3] = c.a
+}
+
+/// Shared bounds-checked Porter-Duff SrcOver blend used by `Image` and `Canvas`.
+fun ImgBlendPixelAt(pixels: List[U8], width: I64, height: I64, x: I64, y: I64, c: Color) {
+	if x < 0 || y < 0 || x >= width || y >= height { return }
+	let idx = (y * width + x) * 4
+	let sa = c.a as I64
+	if sa <= 0 { return }
+	if sa >= 255 {
+		pixels[idx] = c.r
+		pixels[idx + 1] = c.g
+		pixels[idx + 2] = c.b
+		pixels[idx + 3] = c.a
+		return
+	}
+	let da = pixels[idx + 3] as I64
+	if da <= 0 {
+		pixels[idx] = c.r
+		pixels[idx + 1] = c.g
+		pixels[idx + 2] = c.b
+		pixels[idx + 3] = c.a
+		return
+	}
+	let sr = c.r as I64
+	let sg = c.g as I64
+	let sb = c.b as I64
+	let dr = pixels[idx] as I64
+	let dg = pixels[idx + 1] as I64
+	let db = pixels[idx + 2] as I64
+	let invSa = 255 - sa
+	if da >= 255 {
+		let r = (sr * sa + dr * invSa + 127) / 255
+		let g = (sg * sa + dg * invSa + 127) / 255
+		let b = (sb * sa + db * invSa + 127) / 255
+		pixels[idx] = ImgClampU8(r)
+		pixels[idx + 1] = ImgClampU8(g)
+		pixels[idx + 2] = ImgClampU8(b)
+		pixels[idx + 3] = 255 as U8
+		return
+	}
+	let outA255 = sa * 255 + da * invSa
+	if outA255 <= 0 { return }
+	let half = outA255 / 2
+	let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
+	let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
+	let b = (sb * sa * 255 + db * da * invSa + half) / outA255
+	let a = (outA255 + 127) / 255
+	pixels[idx] = ImgClampU8(r)
+	pixels[idx + 1] = ImgClampU8(g)
+	pixels[idx + 2] = ImgClampU8(b)
+	pixels[idx + 3] = ImgClampU8(a)
+}
+
 fun ImgValidateLimits(lim: limits.Limits, op: String) -> Unit ! err.GroveError {
 	if lim.maxBytes <= 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, op, "maxBytes must be > 0"))
@@ -191,12 +252,7 @@ def Image {
 
 	/// Writes `c` at `(x, y)`; out-of-bounds coordinates are ignored.
 	pub fun SetPixel(var self, x: I64, y: I64, c: Color) {
-		if x < 0 || y < 0 || x >= self.width || y >= self.height { return }
-		let idx = (y * self.width + x) * 4
-		self.pixels[idx] = c.r
-		self.pixels[idx + 1] = c.g
-		self.pixels[idx + 2] = c.b
-		self.pixels[idx + 3] = c.a
+		ImgSetPixelAt(self.pixels, self.width, self.height, x, y, c)
 	}
 
 	/// Porter-Duff SrcOver blends `c` over the pixel at `(x, y)`; out-of-bounds is ignored.
@@ -206,53 +262,7 @@ def Image {
 	/// - opaque dst: `(src * sa + dst * (255 - sa) + 127) / 255`.
 	/// - translucent dst: weighted by `outA = sa * 255 + da * (255 - sa)` with half-up rounding.
 	pub fun BlendPixel(var self, x: I64, y: I64, c: Color) {
-		if x < 0 || y < 0 || x >= self.width || y >= self.height { return }
-		let idx = (y * self.width + x) * 4
-		let sa = c.a as I64
-		if sa <= 0 { return }
-		if sa >= 255 {
-			self.pixels[idx] = c.r
-			self.pixels[idx + 1] = c.g
-			self.pixels[idx + 2] = c.b
-			self.pixels[idx + 3] = c.a
-			return
-		}
-		let da = self.pixels[idx + 3] as I64
-		if da <= 0 {
-			self.pixels[idx] = c.r
-			self.pixels[idx + 1] = c.g
-			self.pixels[idx + 2] = c.b
-			self.pixels[idx + 3] = c.a
-			return
-		}
-		let sr = c.r as I64
-		let sg = c.g as I64
-		let sb = c.b as I64
-		let dr = self.pixels[idx] as I64
-		let dg = self.pixels[idx + 1] as I64
-		let db = self.pixels[idx + 2] as I64
-		let invSa = 255 - sa
-		if da >= 255 {
-			let r = (sr * sa + dr * invSa + 127) / 255
-			let g = (sg * sa + dg * invSa + 127) / 255
-			let b = (sb * sa + db * invSa + 127) / 255
-			self.pixels[idx] = ImgClampU8(r)
-			self.pixels[idx + 1] = ImgClampU8(g)
-			self.pixels[idx + 2] = ImgClampU8(b)
-			self.pixels[idx + 3] = 255 as U8
-			return
-		}
-		let outA255 = sa * 255 + da * invSa
-		if outA255 <= 0 { return }
-		let half = outA255 / 2
-		let r = (sr * sa * 255 + dr * da * invSa + half) / outA255
-		let g = (sg * sa * 255 + dg * da * invSa + half) / outA255
-		let b = (sb * sa * 255 + db * da * invSa + half) / outA255
-		let a = (outA255 + 127) / 255
-		self.pixels[idx] = ImgClampU8(r)
-		self.pixels[idx + 1] = ImgClampU8(g)
-		self.pixels[idx + 2] = ImgClampU8(b)
-		self.pixels[idx + 3] = ImgClampU8(a)
+		ImgBlendPixelAt(self.pixels, self.width, self.height, x, y, c)
 	}
 
 	/// Extracts the sub-rectangle `[x, x + w) x [y, y + h)` into a new image.
@@ -394,23 +404,31 @@ def Image {
 
 	/// Returns a copy with `[x, x + w) x [y, y + h)` filled with `c` (SrcOver, clipped).
 	pub fun FillRect(self, x: I64, y: I64, w: I64, h: I64, c: Color) -> Image {
-		ImgFillRect(self, x, y, w, h, c)
+		var cv = Canvas.FromImage(self)
+		cv.FillRect(x, y, w, h, c)
+		ImgCanvasIntoImage(var cv)
 	}
 
 	/// Draws an inward rectangle border of width `thickness` (SrcOver, clipped).
 	pub fun DrawRect(self, x: I64, y: I64, w: I64, h: I64, thickness: I64, c: Color) -> Image {
-		ImgDrawRect(self, x, y, w, h, thickness, c)
+		var cv = Canvas.FromImage(self)
+		cv.DrawRect(x, y, w, h, thickness, c)
+		ImgCanvasIntoImage(var cv)
 	}
 
 	/// Draws a 1px integer Bresenham line clipped to the image (SrcOver).
 	pub fun DrawLine(self, x0: I64, y0: I64, x1: I64, y1: I64, c: Color) -> Image {
-		ImgDrawLine(self, x0, y0, x1, y1, c)
+		var cv = Canvas.FromImage(self)
+		cv.DrawLine(x0, y0, x1, y1, c)
+		ImgCanvasIntoImage(var cv)
 	}
 
 	/// Draws a 1px midpoint circle outline centered at `(cx, cy)` (SrcOver, clipped).
 	/// A negative radius is a no-op; radius 0 paints the center pixel.
 	pub fun DrawCircle(self, cx: I64, cy: I64, radius: I64, c: Color) -> Image {
-		ImgDrawCircle(self, cx, cy, radius, c)
+		var cv = Canvas.FromImage(self)
+		cv.DrawCircle(cx, cy, radius, c)
+		ImgCanvasIntoImage(var cv)
 	}
 }
 

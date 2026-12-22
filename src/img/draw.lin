@@ -1,7 +1,8 @@
-//! Shape rasterization over RGBA8 `Image` values (no font dependency in v0.1.0).
+//! Shape rasterization helpers and immutable `Image` drawing wrappers.
 //!
-//! Drawing operations are functional: each returns a new `Image` copy and blends
-//! pixels with Porter-Duff SrcOver (`Image.BlendPixel`) while clipping to bounds.
+//! All rasterization lives on the in-place `Canvas`; immutable `Image` methods
+//! copy once into a `Canvas`, draw, then transfer the result into a new `Image`,
+//! keeping the original `Image` unchanged and sharing a single implementation.
 
 fun ImgRoundToI64(v: F64) -> I64 {
 	if v >= 0.0 {
@@ -26,242 +27,41 @@ fun ImgLineOutCode(x: F64, y: F64, xmin: F64, ymin: F64, xmax: F64, ymax: F64) -
 	code
 }
 
-fun ImgFillRect(base: Image, x: I64, y: I64, w: I64, h: I64, c: Color) -> Image {
-	var out = ImgCopyImage(base)
-	if w <= 0 || h <= 0 { return out }
-	let right = ImgSafeAdd(x, w)
-	let bottom = ImgSafeAdd(y, h)
-	if right <= 0 || bottom <= 0 || x >= base.width || y >= base.height {
-		return out
-	}
-	let x0 = if x < 0 { 0 } else { x }
-	let y0 = if y < 0 { 0 } else { y }
-	let x1 = if right > base.width { base.width } else { right }
-	let y1 = if bottom > base.height { base.height } else { bottom }
-	var py: I64 = y0
-	for py < y1 {
-		var px: I64 = x0
-		for px < x1 {
-			out.BlendPixel(px, py, c)
-			px += 1
-		}
-		py += 1
-	}
-	out
-}
-
-fun ImgDrawRect(base: Image, x: I64, y: I64, w: I64, h: I64, thickness: I64, c: Color) -> Image {
-	var out = ImgCopyImage(base)
-	if w <= 0 || h <= 0 || thickness <= 0 { return out }
-	let right = ImgSafeAdd(x, w)
-	let bottom = ImgSafeAdd(y, h)
-	if right <= 0 || bottom <= 0 || x >= base.width || y >= base.height {
-		return out
-	}
-	let x0 = if x < 0 { 0 } else { x }
-	let y0 = if y < 0 { 0 } else { y }
-	let x1 = if right > base.width { base.width } else { right }
-	let y1 = if bottom > base.height { base.height } else { bottom }
-	let maxDim = ImgMaxI64(w, h)
-	let t = if thickness > maxDim { maxDim } else { thickness }
-	var py: I64 = y0
-	for py < y1 {
-		var px: I64 = x0
-		for px < x1 {
-			let dLeft = ImgSafeSub(px, x)
-			let dRight = ImgSafeSub(ImgSafeSub(right, 1), px)
-			let dTop = ImgSafeSub(py, y)
-			let dBottom = ImgSafeSub(ImgSafeSub(bottom, 1), py)
-			if dLeft < t || dRight < t || dTop < t || dBottom < t {
-				out.BlendPixel(px, py, c)
-			}
-			px += 1
-		}
-		py += 1
-	}
-	out
-}
-
-fun ImgDrawLine(base: Image, x0: I64, y0: I64, x1: I64, y1: I64, c: Color) -> Image {
-	var out = ImgCopyImage(base)
-	if y0 == y1 {
-		if y0 < 0 || y0 >= base.height { return out }
-		var lx = ImgMinI64(x0, x1)
-		var rx = ImgMaxI64(x0, x1)
-		if rx < 0 || lx >= base.width { return out }
-		if lx < 0 {
-			lx = 0
-		}
-		if rx >= base.width {
-			rx = base.width - 1
-		}
-		var px = lx
-		for px <= rx {
-			out.BlendPixel(px, y0, c)
-			px += 1
-		}
-		return out
-	}
-	if x0 == x1 {
-		if x0 < 0 || x0 >= base.width { return out }
-		var ty = ImgMinI64(y0, y1)
-		var by = ImgMaxI64(y0, y1)
-		if by < 0 || ty >= base.height { return out }
-		if ty < 0 {
-			ty = 0
-		}
-		if by >= base.height {
-			by = base.height - 1
-		}
-		var py = ty
-		for py <= by {
-			out.BlendPixel(x0, py, c)
-			py += 1
-		}
-		return out
+def Image {
+	/// Returns a copy with a filled disc of integer `radius` at `(cx, cy)` (SrcOver, clipped).
+	/// A negative radius is a no-op; radius 0 blends the center pixel.
+	pub fun FillCircle(self, cx: I64, cy: I64, radius: I64, c: Color) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.FillCircle(cx, cy, radius, c)
+		ImgCanvasIntoImage(var cv)
 	}
 
-	let xmin: F64 = 0.0
-	let ymin: F64 = 0.0
-	let xmax: F64 = (base.width - 1) as F64
-	let ymax: F64 = (base.height - 1) as F64
-	var ax = x0 as F64
-	var ay = y0 as F64
-	var bx = x1 as F64
-	var by = y1 as F64
-	var codeA = ImgLineOutCode(ax, ay, xmin, ymin, xmax, ymax)
-	var codeB = ImgLineOutCode(bx, by, xmin, ymin, xmax, ymax)
-	var accepted = false
-	var iter: I64 = 0
-	for iter < 8 {
-		if codeA == 0 && codeB == 0 {
-			accepted = true
-			break
-		}
-		if codeA & codeB != 0 { return out }
-		let code = if codeA != 0 { codeA } else { codeB }
-		var ix = ax
-		var iy = ay
-		if code & 8 != 0 {
-			if by - ay == 0.0 { return out }
-			ix = ax + (bx - ax) * (ymin - ay) / (by - ay)
-			iy = ymin
-		} else if code & 4 != 0 {
-			if by - ay == 0.0 { return out }
-			ix = ax + (bx - ax) * (ymax - ay) / (by - ay)
-			iy = ymax
-		} else if code & 2 != 0 {
-			if bx - ax == 0.0 { return out }
-			iy = ay + (by - ay) * (xmax - ax) / (bx - ax)
-			ix = xmax
-		} else {
-			if bx - ax == 0.0 { return out }
-			iy = ay + (by - ay) * (xmin - ax) / (bx - ax)
-			ix = xmin
-		}
-		if code == codeA {
-			ax = ix
-			ay = iy
-			codeA = ImgLineOutCode(ax, ay, xmin, ymin, xmax, ymax)
-		} else {
-			bx = ix
-			by = iy
-			codeB = ImgLineOutCode(bx, by, xmin, ymin, xmax, ymax)
-		}
-		iter += 1
+	/// Returns a copy with a filled rounded rectangle (SrcOver, clipped).
+	/// `radius` is clamped to `[0, min(w, h) / 2]`; negative radii act as 0.
+	pub fun FillRoundedRect(self, x: I64, y: I64, w: I64, h: I64, radius: I64, c: Color) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.FillRoundedRect(x, y, w, h, radius, c)
+		ImgCanvasIntoImage(var cv)
 	}
-	if !accepted { return out }
-	let cx0 = ImgClampI64(ImgRoundToI64(ax), 0, base.width - 1)
-	let cy0 = ImgClampI64(ImgRoundToI64(ay), 0, base.height - 1)
-	let cx1 = ImgClampI64(ImgRoundToI64(bx), 0, base.width - 1)
-	let cy1 = ImgClampI64(ImgRoundToI64(by), 0, base.height - 1)
-	var cx = cx0
-	var cy = cy0
-	let dx = ImgAbsI64(cx1 - cx0)
-	let sx = if cx0 < cx1 { 1 } else { -1 }
-	let dy = -ImgAbsI64(cy1 - cy0)
-	let sy = if cy0 < cy1 { 1 } else { -1 }
-	var err = dx + dy
-	for true {
-		out.BlendPixel(cx, cy, c)
-		if cx == cx1 && cy == cy1 { break }
-		let e2 = err * 2
-		if e2 >= dy {
-			err += dy
-			cx += sx
-		}
-		if e2 <= dx {
-			err += dx
-			cy += sy
-		}
-	}
-	out
-}
 
-fun ImgDrawCircle(base: Image, cx: I64, cy: I64, radius: I64, c: Color) -> Image {
-	var out = ImgCopyImage(base)
-	if radius < 0 { return out }
-	if radius == 0 {
-		out.BlendPixel(cx, cy, c)
-		return out
+	/// Returns a copy with a smooth 4-channel linear gradient filled rect (SrcOver, clipped).
+	pub fun FillLinearGradient(self, x: I64, y: I64, w: I64, h: I64, start: Color, end: Color, horizontal: Bool) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.FillLinearGradient(x, y, w, h, start, end, horizontal)
+		ImgCanvasIntoImage(var cv)
 	}
-	if ImgSafeAdd(cx, radius) < 0 || ImgSafeSub(cx, radius) >= base.width || ImgSafeAdd(cy, radius) < 0 || ImgSafeSub(cy, radius) >= base.height {
-		return out
+
+	/// Returns a copy with a Xiaolin Wu anti-aliased line (SrcOver, clipped).
+	pub fun DrawLineAA(self, x0: F64, y0: F64, x1: F64, y1: F64, c: Color) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.DrawLineAA(x0, y0, x1, y1, c)
+		ImgCanvasIntoImage(var cv)
 	}
-	if radius > 65536 {
-		// Bounded fallback for huge radii: test canvas pixels against the 1px ring.
-		let rF = radius as F64
-		let inner = rF - 0.5
-		let outer = rF + 0.5
-		let inner2 = inner * inner
-		let outer2 = outer * outer
-		var py: I64 = 0
-		for py < base.height {
-			let dy = py as F64 - cy as F64
-			var px: I64 = 0
-			for px < base.width {
-				let dx = px as F64 - cx as F64
-				let d2 = dx * dx + dy * dy
-				if d2 >= inner2 && d2 <= outer2 {
-					out.BlendPixel(px, py, c)
-				}
-				px += 1
-			}
-			py += 1
-		}
-		return out
+
+	/// Returns a copy with a distance-field anti-aliased circle outline (SrcOver, clipped).
+	pub fun DrawCircleAA(self, cx: F64, cy: F64, radius: F64, c: Color) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.DrawCircleAA(cx, cy, radius, c)
+		ImgCanvasIntoImage(var cv)
 	}
-	var x: I64 = 0
-	var y = radius
-	var d = 1 - radius
-	for x <= y {
-		if x == 0 {
-			out.BlendPixel(cx, ImgSafeAdd(cy, y), c)
-			out.BlendPixel(cx, ImgSafeSub(cy, y), c)
-			out.BlendPixel(ImgSafeAdd(cx, y), cy, c)
-			out.BlendPixel(ImgSafeSub(cx, y), cy, c)
-		} else if x == y {
-			out.BlendPixel(ImgSafeAdd(cx, x), ImgSafeAdd(cy, y), c)
-			out.BlendPixel(ImgSafeSub(cx, x), ImgSafeAdd(cy, y), c)
-			out.BlendPixel(ImgSafeAdd(cx, x), ImgSafeSub(cy, y), c)
-			out.BlendPixel(ImgSafeSub(cx, x), ImgSafeSub(cy, y), c)
-		} else {
-			out.BlendPixel(ImgSafeAdd(cx, x), ImgSafeAdd(cy, y), c)
-			out.BlendPixel(ImgSafeSub(cx, x), ImgSafeAdd(cy, y), c)
-			out.BlendPixel(ImgSafeAdd(cx, x), ImgSafeSub(cy, y), c)
-			out.BlendPixel(ImgSafeSub(cx, x), ImgSafeSub(cy, y), c)
-			out.BlendPixel(ImgSafeAdd(cx, y), ImgSafeAdd(cy, x), c)
-			out.BlendPixel(ImgSafeSub(cx, y), ImgSafeAdd(cy, x), c)
-			out.BlendPixel(ImgSafeAdd(cx, y), ImgSafeSub(cy, x), c)
-			out.BlendPixel(ImgSafeSub(cx, y), ImgSafeSub(cy, x), c)
-		}
-		if d < 0 {
-			d += 2 * x + 3
-		} else {
-			d += 2 * (x - y) + 5
-			y -= 1
-		}
-		x += 1
-	}
-	out
 }

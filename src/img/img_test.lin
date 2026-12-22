@@ -936,3 +936,436 @@ fun TestImageOpenWithRejectsInvalidLimits(t: ^testing.Test) {
 	t.Equal(T_ExpectImageErr(t, OpenWith(filePath, limits.Limits{ maxImagePixels: 0 }), "open maxImagePixels 0").kind, err.GroveErrorKind.InvalidConfig)
 	T_RemoveTempDir(t, dir)
 }
+
+// --- U-2 Canvas, AA primitives and immutable image wrappers ---
+
+fun T_ExpectCanvasErr(t: ^testing.Test, r: Canvas ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error but succeeded")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_CanvasOrFail(t: ^testing.Test, w: I64, h: I64, bg: Color, label: String) -> Canvas {
+	match Canvas.New(w, h, bg) {
+		.Ok(cv) => cv
+		.Err(e) => {
+			t.Fail(label + ": " + e.ToString())
+			Canvas{
+				width: 1
+				height: 1
+				pixels: [0 as U8, 0 as U8, 0 as U8, 0 as U8]
+				consumed: true
+			}
+		}
+	}
+}
+
+fun T_CanvasPixel(t: ^testing.Test, cv: Canvas, x: I64, y: I64) -> Color {
+	if x < 0 || y < 0 || x >= cv.width || y >= cv.height {
+		t.Fail("canvas pixel (" + I64ToString(x) + ", " + I64ToString(y) + ") out of bounds")
+		return Color.Transparent()
+	}
+	let idx = (y * cv.width + x) * 4
+	Color{
+		r: cv.pixels[idx]
+		g: cv.pixels[idx + 1]
+		b: cv.pixels[idx + 2]
+		a: cv.pixels[idx + 3]
+	}
+}
+
+fun T_CanvasAssertPixel(t: ^testing.Test, cv: Canvas, x: I64, y: I64, r: U8, g: U8, b: U8, a: U8, label: String) {
+	T_AssertColor(t, T_CanvasPixel(t, cv, x, y), r, g, b, a, label)
+}
+
+@Test
+fun TestCanvasNewLimitsAndInvariant(t: ^testing.Test) {
+	let lim = limits.Limits.Default()
+	t.Equal(T_ExpectCanvasErr(t, Canvas.New(0, 4, Color.Black()), "canvas zero width").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.New(4, 0, Color.Black()), "canvas zero height").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.New(-1, 4, Color.Black()), "canvas negative width").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(8193, 1, Color.Black(), lim), "canvas over maxImageDim").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(1, 8193, Color.Black(), lim), "canvas over maxImageDim height").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(8192, 2049, Color.Black(), lim), "canvas over maxImagePixels").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(1, 1, Color.Black(), limits.Limits{ maxBytes: 0 }), "canvas invalid maxBytes").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(1, 1, Color.Black(), limits.Limits{ maxImageDim: 0 }), "canvas invalid maxImageDim").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(1, 1, Color.Black(), limits.Limits{ maxImagePixels: 0 }), "canvas invalid maxImagePixels").kind, err.GroveErrorKind.InvalidConfig)
+
+	let small = limits.Limits{ maxImageDim: 4; maxImagePixels: 12 }
+	let cv = match Canvas.NewWith(4, 3, Color.Rgba(1 as U8, 2 as U8, 3 as U8, 4 as U8), small) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("canvas exact limits should succeed: " + e.ToString())
+			Canvas{
+				width: 1
+				height: 1
+				pixels: [0 as U8, 0 as U8, 0 as U8, 0 as U8]
+				consumed: true
+			}
+		}
+	}
+	t.Equal(cv.Width(), 4)
+	t.Equal(cv.Height(), 3)
+	t.Equal(cv.pixels.Len(), 48)
+	T_CanvasAssertPixel(t, cv, 3, 2, 1 as U8, 2 as U8, 3 as U8, 4 as U8, "canvas background fill")
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(5, 2, Color.Black(), small), "canvas custom maxImageDim").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(4, 4, Color.Black(), small), "canvas custom maxImagePixels").kind, err.GroveErrorKind.LimitExceeded)
+
+	let hugeLim = limits.Limits{
+		maxImageDim: 9223372036854775807
+		maxImagePixels: 9223372036854775807
+	}
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(9223372036854775807, 2, Color.Black(), hugeLim), "canvas huge width").kind, err.GroveErrorKind.LimitExceeded)
+	t.Equal(T_ExpectCanvasErr(t, Canvas.NewWith(4, 2305843009213693952, Color.Black(), hugeLim), "canvas byte overflow").kind, err.GroveErrorKind.LimitExceeded)
+
+	// Canvas.Overlay clips and blends with SrcOver; out-of-canvas offsets are safe.
+	let overlayImg = T_Make2x2(t)
+	var cvOv = T_CanvasOrFail(t, 4, 4, Color.Black(), "canvas overlay")
+	cvOv.Overlay(overlayImg, -1, -1)
+	let ovImg = match cvOv.ToImage() {
+		.Ok(i) => i
+		.Err(e) => {
+			t.Fail("canvas overlay ToImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	T_AssertPixel(t, ovImg, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "canvas overlay clipped BR of 2x2")
+	T_AssertPixel(t, ovImg, 1, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "canvas overlay untouched")
+}
+
+@Test
+fun TestCanvasBatch200ShapesOn1024x1024(t: ^testing.Test) {
+	var cv = T_CanvasOrFail(t, 1024, 1024, Color.Black(), "batch canvas")
+	cv.FillRect(0, 0, 8, 8, Color.White())
+	var i: I64 = 0
+	for i < 200 {
+		let x = i * 37 % 940 + 20
+		let y = i * 53 % 940 + 20
+		let mode = i % 10
+		if mode == 0 {
+			cv.FillRect(x, y, 12, 12, Color.Rgba(200 as U8, 100 as U8, 50 as U8, 128 as U8))
+		} else if mode == 1 {
+			cv.DrawRect(x, y, 20, 16, 2, Color.Rgb(10 as U8, 200 as U8, 30 as U8))
+		} else if mode == 2 {
+			cv.DrawLine(x, y, x + 30, y + 15, Color.White())
+		} else if mode == 3 {
+			cv.FillCircle(x, y, 5, Color.Blue())
+		} else if mode == 4 {
+			cv.DrawCircle(x, y, 7, Color.Red())
+		} else if mode == 5 {
+			cv.FillRoundedRect(x, y, 24, 18, 5, Color.Rgba(100 as U8, 150 as U8, 220 as U8, 200 as U8))
+		} else if mode == 6 {
+			cv.FillLinearGradient(x, y, 30, 10, Color.Black(), Color.White(), true)
+		} else if mode == 7 {
+			cv.DrawLineAA(x as F64, y as F64, (x + 25) as F64, (y + 11) as F64, Color.Green())
+		} else if mode == 8 {
+			cv.DrawCircleAA(x as F64, y as F64, 8.0, Color.White())
+		} else {
+			cv.SetPixel(x, y, Color.Red())
+			cv.BlendPixel(x + 1, y, Color.Rgba(255 as U8, 0 as U8, 0 as U8, 128 as U8))
+		}
+		i += 1
+	}
+	cv.SetPixel(1023, 1023, Color.White())
+	let img = match cv.IntoImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("batch IntoImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Equal(img.Width(), 1024)
+	t.Equal(img.Height(), 1024)
+	t.Equal(img.Pixels().Len(), 1024 * 1024 * 4)
+	T_AssertPixel(t, img, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "batch top-left marker preserved")
+	T_AssertPixel(t, img, 1023, 1023, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "batch bottom-right marker")
+	t.Equal(T_ExpectImageErr(t, cv.IntoImage(), "batch double IntoImage").kind, err.GroveErrorKind.InvalidInput)
+}
+
+@Test
+fun TestCanvasIntoImageConsumedPreventsAliasing(t: ^testing.Test) {
+	let src = T_Make2x2(t)
+	var cv = Canvas.FromImage(src)
+	// Editing the canvas does not mutate the source image (FromImage copies).
+	cv.SetPixel(0, 0, Color.White())
+	T_AssertPixel(t, src, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "FromImage copied source pixels")
+
+	// IntoImage transfers pixels and consumes the canvas.
+	let img = match cv.IntoImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("IntoImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	T_AssertPixel(t, img, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "IntoImage carries edited pixel")
+
+	// Consumed canvas drawing is a safe no-op and cannot alias the immutable image.
+	cv.SetPixel(0, 0, Color.Red())
+	cv.BlendPixel(0, 0, Color.Red())
+	cv.FillRect(0, 0, 2, 2, Color.Red())
+	cv.DrawCircle(1, 1, 1, Color.Green())
+	cv.DrawLineAA(0.0, 0.0, 2.0, 2.0, Color.Blue())
+	cv.DrawCircleAA(1.0, 1.0, 1.0, Color.Blue())
+	cv.FillRoundedRect(0, 0, 2, 2, 1, Color.Red())
+	cv.FillLinearGradient(0, 0, 2, 2, Color.Red(), Color.Blue(), true)
+	T_AssertPixel(t, img, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "consumed canvas draws do not mutate image")
+	T_AssertPixel(t, img, 1, 1, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "consumed canvas image intact")
+
+	// Repeated IntoImage and ToImage on a consumed canvas fail with InvalidInput.
+	t.Equal(T_ExpectImageErr(t, cv.IntoImage(), "repeated IntoImage").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(T_ExpectImageErr(t, cv.ToImage(), "ToImage after consumed").kind, err.GroveErrorKind.InvalidInput)
+
+	// ToImage returns an isolated copy and does not consume the canvas.
+	var cv2 = T_CanvasOrFail(t, 2, 2, Color.Black(), "toimage canvas")
+	cv2.SetPixel(0, 0, Color.White())
+	let snap = match cv2.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("ToImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	T_AssertPixel(t, snap, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "ToImage snapshot")
+	cv2.SetPixel(0, 0, Color.Red())
+	T_AssertPixel(t, snap, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "ToImage snapshot isolated from later edits")
+	let snap2 = match cv2.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("second ToImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	T_AssertPixel(t, snap2, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "ToImage reflects later edits")
+}
+
+@Test
+fun TestFillRoundedRectNoDoubleBlendSeam(t: ^testing.Test) {
+	var cv = T_CanvasOrFail(t, 16, 16, Color.Black(), "rounded seam")
+	let fill = Color.Rgba(255 as U8, 0 as U8, 0 as U8, 128 as U8)
+	cv.FillRoundedRect(0, 0, 16, 16, 4, fill)
+	// Single SrcOver blend over opaque black: r = (255*128 + 127) / 255 = 128.
+	T_CanvasAssertPixel(t, cv, 8, 8, 128 as U8, 0 as U8, 0 as U8, 255 as U8, "rounded body blended once")
+	T_CanvasAssertPixel(t, cv, 1, 1, 128 as U8, 0 as U8, 0 as U8, 255 as U8, "rounded corner interior blended once")
+	T_CanvasAssertPixel(t, cv, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "rounded corner outside untouched")
+
+	// Every pixel must be either background or the exact single-blend color.
+	var py: I64 = 0
+	for py < 16 {
+		var px: I64 = 0
+		for px < 16 {
+			let pc = T_CanvasPixel(t, cv, px, py)
+			let isBg = pc.r == 0 as U8 && pc.g == 0 as U8 && pc.b == 0 as U8 && pc.a == 255 as U8
+			let isBlend = pc.r == 128 as U8 && pc.g == 0 as U8 && pc.b == 0 as U8 && pc.a == 255 as U8
+			t.Assert(isBg || isBlend, "rounded rect pixel (" + I64ToString(px) + ", " + I64ToString(py) + ") must not be double-blended")
+			px += 1
+		}
+		py += 1
+	}
+
+	// Negative radius behaves as 0 (sharp square).
+	var cvNeg = T_CanvasOrFail(t, 8, 8, Color.Black(), "rounded negative")
+	cvNeg.FillRoundedRect(0, 0, 8, 8, -5, Color.White())
+	T_CanvasAssertPixel(t, cvNeg, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "negative radius sharp corner")
+	T_CanvasAssertPixel(t, cvNeg, 7, 7, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "negative radius far corner")
+
+	// Zero radius also sharp.
+	var cvZero = T_CanvasOrFail(t, 8, 8, Color.Black(), "rounded zero")
+	cvZero.FillRoundedRect(0, 0, 8, 8, 0, Color.White())
+	T_CanvasAssertPixel(t, cvZero, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "zero radius sharp corner")
+
+	// Radius clamp to min(w, h)/2 == 4.
+	var cvBig = T_CanvasOrFail(t, 8, 8, Color.Black(), "rounded big radius")
+	cvBig.FillRoundedRect(0, 0, 8, 8, 100, Color.White())
+	T_CanvasAssertPixel(t, cvBig, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "clamped radius cuts corner")
+	T_CanvasAssertPixel(t, cvBig, 4, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "clamped radius center")
+	var cvR4 = T_CanvasOrFail(t, 8, 8, Color.Black(), "rounded radius 4")
+	cvR4.FillRoundedRect(0, 0, 8, 8, 4, Color.White())
+	var y: I64 = 0
+	for y < 8 {
+		var x: I64 = 0
+		for x < 8 {
+			t.Assert(T_CanvasPixel(t, cvBig, x, y).Equals(T_CanvasPixel(t, cvR4, x, y)), "radius 100 must clamp equal radius 4")
+			x += 1
+		}
+		y += 1
+	}
+}
+
+@Test
+fun TestDrawLineAAAndCircleAAExtremesAndNaN(t: ^testing.Test) {
+	let zero: F64 = 0.0
+	let nanv = zero / zero
+	let infv = 1.0 / zero
+	let ninfv = -1.0 / zero
+
+	// Basic Xiaolin Wu horizontal AA line: y=2.5 splits coverage 50/50 across rows 2 and 3.
+	var cvLine = T_CanvasOrFail(t, 32, 32, Color.Black(), "aa line")
+	cvLine.DrawLineAA(2.0, 2.5, 28.0, 2.5, Color.White())
+	T_CanvasAssertPixel(t, cvLine, 10, 2, 128 as U8, 128 as U8, 128 as U8, 255 as U8, "aa line upper coverage")
+	T_CanvasAssertPixel(t, cvLine, 10, 3, 128 as U8, 128 as U8, 128 as U8, 255 as U8, "aa line lower coverage")
+	T_CanvasAssertPixel(t, cvLine, 10, 4, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "aa line outside black")
+	let ep = T_CanvasPixel(t, cvLine, 2, 2)
+	t.Assert(ep.r > 0 as U8 && ep.r < 255 as U8, "aa line endpoint partial coverage")
+	// Clipped extreme horizontal line crosses canvas without huge loop.
+	var cvClip = T_CanvasOrFail(t, 32, 32, Color.Black(), "aa clip")
+	cvClip.DrawLineAA(-1000.0, 16.0, 1000.0, 16.0, Color.White())
+	T_CanvasAssertPixel(t, cvClip, 16, 16, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "aa clipped horizontal center")
+
+	// Basic AA circle: center opaque, cardinal edge half coverage, outside black.
+	var cvCirc = T_CanvasOrFail(t, 32, 32, Color.Black(), "aa circle")
+	cvCirc.DrawCircleAA(16.0, 16.0, 10.0, Color.White())
+	T_CanvasAssertPixel(t, cvCirc, 16, 16, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "aa circle center")
+	T_CanvasAssertPixel(t, cvCirc, 24, 16, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "aa circle interior")
+	T_CanvasAssertPixel(t, cvCirc, 28, 16, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "aa circle outside")
+	let edge = T_CanvasPixel(t, cvCirc, 26, 16)
+	t.Assert(edge.r > 0 as U8 && edge.r < 255 as U8, "aa circle edge is smooth partial coverage")
+
+	// NaN/Inf/negative radius must be safe no-ops.
+	var cvNaN = T_CanvasOrFail(t, 8, 8, Color.Black(), "aa nan")
+	let before = match cvNaN.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("nan canvas snapshot failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	cvNaN.DrawLineAA(nanv, 0.0, 4.0, 4.0, Color.White())
+	cvNaN.DrawLineAA(0.0, 0.0, infv, 4.0, Color.White())
+	cvNaN.DrawLineAA(0.0, ninfv, 4.0, 4.0, Color.White())
+	cvNaN.DrawLineAA(4.0, 4.0, nanv, nanv, Color.White())
+	cvNaN.DrawCircleAA(nanv, 4.0, 2.0, Color.White())
+	cvNaN.DrawCircleAA(4.0, 4.0, nanv, Color.White())
+	cvNaN.DrawCircleAA(4.0, 4.0, infv, Color.White())
+	cvNaN.DrawCircleAA(4.0, 4.0, ninfv, Color.White())
+	cvNaN.DrawCircleAA(4.0, 4.0, -1.0, Color.White())
+	let after = match cvNaN.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("nan canvas ToImage failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Assert(T_BytesEqual(before.Pixels(), after.Pixels()), "NaN/Inf/negative AA draws are safe no-ops")
+
+	// Extreme finite coordinates/radius clip and stay bounded.
+	var cvExtLine = T_CanvasOrFail(t, 8, 8, Color.Black(), "ext line")
+	cvExtLine.DrawLineAA(-1000000000.0, -1000000000.0, 1000000000.0, 1000000000.0, Color.White())
+	let mid = T_CanvasPixel(t, cvExtLine, 3, 3)
+	t.Assert(mid.r > 0 as U8, "extreme diagonal line clips through canvas")
+	var cvFarLine = T_CanvasOrFail(t, 8, 8, Color.Black(), "far line")
+	cvFarLine.DrawLineAA(-1000000000.0, -1000000000.0, -100000000.0, -100000000.0, Color.White())
+	let farLineSnap = match cvFarLine.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("far line snapshot failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Assert(T_BytesEqual(farLineSnap.Pixels(), before.Pixels()), "completely off-canvas AA line is a no-op")
+	var cvHugeCircle = T_CanvasOrFail(t, 8, 8, Color.Black(), "huge circle")
+	cvHugeCircle.DrawCircleAA(4.0, 4.0, 1000000000.0, Color.White())
+	T_CanvasAssertPixel(t, cvHugeCircle, 0, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "huge AA circle covers canvas without hang")
+	T_CanvasAssertPixel(t, cvHugeCircle, 7, 7, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "huge AA circle far corner")
+	var cvFarCircle = T_CanvasOrFail(t, 8, 8, Color.Black(), "far circle")
+	cvFarCircle.DrawCircleAA(1000000000.0, 4.0, 1.0, Color.White())
+	let farCircleSnap = match cvFarCircle.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("far circle snapshot failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Assert(T_BytesEqual(farCircleSnap.Pixels(), before.Pixels()), "off-canvas AA circle is a no-op")
+
+	// FillLinearGradient: w/h <= 0 no-op, w==1/h==1 guards, smooth 4-channel interpolation.
+	var cvGrad = T_CanvasOrFail(t, 4, 4, Color.Black(), "gradient")
+	let gradBefore = match cvGrad.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("gradient snapshot failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	cvGrad.FillLinearGradient(0, 0, 0, 4, Color.White(), Color.Red(), true)
+	cvGrad.FillLinearGradient(0, 0, 4, -2, Color.White(), Color.Red(), false)
+	cvGrad.FillLinearGradient(0, 0, -3, -3, Color.White(), Color.Red(), true)
+	let gradNoop = match cvGrad.ToImage() {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("gradient noop snapshot failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	t.Assert(T_BytesEqual(gradBefore.Pixels(), gradNoop.Pixels()), "gradient w/h<=0 is no-op")
+
+	cvGrad.FillLinearGradient(0, 0, 4, 4, Color.Black(), Color.White(), true)
+	T_CanvasAssertPixel(t, cvGrad, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient horizontal start")
+	T_CanvasAssertPixel(t, cvGrad, 3, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "gradient horizontal end")
+	let g1 = T_CanvasPixel(t, cvGrad, 1, 0)
+	let g2 = T_CanvasPixel(t, cvGrad, 2, 0)
+	t.Assert(g1.r > 0 as U8 && g1.r < g2.r && g2.r < 255 as U8, "gradient horizontal monotonic interpolation")
+
+	var cvGradV = T_CanvasOrFail(t, 4, 4, Color.Black(), "gradient vertical")
+	cvGradV.FillLinearGradient(0, 0, 4, 4, Color.Black(), Color.White(), false)
+	T_CanvasAssertPixel(t, cvGradV, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient vertical start")
+	T_CanvasAssertPixel(t, cvGradV, 0, 3, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "gradient vertical end")
+	let gv1 = T_CanvasPixel(t, cvGradV, 2, 1)
+	t.Assert(gv1.r > 0 as U8 && gv1.r < 255 as U8, "gradient vertical interpolation")
+
+	var cvGrad1 = T_CanvasOrFail(t, 4, 4, Color.Black(), "gradient w1")
+	cvGrad1.FillLinearGradient(0, 0, 1, 4, Color.Red(), Color.Blue(), true)
+	T_CanvasAssertPixel(t, cvGrad1, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient w==1 start guard")
+	T_CanvasAssertPixel(t, cvGrad1, 0, 3, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient w==1 no division by zero")
+	T_CanvasAssertPixel(t, cvGrad1, 1, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient w==1 outside untouched")
+	var cvGradH1 = T_CanvasOrFail(t, 4, 4, Color.Black(), "gradient h1")
+	cvGradH1.FillLinearGradient(0, 0, 4, 1, Color.Red(), Color.Blue(), false)
+	T_CanvasAssertPixel(t, cvGradH1, 0, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient h==1 start guard")
+	T_CanvasAssertPixel(t, cvGradH1, 3, 0, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient h==1 no division by zero")
+	T_CanvasAssertPixel(t, cvGradH1, 0, 1, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "gradient h==1 outside untouched")
+
+	// Canvas.FillCircle / DrawCircle behavior.
+	var cvFill = T_CanvasOrFail(t, 16, 16, Color.Black(), "fill circle")
+	cvFill.FillCircle(8, 8, 3, Color.White())
+	T_CanvasAssertPixel(t, cvFill, 8, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "canvas FillCircle center")
+	T_CanvasAssertPixel(t, cvFill, 11, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "canvas FillCircle edge")
+	T_CanvasAssertPixel(t, cvFill, 12, 8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "canvas FillCircle outside")
+	var cvCircle = T_CanvasOrFail(t, 16, 16, Color.Black(), "canvas circle outline")
+	cvCircle.DrawCircle(8, 8, 3, Color.White())
+	T_CanvasAssertPixel(t, cvCircle, 8, 8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "canvas DrawCircle hollow center")
+	T_CanvasAssertPixel(t, cvCircle, 8, 11, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "canvas DrawCircle cardinal")
+	T_CanvasAssertPixel(t, cvCircle, 11, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "canvas DrawCircle cardinal right")
+	var cvDot = T_CanvasOrFail(t, 8, 8, Color.Black(), "canvas circle dot")
+	cvDot.DrawCircle(5, 5, 0, Color.Red())
+	cvDot.DrawCircle(5, 5, -2, Color.Blue())
+	T_CanvasAssertPixel(t, cvDot, 5, 5, 255 as U8, 0 as U8, 0 as U8, 255 as U8, "canvas DrawCircle radius 0 paints center")
+
+	// Immutable Image convenience wrappers return new images and leave originals intact.
+	let baseImg = match Image.New(16, 16, Color.Black()) {
+		.Ok(im) => im
+		.Err(e) => {
+			t.Fail("base image failed: " + e.ToString())
+			T_FallbackImage()
+		}
+	}
+	let iFill = baseImg.FillCircle(8, 8, 3, Color.White())
+	T_AssertPixel(t, iFill, 8, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Image.FillCircle pixel")
+	T_AssertPixel(t, baseImg, 8, 8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.FillCircle non-mutating")
+	let iRound = baseImg.FillRoundedRect(0, 0, 8, 8, 2, Color.White())
+	T_AssertPixel(t, iRound, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.FillRoundedRect corner")
+	T_AssertPixel(t, iRound, 4, 4, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Image.FillRoundedRect center")
+	T_AssertPixel(t, baseImg, 4, 4, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.FillRoundedRect non-mutating")
+	let iGrad = baseImg.FillLinearGradient(0, 0, 8, 8, Color.Black(), Color.White(), true)
+	T_AssertPixel(t, iGrad, 7, 0, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Image.FillLinearGradient end")
+	T_AssertPixel(t, baseImg, 7, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.FillLinearGradient non-mutating")
+	let iAA = baseImg.DrawLineAA(2.0, 2.5, 12.0, 2.5, Color.White())
+	T_AssertPixel(t, iAA, 7, 2, 128 as U8, 128 as U8, 128 as U8, 255 as U8, "Image.DrawLineAA pixel")
+	T_AssertPixel(t, baseImg, 7, 2, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawLineAA non-mutating")
+	let iCAA = baseImg.DrawCircleAA(8.0, 8.0, 4.0, Color.White())
+	T_AssertPixel(t, iCAA, 8, 8, 255 as U8, 255 as U8, 255 as U8, 255 as U8, "Image.DrawCircleAA center")
+	T_AssertPixel(t, baseImg, 8, 8, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawCircleAA non-mutating")
+}
