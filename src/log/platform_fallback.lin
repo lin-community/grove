@@ -1,0 +1,15 @@
+//! Fallback helpers for `grove.log` on targets without `HAS_PROCESS`.
+
+@file:When(!BuildTarget.HAS_PROCESS)
+
+import std.io
+
+/// Returns `true` when ANSI color is allowed (no process environment on this target).
+fun ColorFromEnv() -> Bool {
+	true
+}
+
+/// Returns `io.Discard` on targets without standard error streams.
+fun DefaultStderrWriter() -> dyn io.Writer {
+	io.Discard.New()
+}

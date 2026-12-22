@@ -1,0 +1,51 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.io
+import std.testing
+
+fun T_BenchLogger(opts: LogOptions) -> Logger {
+	match Logger.NewWithWriter(opts, io.Discard.New()) {
+		.Ok(logger) => logger
+		.Err(_) => panic "log bench: NewWithWriter failed"
+	}
+}
+
+/// Hot disabled-level path: must stay < 50 ns and 0 allocations/op.
+@Bench
+fun BenchLogDisabledLevelFastPath(b: ^testing.Bench) {
+	let logger = T_BenchLogger(LogOptions{ level: .Warn; format: .Pretty; color: false })
+	let field = Str("k", "v")
+	b.Iter(() => { logger.Debug("disabled", field) })
+}
+
+/// Structured NDJSON hot path with prebuilt fields (isolates formatting + sink path).
+@Bench
+fun BenchLogJsonStructured(b: ^testing.Bench) {
+	let logger = T_BenchLogger(LogOptions{ level: .Info; format: .Json; color: false })
+	let msg = "request completed"
+	let method = Str("method", "GET")
+	let path = Str("path", "/api/items")
+	let status = Int("status", 200)
+	let latency = Float("latency_ms", 1.25)
+	let cached = Bool("cached", false)
+	b.Iter(() => { logger.Info(msg, method, path, status, latency, cached) })
+}
+
+/// Full structured NDJSON path including per-call field constructors.
+@Bench
+fun BenchLogJsonStructuredWithFieldBuild(b: ^testing.Bench) {
+	let logger = T_BenchLogger(LogOptions{ level: .Info; format: .Json; color: false })
+	b.Iter(() => { logger.Info("request completed", Str("method", "GET"), Str("path", "/api/items"), Int("status", 200), Float("latency_ms", 1.25), Bool("cached", false)) })
+}
+
+@Bench
+fun BenchLogPrettyStructured(b: ^testing.Bench) {
+	let logger = T_BenchLogger(LogOptions{ level: .Info; format: .Pretty; color: true })
+	let msg = "request completed"
+	let method = Str("method", "GET")
+	let path = Str("path", "/api/items")
+	let status = Int("status", 200)
+	let latency = Float("latency_ms", 1.25)
+	let cached = Bool("cached", false)
+	b.Iter(() => { logger.Info(msg, method, path, status, latency, cached) })
+}

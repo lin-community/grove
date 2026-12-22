@@ -1,0 +1,19 @@
+//! Process-environment helpers for `grove.log` on OS targets with `HAS_PROCESS`.
+
+@file:When(BuildTarget.HAS_PROCESS)
+
+import std.io
+import std.os
+
+/// Returns `true` when ANSI color is allowed by the `NO_COLOR` convention.
+fun ColorFromEnv() -> Bool {
+	match os.LookupEnv("NO_COLOR") {
+		.Some(v) => v.Len() == 0
+		.None => true
+	}
+}
+
+/// Returns a writer sink attached to process standard error.
+fun DefaultStderrWriter() -> dyn io.Writer {
+	os.Stderr.New()
+}
