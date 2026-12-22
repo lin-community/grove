@@ -966,6 +966,7 @@ def App {
 	}
 
 	/// Runs the app with `argv` writing to process stdout and returns the exit code.
+	@When(BuildTarget.HAS_PROCESS)
 	pub fun RunArgs(self, argv: List[String], handler: (Matches) -> I64 ! err.GroveError) -> I64 {
 		var out = os.Stdout.New()
 		let code = self.RunArgsWith(argv, var out, handler)

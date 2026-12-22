@@ -58,7 +58,7 @@ def Image {
 		ImgCanvasIntoImage(var cv)
 	}
 
-	/// Returns a copy with a distance-field anti-aliased circle outline (SrcOver, clipped).
+	/// Returns a copy with a filled anti-aliased disc using a distance field (SrcOver, clipped).
 	pub fun DrawCircleAA(self, cx: F64, cy: F64, radius: F64, c: Color) -> Image {
 		var cv = Canvas.FromImage(self)
 		cv.DrawCircleAA(cx, cy, radius, c)

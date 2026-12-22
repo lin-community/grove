@@ -581,7 +581,7 @@ def Canvas {
 		}
 	}
 
-	/// Draws a distance-field anti-aliased circle outline with smooth edge coverage.
+	/// Draws a filled anti-aliased disc using a distance field with smooth edge coverage.
 	/// Non-finite values and `radius <= 0` are safe no-ops; the loop is bounded by
 	/// the clipped bounding box so huge radii/centers never hang.
 	pub fun DrawCircleAA(var self, cx: F64, cy: F64, radius: F64, c: Color) {

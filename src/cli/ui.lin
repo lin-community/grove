@@ -317,6 +317,27 @@ fun UiReadLine[R](var r: R) -> String ! err.GroveError where R: io.Reader {
 	.Ok(line)
 }
 
+struct FlushingStdout {}
+
+def FlushingStdout {
+	fun New() -> FlushingStdout {
+		FlushingStdout{}
+	}
+}
+
+@When(BuildTarget.HAS_PROCESS)
+def FlushingStdout: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		var out = os.Stdout.New()
+		let n = match out.Write(data) {
+			.Ok(n) => n
+			.Err(e) => return .Err(e)
+		}
+		os.FlushStdout()
+		.Ok(n)
+	}
+}
+
 /// Writes `question` (with the default hint when non-empty), reads one line from `r`, and
 /// returns the trimmed answer or `defaultVal` on an empty line / EOF.
 pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) -> String ! err.GroveError where R: io.Reader, W: io.Writer {
@@ -394,32 +415,29 @@ pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w:
 	.Ok(idx - 1)
 }
 
-/// Writes `question` to stdout, reads one line from stdin, flushes stdout, and returns the answer.
+/// Writes `question` to stdout (flushed before waiting on stdin), reads one line from stdin,
+/// and returns the answer.
 @When(BuildTarget.HAS_PROCESS)
 pub fun Ask(question: String, defaultVal: String) -> String ! err.GroveError {
 	var r = os.Stdin.New()
-	var w = os.Stdout.New()
-	let res = AskWith(question, defaultVal, var r, var w)
-	os.FlushStdout()
-	res
+	var w = FlushingStdout.New()
+	AskWith(question, defaultVal, var r, var w)
 }
 
-/// Writes a yes/no question to stdout, reads one line from stdin, flushes, and returns the answer.
+/// Writes a yes/no question to stdout (flushed before waiting on stdin), reads one line from
+/// stdin, and returns the answer.
 @When(BuildTarget.HAS_PROCESS)
 pub fun Confirm(question: String, defaultYes: Bool) -> Bool ! err.GroveError {
 	var r = os.Stdin.New()
-	var w = os.Stdout.New()
-	let res = ConfirmWith(question, defaultYes, var r, var w)
-	os.FlushStdout()
-	res
+	var w = FlushingStdout.New()
+	ConfirmWith(question, defaultYes, var r, var w)
 }
 
-/// Writes a numbered menu to stdout, reads an index from stdin, flushes, and returns the 0-based index.
+/// Writes a numbered menu to stdout (flushed before waiting on stdin), reads an index from
+/// stdin, and returns the 0-based index.
 @When(BuildTarget.HAS_PROCESS)
 pub fun Select(question: String, items: List[String]) -> I64 ! err.GroveError {
 	var r = os.Stdin.New()
-	var w = os.Stdout.New()
-	let res = SelectWith(question, items, var r, var w)
-	os.FlushStdout()
-	res
+	var w = FlushingStdout.New()
+	SelectWith(question, items, var r, var w)
 }

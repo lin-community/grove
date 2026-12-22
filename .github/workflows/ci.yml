@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in http img crypto testing archive; do
+          for m in http img crypto testing archive cli; do
             echo "==> race src/$m"
             lin test --no-cache --race "src/$m"
           done
