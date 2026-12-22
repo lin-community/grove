@@ -466,3 +466,33 @@ fun TestTmplContextImmutableWithChainNoAliasing(t: ^testing.Test) {
 	t.Equal(T_Render(t, "{{ v }}|{{ items.0 }}|{{ m.a }}", withList, "list source"), "val|x|", "list source not mutated")
 	t.Equal(T_Render(t, "{{ k }}", withMap, "map source missing k"), "", "new context has no unrelated keys")
 }
+
+@Test
+fun TestTmplValueFromStrMapFromMapFromList(t: ^testing.Test) {
+	// FromStrMap: renders keys as template variables, HTML escaping preserved.
+	let sm: Map[String, String] = ["name": "Grove", "raw": "<script>alert(1)</script>"]
+	let strObj = Value.FromStrMap(sm)
+	let ctx = Context.New().WithValue("user", strObj)
+	t.Equal(T_Render(t, "{{ user.name }}|{{ user.raw }}", ctx, "FromStrMap escape"), "Grove|&lt;script&gt;alert(1)&lt;/script&gt;", "FromStrMap escaping")
+	let safeCtx = ctx.WithStr("unused", "x")
+	t.Equal(T_Render(t, "{{ user.raw | safe }}", safeCtx, "FromStrMap safe"), "<script>alert(1)</script>", "FromStrMap safe filter")
+
+	// Empty map/list round trip.
+	let emptyObj = Value.FromStrMap([:])
+	t.Equal(ValueLen(emptyObj), 0, "empty FromStrMap len")
+	let emptyList = Value.FromList([])
+	t.Equal(ValueLen(emptyList), 0, "empty FromList len")
+
+	// FromMap nested object and FromList array of rows.
+	let inner: Map[String, Value] = ["n": .Int(7), "ok": .Bool(true)]
+	let meta = Value.FromMap(inner)
+	let row1: Map[String, Value] = ["name": .Str("alpha"), "count": .Int(2)]
+	let row2: Map[String, Value] = ["name": .Str("beta"), "count": .Int(5)]
+	let rows = Value.FromList([Value.FromMap(row1), Value.FromMap(row2), .Str("tail")])
+	let ctx2 = Context.New().WithValue("meta", meta).WithValue("rows", rows)
+	t.Equal(T_Render(t, "{{ meta.n }}:{{ meta.ok }}|{% for r in rows %}{% if r.name %}{{ r.name }}={{ r.count }};{% else %}{{ r }};{% endif %}{% endfor %}", ctx2, "FromMap/FromList loop"), "7:true|alpha=2;beta=5;tail;", "FromMap/FromList rendering")
+
+	// Existing Context.WithMap/WithList APIs remain compatible.
+	let legacy = Context.New().WithMap("m", inner).WithList("xs", [.Str("a"), .Int(1)])
+	t.Equal(T_Render(t, "{{ m.n }}{{ xs.0 }}{{ xs.1 }}", legacy, "legacy context chain"), "7a1", "legacy context APIs unchanged")
+}

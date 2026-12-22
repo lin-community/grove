@@ -132,6 +132,16 @@ fun CliExpectSelectErr(t: ^testing.Test, r: I64 ! err.GroveError, label: String)
 	}
 }
 
+fun CliOkMatches(t: ^testing.Test, r: Matches ! err.GroveError, label: String) -> Matches {
+	match r {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(label + ": unexpected error: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
 fun CliOkStr(t: ^testing.Test, r: String ! err.GroveError, label: String) -> String {
 	match r {
 		.Ok(v) => v
@@ -1231,4 +1241,85 @@ fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
 
 	let cRunArgs = app.RunArgs(["--port", "9"], CliRunPortCodeHandler)
 	t.Equal(cRunArgs, 9)
+}
+
+fun CliOutPortHandler(m: Matches, var w: CliTestWriter) -> I64 ! err.GroveError {
+	let text = "port=" + m.StrOr("port", "0") + "\n"
+	match io.WriteString(var w, text) {
+		.Ok(_) => .Ok(11)
+		.Err(e) => .Err(err.GroveError.New(.Io, "cli.test", e.ToString()))
+	}
+}
+
+fun CliOutErrHandler2(m: Matches, var w: CliTestWriter) -> I64 ! err.GroveError {
+	.Err(err.GroveError.New(.InvalidInput, "cli.test", "boom out"))
+}
+
+@Test
+fun TestCliMatchesProvidedExplicitVsDefault(t: ^testing.Test) {
+	let app = App.New("tool", "1.0.0", "Provided test").Flag(FlagSpec{
+		name: "format"
+		short: "f"
+		kind: .Str
+		defaultVal: "targz"
+		help: "Format"
+	}).Flag(FlagSpec{
+		name: "verbose"
+		short: "v"
+		kind: .Bool
+		help: "Verbose"
+	})
+	let defaults = CliOkMatches(t, app.ParseArgs([]), "defaults")
+	t.Assert(!defaults.Provided("format"), "default value must not count as provided")
+	t.Equal(defaults.StrOr("format", ""), "targz")
+	t.Assert(!defaults.Provided("verbose"), "unset bool not provided")
+	t.Assert(!defaults.Provided("missing"), "unknown flag not provided")
+
+	let explicitEq = CliOkMatches(t, app.ParseArgs(["--format=targz"]), "explicit eq default")
+	t.Assert(explicitEq.Provided("format"), "explicit --format=targz provided")
+	t.Equal(explicitEq.StrOr("format", ""), "targz")
+
+	let explicitShort = CliOkMatches(t, app.ParseArgs(["-f", "zip"]), "explicit short")
+	t.Assert(explicitShort.Provided("format"), "explicit -f provided")
+	t.Equal(explicitShort.StrOr("format", ""), "zip")
+
+	let explicitBool = CliOkMatches(t, app.ParseArgs(["-v"]), "explicit bool")
+	t.Assert(explicitBool.Provided("verbose"), "explicit -v provided")
+	t.Assert(explicitBool.Bool("verbose"), "explicit -v true")
+
+	let negated = CliOkMatches(t, app.ParseArgs(["--no-verbose"]), "explicit negated bool")
+	t.Assert(negated.Provided("verbose"), "explicit --no-verbose provided")
+	t.Assert(!negated.Bool("verbose"), "negated false")
+}
+
+@Test
+fun TestCliRunArgsWithOutWriterSharing(t: ^testing.Test) {
+	let app = App.New("tool", "1.2.3", "Runner out test").Flag(FlagSpec{
+		name: "port"
+		short: "p"
+		kind: .Int
+		defaultVal: "8080"
+		help: "Port"
+	})
+	var wOk = CliTestWriter.New()
+	let cOk = app.RunArgsWithOut(["--port", "7"], var wOk, CliOutPortHandler)
+	t.Equal(cOk, 11)
+	t.Equal(wOk.Output(), "port=7\n")
+
+	var wParse = CliTestWriter.New()
+	let cParse = app.RunArgsWithOut(["--unknown"], var wParse, CliOutPortHandler)
+	t.Equal(cParse, 2)
+	t.Assert(ansi.Strip(wParse.Output()).Contains("unknown flag: --unknown"))
+
+	var wHelp = CliTestWriter.New()
+	let cHelp = app.RunArgsWithOut(["--help"], var wHelp, CliOutPortHandler)
+	t.Equal(cHelp, 0)
+	t.Equal(ansi.Strip(wHelp.Output()), app.HelpText())
+
+	var wErr = CliTestWriter.New()
+	let cErr = app.RunArgsWithOut(["--port", "7"], var wErr, CliOutErrHandler2)
+	t.Equal(cErr, 1)
+	let errOut = ansi.Strip(wErr.Output())
+	t.Assert(errOut.Contains("boom out"))
+	t.Assert(errOut.Contains("✘ "))
 }

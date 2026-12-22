@@ -4,6 +4,8 @@
 //! copy once into a `Canvas`, draw, then transfer the result into a new `Image`,
 //! keeping the original `Image` unchanged and sharing a single implementation.
 
+import font
+
 fun ImgRoundToI64(v: F64) -> I64 {
 	if v >= 0.0 {
 		(v + 0.5) as I64
@@ -63,5 +65,22 @@ def Image {
 		var cv = Canvas.FromImage(self)
 		cv.DrawCircleAA(cx, cy, radius, c)
 		ImgCanvasIntoImage(var cv)
+	}
+
+	/// Returns a copy with single-line ASCII bitmap text drawn at `(x, y)`.
+	pub fun DrawAsciiText(self, x: I64, y: I64, text: String, scale: I64, c: Color) -> Image {
+		var cv = Canvas.FromImage(self)
+		cv.DrawAsciiText(x, y, text, scale, c)
+		ImgCanvasIntoImage(var cv)
+	}
+
+	/// Returns a copy with single-line TrueType text drawn at top-left `(x, y)` using
+	/// smooth anti-aliased alpha coverage blending.
+	pub fun DrawText(self, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Image ! err.GroveError {
+		var cv = Canvas.FromImage(self)
+		match cv.DrawText(f, x, y, size, color, text) {
+			.Ok(_) => .Ok(ImgCanvasIntoImage(var cv))
+			.Err(e) => .Err(e)
+		}
 	}
 }

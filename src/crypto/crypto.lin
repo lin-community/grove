@@ -270,3 +270,50 @@ pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError {
 pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool {
 	crypto.Ed25519Verify(publicKey, message, signature)
 }
+
+// --- 6. Hex convenience helpers ---
+
+/// Encodes `data` as a lowercase hexadecimal string (zero-copy direct table encoder).
+pub fun HexEncode(data: List[U8]) -> String {
+	crypto.BytesToHex(data)
+}
+
+/// Strictly decodes an even-length hexadecimal string into raw bytes.
+///
+/// Accepts upper or lower case hex digits; odd lengths, whitespace, and any
+/// non-hex character return `.InvalidInput` (never silently trimmed).
+pub fun HexDecode(hex: String) -> List[U8] ! err.GroveError {
+	match crypto.HexToBytes(hex) {
+		.Ok(bs) => .Ok(bs)
+		.Err(cause) => .Err(InvalidInput("crypto.hex_decode", cause))
+	}
+}
+
+/// Signs `message` with a 32-byte Ed25519 `seed` and returns the 128-char lowercase hex signature.
+pub fun SignHex(seed: List[U8], message: List[U8]) -> String ! err.GroveError {
+	let sig = try Sign(seed, message)
+	.Ok(crypto.BytesToHex(sig))
+}
+
+/// Verifies a lowercase/uppercase hex Ed25519 public key (64 chars) and signature (128 chars).
+///
+/// Any malformed hex, wrong key/signature length, or invalid signature returns `false`.
+pub fun VerifyHex(publicKeyHex: String, message: List[U8], signatureHex: String) -> Bool {
+	let publicKey = match crypto.HexToBytes(publicKeyHex) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	let signature = match crypto.HexToBytes(signatureHex) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	if publicKey.Len() != 32 || signature.Len() != 64 { return false }
+	Verify(publicKey, message, signature)
+}
+
+def SigningKey {
+	/// Returns this signing key's 32-byte Ed25519 public key as 64 lowercase hex characters.
+	pub fun PublicKeyHex(self) -> String {
+		crypto.BytesToHex(self.publicKey)
+	}
+}

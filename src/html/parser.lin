@@ -17,6 +17,10 @@ fun IsRawTextTag(name: String) -> Bool {
 	name == "script" || name == "style"
 }
 
+fun IsRcdataTag(name: String) -> Bool {
+	name == "title" || name == "textarea"
+}
+
 fun ClosesOpenP(name: String) -> Bool {
 	if name == "p" || name == "div" || name == "ul" || name == "ol" || name == "dl" || name == "table" || name == "section" || name == "article" || name == "aside" || name == "header" || name == "footer" || name == "nav" || name == "main" || name == "form" || name == "fieldset" || name == "blockquote" || name == "pre" || name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" || name == "hr" {
 		return true
@@ -320,7 +324,9 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					continue
 				}
 				stack.Push(id)
-				if IsRawTextTag(name) {
+				let rawText = IsRawTextTag(name)
+				let rcdata = IsRcdataTag(name)
+				if rawText || rcdata {
 					let closeStart = FindRawClose(html, openEnd, name)
 					var rawEnd = n
 					var elementEnd = n
@@ -333,6 +339,8 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					}
 					if rawEnd > openEnd {
 						let tid = nodes.Len()
+						let rawSlice = html.Slice(openEnd, rawEnd)
+						let rawValue = if rcdata { Unescape(rawSlice) } else { rawSlice }
 						nodes.Push(NodeData{
 							kind: .Text
 							tag: ""
@@ -341,7 +349,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 							parent: id
 							prevElement: -1
 							lastElementChild: -1
-							text: html.Slice(openEnd, rawEnd)
+							text: rawValue
 							start: openEnd
 							openEnd: rawEnd
 							innerEnd: rawEnd

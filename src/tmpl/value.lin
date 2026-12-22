@@ -14,6 +14,49 @@ pub enum Value {
 	Obj(Map[String, ^Value])
 }
 
+def Value {
+	/// Builds an object value from a `Map[String, String]` without manual boxing.
+	pub fun FromStrMap(m: Map[String, String]) -> Value {
+		let out: Map[String, ^Value] = [:]
+		let keys = m.Keys()
+		var i: I64 = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			if let .Some(v) = m.Get(k) {
+				out.Set(k, box Value.Str(v))
+			}
+			i += 1
+		}
+		.Obj(out)
+	}
+
+	/// Builds an object value from a `Map[String, Value]`.
+	pub fun FromMap(m: Map[String, Value]) -> Value {
+		let out: Map[String, ^Value] = [:]
+		let keys = m.Keys()
+		var i: I64 = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			if let .Some(v) = m.Get(k) {
+				out.Set(k, box v)
+			}
+			i += 1
+		}
+		.Obj(out)
+	}
+
+	/// Builds an array value from a `List[Value]`.
+	pub fun FromList(xs: List[Value]) -> Value {
+		let out: List[^Value] = []
+		var i: I64 = 0
+		for i < xs.Len() {
+			out.Push(box xs[i])
+			i += 1
+		}
+		.Arr(out)
+	}
+}
+
 /// Variable container passed to template rendering.
 pub struct Context {
 	vars: Map[String, Value]

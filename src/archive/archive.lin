@@ -40,6 +40,38 @@ pub enum ArchiveFormat {
 	Gz
 }
 
+def ArchiveFormat {
+	/// Returns the canonical lowercase format name: `"auto"`, `"zip"`, `"tar"`, `"targz"`, or `"gz"`.
+	pub fun Name(self) -> String {
+		match self {
+			.Auto => "auto"
+			.Zip => "zip"
+			.Tar => "tar"
+			.TarGz => "targz"
+			.Gz => "gz"
+		}
+	}
+}
+
+/// Parses a format name (`"auto"`, `"zip"`, `"tar"`, `"targz"`, `"tar.gz"`, `"tgz"`, `"gz"`).
+///
+/// Matching is ASCII case-insensitive; surrounding whitespace and unknown names are
+/// rejected with `.InvalidInput` (never trimmed or silently defaulted).
+pub fun ParseFormat(name: String) -> ArchiveFormat ! err.GroveError {
+	let low = AsciiLower(name)
+	if low == "auto" { return .Ok(.Auto) }
+	if low == "zip" { return .Ok(.Zip) }
+	if low == "tar" { return .Ok(.Tar) }
+	if low == "targz" || low == "tar.gz" || low == "tgz" { return .Ok(.TarGz) }
+	if low == "gz" || low == "gzip" { return .Ok(.Gz) }
+	.Err(err.GroveError.New(.InvalidInput, "archive.parse_format", "unknown archive format: '" + name + "'"))
+}
+
+/// Alias for `ParseFormat` matching the `ArchiveFormat.FromName` naming used in callers.
+pub fun ParseArchiveFormat(name: String) -> ArchiveFormat ! err.GroveError {
+	ParseFormat(name)
+}
+
 /// One logical archive entry supplied to `PackBytes` or returned by `UnpackBytes`.
 pub struct ArchiveEntry {
 	pub path: String
