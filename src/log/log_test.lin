@@ -1,0 +1,598 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.datetime
+import grove.err
+import std.io
+import std.json
+import std.os
+import std.strings
+import std.testing
+
+// --- Test helpers ---
+
+struct T_CaptureWriter {
+	buf: ^List[U8]
+}
+
+def T_CaptureWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let buf = self.buf
+		(*buf).AppendSlice(data)
+		.Ok(data.Len())
+	}
+}
+
+struct T_Capture {
+	buf: ^List[U8]
+	logger: Logger
+}
+
+fun T_NewCapture(t: ^testing.Test, opts: LogOptions) -> T_Capture {
+	let buf = box List[U8].New()
+	let writer = T_CaptureWriter{ buf: buf }
+	match Logger.NewWithWriter(opts, writer) {
+		.Ok(logger) => T_Capture{ buf: buf; logger: logger }
+		.Err(e) => {
+			t.Fail("NewWithWriter failed: " + e.ToString())
+			panic "log test: NewWithWriter failed"
+		}
+	}
+}
+
+fun T_Text(cap: T_Capture) -> String {
+	String.FromBytes((*cap.buf).AsSlice())
+}
+
+fun T_Reset(cap: T_Capture) {
+	(*cap.buf).Clear()
+}
+
+fun T_CountByte(s: String, target: U8) -> I64 {
+	var count: I64 = 0
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == target {
+			count += 1
+		}
+		i += 1
+	}
+	count
+}
+
+fun T_StripAnsi(s: String) -> String {
+	let sb = StringBuilder.WithCapacity(s.Len())
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == 0x1Bu8 {
+			i += 1
+			if i < s.Len() && s.ByteAt(i) == b'[' {
+				i += 1
+				for i < s.Len() && s.ByteAt(i) != b'm' {
+					i += 1
+				}
+				if i < s.Len() {
+					i += 1
+				}
+			}
+		} else {
+			sb.AppendByte(b)
+			i += 1
+		}
+	}
+	sb.Build()
+}
+
+fun T_RestoreEnv(name: String, prev: ?String) {
+	match prev {
+		.Some(v) => {
+			_ = os.SetEnv(name, v)
+		}
+		.None => {
+			_ = os.UnsetEnv(name)
+		}
+	}
+}
+
+fun T_ExpectLoggerErr(t: ^testing.Test, r: Logger ! err.GroveError, label: String) -> err.GroveError {
+	match r {
+		.Ok(_) => {
+			t.Fail(label + ": expected error")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+}
+
+fun T_F64(t: ^testing.Test, text: String) -> F64 {
+	match F64.Parse(text) {
+		.Some(v) => v
+		.None => {
+			t.Fail("failed to parse F64: " + text)
+			0.0
+		}
+	}
+}
+
+fun T_AssertCompactTimestamp(t: ^testing.Test, line: String, label: String) -> Bool {
+	if line.Len() < 12 {
+		t.Fail(label + ": line shorter than timestamp")
+		return false
+	}
+	if line.ByteAt(2) != b':' || line.ByteAt(5) != b':' || line.ByteAt(8) != b'.' {
+		t.Fail(label + ": timestamp separators mismatch: " + line)
+		return false
+	}
+	var i: I64 = 0
+	for i < 12 {
+		if i == 2 || i == 5 || i == 8 {
+			i += 1
+			continue
+		}
+		let b = line.ByteAt(i)
+		if b < b'0' || b > b'9' {
+			t.Fail(label + ": non-digit timestamp byte: " + line)
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun T_JsonStr(t: ^testing.Test, v: json.JsonValue, key: String) -> String {
+	match v.GetStr(key) {
+		.Some(s) => s
+		.None => {
+			t.Fail("missing string key: " + key)
+			""
+		}
+	}
+}
+
+fun T_JsonInt(t: ^testing.Test, v: json.JsonValue, key: String) -> I64 {
+	match v.GetInt(key) {
+		.Some(n) => n
+		.None => {
+			t.Fail("missing int key: " + key)
+			0
+		}
+	}
+}
+
+fun T_JsonFloat(t: ^testing.Test, v: json.JsonValue, key: String) -> F64 {
+	match v.GetFloat(key) {
+		.Some(n) => n
+		.None => {
+			t.Fail("missing float key: " + key)
+			0.0
+		}
+	}
+}
+
+fun T_JsonBool(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
+	match v.GetBool(key) {
+		.Some(b) => b
+		.None => {
+			t.Fail("missing bool key: " + key)
+			false
+		}
+	}
+}
+
+fun T_JsonNull(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
+	match v.Get(key) {
+		.Some(val) => match val {
+			.Null => true
+			_ => {
+				t.Fail("expected null key: " + key)
+				false
+			}
+		}
+		.None => {
+			t.Fail("missing null key: " + key)
+			false
+		}
+	}
+}
+
+fun T_ParseJsonLine(t: ^testing.Test, line: String, label: String) -> json.JsonValue {
+	match json.JsonValue.Parse(line) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail(label + ": invalid JSON: " + e.ToString() + " :: " + line)
+			json.JsonValue.Null
+		}
+	}
+}
+
+// --- Level parsing and filtering ---
+
+@Test
+fun TestLogLevelFilterAndParse(t: ^testing.Test) {
+	let levels: List[struct(String, Level)] = [.("trace", .Trace), .("DEBUG", .Debug), .("  Info  ", .Info), .("warn", .Warn), .("WARNING", .Warn), .("error", .Error)]
+	var i: I64 = 0
+	for i < levels.Len() {
+		match Level.Parse(levels[i].0) {
+			.Ok(level) => t.Equal(level.Rank(), levels[i].1.Rank(), "parse rank " + levels[i].0)
+			.Err(e) => t.Fail("parse failed for " + levels[i].0 + ": " + e.ToString())
+		}
+		i += 1
+	}
+	t.Equal(Level.Trace.Name(), "TRACE")
+	t.Equal(Level.Debug.Name(), "DEBUG")
+	t.Equal(Level.Info.Name(), "INFO")
+	t.Equal(Level.Warn.Name(), "WARN")
+	t.Equal(Level.Error.Name(), "ERROR")
+	t.Equal(Level.Trace.Rank(), 0)
+	t.Equal(Level.Error.Rank(), 4)
+
+	let bad = match Level.Parse("verbose") {
+		.Ok(_) => {
+			t.Fail("verbose should not parse")
+			err.GroveError.New(.Internal, "test", "missing error")
+		}
+		.Err(e) => e
+	}
+	t.Equal(bad.kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(bad.op, "log.level.parse")
+
+	match Level.Parse("") {
+		.Ok(_) => t.Fail("empty level should not parse")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+
+	let cap = T_NewCapture(t, LogOptions{ level: .Warn; format: .Pretty; color: false })
+	t.Assert(!cap.logger.Enabled(.Trace), "Trace disabled at Warn")
+	t.Assert(!cap.logger.Enabled(.Info), "Info disabled at Warn")
+	t.Assert(cap.logger.Enabled(.Warn), "Warn enabled at Warn")
+	t.Assert(cap.logger.Enabled(.Error), "Error enabled at Warn")
+
+	cap.logger.Trace("hidden-trace")
+	cap.logger.Debug("hidden-debug")
+	cap.logger.Info("hidden-info")
+	t.Equal(T_Text(cap).Len(), 0)
+	cap.logger.Warn("visible-warn")
+	cap.logger.Error("visible-error")
+	let text = T_Text(cap)
+	t.Assert(text.Contains("visible-warn"), "warn emitted")
+	t.Assert(text.Contains("visible-error"), "error emitted")
+	t.Assert(!text.Contains("hidden-trace"), "trace filtered")
+	t.Assert(!text.Contains("hidden-debug"), "debug filtered")
+	t.Assert(!text.Contains("hidden-info"), "info filtered")
+	t.Equal(T_CountByte(text, b'\n'), 2)
+
+	let derived = cap.logger.WithLevel(.Trace)
+	T_Reset(cap)
+	derived.Trace("now-trace")
+	t.Equal(T_CountByte(T_Text(cap), b'\n'), 1)
+	t.Assert(T_Text(cap).Contains("TRACE"), "WithLevel emitted trace")
+	t.Assert(T_Text(cap).Contains("now-trace"), "WithLevel message")
+}
+
+// --- Pretty/JSON format, escaping, dedup, native types ---
+
+@Test
+fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
+	let pretty = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
+	pretty.logger.Info("ok\r\nFAKE", Str("q", "\"x\"\\y"), Str("ctl", "a\x1B[31mb"), Str("cjk", "你好"))
+	let prettyText = T_Text(pretty)
+	t.Equal(T_CountByte(prettyText, b'\n'), 1, "pretty escapes newlines into one physical line")
+	t.Equal(T_CountByte(prettyText, 0x1Bu8), 0, "pretty escapes ESC control byte")
+	t.Assert(T_AssertCompactTimestamp(t, prettyText, "pretty"), "compact timestamp")
+	t.Equal(prettyText.ByteAt(12), b' ', "space after timestamp")
+	t.Equal(prettyText.Slice(13, 18), "INFO ", "5-byte level badge")
+	t.Equal(prettyText.ByteAt(18), b' ', "space after badge")
+	t.Assert(prettyText.Contains("ok\\r\\nFAKE"), "injection newline escaped")
+	t.Assert(prettyText.Contains("q=\"x\"\\\\y"), "quote/backslash in pretty")
+	t.Assert(prettyText.Contains("ctl=a\\x1b[31mb"), "control byte escaped in pretty")
+	t.Assert(prettyText.Contains("cjk=你好"), "UTF-8 preserved in pretty")
+
+	// 5-char badges align for all levels.
+	let all = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
+	all.logger.Log(.Trace, "m")
+	all.logger.Log(.Debug, "m")
+	all.logger.Log(.Info, "m")
+	all.logger.Log(.Warn, "m")
+	all.logger.Log(.Error, "m")
+	let lines = T_Text(all).Split("\n")
+	t.Assert(lines.Len() >= 5, "five lines")
+	t.Equal(lines[0].Slice(13, 18), "TRACE")
+	t.Equal(lines[1].Slice(13, 18), "DEBUG")
+	t.Equal(lines[2].Slice(13, 18), "INFO ")
+	t.Equal(lines[3].Slice(13, 18), "WARN ")
+	t.Equal(lines[4].Slice(13, 18), "ERROR")
+
+	// Empty message / empty fields / empty keys / CJK keys.
+	let empties = T_NewCapture(t, LogOptions{ level: .Info; format: .Pretty; color: false })
+	empties.logger.Info("", Str("empty", ""), Str("cjk", "你好"), Str("", "val"), Str("a b", "space"))
+	let emptyText = T_Text(empties)
+	t.Equal(T_CountByte(emptyText, b'\n'), 1)
+	t.Assert(emptyText.Contains("empty="), "empty value rendered")
+	t.Assert(emptyText.Contains("cjk=你好"), "CJK value rendered")
+	t.Assert(emptyText.Contains("\"\"=val"), "empty key quoted")
+	t.Assert(emptyText.Contains("\"a b\"=space"), "spaced key quoted")
+
+	// JSON with reserved key conflicts, duplicates, native scalar types, NaN/Inf, and control chars.
+	let nan = T_F64(t, "NaN")
+	let posInf = T_F64(t, "Inf")
+	let negInf = T_F64(t, "-Inf")
+	let jsonCap = T_NewCapture(t, LogOptions{ level: .Trace; format: .Json; color: true })
+	let derived = jsonCap.logger.With(Str("k", "1"))
+	let originalMsg = "line1\nline2\r\x1B\"quote\"\\back"
+	derived.Info(originalMsg, Str("k", "2"), Str("msg", "override"), Str("time", "tval"), Str("level", "lval"), Int("status", 200), Bool("ok", true), Float("ratio", 1.25), Float("nan", nan), Float("posinf", posInf), Float("neginf", negInf), Str("ctl", "\0\x01\x1F\t"), Str("cjk", "你好"))
+	let jsonText = T_Text(jsonCap)
+	t.Equal(T_CountByte(jsonText, b'\n'), 1, "single-line NDJSON")
+	t.Equal(T_CountByte(jsonText, 0x1Bu8), 0, "JSON escapes ESC byte")
+	let line = jsonText.Slice(0, jsonText.Len() - 1)
+	let v = T_ParseJsonLine(t, line, "structured json")
+	t.Equal(T_JsonStr(t, v, "msg"), originalMsg)
+	t.Equal(T_JsonStr(t, v, "k"), "2")
+	t.Equal(T_JsonStr(t, v, "field.msg"), "override")
+	t.Equal(T_JsonStr(t, v, "field.time"), "tval")
+	t.Equal(T_JsonStr(t, v, "field.level"), "lval")
+	t.Equal(T_JsonInt(t, v, "status"), 200)
+	t.Equal(T_JsonBool(t, v, "ok"), true)
+	t.Equal(T_JsonFloat(t, v, "ratio"), 1.25)
+	t.Assert(T_JsonNull(t, v, "nan"), "NaN -> null")
+	t.Assert(T_JsonNull(t, v, "posinf"), "+Inf -> null")
+	t.Assert(T_JsonNull(t, v, "neginf"), "-Inf -> null")
+	t.Equal(T_JsonStr(t, v, "ctl"), "\0\x01\x1F\t")
+	t.Equal(T_JsonStr(t, v, "cjk"), "你好")
+	let timeText = T_JsonStr(t, v, "time")
+	match datetime.DateTime.ParseRfc3339(timeText) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("time is not RFC3339: " + timeText + " :: " + e.ToString())
+	}
+
+	// Untrusted raw tokens must never break JSON validity.
+	T_Reset(jsonCap)
+	jsonCap.logger.Info("raw", Field{ key: "rawok"; value: "true"; isRawJson: true }, Field{ key: "rawbad"; value: "oops\"x"; isRawJson: true }, Field{ key: "rawleadzero"; value: "01"; isRawJson: true }, Field{ key: "rawplus"; value: "+1"; isRawJson: true })
+	let rawText = T_Text(jsonCap)
+	let rawLine = rawText.Slice(0, rawText.Len() - 1)
+	let rv = T_ParseJsonLine(t, rawLine, "raw tokens")
+	t.Equal(T_JsonBool(t, rv, "rawok"), true)
+	t.Equal(T_JsonStr(t, rv, "rawbad"), "oops\"x")
+	t.Equal(T_JsonStr(t, rv, "rawleadzero"), "01")
+	t.Equal(T_JsonStr(t, rv, "rawplus"), "+1")
+
+	// Explicit offset timestamp mode.
+	let tzCap = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Json
+		color: false
+		utc: false
+		offsetSec: 28800
+	})
+	tzCap.logger.Info("tz")
+	let tzText = T_Text(tzCap)
+	let tzLine = tzText.Slice(0, tzText.Len() - 1)
+	let tzv = T_ParseJsonLine(t, tzLine, "tz json")
+	let tzTime = T_JsonStr(t, tzv, "time")
+	t.Assert(tzTime.EndsWith("+08:00"), "offset timestamp ends +08:00: " + tzTime)
+}
+
+// --- Derived context immutability ---
+
+@Test
+fun TestLogWithDerivedLoggerNoAliasing(t: ^testing.Test) {
+	let cap = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
+	let parent = cap.logger.With(Str("a", "1"))
+	let child = parent.With(Str("b", "2"))
+	let grand = child.With(Str("a", "override"))
+	let dup = parent.With(Str("x", "1"), Str("y", "2"), Str("x", "3"))
+
+	parent.Info("parent")
+	child.Info("child")
+	grand.Info("grand")
+	dup.Info("dup")
+	let lines = T_Text(cap).Split("\n")
+	t.Assert(lines.Len() >= 4, "four derived lines")
+	t.Assert(lines[0].Contains("a=1") && !lines[0].Contains("b=2"), "parent not polluted")
+	t.Assert(lines[1].Contains("a=1") && lines[1].Contains("b=2"), "child has parent + own")
+	t.Assert(lines[2].Contains("a=override") && lines[2].Contains("b=2"), "grand overrides inherited key")
+	t.Assert(lines[3].Contains("x=3 y=2"), "duplicate keeps first-seen order and last value")
+
+	// Dynamic list companion and LogFields.
+	let dynamicFields: List[Field] = [Str("dyn", "yes"), Int("n", 7)]
+	T_Reset(cap)
+	parent.LogFields(.Info, "dynamic", dynamicFields)
+	let dynLine = T_Text(cap)
+	t.Assert(dynLine.Contains("a=1"), "WithFields base preserved")
+	t.Assert(dynLine.Contains("dyn=yes"), "dynamic field present")
+	t.Assert(dynLine.Contains("n=7"), "dynamic int field present")
+
+	// WithFields clones too.
+	let inherited = parent.WithFields(dynamicFields)
+	T_Reset(cap)
+	inherited.Info("inherited")
+	let inhText = T_Text(cap)
+	t.Assert(inhText.Contains("a=1") && inhText.Contains("dyn=yes") && inhText.Contains("n=7"), "WithFields context")
+	T_Reset(cap)
+	parent.Info("parent-again")
+	t.Assert(!T_Text(cap).Contains("dyn=yes"), "parent unaffected by WithFields child")
+}
+
+// --- NO_COLOR, semantic colors, truncation cap, invalid config ---
+
+@Test
+fun TestLogNoColorAndRecordTruncationCap(t: ^testing.Test) {
+	let prev = os.LookupEnv("NO_COLOR")
+	defer {
+		T_RestoreEnv("NO_COLOR", prev)
+	}
+
+	_ = os.SetEnv("NO_COLOR", "1")
+	let noColor = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: true })
+	noColor.logger.Info("visible", Str("k", "v"))
+	let plain = T_Text(noColor)
+	t.Equal(T_CountByte(plain, 0x1Bu8), 0, "NO_COLOR=1 strips ANSI")
+	t.Assert(T_AssertCompactTimestamp(t, plain, "plain"), "plain timestamp")
+	t.Assert(plain.Contains(" INFO  visible k=v\n"), "plain aligned line: " + plain)
+
+	_ = os.UnsetEnv("NO_COLOR")
+	let colored = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: true })
+	colored.logger.Info("visible", Str("k", "v"))
+	let colorText = T_Text(colored)
+	t.Assert(T_CountByte(colorText, 0x1Bu8) > 0, "color emits ANSI")
+	let stripped = T_StripAnsi(colorText)
+	t.Assert(T_AssertCompactTimestamp(t, stripped, "colored-stripped"), "color-stripped timestamp")
+	t.Equal(stripped.Slice(12, stripped.Len()), plain.Slice(12, plain.Len()), "color and plain share exact columns")
+	t.Assert(colorText.Contains("[32mINFO "), "INFO green badge")
+	t.Assert(colorText.Contains("[2;37m") || colorText.Contains("[90m"), "soft field/time color present")
+
+	// Semantic badge colors for all levels.
+	T_Reset(colored)
+	colored.logger.Log(.Trace, "m")
+	colored.logger.Log(.Debug, "m")
+	colored.logger.Log(.Info, "m")
+	colored.logger.Log(.Warn, "m")
+	colored.logger.Log(.Error, "m")
+	let colorLines = T_Text(colored).Split("\n")
+	t.Assert(colorLines.Len() >= 5, "five colored lines")
+	t.Assert(colorLines[0].Contains("[90mTRACE"), "TRACE gray")
+	t.Assert(colorLines[1].Contains("[36mDEBUG"), "DEBUG cyan")
+	t.Assert(colorLines[2].Contains("[32mINFO "), "INFO green")
+	t.Assert(colorLines[3].Contains("[33mWARN "), "WARN yellow")
+	t.Assert(colorLines[4].Contains("[1;31mERROR"), "ERROR bold red")
+
+	let colorOff = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
+	colorOff.logger.Error("plain-error")
+	t.Equal(T_CountByte(T_Text(colorOff), 0x1Bu8), 0, "color=false strips ANSI even without NO_COLOR")
+
+	// Truncation stays within the byte cap, preserves a single line and valid UTF-8.
+	let longMsg = "x".Repeat(300)
+	let capped = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Pretty
+		color: false
+		maxRecordBytes: 48
+	})
+	capped.logger.Info(longMsg)
+	let cappedText = T_Text(capped)
+	t.Assert(cappedText.Len() <= 48, "pretty cap enforced: " + cappedText.Len().ToString())
+	t.Assert(cappedText.Len() > 0, "capped output non-empty")
+	t.Assert(cappedText.Contains("...(truncated)"), "truncation marker present")
+	t.Equal(T_CountByte(cappedText, b'\n'), 1, "truncated record stays one line")
+	t.Assert(cappedText.EndsWith("\n"), "truncated record ends newline")
+
+	let cjkSb = StringBuilder.New()
+	var ci: I64 = 0
+	for ci < 60 {
+		cjkSb.Append("你好")
+		ci += 1
+	}
+	let cappedCjk = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Pretty
+		color: false
+		maxRecordBytes: 48
+	})
+	cappedCjk.logger.Info(cjkSb.Build())
+	let cjkText = T_Text(cappedCjk)
+	t.Assert(cjkText.Len() <= 48, "CJK cap enforced")
+	t.Assert(cjkText.IsValidUtf8(), "CJK truncation respects UTF-8 boundaries")
+	t.Equal(T_CountByte(cjkText, b'\n'), 1)
+
+	let tiny = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Pretty
+		color: false
+		maxRecordBytes: 10
+	})
+	tiny.logger.Info(longMsg)
+	let tinyText = T_Text(tiny)
+	t.Assert(tinyText.Len() <= 10, "tiny cap enforced")
+	t.Equal(T_CountByte(tinyText, b'\n'), 1)
+
+	let oneByte = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Pretty
+		color: false
+		maxRecordBytes: 1
+	})
+	oneByte.logger.Info(longMsg)
+	t.Equal(T_Text(oneByte), "\n")
+
+	let cappedJson = T_NewCapture(t, LogOptions{
+		level: .Info
+		format: .Json
+		color: false
+		maxRecordBytes: 64
+	})
+	cappedJson.logger.Info(longMsg)
+	let cappedJsonText = T_Text(cappedJson)
+	t.Assert(cappedJsonText.Len() <= 64, "JSON cap enforced")
+	t.Equal(T_CountByte(cappedJsonText, b'\n'), 1)
+
+	// Invalid configuration is rejected explicitly.
+	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ maxRecordBytes: 0 }, T_CaptureWriter{ buf: box List[U8].New() }), "max=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ maxRecordBytes: -1 }, T_CaptureWriter{ buf: box List[U8].New() }), "max=-1").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectLoggerErr(t, Logger.New(LogOptions{ maxRecordBytes: 0 }), "New max=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ offsetSec: 90000 }, T_CaptureWriter{ buf: box List[U8].New() }), "bad offset").kind, err.GroveErrorKind.InvalidConfig)
+}
+
+// --- Concurrent multi-coroutine logging (run under --race) ---
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestLogConcurrentMultiCoroutineNoInterleave(t: ^testing.Test) {
+	let cap = T_NewCapture(t, LogOptions{ level: .Trace; format: .Json; color: false })
+	let shared = cap.logger.With(Str("svc", "bench"))
+	let tasks: List[Task[Bool]] = []
+	var worker: I64 = 0
+	for worker < 8 {
+		let logger = shared
+		let w = worker
+		tasks.Push(spawn {
+			var seq: I64 = 0
+			for seq < 100 {
+				logger.Info("concurrent", Int("worker", w), Int("seq", seq))
+				seq += 1
+			}
+			true
+		})
+		worker += 1
+	}
+	for task in tasks {
+		t.Assert(task.Join(), "worker completed")
+	}
+	let text = T_Text(cap)
+	let lines = text.Split("\n")
+	var count: I64 = 0
+	let seen: Map[String, Bool] = [:]
+	for line in lines {
+		if line.Len() == 0 { continue }
+		count += 1
+		let v = T_ParseJsonLine(t, line, "concurrent line " + count.ToString())
+		let w = T_JsonInt(t, v, "worker")
+		let seq = T_JsonInt(t, v, "seq")
+		t.Equal(T_JsonStr(t, v, "svc"), "bench")
+		t.Equal(T_JsonStr(t, v, "msg"), "concurrent")
+		let key = w.ToString() + ":" + seq.ToString()
+		t.Assert(!seen.Has(key), "duplicate concurrent record: " + key)
+		seen.Set(key, true)
+	}
+	t.Equal(count, 800)
+	t.Equal(seen.Len(), 800)
+}
+
+// --- Global default logger API ---
+
+@When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+@Test
+fun TestLogGlobalDefaultLogger(t: ^testing.Test) {
+	let cap = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
+	SetDefault(cap.logger)
+	Info("global-info", Str("k", "v"))
+	Warn("global-warn")
+	Error("global-error")
+	Debug("global-debug")
+	Trace("global-trace")
+	let text = T_Text(cap)
+	t.Assert(text.Contains("global-info k=v"), "global Info")
+	t.Assert(text.Contains("global-warn"), "global Warn")
+	t.Assert(text.Contains("global-error"), "global Error")
+	t.Assert(text.Contains("global-debug"), "global Debug")
+	t.Assert(text.Contains("global-trace"), "global Trace")
+	t.Equal(T_CountByte(text, b'\n'), 5)
+}
