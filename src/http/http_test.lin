@@ -139,6 +139,121 @@ fun T_SendResponse(stream: net.TcpStream, status: I64, reason: String, headers: 
 	T_SendAll(stream, raw)
 }
 
+fun T_ReadRequestTls(var stream: tls.TlsStream) -> struct(String, List[U8]) ! String {
+	let buf: List[U8] = []
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	var headerEnd: I64 = -1
+	for true {
+		let chunk = match stream.Read(16384) {
+			.Ok(c) => c
+			.Err(e) => return .Err(e)
+		}
+		if chunk.Len() == 0 {
+			return .Err("test: tls eof while reading request headers")
+		}
+		buf.AppendAll(chunk)
+		let idx = byteutil.FindBytes(buf, delim)
+		if idx >= 0 {
+			headerEnd = idx
+			break
+		}
+		if buf.Len() > 65536 { return .Err("test: tls request headers too large") }
+	}
+	let head = byteutil.ToStringBytesRange(buf, 0, headerEnd)
+	var contentLength: I64 = 0
+	let lines = head.Split("\r\n")
+	var li: I64 = 1
+	for li < lines.Len() {
+		let line = lines[li]
+		let colon = line.IndexOf(":") ?? -1
+		if colon > 0 {
+			let hname = line.Slice(0, colon).Trim()
+			if byteutil.AsciiEqualFold(hname, "Content-Length") {
+				let v = line.Slice(colon + 1, line.Len()).Trim()
+				contentLength = I64.Parse(v) ?? 0
+			}
+		}
+		li += 1
+	}
+	let total = headerEnd + 4 + contentLength
+	for buf.Len() < total {
+		let chunk = match stream.Read(16384) {
+			.Ok(c) => c
+			.Err(e) => return .Err(e)
+		}
+		if chunk.Len() == 0 { return .Err("test: tls eof while reading request body") }
+		buf.AppendAll(chunk)
+	}
+	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
+	.Ok(.(head, body))
+}
+
+fun T_SendResponseTls(var stream: tls.TlsStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
+	let raw = T_BuildResponseBytes(status, reason, headers, body)
+	match stream.WriteAll(raw) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(e)
+	}
+}
+
+fun T_HandleTlsExpectRejectLoop(listener: net.TcpListener, srvCfg: tls.TlsServerConfig, accepts: Mutex[I64], expected: I64) -> Bool {
+	var handled: I64 = 0
+	for handled < expected {
+		let tcp = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		accepts.With((n) => {
+			*n += 1
+		})
+		match tls.TlsServer.Accept(tcp, srvCfg) {
+			.Ok(conn0) => {
+				var conn = conn0
+				match T_ReadRequestTls(var conn) {
+					.Ok(_) => {
+						let b = byteutil.FromStringBytes("ok")
+						let hs: List[struct(String, String)] = [T_H("Content-Length", "2")]
+						_ = T_SendResponseTls(var conn, 200, "OK", hs, b)
+					}
+					.Err(_) => {}
+				}
+				conn.Close()
+			}
+			.Err(_) => {
+				var t = tcp
+				t.Close()
+			}
+		}
+		handled += 1
+	}
+	true
+}
+
+fun T_HandleKeepAliveConn(stream: net.TcpStream, handled: Mutex[I64]) -> Bool {
+	var s = stream
+	var ok = true
+	for true {
+		match T_ReadRequestStream(s) {
+			.Ok(_req) => {
+				let b = byteutil.FromStringBytes("ok")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", "2")]
+				match T_SendResponse(s, 200, "OK", hs, b) {
+					.Ok(_) => handled.With((n) => {
+						*n += 1
+					})
+					.Err(_) => {
+						ok = false
+						break
+					}
+				}
+			}
+			.Err(_) => break
+		}
+	}
+	T_CloseTcp(s)
+	ok
+}
+
 // --- Mandatory tests ---
 
 @Test
@@ -1253,4 +1368,779 @@ fun TestLoopbackIpv6HttpGetJson(t: ^testing.Test) {
 	}
 	t.Assert(gotIpv6, "IPv6 loopback JSON flag must be true")
 	t.Assert(srvOk, "IPv6 loopback server failed")
+}
+
+@Test
+fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
+	// --- Plain HTTP keep-alive reuse ---
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let httpPort = listener.Port()
+	let httpAccepts = Mutex[I64].New(0)
+	let httpRequests = Mutex[I64].New(0)
+	let httpServer = spawn {
+		var served: I64 = 0
+		for served < 3 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			httpAccepts.With((n) => {
+				*n += 1
+			})
+			var s = stream
+			s.SetReadTimeout(time.Duration.FromMillis(500))
+			for served < 3 {
+				match T_ReadRequestStream(s) {
+					.Ok(_req) => {
+						let b = byteutil.FromStringBytes("ok")
+						let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "keep-alive")]
+						match T_SendResponse(s, 200, "OK", hs, b) {
+							.Ok(_) => {
+								httpRequests.With((n) => {
+									*n += 1
+								})
+								served += 1
+							}
+							.Err(_) => break
+						}
+					}
+					.Err(_) => break
+				}
+			}
+			T_CloseTcp(s)
+		}
+		true
+	}
+	let httpClient = match Client.New(ClientOptions{
+		pool: PoolOptions{
+			enabled: true
+			maxIdlePerHost: 8
+			maxIdleTotal: 64
+			idleTimeoutMs: 5000
+		}
+	}) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = httpServer.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let httpBase = "http://127.0.0.1:" + I64ToString(httpPort)
+	var failMsg = ""
+	var hi: I64 = 0
+	for hi < 3 {
+		match httpClient.Get(httpBase + "/ka?i=" + I64ToString(hi)) {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				t.Equal(resp.Text(), "ok")
+			}
+			.Err(e) => {
+				failMsg = "HTTP keep-alive GET failed: " + e.ToString()
+				break
+			}
+		}
+		hi += 1
+	}
+	let httpIdleBefore = httpClient.IdleConnectionCount()
+	httpClient.CloseIdleConnections()
+	let httpIdleAfter = httpClient.IdleConnectionCount()
+	listener.Close()
+	let httpSrvOk = httpServer.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Equal(httpAccepts.Get(), 1)
+	t.Equal(httpRequests.Get(), 3)
+	t.Equal(httpIdleBefore, 1)
+	t.Equal(httpIdleAfter, 0)
+	t.Assert(httpSrvOk, "HTTP keep-alive server failed")
+
+	// --- HTTPS TLS 1.3 keep-alive reuse ---
+	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("failed to generate self-signed cert: " + e)
+			return
+		}
+	}
+	srvCfg.readTimeoutMs = 800
+	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	var tlsListener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("tls listen failed: " + e.ToString())
+			return
+		}
+	}
+	let tlsPort = tlsListener.Port()
+	let tlsAccepts = Mutex[I64].New(0)
+	let tlsRequests = Mutex[I64].New(0)
+	let tlsServer = spawn {
+		var served: I64 = 0
+		for served < 2 {
+			let tcp = match tlsListener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			tlsAccepts.With((n) => {
+				*n += 1
+			})
+			var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+				.Ok(s) => s
+				.Err(_) => {
+					var tt = tcp
+					tt.Close()
+					return false
+				}
+			}
+			for served < 2 {
+				match T_ReadRequestTls(var conn) {
+					.Ok(_req) => {
+						let b = byteutil.FromStringBytes("secure")
+						let hs: List[struct(String, String)] = [T_H("Content-Length", "6")]
+						match T_SendResponseTls(var conn, 200, "OK", hs, b) {
+							.Ok(_) => {
+								tlsRequests.With((n) => {
+									*n += 1
+								})
+								served += 1
+							}
+							.Err(_) => break
+						}
+					}
+					.Err(_) => break
+				}
+			}
+			conn.Close()
+		}
+		true
+	}
+	let tlsClient = match Client.New(ClientOptions{
+		customRootCasPem: certPem
+		pool: PoolOptions{ enabled: true; idleTimeoutMs: 5000 }
+	}) {
+		.Ok(c) => c
+		.Err(e) => {
+			tlsListener.Close()
+			_ = tlsServer.Join()
+			t.Fail("TLS Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let tlsBase = "https://localhost:" + I64ToString(tlsPort)
+	var tlsFail = ""
+	var ti: I64 = 0
+	for ti < 2 {
+		match tlsClient.Get(tlsBase + "/ka?i=" + I64ToString(ti)) {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				t.Equal(resp.Text(), "secure")
+			}
+			.Err(e) => {
+				tlsFail = "HTTPS keep-alive GET failed: " + e.ToString()
+				break
+			}
+		}
+		ti += 1
+	}
+	let tlsIdleBefore = tlsClient.IdleConnectionCount()
+	tlsClient.CloseIdleConnections()
+	let tlsIdleAfter = tlsClient.IdleConnectionCount()
+	tlsListener.Close()
+	let tlsSrvOk = tlsServer.Join()
+	if tlsFail.Len() > 0 {
+		t.Fail(tlsFail)
+		return
+	}
+	t.Equal(tlsAccepts.Get(), 1)
+	t.Equal(tlsRequests.Get(), 2)
+	t.Equal(tlsIdleBefore, 1)
+	t.Equal(tlsIdleAfter, 0)
+	t.Assert(tlsSrvOk, "HTTPS keep-alive server failed")
+}
+
+@Test
+fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
+	let httpsUrl = match url.Parse("https://localhost:8443/api") {
+		.Ok(u) => u
+		.Err(e) => {
+			t.Fail("url parse failed: " + e)
+			return
+		}
+	}
+	let httpUrl = match url.Parse("http://localhost:8443/api") {
+		.Ok(u) => u
+		.Err(e) => {
+			t.Fail("url parse failed: " + e)
+			return
+		}
+	}
+	let cfgA = match tls.TlsServerConfig.SelfSignedEd25519("ca-a.example", ["ca-a.example"], []) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to generate CA A")
+			return
+		}
+	}
+	let cfgB = match tls.TlsServerConfig.SelfSignedEd25519("ca-b.example", ["ca-b.example"], []) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to generate CA B")
+			return
+		}
+	}
+	let pemA = tls.EncodePemBlock("CERTIFICATE", cfgA.certChainDer[0])
+	let pemB = tls.EncodePemBlock("CERTIFICATE", cfgB.certChainDer[0])
+	let baseOpts = ClientOptions{ customRootCasPem: pemA }
+	let insecureOpts = ClientOptions{ customRootCasPem: pemA; insecureSkipVerify: true }
+	let otherCaOpts = ClientOptions{ customRootCasPem: pemB }
+	let ioTimeoutOpts = ClientOptions{ customRootCasPem: pemA; ioTimeoutMs: 2500 }
+	let kBase = PoolKeyFor(httpsUrl, baseOpts, 30000, 10000)
+	let kInsecure = PoolKeyFor(httpsUrl, insecureOpts, 30000, 10000)
+	let kOtherCa = PoolKeyFor(httpsUrl, otherCaOpts, 30000, 10000)
+	let kIoTimeout = PoolKeyFor(httpsUrl, ioTimeoutOpts, 2500, 10000)
+	let kConnectTimeout = PoolKeyFor(httpsUrl, baseOpts, 30000, 15000)
+	let kHttp = PoolKeyFor(httpUrl, baseOpts, 30000, 10000)
+	let kDefaultA = PoolKeyFor(httpsUrl, baseOpts, 30000, 10000)
+	t.Assert(kBase != kInsecure, "insecureSkipVerify must produce a distinct pool key")
+	t.Assert(kBase != kOtherCa, "different custom CA PEM must produce a distinct pool key")
+	t.Assert(kBase != kIoTimeout, "ioTimeout must produce a distinct pool key")
+	t.Assert(kBase != kConnectTimeout, "connectTimeout must produce a distinct pool key")
+	t.Assert(kBase != kHttp, "http vs https must produce distinct pool keys")
+	t.Equal(kBase, kDefaultA)
+
+	// Actual server with cert A: untrusted default client, wrong CA B, and mismatched hostname all reject.
+	var cfgLocal = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to generate localhost cert")
+			return
+		}
+	}
+	let localPem = tls.EncodePemBlock("CERTIFICATE", cfgLocal.certChainDer[0])
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let accepts = Mutex[I64].New(0)
+	let server = spawn { T_HandleTlsExpectRejectLoop(listener, cfgLocal, accepts, 2) }
+	let noCaClient = Client.Default()
+	match noCaClient.Get("https://localhost:" + I64ToString(port) + "/x") {
+		.Ok(_) => t.Fail("untrusted self-signed cert was accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	noCaClient.CloseIdleConnections()
+	let wrongCaClient = match Client.New(ClientOptions{ customRootCasPem: pemB }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	match wrongCaClient.Get("https://localhost:" + I64ToString(port) + "/x") {
+		.Ok(_) => t.Fail("wrong custom CA was accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	wrongCaClient.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	t.Assert(srvOk, "TLS reject server failed")
+
+	// Hostname mismatch: cert only valid for other.example, client connects as localhost.
+	var cfgMismatch = match tls.TlsServerConfig.SelfSignedEd25519("other.example", ["other.example"], []) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to generate mismatch cert")
+			return
+		}
+	}
+	let mismatchPem = tls.EncodePemBlock("CERTIFICATE", cfgMismatch.certChainDer[0])
+	var listener2 = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port2 = listener2.Port()
+	let accepts2 = Mutex[I64].New(0)
+	let server2 = spawn { T_HandleTlsExpectRejectLoop(listener2, cfgMismatch, accepts2, 1) }
+	let mismatchClient = match Client.New(ClientOptions{ customRootCasPem: mismatchPem }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener2.Close()
+			_ = server2.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	match mismatchClient.Get("https://localhost:" + I64ToString(port2) + "/x") {
+		.Ok(_) => t.Fail("hostname mismatch cert was accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	mismatchClient.CloseIdleConnections()
+	listener2.Close()
+	let srv2Ok = server2.Join()
+	t.Assert(srv2Ok, "TLS hostname mismatch server failed")
+}
+
+@Test
+fun TestKeepAliveDoesNotReuseCloseDelimitedOrConnectionClose(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let accepts = Mutex[I64].New(0)
+	let requests = Mutex[I64].New(0)
+	let server = spawn {
+		var count: I64 = 0
+		for count < 4 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			accepts.With((n) => {
+				*n += 1
+			})
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let line = T_RequestLine(req.0)
+			if line.StartsWith("GET /conn-close ") {
+				let b = byteutil.FromStringBytes("ok")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "close")]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else if line.StartsWith("GET /http10 ") {
+				_ = T_SendAll(stream, byteutil.FromStringBytes("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"))
+			} else if line.StartsWith("GET /close-delimited ") {
+				_ = T_SendAll(stream, byteutil.FromStringBytes("HTTP/1.1 200 OK\r\n\r\nbye"))
+			} else if line.StartsWith("GET /req-close ") {
+				let b = byteutil.FromStringBytes("ok")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "keep-alive")]
+				_ = T_SendResponse(stream, 200, "OK", hs, b)
+			} else {
+				let b = byteutil.FromStringBytes("unexpected")
+				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
+			}
+			requests.With((n) => {
+				*n += 1
+			})
+			T_CloseTcp(stream)
+			count += 1
+		}
+		true
+	}
+	let client = Client.Default()
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	var failMsg = ""
+	match client.Get(base + "/conn-close") {
+		.Ok(resp) => {
+			t.Equal(resp.Text(), "ok")
+			t.Equal(client.IdleConnectionCount(), 0)
+		}
+		.Err(e) => {
+			failMsg = "conn-close GET failed: " + e.ToString()
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Get(base + "/http10") {
+			.Ok(resp) => {
+				t.Equal(resp.Text(), "ok")
+				t.Equal(client.IdleConnectionCount(), 0)
+			}
+			.Err(e) => {
+				failMsg = "http10 GET failed: " + e.ToString()
+			}
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Get(base + "/close-delimited") {
+			.Ok(resp) => {
+				t.Equal(resp.Text(), "bye")
+				t.Equal(client.IdleConnectionCount(), 0)
+			}
+			.Err(e) => {
+				failMsg = "close-delimited GET failed: " + e.ToString()
+			}
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Request("GET", base + "/req-close").Header("Connection", "close").Send() {
+			.Ok(resp) => {
+				t.Equal(resp.Text(), "ok")
+				t.Equal(client.IdleConnectionCount(), 0)
+			}
+			.Err(e) => {
+				failMsg = "request Connection: close failed: " + e.ToString()
+			}
+		}
+	}
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Equal(accepts.Get(), 4)
+	t.Equal(requests.Get(), 4)
+	t.Assert(srvOk, "close-framing server failed")
+}
+
+@Test
+fun TestKeepAliveStaleConnectionTransparentRetryGetOnly(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let accepts = Mutex[I64].New(0)
+	let server = spawn {
+		var count: I64 = 0
+		for count < 2 {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => return false
+			}
+			accepts.With((n) => {
+				*n += 1
+			})
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					return false
+				}
+			}
+			let line = T_RequestLine(req.0)
+			let b = if line.StartsWith("GET /first ") {
+				byteutil.FromStringBytes("ok")
+			} else if line.StartsWith("GET /second ") {
+				byteutil.FromStringBytes("rescued")
+			} else {
+				byteutil.FromStringBytes("unexpected")
+			}
+			let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+			_ = T_SendResponse(stream, 200, "OK", hs, b)
+			T_CloseTcp(stream)
+			count += 1
+		}
+		true
+	}
+	let client = Client.Default()
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	var failMsg = ""
+	match client.Get(base + "/first") {
+		.Ok(resp) => t.Equal(resp.Text(), "ok")
+		.Err(e) => {
+			failMsg = "first GET failed: " + e.ToString()
+		}
+	}
+	if failMsg.Len() == 0 {
+		match client.Get(base + "/second") {
+			.Ok(resp) => {
+				t.Equal(resp.status, 200)
+				t.Equal(resp.Text(), "rescued")
+			}
+			.Err(e) => {
+				failMsg = "stale retry GET failed: " + e.ToString()
+			}
+		}
+	}
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if failMsg.Len() > 0 {
+		t.Fail(failMsg)
+		return
+	}
+	t.Equal(accepts.Get(), 2)
+	t.Assert(srvOk, "stale retry server failed")
+}
+
+@Test
+fun TestKeepAlivePostNeverReplayedOnStaleConnection(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let accepts = Mutex[I64].New(0)
+	let requests = Mutex[I64].New(0)
+	let server = spawn {
+		for true {
+			let stream = match listener.Accept() {
+				.Ok(s) => s
+				.Err(_) => break
+			}
+			accepts.With((n) => {
+				*n += 1
+			})
+			let req = match T_ReadRequestStream(stream) {
+				.Ok(r) => r
+				.Err(_) => {
+					T_CloseTcp(stream)
+					continue
+				}
+			}
+			requests.With((n) => {
+				*n += 1
+			})
+			let b = byteutil.FromStringBytes("ok")
+			let hs: List[struct(String, String)] = [T_H("Content-Length", "2")]
+			_ = T_SendResponse(stream, 200, "OK", hs, b)
+			T_CloseTcp(stream)
+		}
+		true
+	}
+	let client = match Client.New(ClientOptions{ pool: PoolOptions{ enabled: true } }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	var firstOk = false
+	match client.PostJson(base + "/first", "{}") {
+		.Ok(resp) => {
+			t.Equal(resp.status, 200)
+			t.Equal(resp.Text(), "ok")
+			firstOk = true
+		}
+		.Err(e) => t.Fail("first POST failed: " + e.ToString())
+	}
+	var postErrKind: ?err.GroveErrorKind = .None
+	if firstOk {
+		match client.PostJson(base + "/second", "{}") {
+			.Ok(_) => t.Fail("stale POST was silently replayed and succeeded")
+			.Err(e) => {
+				postErrKind = .Some(e.kind)
+			}
+		}
+	}
+	let acceptsBeforeClose = accepts.Get()
+	let requestsBeforeClose = requests.Get()
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if firstOk {
+		t.Assert(postErrKind != .None, "stale POST must return an error")
+	}
+	t.Equal(acceptsBeforeClose, 1)
+	t.Equal(requestsBeforeClose, 1)
+	t.Assert(srvOk, "POST stale server failed")
+}
+
+@Test
+fun TestKeepAlivePoolEvictionAndConcurrentRace(t: ^testing.Test) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let accepts = Mutex[I64].New(0)
+	let handled = Mutex[I64].New(0)
+	let server = spawn {
+		let handlers: List[Task[Bool]] = []
+		for true {
+			match listener.Accept() {
+				.Ok(stream) => {
+					accepts.With((n) => {
+						*n += 1
+					})
+					let st = stream
+					let task = spawn { T_HandleKeepAliveConn(st, handled) }
+					handlers.Push(task)
+				}
+				.Err(_) => break
+			}
+		}
+		var allOk = true
+		var i: I64 = 0
+		for i < handlers.Len() {
+			if !handlers[i].Join() {
+				allOk = false
+			}
+			i += 1
+		}
+		allOk
+	}
+	let client = match Client.New(ClientOptions{
+		pool: PoolOptions{
+			enabled: true
+			maxIdlePerHost: 2
+			maxIdleTotal: 3
+			idleTimeoutMs: 5000
+		}
+	}) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	let tasks: List[Task[I64]] = []
+	var w: I64 = 0
+	for w < 8 {
+		let c = client
+		let wid = w
+		tasks.Push(spawn {
+			var okCount: I64 = 0
+			var j: I64 = 0
+			for j < 4 {
+				match c.Get(base + "/c?w=" + I64ToString(wid) + "&j=" + I64ToString(j)) {
+					.Ok(resp) => {
+						if resp.status == 200 && resp.Text() == "ok" {
+							okCount += 1
+						}
+					}
+					.Err(_) => {}
+				}
+				j += 1
+			}
+			okCount
+		})
+		w += 1
+	}
+	var totalOk: I64 = 0
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		totalOk += tasks[ti].Join()
+		ti += 1
+	}
+	let idleBeforeClose = client.IdleConnectionCount()
+	client.CloseIdleConnections()
+	let idleAfterClose = client.IdleConnectionCount()
+	listener.Close()
+	let srvOk = server.Join()
+	t.Equal(totalOk, 32)
+	t.Assert(idleBeforeClose <= 2, "idle connections exceeded maxIdlePerHost")
+	t.Equal(idleAfterClose, 0)
+	t.Assert(srvOk, "concurrent keep-alive server failed")
+}
+
+@Test
+fun TestPoolOptionsValidationOldLiteralAndIdleTimeout(t: ^testing.Test) {
+	// Old 0.2.x ClientOptions literal without `pool` remains compile-compatible.
+	let oldLiteral = ClientOptions{
+		connectTimeoutMs: 5000
+		ioTimeoutMs: 4000
+		maxResponseBytes: 1024
+		followRedirects: false
+	}
+	let fromOld = match Client.New(oldLiteral) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("old ClientOptions literal rejected: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(oldLiteral.pool.enabled, true)
+	t.Equal(oldLiteral.pool.maxIdlePerHost, 8)
+	t.Equal(oldLiteral.pool.maxIdleTotal, 64)
+	t.Equal(oldLiteral.pool.idleTimeoutMs, 60_000)
+	fromOld.CloseIdleConnections()
+
+	match Client.New(ClientOptions{ pool: PoolOptions{ maxIdlePerHost: -1 } }) {
+		.Ok(_) => t.Fail("negative maxIdlePerHost accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match Client.New(ClientOptions{ pool: PoolOptions{ maxIdleTotal: -1 } }) {
+		.Ok(_) => t.Fail("negative maxIdleTotal accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match Client.New(ClientOptions{ pool: PoolOptions{ idleTimeoutMs: -1 } }) {
+		.Ok(_) => t.Fail("negative idleTimeoutMs accepted")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+
+	// Idle timeout eviction closes pooled sockets without any further request.
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = listener.Port()
+	let server = spawn {
+		let stream = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+		let req = match T_ReadRequestStream(stream) {
+			.Ok(r) => r
+			.Err(_) => {
+				T_CloseTcp(stream)
+				return false
+			}
+		}
+		let line = T_RequestLine(req.0)
+		let b = if line.StartsWith("GET /idle ") { byteutil.FromStringBytes("ok") } else { byteutil.FromStringBytes("bad") }
+		let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+		_ = T_SendResponse(stream, 200, "OK", hs, b)
+		// Keep the connection open until the client's idle eviction closes it.
+		_ = T_ReadRequestStream(stream)
+		T_CloseTcp(stream)
+		true
+	}
+	let client = match Client.New(ClientOptions{ pool: PoolOptions{ enabled: true; idleTimeoutMs: 60 } }) {
+		.Ok(c) => c
+		.Err(e) => {
+			listener.Close()
+			_ = server.Join()
+			t.Fail("Client.New failed: " + e.ToString())
+			return
+		}
+	}
+	let base = "http://127.0.0.1:" + I64ToString(port)
+	match client.Get(base + "/idle") {
+		.Ok(resp) => t.Equal(resp.Text(), "ok")
+		.Err(e) => t.Fail("idle GET failed: " + e.ToString())
+	}
+	t.Equal(client.IdleConnectionCount(), 1)
+	time.SleepMillis(120)
+	t.Equal(client.IdleConnectionCount(), 0)
+	client.CloseIdleConnections()
+	listener.Close()
+	t.Assert(server.Join(), "idle timeout server failed")
 }

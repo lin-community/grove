@@ -1,0 +1,313 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import std.io
+import std.net
+import std.strings
+import std.testing
+import tls
+
+const BENCH_RESPONSE_BODY_LEN: I64 = 2
+
+fun BenchReadPlainHead(var s: net.TcpStream) -> String {
+	let buf: List[U8] = []
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	for true {
+		let n = match s.Read(buf, 16384) {
+			.Ok(k) => k
+			.Err(_) => return ""
+		}
+		if n == 0 { return "" }
+		let idx = byteutil.FindBytes(buf, delim)
+		if idx >= 0 { return byteutil.ToStringBytesRange(buf, 0, idx) }
+		if buf.Len() > 65536 { return "" }
+	}
+	""
+}
+
+fun BenchWritePlainOk(var s: net.TcpStream) -> Bool {
+	let raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok"
+	match io.WriteAll[net.TcpStream](var s, raw.Bytes()) {
+		.Ok(_) => true
+		.Err(_) => false
+	}
+}
+
+fun BenchReadTlsHead(var s: tls.TlsStream) -> String {
+	let buf: List[U8] = []
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	for true {
+		let chunk = match s.Read(16384) {
+			.Ok(c) => c
+			.Err(_) => return ""
+		}
+		if chunk.Len() == 0 { return "" }
+		buf.AppendAll(chunk)
+		let idx = byteutil.FindBytes(buf, delim)
+		if idx >= 0 { return byteutil.ToStringBytesRange(buf, 0, idx) }
+		if buf.Len() > 65536 { return "" }
+	}
+	""
+}
+
+fun BenchWriteTlsOk(var s: tls.TlsStream) -> Bool {
+	match s.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok") {
+		.Ok(_) => true
+		.Err(_) => false
+	}
+}
+
+fun BenchPlainKeepAliveServer(listener: net.TcpListener) -> Bool {
+	let stream = match listener.Accept() {
+		.Ok(s) => s
+		.Err(_) => return false
+	}
+	var s = stream
+	var ok = true
+	for true {
+		let head = BenchReadPlainHead(var s)
+		if head.Len() == 0 { break }
+		if !BenchWritePlainOk(var s) {
+			ok = false
+			break
+		}
+	}
+	s.Close()
+	ok
+}
+
+fun BenchPlainNewConnServer(listener: net.TcpListener) -> Bool {
+	var ok = true
+	for true {
+		let stream = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => break
+		}
+		var s = stream
+		let head = BenchReadPlainHead(var s)
+		if head.Len() > 0 {
+			if !BenchWritePlainOk(var s) {
+				ok = false
+				s.Close()
+				break
+			}
+		}
+		s.Close()
+	}
+	ok
+}
+
+fun BenchTlsKeepAliveServer(listener: net.TcpListener, srvCfg: tls.TlsServerConfig) -> Bool {
+	let tcp = match listener.Accept() {
+		.Ok(s) => s
+		.Err(_) => return false
+	}
+	var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+		.Ok(s) => s
+		.Err(_) => {
+			var t = tcp
+			t.Close()
+			return false
+		}
+	}
+	var ok = true
+	for true {
+		let head = BenchReadTlsHead(var conn)
+		if head.Len() == 0 { break }
+		if !BenchWriteTlsOk(var conn) {
+			ok = false
+			break
+		}
+	}
+	conn.Close()
+	ok
+}
+
+fun BenchTlsNewConnServer(listener: net.TcpListener, srvCfg: tls.TlsServerConfig) -> Bool {
+	var ok = true
+	for true {
+		let tcp = match listener.Accept() {
+			.Ok(s) => s
+			.Err(_) => break
+		}
+		var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+			.Ok(s) => s
+			.Err(_) => {
+				var t = tcp
+				t.Close()
+				continue
+			}
+		}
+		let head = BenchReadTlsHead(var conn)
+		if head.Len() > 0 {
+			if !BenchWriteTlsOk(var conn) {
+				ok = false
+				conn.Close()
+				break
+			}
+		}
+		conn.Close()
+	}
+	ok
+}
+
+@Bench
+fun BenchHttpKeepAliveReuseGet(b: ^testing.Bench) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(_) => return
+	}
+	let port = listener.Port()
+	let server = spawn { BenchPlainKeepAliveServer(listener) }
+	let client = match Client.New(ClientOptions{ pool: PoolOptions{ enabled: true; maxIdlePerHost: 8 } }) {
+		.Ok(c) => c
+		.Err(_) => {
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	let target = "http://127.0.0.1:" + I64ToString(port) + "/bench"
+	// Warm up one connection so the measured hot path is pure keep-alive request/response.
+	match client.Get(target) {
+		.Ok(_) => .()
+		.Err(_) => {
+			client.CloseIdleConnections()
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
+	b.Iter(() => {
+		match client.Get(target) {
+			.Ok(resp) => b.Keep(resp.body.Len())
+			.Err(_) => {}
+		}
+	})
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if !srvOk {
+		b.Keep(0)
+	}
+}
+
+@Bench
+fun BenchHttpNewConnectionGet(b: ^testing.Bench) {
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(_) => return
+	}
+	let port = listener.Port()
+	let server = spawn { BenchPlainNewConnServer(listener) }
+	let client = match Client.New(ClientOptions{ pool: PoolOptions{ enabled: false } }) {
+		.Ok(c) => c
+		.Err(_) => {
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	let target = "http://127.0.0.1:" + I64ToString(port) + "/bench"
+	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
+	b.Iter(() => {
+		match client.Get(target) {
+			.Ok(resp) => b.Keep(resp.body.Len())
+			.Err(_) => {}
+		}
+	})
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if !srvOk {
+		b.Keep(0)
+	}
+}
+
+@Bench
+fun BenchHttpsKeepAliveReuseGet(b: ^testing.Bench) {
+	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+		.Ok(c) => c
+		.Err(_) => return
+	}
+	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(_) => return
+	}
+	let port = listener.Port()
+	let server = spawn { BenchTlsKeepAliveServer(listener, srvCfg) }
+	let client = match Client.New(ClientOptions{
+		customRootCasPem: certPem
+		pool: PoolOptions{ enabled: true; maxIdlePerHost: 8 }
+	}) {
+		.Ok(c) => c
+		.Err(_) => {
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	let target = "https://localhost:" + I64ToString(port) + "/bench"
+	// Warm up one TLS handshake + request so the measured hot path is keep-alive TLS I/O only.
+	match client.Get(target) {
+		.Ok(_) => .()
+		.Err(_) => {
+			client.CloseIdleConnections()
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
+	b.Iter(() => {
+		match client.Get(target) {
+			.Ok(resp) => b.Keep(resp.body.Len())
+			.Err(_) => {}
+		}
+	})
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if !srvOk {
+		b.Keep(0)
+	}
+}
+
+@Bench
+fun BenchHttpsNewConnectionGet(b: ^testing.Bench) {
+	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+		.Ok(c) => c
+		.Err(_) => return
+	}
+	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(_) => return
+	}
+	let port = listener.Port()
+	let server = spawn { BenchTlsNewConnServer(listener, srvCfg) }
+	let client = match Client.New(ClientOptions{ customRootCasPem: certPem; pool: PoolOptions{ enabled: false } }) {
+		.Ok(c) => c
+		.Err(_) => {
+			listener.Close()
+			_ = server.Join()
+			return
+		}
+	}
+	let target = "https://localhost:" + I64ToString(port) + "/bench"
+	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
+	b.Iter(() => {
+		match client.Get(target) {
+			.Ok(resp) => b.Keep(resp.body.Len())
+			.Err(_) => {}
+		}
+	})
+	client.CloseIdleConnections()
+	listener.Close()
+	let srvOk = server.Join()
+	if !srvOk {
+		b.Keep(0)
+	}
+}
