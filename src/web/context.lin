@@ -557,7 +557,7 @@ def Context {
 	/// (`ServerOptions.maxBodyBytes` or a tighter `BodyLimitMiddleware`).
 	pub fun BodyBytes(self) -> List[U8] ! err.GroveError {
 		if self.body.Len() > self.bodyLimit {
-			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(self.bodyLimit) + " bytes"))
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"))
 		}
 		.Ok(WebCopyBytes(self.body.Bytes()))
 	}
@@ -565,7 +565,7 @@ def Context {
 	/// Returns the request body decoded as text.
 	pub fun BodyText(self) -> String ! err.GroveError {
 		if self.body.Len() > self.bodyLimit {
-			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(self.bodyLimit) + " bytes"))
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"))
 		}
 		.Ok(self.body)
 	}

@@ -78,7 +78,7 @@ fun BenchWebMiddlewareChain(b: ^testing.Bench) {
 /// Static file hot path: component `Lstat` walk, bounded read, content-type mapping.
 @Bench
 fun BenchWebStaticFileServe(b: ^testing.Bench) {
-	let root = os.TempDir() + "/grove-web-bench-static-" + I64ToString(time.NowNanos())
+	let root = os.TempDir() + "/grove-web-bench-static-" + time.NowNanos().ToString()
 	match fs.EnsureDir(root) {
 		.Ok(_) => {}
 		.Err(_) => panic "web bench static dir"

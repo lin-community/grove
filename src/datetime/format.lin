@@ -295,7 +295,7 @@ fun ParseFormatText(s: String, pattern: String) -> DateTime ! err.GroveError {
 		let pb = pattern.ByteAt(pi)
 		if pb != b'%' {
 			if si >= s.Len() || s.ByteAt(si) != pb {
-				return .Err(DateTimeParseError("datetime.parse_format", "input does not match pattern at byte " + I64ToString(si)))
+				return .Err(DateTimeParseError("datetime.parse_format", "input does not match pattern at byte " + si.ToString()))
 			}
 			si += 1
 			pi += 1

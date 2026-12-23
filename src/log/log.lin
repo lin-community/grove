@@ -98,7 +98,7 @@ pub fun Str(key: String, val: String) -> Field {
 
 /// Creates an integer field (native JSON number).
 pub fun Int(key: String, val: I64) -> Field {
-	Field{ key: key; value: I64ToString(val); isRawJson: true }
+	Field{ key: key; value: val.ToString(); isRawJson: true }
 }
 
 /// Creates a floating-point field (native JSON number; `NaN`/`±Inf` serialize as `null` in JSON).

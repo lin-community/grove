@@ -186,7 +186,7 @@ fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: Lis
 	if appLen == 0 && groupLen == 0 {
 		let outcome = recover {
 			if ctx.BodyLength() > ctx.EffectiveBodyLimit() {
-				.Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(ctx.EffectiveBodyLimit()) + " bytes"))
+				.Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + ctx.EffectiveBodyLimit().ToString() + " bytes"))
 			} else {
 				target(ctx)
 			}
@@ -211,7 +211,7 @@ fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: Lis
 		}
 		let guardedTarget: Handler = (c: ^Context) => {
 			if c.BodyLength() > c.EffectiveBodyLimit() {
-				return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + I64ToString(c.EffectiveBodyLimit()) + " bytes"))
+				return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + c.EffectiveBodyLimit().ToString() + " bytes"))
 			}
 			target(c)
 		}

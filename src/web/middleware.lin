@@ -34,7 +34,7 @@ fun WebIsSafeRequestId(s: String) -> Bool {
 fun GenerateRequestId() -> String {
 	let seq = NextRequestSeq()
 	let now = time.NowNanos()
-	"req-" + I64ToString(seq) + "-" + I64ToString(now)
+	"req-" + seq.ToString() + "-" + now.ToString()
 }
 
 fun VaryAddOrigin(ctx: ^Context) {
@@ -258,7 +258,7 @@ pub fun CorsMiddleware(opts: CorsOptions) -> Middleware ! err.GroveError {
 				if snapshot.allowHeaders.Len() > 0 {
 					HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Allow-Headers", JoinHeaderList(snapshot.allowHeaders))
 				}
-				HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Max-Age", I64ToString(snapshot.maxAgeSeconds))
+				HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Max-Age", snapshot.maxAgeSeconds.ToString())
 			}
 			ctx.NoContent()
 			return .Ok(.())
@@ -310,11 +310,11 @@ pub fun BodyLimitMiddleware(maxBytes: I64) -> Middleware ! err.GroveError {
 				.None => return .Err(err.GroveError.New(.InvalidInput, "web.body_limit", "invalid Content-Length header"))
 			}
 			if parsed > maxBytes {
-				return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + I64ToString(maxBytes) + " bytes"))
+				return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + maxBytes.ToString() + " bytes"))
 			}
 		}
 		if ctx.BodyLength() > maxBytes {
-			return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + I64ToString(maxBytes) + " bytes"))
+			return .Err(err.GroveError.New(.LimitExceeded, "web.body_limit", "request body exceeds limit of " + maxBytes.ToString() + " bytes"))
 		}
 		ctx.SetBodyLimit(maxBytes)
 		next(ctx)

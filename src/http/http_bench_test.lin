@@ -167,7 +167,7 @@ fun BenchHttpKeepAliveReuseGet(b: ^testing.Bench) {
 			return
 		}
 	}
-	let target = "http://127.0.0.1:" + I64ToString(port) + "/bench"
+	let target = "http://127.0.0.1:" + port.ToString() + "/bench"
 	// Warm up one connection so the measured hot path is pure keep-alive request/response.
 	match client.Get(target) {
 		.Ok(_) => .()
@@ -209,7 +209,7 @@ fun BenchHttpNewConnectionGet(b: ^testing.Bench) {
 			return
 		}
 	}
-	let target = "http://127.0.0.1:" + I64ToString(port) + "/bench"
+	let target = "http://127.0.0.1:" + port.ToString() + "/bench"
 	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
 	b.Iter(() => {
 		match client.Get(target) {
@@ -249,7 +249,7 @@ fun BenchHttpsKeepAliveReuseGet(b: ^testing.Bench) {
 			return
 		}
 	}
-	let target = "https://localhost:" + I64ToString(port) + "/bench"
+	let target = "https://localhost:" + port.ToString() + "/bench"
 	// Warm up one TLS handshake + request so the measured hot path is keep-alive TLS I/O only.
 	match client.Get(target) {
 		.Ok(_) => .()
@@ -296,7 +296,7 @@ fun BenchHttpsNewConnectionGet(b: ^testing.Bench) {
 			return
 		}
 	}
-	let target = "https://localhost:" + I64ToString(port) + "/bench"
+	let target = "https://localhost:" + port.ToString() + "/bench"
 	b.SetBytes(BENCH_RESPONSE_BODY_LEN)
 	b.Iter(() => {
 		match client.Get(target) {

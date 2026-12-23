@@ -188,7 +188,7 @@ def Response {
 	/// Returns `self` when the status is 2xx, otherwise an `.Http` error.
 	pub fun EnsureOk(self) -> Response ! err.GroveError {
 		if self.Ok() { return .Ok(self) }
-		let label = if self.statusText.Len() > 0 { I64ToString(self.status) + " " + self.statusText } else { I64ToString(self.status) }
+		let label = if self.statusText.Len() > 0 { self.status.ToString() + " " + self.statusText } else { self.status.ToString() }
 		.Err(err.GroveError.New(.Http, "http.ensure_ok", "HTTP request failed with status " + label))
 	}
 }

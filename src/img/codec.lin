@@ -228,7 +228,7 @@ fun ImgValidatePngHeader(data: List[U8], lim: limits.Limits) -> Unit ! err.Grove
 		.Err(msg) => {
 			let low = ImgAsciiLower(msg)
 			if ImgContainsSubstring(low, "limit") {
-				return .Err(err.GroveError.New(.LimitExceeded, "img.decode", "png: decompressed IDAT exceeds scanline limit of " + I64ToString(expectedRawLen) + " bytes"))
+				return .Err(err.GroveError.New(.LimitExceeded, "img.decode", "png: decompressed IDAT exceeds scanline limit of " + expectedRawLen.ToString() + " bytes"))
 			}
 			return .Err(err.GroveError.New(.Parse, "img.decode", "png: invalid IDAT zlib stream: " + msg))
 		}
@@ -408,7 +408,7 @@ pub fun DecodeWith(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError
 		.Err(e) => return .Err(e)
 	}
 	if data.Len() > lim.maxBytes {
-		return .Err(err.GroveError.New(.LimitExceeded, "img.decode", "encoded image exceeds maxBytes limit of " + I64ToString(lim.maxBytes)))
+		return .Err(err.GroveError.New(.LimitExceeded, "img.decode", "encoded image exceeds maxBytes limit of " + lim.maxBytes.ToString()))
 	}
 	let fmt = DetectFormat(data)
 	ImgDecodeAsFormat(data, fmt, lim)

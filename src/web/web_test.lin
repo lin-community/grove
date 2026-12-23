@@ -692,7 +692,7 @@ fun TestWebBodyLimitMiddlewareAndDefaultTenMebibyteCap(t: ^testing.Test) {
 	app.Use(mw)
 	app.Post("/echo", (ctx: ^Context) => {
 		let b = try ctx.BodyBytes()
-		ctx.Text(200, I64ToString(b.Len()))
+		ctx.Text(200, b.Len().ToString())
 		.Ok(.())
 	})
 	let over = app.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes("123456789") })

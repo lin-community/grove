@@ -217,7 +217,7 @@ fun IsSafeMultipartField(s: String) -> Bool {
 
 fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) ! String {
 	if parts.Len() == 0 { return .Err("multipart requires at least one part") }
-	var boundary = "----GroveBoundary" + I64ToString(time.NowNanos())
+	var boundary = "----GroveBoundary" + time.NowNanos().ToString()
 	var boundaryBytes = byteutil.FromStringBytes(boundary)
 	for p in parts {
 		if !IsSafeMultipartField(p.name) || p.name.Len() == 0 {
@@ -580,11 +580,11 @@ fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, base
 	}
 	if hasBody {
 		if let .Some(cl) = h.Get("Content-Length") {
-			if cl.Trim() != I64ToString(bodyLen) {
+			if cl.Trim() != bodyLen.ToString() {
 				return .Err(err.GroveError.New(.InvalidInput, "http.request", "Content-Length header does not match body length"))
 			}
 		}
-		h.Set("Content-Length", I64ToString(bodyLen))
+		h.Set("Content-Length", bodyLen.ToString())
 	} else {
 		if let .Some(cl) = h.Get("Content-Length") {
 			if cl.Trim() != "0" {
@@ -677,7 +677,7 @@ fun PoolKeyFor(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTi
 	let port = parsed.EffectivePort()
 	let verify = if opts.insecureSkipVerify { "insecure" } else { "verify" }
 	let caHash = if opts.customRootCasPem.Len() > 0 { hash.Sha256Hex(opts.customRootCasPem.Bytes()) } else { "none" }
-	scheme + "|" + host + "|" + I64ToString(port) + "|" + verify + "|" + caHash + "|" + I64ToString(ioTimeoutMs) + "|" + I64ToString(connectTimeoutMs)
+	scheme + "|" + host + "|" + port.ToString() + "|" + verify + "|" + caHash + "|" + ioTimeoutMs.ToString() + "|" + connectTimeoutMs.ToString()
 }
 
 fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
@@ -747,7 +747,7 @@ fun IsRedirectStatus(status: I64) -> Bool {
 }
 
 fun OriginKey(u: url.Url) -> String {
-	byteutil.AsciiLower(u.scheme) + "://" + byteutil.AsciiLower(u.host) + ":" + I64ToString(u.EffectivePort())
+	byteutil.AsciiLower(u.scheme) + "://" + byteutil.AsciiLower(u.host) + ":" + u.EffectivePort().ToString()
 }
 
 fun ClearBodyHeaders(var carried: Headers) {
@@ -840,7 +840,7 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 		let locOpt = outcome.headers.Get("Location")
 		if client.opts.followRedirects && IsRedirectStatus(outcome.status) && locOpt != .None {
 			if redirects >= client.opts.maxRedirects {
-				return .Err(err.GroveError.New(.Http, "http.redirect", "maximum redirects exceeded (" + I64ToString(client.opts.maxRedirects) + ")"))
+				return .Err(err.GroveError.New(.Http, "http.redirect", "maximum redirects exceeded (" + client.opts.maxRedirects.ToString() + ")"))
 			}
 			let location = locOpt ?? ""
 			let ref = match url.Parse(location) {

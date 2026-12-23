@@ -163,13 +163,13 @@ fun ImgValidateDims(width: I64, height: I64, lim: limits.Limits, op: String) -> 
 		.Err(e) => return .Err(e)
 	}
 	if width <= 0 || height <= 0 {
-		return .Err(err.GroveError.New(.InvalidInput, op, "image dimensions must be positive (got " + I64ToString(width) + "x" + I64ToString(height) + ")"))
+		return .Err(err.GroveError.New(.InvalidInput, op, "image dimensions must be positive (got " + width.ToString() + "x" + height.ToString() + ")"))
 	}
 	if width > lim.maxImageDim || height > lim.maxImageDim {
-		return .Err(err.GroveError.New(.LimitExceeded, op, "image dimensions exceed maxImageDim limit of " + I64ToString(lim.maxImageDim)))
+		return .Err(err.GroveError.New(.LimitExceeded, op, "image dimensions exceed maxImageDim limit of " + lim.maxImageDim.ToString()))
 	}
 	if width > lim.maxImagePixels / height {
-		return .Err(err.GroveError.New(.LimitExceeded, op, "image pixel count exceeds maxImagePixels limit of " + I64ToString(lim.maxImagePixels)))
+		return .Err(err.GroveError.New(.LimitExceeded, op, "image pixel count exceeds maxImagePixels limit of " + lim.maxImagePixels.ToString()))
 	}
 	let maxPixelsByBytes: I64 = IMG_I64_MAX / 4
 	if width > maxPixelsByBytes / height {
@@ -185,7 +185,7 @@ fun ImgFromRgbaWithLimits(width: I64, height: I64, pixels: List[U8], lim: limits
 	}
 	let expected = width * height * 4
 	if pixels.Len() != expected {
-		return .Err(err.GroveError.New(.InvalidInput, op, "expected " + I64ToString(expected) + " RGBA bytes, got " + I64ToString(pixels.Len())))
+		return .Err(err.GroveError.New(.InvalidInput, op, "expected " + expected.ToString() + " RGBA bytes, got " + pixels.Len().ToString()))
 	}
 	let copy = List[U8].WithCapacity(expected)
 	copy.AppendSlice(pixels[0..expected])

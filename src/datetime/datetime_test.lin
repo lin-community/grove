@@ -89,7 +89,7 @@ fun T_OffsetParseErr(t: ^testing.Test, s: String) -> err.GroveError {
 fun T_OffsetHoursErr(t: ^testing.Test, h: I64) -> err.GroveError {
 	match Offset.Hours(h) {
 		.Ok(_) => {
-			t.Fail("Offset.Hours(" + I64ToString(h) + "): expected error")
+			t.Fail("Offset.Hours(" + h.ToString() + "): expected error")
 			err.GroveError.New(.Internal, "test", "missing error")
 		}
 		.Err(e) => e
@@ -109,7 +109,7 @@ fun T_OffsetHoursMinutes(t: ^testing.Test, h: I64, m: I64) -> Offset {
 fun T_OffsetHoursMinutesErr(t: ^testing.Test, h: I64, m: I64) -> err.GroveError {
 	match Offset.HoursMinutes(h, m) {
 		.Ok(_) => {
-			t.Fail("Offset.HoursMinutes(" + I64ToString(h) + ", " + I64ToString(m) + "): expected error")
+			t.Fail("Offset.HoursMinutes(" + h.ToString() + ", " + m.ToString() + "): expected error")
 			err.GroveError.New(.Internal, "test", "missing error")
 		}
 		.Err(e) => e

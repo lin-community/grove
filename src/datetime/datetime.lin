@@ -113,9 +113,9 @@ fun SystemClockUnixNanos() -> I64 {
 fun HumanizePhrase(count: I64, unit: String, past: Bool) -> String {
 	let label = if count == 1 { unit } else { unit + "s" }
 	if past {
-		I64ToString(count) + " " + label + " ago"
+		count.ToString() + " " + label + " ago"
 	} else {
-		"in " + I64ToString(count) + " " + label
+		"in " + count.ToString() + " " + label
 	}
 }
 

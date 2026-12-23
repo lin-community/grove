@@ -395,41 +395,41 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 			let reqLine = T_RequestLine(req.0)
 			if reqLine.StartsWith("GET /hello?x=1 ") {
 				let b = byteutil.FromStringBytes("hello world")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("POST /json ") {
 				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
 				if ct != "application/json" {
 					let b = byteutil.FromStringBytes("bad content-type")
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(req.1.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", req.1.Len().ToString())]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("POST /form ") {
 				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
 				if !ct.StartsWith("application/x-www-form-urlencoded") {
 					let b = byteutil.FromStringBytes("bad content-type")
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(req.1.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", req.1.Len().ToString())]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("GET /gzip ") {
 				let ae = T_RequestHeader(req.0, "Accept-Encoding") ?? ""
 				if !byteutil.AsciiLower(ae).Contains("gzip") {
 					let b = byteutil.FromStringBytes("missing accept-encoding")
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Encoding", "gzip"), T_H("Content-Length", I64ToString(gzPayload.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Encoding", "gzip"), T_H("Content-Length", gzPayload.Len().ToString())]
 					_ = T_SendResponse(stream, 200, "OK", hs, gzPayload)
 				}
 			} else {
 				let b = byteutil.FromStringBytes("unexpected " + reqLine)
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			}
 			T_CloseTcp(stream)
@@ -438,7 +438,7 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 		true
 	}
 
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var failMsg = ""
 	let r1 = Get(base + "/hello?x=1")
 	match r1 {
@@ -558,17 +558,17 @@ fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
 			let cookie = T_RequestHeader(req.0, "Cookie") ?? ""
 			if auth != "Bearer secret-token" || cookie != "sid=topsecret" {
 				let b = byteutil.FromStringBytes("missing credentials")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 			} else if line.StartsWith("GET /start ") {
 				let hs: List[struct(String, String)] = [T_H("Location", "/step2"), T_H("Content-Length", "0")]
 				_ = T_SendResponse(stream, 302, "Found", hs, [])
 			} else if line.StartsWith("GET /step2 ") {
-				let hs: List[struct(String, String)] = [T_H("Location", "http://localhost:" + I64ToString(portB) + "/final"), T_H("Content-Length", "0")]
+				let hs: List[struct(String, String)] = [T_H("Location", "http://localhost:" + portB.ToString() + "/final"), T_H("Content-Length", "0")]
 				_ = T_SendResponse(stream, 302, "Found", hs, [])
 			} else {
 				let b = byteutil.FromStringBytes("unexpected " + line)
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 			}
 			T_CloseTcp(stream)
@@ -599,20 +599,20 @@ fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
 			"bad path"
 		}
 		let b = byteutil.FromStringBytes(bodyText)
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		T_CloseTcp(stream)
 		true
 	}
 
 	let client = Client.Default()
-	let req = client.Request("GET", "http://127.0.0.1:" + I64ToString(portA) + "/start").BearerAuth("secret-token").Header("Cookie", "sid=topsecret")
+	let req = client.Request("GET", "http://127.0.0.1:" + portA.ToString() + "/start").BearerAuth("secret-token").Header("Cookie", "sid=topsecret")
 	var failMsg = ""
 	match req.Send() {
 		.Ok(resp) => {
 			t.Equal(resp.status, 200)
 			t.Equal(resp.Text(), "clean")
-			t.Equal(resp.finalUrl, "http://localhost:" + I64ToString(portB) + "/final")
+			t.Equal(resp.finalUrl, "http://localhost:" + portB.ToString() + "/final")
 		}
 		.Err(e) => {
 			failMsg = "redirect request failed: " + e.ToString()
@@ -659,7 +659,7 @@ fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
 			let bigStr = "A".Repeat(1000)
 			if line.StartsWith("GET /cl ") {
 				let b = byteutil.FromStringBytes(bigStr)
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /chunked ") {
 				let chunkStr = "3E8\r\n" + bigStr + "\r\n0\r\n\r\n"
@@ -667,11 +667,11 @@ fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
 				let hs: List[struct(String, String)] = [T_H("Transfer-Encoding", "chunked")]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /gzip ") {
-				let hs: List[struct(String, String)] = [T_H("Content-Encoding", "gzip"), T_H("Content-Length", I64ToString(gzBig.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Encoding", "gzip"), T_H("Content-Length", gzBig.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, gzBig)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			}
 			T_CloseTcp(stream)
@@ -688,7 +688,7 @@ fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
 			return
 		}
 	}
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	match client.Get(base + "/cl") {
 		.Ok(_) => t.Fail("Content-Length response exceeding limit accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
@@ -734,7 +734,7 @@ fun TestLoopbackTimeoutReturnsTimeoutKind(t: ^testing.Test) {
 		true
 	}
 	let client = Client.Default()
-	let url = "http://127.0.0.1:" + I64ToString(port) + "/slow"
+	let url = "http://127.0.0.1:" + port.ToString() + "/slow"
 	match client.Request("GET", url).TimeoutMs(50).Send() {
 		.Ok(_) => t.Fail("expected timeout error")
 		.Err(e) => {
@@ -804,7 +804,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 			return false
 		}
 		let b = byteutil.FromStringBytes("hello over tls")
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 		let raw = T_BuildResponseBytes(200, "OK", hs, b)
 		match conn.WriteAll(raw) {
 			.Ok(_) => .()
@@ -827,7 +827,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 		}
 	}
 	var failMsg = ""
-	let target = "https://localhost:" + I64ToString(port) + "/secure"
+	let target = "https://localhost:" + port.ToString() + "/secure"
 	match client.Get(target) {
 		.Ok(resp) => {
 			t.Equal(resp.status, 200)
@@ -979,25 +979,25 @@ fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
 				retryHits += 1
 				if retryHits == 1 {
 					let b = byteutil.FromStringBytes("busy")
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 503, "Service Unavailable", hs, b)
 				} else {
-					let b = byteutil.FromStringBytes("ok:" + I64ToString(retryHits))
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let b = byteutil.FromStringBytes("ok:" + retryHits.ToString())
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 200, "OK", hs, b)
 				}
 			} else if line.StartsWith("GET /setcookie ") {
 				let b = byteutil.FromStringBytes("set")
-				let hs: List[struct(String, String)] = [T_H("Set-Cookie", "session=abc; Path=/"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Set-Cookie", "session=abc; Path=/"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /echo-cookie ") {
 				let ck = T_RequestHeader(req.0, "Cookie") ?? "none"
 				let b = byteutil.FromStringBytes(ck)
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			}
 			T_CloseTcp(stream)
@@ -1015,7 +1015,7 @@ fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
 			return
 		}
 	}
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var failMsg = ""
 	match client.Get(base + "/retry") {
 		.Ok(resp) => {
@@ -1087,7 +1087,7 @@ fun TestLoopbackStreamingChunkedBody(t: ^testing.Test) {
 	}
 	let expected = byteutil.FromStringBytes("hello\r\n0\r\n\r\nworldfi")
 	var failMsg = ""
-	match Get("http://127.0.0.1:" + I64ToString(port) + "/chunk-stream") {
+	match Get("http://127.0.0.1:" + port.ToString() + "/chunk-stream") {
 		.Ok(resp) => {
 			t.Equal(resp.status, 200)
 			t.Equal(resp.Header("transfer-encoding"), .Some("chunked"))
@@ -1196,33 +1196,33 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 			let reqLine = T_RequestLine(req.0)
 			if reqLine.StartsWith("GET /text ") {
 				let b = byteutil.FromStringBytes("one liner text")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("GET /json ") {
 				let b = byteutil.FromStringBytes("{\"name\":\"lin\",\"n\":7}")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("POST /echo-json ") {
 				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
 				if ct != "application/json" {
 					let b = byteutil.FromStringBytes("bad content-type")
-					let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(req.1.Len()))]
+					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", req.1.Len().ToString())]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("GET /bad-json ") || reqLine.StartsWith("POST /bad-json ") {
 				let b = byteutil.FromStringBytes("not valid json")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("GET /missing ") || reqLine.StartsWith("POST /missing ") {
 				let b = byteutil.FromStringBytes("not found")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected " + reqLine)
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 500, "Internal Server Error", hs, b)
 			}
 			T_CloseTcp(stream)
@@ -1231,7 +1231,7 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 		true
 	}
 
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var failMsg = ""
 	match GetText(base + "/text") {
 		.Ok(text) => t.Equal(text, "one liner text")
@@ -1339,12 +1339,12 @@ fun TestLoopbackIpv6HttpGetJson(t: ^testing.Test) {
 			return false
 		}
 		let b = byteutil.FromStringBytes("{\"ipv6\":true}")
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", I64ToString(b.Len()))]
+		let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		T_CloseTcp(stream)
 		true
 	}
-	let base = "http://[::1]:" + I64ToString(port)
+	let base = "http://[::1]:" + port.ToString()
 	var failMsg = ""
 	var gotIpv6 = false
 	match GetJson(base + "/v6") {
@@ -1433,11 +1433,11 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 			return
 		}
 	}
-	let httpBase = "http://127.0.0.1:" + I64ToString(httpPort)
+	let httpBase = "http://127.0.0.1:" + httpPort.ToString()
 	var failMsg = ""
 	var hi: I64 = 0
 	for hi < 3 {
-		match httpClient.Get(httpBase + "/ka?i=" + I64ToString(hi)) {
+		match httpClient.Get(httpBase + "/ka?i=" + hi.ToString()) {
 			.Ok(resp) => {
 				t.Equal(resp.status, 200)
 				t.Equal(resp.Text(), "ok")
@@ -1536,11 +1536,11 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 			return
 		}
 	}
-	let tlsBase = "https://localhost:" + I64ToString(tlsPort)
+	let tlsBase = "https://localhost:" + tlsPort.ToString()
 	var tlsFail = ""
 	var ti: I64 = 0
 	for ti < 2 {
-		match tlsClient.Get(tlsBase + "/ka?i=" + I64ToString(ti)) {
+		match tlsClient.Get(tlsBase + "/ka?i=" + ti.ToString()) {
 			.Ok(resp) => {
 				t.Equal(resp.status, 200)
 				t.Equal(resp.Text(), "secure")
@@ -1638,7 +1638,7 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 	let accepts = Mutex[I64].New(0)
 	let server = spawn { T_HandleTlsExpectRejectLoop(listener, cfgLocal, accepts, 2) }
 	let noCaClient = Client.Default()
-	match noCaClient.Get("https://localhost:" + I64ToString(port) + "/x") {
+	match noCaClient.Get("https://localhost:" + port.ToString() + "/x") {
 		.Ok(_) => t.Fail("untrusted self-signed cert was accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
 	}
@@ -1652,7 +1652,7 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 			return
 		}
 	}
-	match wrongCaClient.Get("https://localhost:" + I64ToString(port) + "/x") {
+	match wrongCaClient.Get("https://localhost:" + port.ToString() + "/x") {
 		.Ok(_) => t.Fail("wrong custom CA was accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
 	}
@@ -1689,7 +1689,7 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 			return
 		}
 	}
-	match mismatchClient.Get("https://localhost:" + I64ToString(port2) + "/x") {
+	match mismatchClient.Get("https://localhost:" + port2.ToString() + "/x") {
 		.Ok(_) => t.Fail("hostname mismatch cert was accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
 	}
@@ -1743,7 +1743,7 @@ fun TestKeepAliveDoesNotReuseCloseDelimitedOrConnectionClose(t: ^testing.Test) {
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			}
 			requests.With((n) => {
@@ -1755,7 +1755,7 @@ fun TestKeepAliveDoesNotReuseCloseDelimitedOrConnectionClose(t: ^testing.Test) {
 		true
 	}
 	let client = Client.Default()
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var failMsg = ""
 	match client.Get(base + "/conn-close") {
 		.Ok(resp) => {
@@ -1847,7 +1847,7 @@ fun TestKeepAliveStaleConnectionTransparentRetryGetOnly(t: ^testing.Test) {
 			} else {
 				byteutil.FromStringBytes("unexpected")
 			}
-			let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+			let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 			_ = T_SendResponse(stream, 200, "OK", hs, b)
 			T_CloseTcp(stream)
 			count += 1
@@ -1855,7 +1855,7 @@ fun TestKeepAliveStaleConnectionTransparentRetryGetOnly(t: ^testing.Test) {
 		true
 	}
 	let client = Client.Default()
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var failMsg = ""
 	match client.Get(base + "/first") {
 		.Ok(resp) => t.Equal(resp.Text(), "ok")
@@ -1932,7 +1932,7 @@ fun TestKeepAlivePostNeverReplayedOnStaleConnection(t: ^testing.Test) {
 			return
 		}
 	}
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	var firstOk = false
 	match client.PostJson(base + "/first", "{}") {
 		.Ok(resp) => {
@@ -2017,7 +2017,7 @@ fun TestKeepAlivePoolEvictionAndConcurrentRace(t: ^testing.Test) {
 			return
 		}
 	}
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	let tasks: List[Task[I64]] = []
 	var w: I64 = 0
 	for w < 8 {
@@ -2027,7 +2027,7 @@ fun TestKeepAlivePoolEvictionAndConcurrentRace(t: ^testing.Test) {
 			var okCount: I64 = 0
 			var j: I64 = 0
 			for j < 4 {
-				match c.Get(base + "/c?w=" + I64ToString(wid) + "&j=" + I64ToString(j)) {
+				match c.Get(base + "/c?w=" + wid.ToString() + "&j=" + j.ToString()) {
 					.Ok(resp) => {
 						if resp.status == 200 && resp.Text() == "ok" {
 							okCount += 1
@@ -2116,7 +2116,7 @@ fun TestPoolOptionsValidationOldLiteralAndIdleTimeout(t: ^testing.Test) {
 		}
 		let line = T_RequestLine(req.0)
 		let b = if line.StartsWith("GET /idle ") { byteutil.FromStringBytes("ok") } else { byteutil.FromStringBytes("bad") }
-		let hs: List[struct(String, String)] = [T_H("Content-Length", I64ToString(b.Len()))]
+		let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		// Keep the connection open until the client's idle eviction closes it.
 		_ = T_ReadRequestStream(stream)
@@ -2132,7 +2132,7 @@ fun TestPoolOptionsValidationOldLiteralAndIdleTimeout(t: ^testing.Test) {
 			return
 		}
 	}
-	let base = "http://127.0.0.1:" + I64ToString(port)
+	let base = "http://127.0.0.1:" + port.ToString()
 	match client.Get(base + "/idle") {
 		.Ok(resp) => t.Equal(resp.Text(), "ok")
 		.Err(e) => t.Fail("idle GET failed: " + e.ToString())

@@ -339,12 +339,12 @@ fun DateTimeParseError(op: String, message: String) -> err.GroveError {
 
 /// Formats `(year, month, day)` for diagnostics.
 fun DateText(year: I64, month: I64, day: I64) -> String {
-	I64ToString(year) + "-" + I64ToString(month) + "-" + I64ToString(day)
+	year.ToString() + "-" + month.ToString() + "-" + day.ToString()
 }
 
 /// Formats `(hour, minute, second, nanos)` for diagnostics.
 fun TimeText(hour: I64, minute: I64, second: I64, nanos: I32) -> String {
-	I64ToString(hour) + ":" + I64ToString(minute) + ":" + I64ToString(second) + "." + I64ToString(nanos as I64)
+	hour.ToString() + ":" + minute.ToString() + ":" + second.ToString() + "." + (nanos as I64).ToString()
 }
 
 /// Returns `10^exp` for non-negative `exp` (nanosecond scaling).
@@ -365,7 +365,7 @@ fun AppendPadded(sb: StringBuilder, n: I64, width: I64) {
 		AppendPadded(sb, -n, width - 1)
 		return
 	}
-	let digits = I64ToString(n)
+	let digits = n.ToString()
 	let pad = width - digits.Len()
 	var i: I64 = 0
 	for i < pad {

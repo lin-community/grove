@@ -67,7 +67,7 @@ fun T_Pixel(t: ^testing.Test, img: Image, x: I64, y: I64) -> Color {
 	match img.GetPixel(x, y) {
 		.Some(c) => c
 		.None => {
-			t.Fail("pixel (" + I64ToString(x) + ", " + I64ToString(y) + ") out of bounds")
+			t.Fail("pixel (" + x.ToString() + ", " + y.ToString() + ") out of bounds")
 			Color.Transparent()
 		}
 	}
@@ -967,7 +967,7 @@ fun T_CanvasOrFail(t: ^testing.Test, w: I64, h: I64, bg: Color, label: String) -
 
 fun T_CanvasPixel(t: ^testing.Test, cv: Canvas, x: I64, y: I64) -> Color {
 	if x < 0 || y < 0 || x >= cv.width || y >= cv.height {
-		t.Fail("canvas pixel (" + I64ToString(x) + ", " + I64ToString(y) + ") out of bounds")
+		t.Fail("canvas pixel (" + x.ToString() + ", " + y.ToString() + ") out of bounds")
 		return Color.Transparent()
 	}
 	let idx = (y * cv.width + x) * 4
@@ -1162,7 +1162,7 @@ fun TestFillRoundedRectNoDoubleBlendSeam(t: ^testing.Test) {
 			let pc = T_CanvasPixel(t, cv, px, py)
 			let isBg = pc.r == 0 as U8 && pc.g == 0 as U8 && pc.b == 0 as U8 && pc.a == 255 as U8
 			let isBlend = pc.r == 128 as U8 && pc.g == 0 as U8 && pc.b == 0 as U8 && pc.a == 255 as U8
-			t.Assert(isBg || isBlend, "rounded rect pixel (" + I64ToString(px) + ", " + I64ToString(py) + ") must not be double-blended")
+			t.Assert(isBg || isBlend, "rounded rect pixel (" + px.ToString() + ", " + py.ToString() + ") must not be double-blended")
 			px += 1
 		}
 		py += 1

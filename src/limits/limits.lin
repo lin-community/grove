@@ -114,7 +114,7 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 		if n == 0 { break }
 		if n > maxBytes - out.Len() {
 			file.Close()
-			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit of " + I64ToString(maxBytes)))
+			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit of " + maxBytes.ToString()))
 		}
 		out.AppendSlice(chunk[0..n])
 	}
