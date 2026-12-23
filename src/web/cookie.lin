@@ -1,0 +1,130 @@
+//! Cookie lookup and safe `Set-Cookie` emission for `grove.web`.
+
+import grove.err
+import std.strings
+
+/// `SameSite` cookie attribute values (`Default` omits the attribute).
+pub enum SameSite {
+	Default
+	Lax
+	Strict
+	None
+}
+
+/// Options building a validated `Set-Cookie` header value.
+pub struct CookieOptions {
+	pub name: String
+	pub value: String
+	pub path: String = "/"
+	pub domain: String = ""
+	pub maxAgeSec: I64 = 0
+	pub httpOnly: Bool = true
+	pub secure: Bool = false
+	pub sameSite: SameSite = .Lax
+}
+
+fun CookieFieldIsSafe(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b == b';' || b == 0x7fu8 || b < 0x20u8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun CookieError(message: String) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, "web.cookie", message)
+}
+
+def Context {
+	/// Looks up request cookie `name` in the `Cookie` header, returning `.None` when absent.
+	pub fun Cookie(self, name: String) -> ?String {
+		if name.Len() == 0 { return .None }
+		let header = match HeaderGetCI(self.headers, "Cookie") {
+			.Some(v) => v
+			.None => return .None
+		}
+		let parts = header.Split(";")
+		var i: I64 = 0
+		for i < parts.Len() {
+			let part = parts[i].Trim()
+			if part.Len() > 0 {
+				let eq = part.IndexOf("=") ?? -1
+				if eq > 0 {
+					let k = part.Slice(0, eq).Trim()
+					if k == name {
+						var v = part.Slice(eq + 1, part.Len()).Trim()
+						if v.Len() >= 2 && v.ByteAt(0) == b'"' && v.ByteAt(v.Len() - 1) == b'"' {
+							v = v.Slice(1, v.Len() - 1)
+						}
+						return .Some(v)
+					}
+				}
+			}
+			i += 1
+		}
+		.None
+	}
+
+	/// Appends a validated `Set-Cookie` header value to the response cookie list.
+	///
+	/// Rejects CR, LF, `;`, NUL, and control bytes in `name`/`value`/`path`/`domain`.
+	/// `SameSite.None` requires `secure = true`.
+	pub fun SetCookie(var self, opt: CookieOptions) -> Unit ! err.GroveError {
+		if opt.name.Len() == 0 || !CookieFieldIsSafe(opt.name) {
+			return .Err(CookieError("invalid cookie name"))
+		}
+		if !CookieFieldIsSafe(opt.value) {
+			return .Err(CookieError("invalid cookie value"))
+		}
+		if !CookieFieldIsSafe(opt.path) {
+			return .Err(CookieError("invalid cookie path"))
+		}
+		if !CookieFieldIsSafe(opt.domain) {
+			return .Err(CookieError("invalid cookie domain"))
+		}
+		match opt.sameSite {
+			.None => {
+				if !opt.secure { return .Err(CookieError("SameSite=None requires Secure")) }
+			}
+			_ => {}
+		}
+		let sb = StringBuilder.WithCapacity(opt.name.Len() + opt.value.Len() + 64)
+		sb.Append(opt.name)
+		sb.AppendByte(b'=')
+		sb.Append(opt.value)
+		if opt.path.Len() > 0 {
+			sb.Append("; Path=")
+			sb.Append(opt.path)
+		}
+		if opt.domain.Len() > 0 {
+			sb.Append("; Domain=")
+			sb.Append(opt.domain)
+		}
+		if opt.maxAgeSec != 0 {
+			sb.Append("; Max-Age=")
+			sb.Append(opt.maxAgeSec.ToString())
+		}
+		match opt.sameSite {
+			.Default => {}
+			.Lax => sb.Append("; SameSite=Lax")
+			.Strict => sb.Append("; SameSite=Strict")
+			.None => sb.Append("; SameSite=None")
+		}
+		if opt.secure {
+			sb.Append("; Secure")
+		}
+		if opt.httpOnly {
+			sb.Append("; HttpOnly")
+		}
+		let text = sb.Build()
+		self.respCookies.Push(text)
+		// Lin 0.20.2 std.http.Response.headers is single-valued; keep only the latest
+		// Set-Cookie on the wire while App.Dispatch preserves every entry in TestResponse.cookies.
+		HeaderSetCI(self.respHeaders, "Set-Cookie", text)
+		.Ok(.())
+	}
+}

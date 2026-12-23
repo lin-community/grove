@@ -1,0 +1,51 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestConfigKeysSubValidateRequired(t: ^testing.Test) {
+	let src = "[app]\nname = \"grove\"\nport = 8080\n\n[db]\nhost = \"127.0.0.1\""
+	let cfg = match Config.Parse(src, .Toml) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("Parse failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	let ks = cfg.Keys()
+	t.Equal(ks.Len(), 2)
+	t.Equal(ks[0], "app")
+	t.Equal(ks[1], "db")
+
+	let sub = match cfg.Sub("app") {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("Sub failed: " + e.ToString())
+			Config.Empty()
+		}
+	}
+	t.Equal(sub.StrOr("name", ""), "grove")
+	t.Equal(sub.IntOr("port", 0), 8080)
+
+	var okReq = false
+	match cfg.ValidateRequired(["app.name", "db.host"]) {
+		.Ok(_) => {
+			okReq = true
+		}
+		.Err(_) => {}
+	}
+	t.Assert(okReq, "ValidateRequired should pass when all keys exist")
+
+	var missingErr = false
+	var missingMsg = ""
+	match cfg.ValidateRequired(["app.name", "db.password", "cache.url"]) {
+		.Ok(_) => {}
+		.Err(e) => {
+			missingErr = e.kind == .InvalidConfig
+			missingMsg = e.ToString()
+		}
+	}
+	t.Assert(missingErr, "ValidateRequired should fail with InvalidConfig")
+	t.Assert(missingMsg.Contains("db.password"), "error should mention db.password")
+	t.Assert(missingMsg.Contains("cache.url"), "error should mention cache.url")
+}

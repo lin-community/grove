@@ -1,0 +1,128 @@
+//! Server-Sent Events (SSE) formatting and response helpers for `grove.web`.
+
+import grove.err
+
+/// One server-sent event frame.
+pub struct SseEvent {
+	/// Optional event type (`event:` line); empty omits the line.
+	pub event: String = ""
+	/// Optional event id (`id:` line); empty omits the line.
+	pub id: String = ""
+	/// Event payload; embedded newlines become separate `data:` lines.
+	pub data: String
+	/// Optional reconnection delay in milliseconds (`retry:` line); `<= 0` omits it.
+	pub retryMs: I64 = 0
+}
+
+fun SseHasLineBreak(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\r' || b == b'\n' || b == 0u8 { return true }
+		i += 1
+	}
+	false
+}
+
+fun SseSplitDataLines(data: String) -> List[String] {
+	let lines: List[String] = []
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	let n = data.Len()
+	for i < n {
+		let b = data.ByteAt(i)
+		if b == b'\r' {
+			lines.Push(sb.Build())
+			sb.Clear()
+			if i + 1 < n && data.ByteAt(i + 1) == b'\n' {
+				i += 2
+			} else {
+				i += 1
+			}
+		} else if b == b'\n' {
+			lines.Push(sb.Build())
+			sb.Clear()
+			i += 1
+		} else {
+			sb.AppendByte(b)
+			i += 1
+		}
+	}
+	lines.Push(sb.Build())
+	lines
+}
+
+/// Formats one `SseEvent` into its wire representation (terminated by a blank line).
+///
+/// Returns `.Err(.InvalidInput)` when `event` or `id` contains CR, LF, NUL, or when
+/// `retryMs` is negative. Multiline `data` is split into separate `data:` lines.
+pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError {
+	if SseHasLineBreak(ev.event) {
+		return .Err(err.GroveError.New(.InvalidInput, "web.sse", "event name contains CR/LF/NUL"))
+	}
+	if SseHasLineBreak(ev.id) {
+		return .Err(err.GroveError.New(.InvalidInput, "web.sse", "event id contains CR/LF/NUL"))
+	}
+	if ev.retryMs < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "web.sse", "retryMs must be >= 0"))
+	}
+	let sb = StringBuilder.WithCapacity(ev.data.Len() + ev.event.Len() + ev.id.Len() + 32)
+	if ev.event.Len() > 0 {
+		sb.Append("event: ")
+		sb.Append(ev.event)
+		sb.AppendByte(b'\n')
+	}
+	if ev.id.Len() > 0 {
+		sb.Append("id: ")
+		sb.Append(ev.id)
+		sb.AppendByte(b'\n')
+	}
+	if ev.retryMs > 0 {
+		sb.Append("retry: ")
+		sb.Append(ev.retryMs.ToString())
+		sb.AppendByte(b'\n')
+	}
+	let lines = SseSplitDataLines(ev.data)
+	var i: I64 = 0
+	for i < lines.Len() {
+		sb.Append("data: ")
+		sb.Append(lines[i])
+		sb.AppendByte(b'\n')
+		i += 1
+	}
+	sb.AppendByte(b'\n')
+	.Ok(sb.Build())
+}
+
+def Context {
+	/// Writes a batch SSE response (`text/event-stream; charset=utf-8`) with standard
+	/// anti-buffering headers. Invalid event metadata produces a `400` JSON error response.
+	pub fun SseResponse(var self, events: List[SseEvent]) {
+		let sb = StringBuilder.New()
+		var failed = false
+		var i: I64 = 0
+		for i < events.Len() {
+			match FormatSseEvent(events[i]) {
+				.Ok(frame) => sb.Append(frame)
+				.Err(_) => {
+					failed = true
+					break
+				}
+			}
+			i += 1
+		}
+		if failed {
+			self.status = 400
+			HeaderSetCI(self.respHeaders, "Content-Type", "application/json; charset=utf-8")
+			HeaderRemoveCI(self.respHeaders, "Cache-Control")
+			HeaderRemoveCI(self.respHeaders, "X-Accel-Buffering")
+			self.respBody = WebDefaultErrorBody(400)
+			return
+		}
+		self.status = 200
+		HeaderSetCI(self.respHeaders, "Content-Type", "text/event-stream; charset=utf-8")
+		HeaderSetCI(self.respHeaders, "Cache-Control", "no-cache")
+		HeaderSetCI(self.respHeaders, "X-Accel-Buffering", "no")
+		self.respBody = sb.Build()
+	}
+}

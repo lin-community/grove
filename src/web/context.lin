@@ -81,6 +81,8 @@ pub struct TestResponse {
 	pub headers: Map[String, String]
 	/// Raw response body bytes.
 	pub body: List[U8]
+	/// All `Set-Cookie` header values in emission order (never overwritten in `App.Dispatch`).
+	pub cookies: List[String] = []
 }
 
 def TestResponse {
@@ -112,6 +114,7 @@ pub struct Context {
 	status: I64 = 200
 	respHeaders: Map[String, String]
 	respBody: String = ""
+	respCookies: List[String] = []
 }
 
 // --- Shared internal helpers (used by middleware.lin, static.lin, and app.lin) ---
@@ -471,6 +474,7 @@ fun LookupWebQuery(rawQuery: String, name: String) -> ?String {
 
 fun NewWebContext(method: String, path: String, rawQuery: String, params: Map[String, String], headers: Map[String, String], body: String, bodyLimit: I64) -> ^Context {
 	let responseHeaders: Map[String, String] = [:]
+	let responseCookies: List[String] = []
 	box Context{
 		method: method
 		path: path
@@ -480,6 +484,7 @@ fun NewWebContext(method: String, path: String, rawQuery: String, params: Map[St
 		body: body
 		bodyLimit: bodyLimit
 		respHeaders: responseHeaders
+		respCookies: responseCookies
 	}
 }
 
@@ -731,6 +736,10 @@ def Context {
 
 	fun ResponseBody(self) -> String {
 		self.respBody
+	}
+
+	fun ResponseCookies(self) -> List[String] {
+		self.respCookies
 	}
 
 	fun HeaderValue(self, name: String) -> String {

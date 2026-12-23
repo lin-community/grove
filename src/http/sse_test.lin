@@ -1,0 +1,41 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import std.testing
+
+@Test
+fun TestHttpParseSseStreamRoundTripAndLimits(t: ^testing.Test) {
+	let raw = ": comment line\r\n" + "event: message\r\n" + "id: 1\r\n" + "retry: 1500\r\n" + "data: hello\r\n" + "data: world\r\n\r\n" + "id: 2\n" + "data: second\n\n"
+	let events = match ParseSseStream(raw, 4096) {
+		.Ok(es) => es
+		.Err(e) => {
+			t.Fail("ParseSseStream failed: " + e.ToString())
+			let empty: List[SseEvent] = []
+			empty
+		}
+	}
+	t.Equal(events.Len(), 2)
+	t.Equal(events[0].event, "message")
+	t.Equal(events[0].id, "1")
+	t.Equal(events[0].retryMs, 1500)
+	t.Equal(events[0].data, "hello\nworld")
+	t.Equal(events[1].id, "2")
+	t.Equal(events[1].data, "second")
+
+	var limited = false
+	match ParseSseStream(raw, 10) {
+		.Ok(_) => {}
+		.Err(e) => {
+			limited = e.kind == .LimitExceeded
+		}
+	}
+	t.Assert(limited, "oversized SSE event must fail with LimitExceeded")
+
+	var badCfg = false
+	match ParseSseStream(raw, 0) {
+		.Ok(_) => {}
+		.Err(e) => {
+			badCfg = e.kind == .InvalidConfig
+		}
+	}
+	t.Assert(badCfg, "non-positive maxEventBytes must fail with InvalidConfig")
+}

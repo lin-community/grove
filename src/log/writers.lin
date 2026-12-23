@@ -1,0 +1,304 @@
+//! Additional `grove.log` sinks: multi-sink fan-out and byte-rotated files.
+//!
+//! `MultiWriter` writes to every sink and never lets one failing sink block the others.
+//! `RotatingFileWriter` wraps all mutable state in a managed box so `dyn io.Writer`
+//! boxing never loses rotation state, and follows C13 on every platform: `Sync()` →
+//! `Close()` the old handle → rotate backups with `fs.Rename` → reopen a fresh file.
+
+import grove.err
+import std.fs
+import std.io
+
+/// Options for `RotatingFileWriter`.
+pub struct RotatingOptions {
+	/// Destination log file path (backups are written beside it as `<path>.1`..`<path>.N`).
+	pub path: String
+	/// Rotate before a write would push the current file above this many bytes (default 10 MiB).
+	pub maxFileBytes: I64 = 10485760
+	/// Maximum number of rotated backups retained (oldest beyond this are removed; `0` keeps none).
+	pub maxBackups: I64 = 5
+}
+
+/// Fan-out writer that synchronously mirrors every write to all configured sinks.
+pub struct MultiWriter {
+	writers: List[dyn io.Writer]
+}
+
+def MultiWriter {
+	/// Creates a fan-out writer over `writers` (list order is preserved).
+	pub fun New(writers: List[dyn io.Writer]) -> MultiWriter {
+		let copy = List[dyn io.Writer].WithCapacity(writers.Len())
+		copy.AppendAll(writers)
+		MultiWriter{ writers: copy }
+	}
+}
+
+fun WriteAllToDynWriter(writer: dyn io.Writer, data: Slice[U8]) -> Unit ! io.IoError {
+	var w = writer
+	let total = data.Len()
+	var pos: I64 = 0
+	for pos < total {
+		let chunk = data[pos..total]
+		match w.Write(chunk) {
+			.Ok(n) => {
+				if n <= 0 {
+					return .Err(io.IoError.New(.WriteZero, "log.multi_writer: sink wrote zero bytes"))
+				}
+				if n > total - pos {
+					return .Err(io.IoError.New(.Other, "log.multi_writer: sink returned invalid byte count"))
+				}
+				pos += n
+			}
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				return .Err(e)
+			}
+		}
+	}
+	.Ok(.())
+}
+
+def MultiWriter: io.Writer {
+	/// Writes `data` to every sink; a failing sink is recorded but never blocks later sinks.
+	///
+	/// Returns `.Ok(data.Len())` when at least one sink accepted the data (or the list is
+	/// empty); returns the last sink error only when every sink failed.
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		var okCount: I64 = 0
+		var errCount: I64 = 0
+		var lastKind: io.IoErrorKind = .Other
+		var lastMessage = ""
+		for writer in self.writers {
+			match WriteAllToDynWriter(writer, data) {
+				.Ok(_) => {
+					okCount += 1
+				}
+				.Err(e) => {
+					errCount += 1
+					lastKind = e.kind
+					lastMessage = e.message
+				}
+			}
+		}
+		if errCount == 0 || okCount > 0 {
+			.Ok(data.Len())
+		} else {
+			.Err(io.IoError.New(lastKind, lastMessage))
+		}
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+struct RotatingLock {
+	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def RotatingLock {
+	fun New() -> RotatingLock {
+		let ch: Channel[Bool] = Channel[Bool].New(1)
+		_ = ch.TrySend(true)
+		RotatingLock{ ch: ch }
+	}
+
+	fun Lock(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun Unlock(self) {
+		let ch = self.ch
+		match ch <- true {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct RotatingLock {
+	single: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def RotatingLock {
+	fun New() -> RotatingLock {
+		RotatingLock{ single: true }
+	}
+
+	fun Lock(self) {
+		_ = self.single
+	}
+
+	fun Unlock(self) {
+		_ = self.single
+	}
+}
+
+struct RotatingState {
+	file: fs.File
+	currentBytes: I64
+	closed: Bool
+	lock: RotatingLock
+}
+
+/// Byte-threshold rotating file writer with a bounded backup chain and a write lock.
+pub struct RotatingFileWriter {
+	opts: RotatingOptions
+	state: ^RotatingState
+}
+
+@When(BuildTarget.HAS_FS)
+fun RotatingRemoveIfExists(path: String) -> Unit ! io.IoError {
+	if !fs.Exists(path) { return .Ok(.()) }
+	fs.Remove(path)
+}
+
+@When(BuildTarget.HAS_FS)
+fun RotateLocked(state: ^RotatingState, path: String, maxBackups: I64) -> Unit ! io.IoError {
+	// C13: flush, close the old handle before any rename (Windows-safe), rotate, then reopen.
+	var old = (*state).file
+	try old.Sync()
+	old.Close()
+	(*state).file = old
+	if maxBackups <= 0 {
+		try RotatingRemoveIfExists(path)
+	} else {
+		let oldest = path + "." + maxBackups.ToString()
+		try RotatingRemoveIfExists(oldest)
+		var i: I64 = maxBackups - 1
+		for i >= 1 {
+			let src = path + "." + i.ToString()
+			let dst = path + "." + (i + 1).ToString()
+			if fs.Exists(src) {
+				try fs.Rename(src, dst)
+			}
+			i -= 1
+		}
+		if fs.Exists(path) {
+			try fs.Rename(path, path + ".1")
+		}
+	}
+	let fresh = try fs.File.OpenWith(path, fs.OpenOptions{ append: true; create: true })
+	(*state).file = fresh
+	(*state).currentBytes = 0
+	.Ok(.())
+}
+
+@When(BuildTarget.HAS_FS)
+fun RotatingWriteLocked(state: ^RotatingState, opts: RotatingOptions, data: Slice[U8]) -> I64 ! io.IoError {
+	if (*state).closed {
+		return .Err(io.IoError.New(.Other, "log.rotating_writer: writer is closed"))
+	}
+	let total = data.Len()
+	if total == 0 { return .Ok(0) }
+	let current = (*state).currentBytes
+	if current > 0 && total > opts.maxFileBytes - current {
+		try RotateLocked(state, opts.path, opts.maxBackups)
+	}
+	var file = (*state).file
+	var pos: I64 = 0
+	for pos < total {
+		let chunk = data[pos..total]
+		match file.Write(chunk) {
+			.Ok(n) => {
+				if n <= 0 {
+					(*state).file = file
+					return .Err(io.IoError.New(.WriteZero, "log.rotating_writer: short write"))
+				}
+				if n > total - pos {
+					(*state).file = file
+					return .Err(io.IoError.New(.Other, "log.rotating_writer: invalid byte count"))
+				}
+				pos += n
+			}
+			.Err(e) => {
+				(*state).file = file
+				if e.kind == .Interrupted { continue }
+				return .Err(e)
+			}
+		}
+	}
+	// Flush buffered stdio data so readers observe complete writes even before Close.
+	try file.Sync()
+	(*state).file = file
+	(*state).currentBytes = current + total
+	.Ok(total)
+}
+
+def RotatingFileWriter {
+	/// Opens (or creates) the rotating log file described by `opts`.
+	///
+	/// Returns `.Err(.InvalidConfig)` for an empty path or non-positive byte cap / negative
+	/// backup count, and `.Err(.Io)` when the file cannot be opened.
+	@When(BuildTarget.HAS_FS)
+	pub fun New(opts: RotatingOptions) -> RotatingFileWriter ! err.GroveError {
+		if opts.path.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "path must not be empty"))
+		}
+		if opts.maxFileBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "maxFileBytes must be > 0"))
+		}
+		if opts.maxBackups < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "maxBackups must be >= 0"))
+		}
+		var initialBytes: I64 = 0
+		match fs.Lstat(opts.path) {
+			.Ok(meta) => {
+				if meta.isSymlink {
+					return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "log path must not be a symbolic link"))
+				}
+				if meta.isDir {
+					return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "log path is a directory"))
+				}
+				if meta.isFile {
+					initialBytes = meta.size
+				}
+			}
+			.Err(_) => {}
+		}
+		let file = match fs.File.OpenWith(opts.path, fs.OpenOptions{ append: true; create: true }) {
+			.Ok(f) => f
+			.Err(e) => return .Err(err.GroveError.New(.Io, "log.rotating_writer.new", e.ToString()))
+		}
+		let state = box RotatingState{
+			file: file
+			currentBytes: initialBytes
+			closed: false
+			lock: RotatingLock.New()
+		}
+		.Ok(RotatingFileWriter{ opts: opts; state: state })
+	}
+}
+
+def RotatingFileWriter: io.Writer {
+	/// Appends `data` atomically under the writer lock, rotating before overflow.
+	@When(BuildTarget.HAS_FS)
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let state = self.state
+		(*state).lock.Lock()
+		let result = RotatingWriteLocked(state, self.opts, data)
+		(*state).lock.Unlock()
+		result
+	}
+}
+
+def RotatingFileWriter: Close {
+	/// Flushes, syncs, and closes the active log file (idempotent).
+	@When(BuildTarget.HAS_FS)
+	pub fun Close(var self) {
+		let state = self.state
+		(*state).lock.Lock()
+		if !(*state).closed {
+			var file = (*state).file
+			match file.Sync() {
+				.Ok(_) => {}
+				.Err(_) => {}
+			}
+			file.Close()
+			(*state).file = file
+			(*state).closed = true
+		}
+		(*state).lock.Unlock()
+	}
+}

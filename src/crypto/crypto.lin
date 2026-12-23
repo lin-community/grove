@@ -10,6 +10,8 @@ import bytes as byteutil
 import crypto
 import grove.err
 import std.encoding
+import std.fs
+import std.hash
 import std.rand
 
 const KEY_SIZE: I64 = 32
@@ -53,6 +55,48 @@ pub fun Sha256Hex(data: List[U8]) -> String {
 	crypto.Sha256Hex(data)
 }
 
+/// Computes the SHA-256 digest of the file at `path` using a 32 KiB streaming buffer.
+///
+/// Large files are hashed incrementally with O(1) memory rather than loaded whole.
+@When(BuildTarget.HAS_FS)
+pub fun Sha256File(path: String) -> Array[U8, 32] ! err.GroveError {
+	var file = match fs.File.Open(path) {
+		.Ok(f) => f
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				_ => .Io
+			}
+			return .Err(err.GroveError.New(kind, "crypto.sha256_file", e.ToString()))
+		}
+	}
+	var hasher = hash.Sha256Hasher.New()
+	let chunk: List[U8] = List[U8].WithCapacity(32768)
+	var failed: ?err.GroveError = .None
+	for true {
+		chunk.Clear()
+		let n = match file.Read(chunk, 32768) {
+			.Ok(got) => got
+			.Err(e) => {
+				failed = .Some(err.GroveError.New(.Io, "crypto.sha256_file", e.ToString()))
+				break
+			}
+		}
+		if n < 0 {
+			failed = .Some(err.GroveError.New(.Io, "crypto.sha256_file", "file reader returned negative byte count"))
+			break
+		}
+		if n == 0 { break }
+		let take = if n > chunk.Len() { chunk.Len() } else { n }
+		hasher.Update(chunk.AsSlice()[0..take])
+	}
+	file.Close()
+	match failed {
+		.Some(e) => .Err(e)
+		.None => .Ok(hasher.Finish())
+	}
+}
+
 /// Returns the lowercase hexadecimal SHA-256 digest of UTF-8 `text`.
 pub fun Sha256Text(text: String) -> String {
 	crypto.Sha256Hex(byteutil.FromStringBytes(text))
@@ -93,9 +137,45 @@ pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) 
 	crypto.ConstantTimeEqual(actual, expected)
 }
 
-/// Compares two byte lists in constant time with respect to their contents.
-pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool {
-	crypto.ConstantTimeEqual(a, b)
+/// Compares two byte sequences in constant time with respect to their contents.
+///
+/// Accepts both `List[U8]` and `Slice[U8]` (any `ReadSeq[U8]` of the same type).
+pub fun ConstantTimeEqual[T](a: T, b: T) -> Bool where T: ReadSeq[U8] {
+	let la = a.Len()
+	let lb = b.Len()
+	let n = if la > lb { la } else { lb }
+	var diff: U8 = if la == lb { 0u8 } else { 1u8 }
+	var i: I64 = 0
+	for i < n {
+		let x: U8 = if i < la {
+			match a.Get(i) {
+				.Some(v) => v
+				.None => 0u8
+			}
+		} else {
+			0u8
+		}
+		let y: U8 = if i < lb {
+			match b.Get(i) {
+				.Some(v) => v
+				.None => 0u8
+			}
+		} else {
+			0u8
+		}
+		diff = diff | x ^ y
+		i += 1
+	}
+	diff == 0u8
+}
+
+/// Overwrites every byte of `buf` with `0` in place (best-effort secret wiping).
+pub fun ZeroizeBytes(var buf: List[U8]) {
+	var i: I64 = 0
+	for i < buf.Len() {
+		buf.Set(i, 0u8)
+		i += 1
+	}
 }
 
 // --- 3. Randomness and symmetric authenticated encryption ---

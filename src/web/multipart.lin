@@ -1,0 +1,506 @@
+//! Bounded `multipart/form-data` and `application/x-www-form-urlencoded` parsing
+//! for `grove.web`, plus cookie lookup helpers.
+//!
+//! Parsing is strictly bounded before allocation: total bytes, part count, field
+//! bytes, and file bytes are all checked first; boundary and header injection are
+//! rejected with structured `GroveError` values.
+
+import grove.err
+import std.strings
+import url
+
+/// Safety limits for bounded multipart parsing.
+pub struct MultipartOptions {
+	/// Maximum complete request body bytes (default 16 MiB).
+	pub maxTotalBytes: I64 = 16777216
+	/// Maximum bytes in a single uploaded file part (default 10 MiB).
+	pub maxFileBytes: I64 = 10485760
+	/// Maximum number of parts in one form (default 64).
+	pub maxParts: I64 = 64
+	/// Maximum bytes in a single text field part (default 64 KiB).
+	pub maxFieldBytes: I64 = 65536
+}
+
+/// One uploaded file part.
+pub struct FormFile {
+	pub fieldName: String
+	pub filename: String
+	pub contentType: String
+	pub data: List[U8]
+}
+
+/// Parsed multipart form fields and files.
+pub struct MultipartForm {
+	pub fields: Map[String, List[String]]
+	pub files: Map[String, List[FormFile]]
+}
+
+struct MpDisposition {
+	name: String
+	filename: String
+	hasFilename: Bool
+}
+
+fun MpError(kind: err.GroveErrorKind, op: String, message: String) -> err.GroveError {
+	err.GroveError.New(kind, op, message)
+}
+
+fun MpHasControl(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b < 0x20u8 || b == 0x7fu8 || b == 0u8 { return true }
+		i += 1
+	}
+	false
+}
+
+fun MpStartsWithAt(body: Slice[U8], pos: I64, needle: Slice[U8]) -> Bool {
+	if pos < 0 || pos + needle.Len() > body.Len() { return false }
+	var i: I64 = 0
+	for i < needle.Len() {
+		if body[pos + i] != needle[i] { return false }
+		i += 1
+	}
+	true
+}
+
+/// Finds the end index (exclusive) of a part body: the newline immediately before
+/// the next `--boundary` token. Returns `-1` if no valid boundary exists.
+fun MpFindPartEnd(body: Slice[U8], start: I64, openToken: Slice[U8]) -> I64 {
+	let n = body.Len()
+	let tokenLen = openToken.Len()
+	var i = start
+	for i < n {
+		if body[i] == b'\n' {
+			let tokenStart = i + 1
+			if tokenStart + tokenLen <= n {
+				var ok = true
+				var j: I64 = 0
+				for j < tokenLen {
+					if body[tokenStart + j] != openToken[j] {
+						ok = false
+						break
+					}
+					j += 1
+				}
+				if ok {
+					if i > start && body[i - 1] == b'\r' { return i - 1 }
+					return i
+				}
+			}
+		}
+		i += 1
+	}
+	-1
+}
+
+fun MpSafeFilename(filename: String) -> Bool {
+	if filename.Len() == 0 { return true }
+	if filename.Contains("..") { return false }
+	var i: I64 = 0
+	for i < filename.Len() {
+		let b = filename.ByteAt(i)
+		if b == b'/' || b == b'\\' || b == 0u8 || b < 0x20u8 || b == 0x7fu8 {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun MpSafeName(name: String) -> Bool {
+	if name.Len() == 0 { return false }
+	!MpHasControl(name)
+}
+
+fun MpParseDisposition(value: String) -> MpDisposition ! err.GroveError {
+	let n = value.Len()
+	var pos: I64 = 0
+	for pos < n && (value.ByteAt(pos) == b' ' || value.ByteAt(pos) == b'\t') {
+		pos += 1
+	}
+	var semi = pos
+	for semi < n && value.ByteAt(semi) != b';' {
+		semi += 1
+	}
+	let media = value.Slice(pos, semi).Trim()
+	if !WebAsciiEqualFold(media, "form-data") {
+		return .Err(MpError(.Parse, "web.multipart", "Content-Disposition must be form-data"))
+	}
+	var name = ""
+	var filename = ""
+	var hasFilename = false
+	var hasName = false
+	pos = semi
+	for pos < n {
+		for pos < n && (value.ByteAt(pos) == b' ' || value.ByteAt(pos) == b'\t' || value.ByteAt(pos) == b';') {
+			pos += 1
+		}
+		if pos >= n { break }
+		let keyStart = pos
+		for pos < n && value.ByteAt(pos) != b'=' && value.ByteAt(pos) != b';' {
+			pos += 1
+		}
+		if pos >= n || value.ByteAt(pos) != b'=' {
+			return .Err(MpError(.Parse, "web.multipart", "malformed Content-Disposition parameter"))
+		}
+		let key = value.Slice(keyStart, pos).Trim()
+		pos += 1
+		var paramValue = ""
+		if pos < n && value.ByteAt(pos) == b'"' {
+			pos += 1
+			let sb = StringBuilder.New()
+			var closed = false
+			for pos < n {
+				let b = value.ByteAt(pos)
+				if b == b'\\' && pos + 1 < n {
+					let next = value.ByteAt(pos + 1)
+					if next == 0u8 || next == b'\r' || next == b'\n' {
+						return .Err(MpError(.InvalidInput, "web.multipart", "invalid escape in Content-Disposition"))
+					}
+					sb.AppendByte(next)
+					pos += 2
+					continue
+				}
+				if b == b'"' {
+					pos += 1
+					closed = true
+					break
+				}
+				if b == 0u8 || b == b'\r' || b == b'\n' {
+					return .Err(MpError(.InvalidInput, "web.multipart", "invalid control byte in Content-Disposition"))
+				}
+				sb.AppendByte(b)
+				pos += 1
+			}
+			if !closed {
+				return .Err(MpError(.Parse, "web.multipart", "unterminated quoted Content-Disposition parameter"))
+			}
+			paramValue = sb.Build()
+			for pos < n && (value.ByteAt(pos) == b' ' || value.ByteAt(pos) == b'\t') {
+				pos += 1
+			}
+			if pos < n && value.ByteAt(pos) != b';' {
+				return .Err(MpError(.Parse, "web.multipart", "trailing bytes after quoted Content-Disposition parameter"))
+			}
+		} else {
+			let valStart = pos
+			for pos < n && value.ByteAt(pos) != b';' {
+				pos += 1
+			}
+			paramValue = value.Slice(valStart, pos).Trim()
+		}
+		if MpHasControl(paramValue) || paramValue.Contains("\r") || paramValue.Contains("\n") || paramValue.Contains("\0") {
+			return .Err(MpError(.InvalidInput, "web.multipart", "invalid control byte in Content-Disposition parameter"))
+		}
+		if WebAsciiEqualFold(key, "name") {
+			name = paramValue
+			hasName = true
+		} else if WebAsciiEqualFold(key, "filename") {
+			filename = paramValue
+			hasFilename = true
+		}
+	}
+	if !hasName {
+		return .Err(MpError(.Parse, "web.multipart", "Content-Disposition is missing name"))
+	}
+	.Ok(MpDisposition{ name: name; filename: filename; hasFilename: hasFilename })
+}
+
+fun MpParseBoundary(contentType: String) -> String ! err.GroveError {
+	let n = contentType.Len()
+	var pos: I64 = 0
+	for pos < n && (contentType.ByteAt(pos) == b' ' || contentType.ByteAt(pos) == b'\t') {
+		pos += 1
+	}
+	var semi = pos
+	for semi < n && contentType.ByteAt(semi) != b';' {
+		semi += 1
+	}
+	let media = contentType.Slice(pos, semi).Trim()
+	if !WebAsciiEqualFold(media, "multipart/form-data") {
+		return .Err(MpError(.InvalidInput, "web.multipart", "Content-Type must be multipart/form-data"))
+	}
+	var boundary = ""
+	var found = false
+	pos = semi
+	for pos < n {
+		for pos < n && (contentType.ByteAt(pos) == b' ' || contentType.ByteAt(pos) == b'\t' || contentType.ByteAt(pos) == b';') {
+			pos += 1
+		}
+		if pos >= n { break }
+		let keyStart = pos
+		for pos < n && contentType.ByteAt(pos) != b'=' && contentType.ByteAt(pos) != b';' {
+			pos += 1
+		}
+		if pos >= n || contentType.ByteAt(pos) != b'=' {
+			return .Err(MpError(.InvalidInput, "web.multipart", "malformed Content-Type parameter"))
+		}
+		let key = contentType.Slice(keyStart, pos).Trim()
+		pos += 1
+		var value = ""
+		if pos < n && contentType.ByteAt(pos) == b'"' {
+			pos += 1
+			let valStart = pos
+			var closePos: I64 = -1
+			for pos < n {
+				let b = contentType.ByteAt(pos)
+				if b == b'"' {
+					closePos = pos
+					pos += 1
+					break
+				}
+				if b == 0u8 || b == b'\r' || b == b'\n' {
+					return .Err(MpError(.InvalidInput, "web.multipart", "invalid boundary"))
+				}
+				pos += 1
+			}
+			if closePos < 0 {
+				return .Err(MpError(.InvalidInput, "web.multipart", "unterminated quoted boundary"))
+			}
+			value = contentType.Slice(valStart, closePos)
+		} else {
+			let valStart = pos
+			for pos < n && contentType.ByteAt(pos) != b';' {
+				pos += 1
+			}
+			value = contentType.Slice(valStart, pos).Trim()
+		}
+		if WebAsciiEqualFold(key, "boundary") {
+			boundary = value
+			found = true
+		}
+	}
+	if !found || boundary.Len() == 0 {
+		return .Err(MpError(.InvalidInput, "web.multipart", "missing multipart boundary"))
+	}
+	if boundary.Len() > 200 {
+		return .Err(MpError(.InvalidInput, "web.multipart", "multipart boundary exceeds 200 bytes"))
+	}
+	if boundary.Contains("\r") || boundary.Contains("\n") || boundary.Contains("\0") || MpHasControl(boundary) {
+		return .Err(MpError(.InvalidInput, "web.multipart", "invalid control byte in multipart boundary"))
+	}
+	.Ok(boundary)
+}
+
+fun MpValidateOptions(opts: MultipartOptions) -> Unit ! err.GroveError {
+	if opts.maxTotalBytes <= 0 {
+		return .Err(MpError(.InvalidConfig, "web.multipart", "maxTotalBytes must be > 0"))
+	}
+	if opts.maxFileBytes < 0 {
+		return .Err(MpError(.InvalidConfig, "web.multipart", "maxFileBytes must be >= 0"))
+	}
+	if opts.maxParts < 0 {
+		return .Err(MpError(.InvalidConfig, "web.multipart", "maxParts must be >= 0"))
+	}
+	if opts.maxFieldBytes < 0 {
+		return .Err(MpError(.InvalidConfig, "web.multipart", "maxFieldBytes must be >= 0"))
+	}
+	.Ok(.())
+}
+
+fun ParseMultipartBody(body: Slice[U8], contentType: String, opts: MultipartOptions) -> MultipartForm ! err.GroveError {
+	try MpValidateOptions(opts)
+	if body.Len() > opts.maxTotalBytes {
+		return .Err(MpError(.LimitExceeded, "web.multipart", "multipart body exceeds maxTotalBytes"))
+	}
+	let boundary = try MpParseBoundary(contentType)
+	let openStr = "--" + boundary
+	let openToken = openStr.Bytes()
+	if !MpStartsWithAt(body, 0, openToken) {
+		return .Err(MpError(.Parse, "web.multipart", "multipart body must start with the boundary"))
+	}
+	let fieldMap: Map[String, List[String]] = [:]
+	let fileMap: Map[String, List[FormFile]] = [:]
+	var pos = openToken.Len()
+	var partCount: I64 = 0
+	for true {
+		let n = body.Len()
+		if pos + 2 <= n && body[pos] == b'-' && body[pos + 1] == b'-' {
+			pos += 2
+			if pos + 2 <= n && body[pos] == b'\r' && body[pos + 1] == b'\n' {
+				pos += 2
+			} else if pos < n && body[pos] == b'\n' {
+				pos += 1
+			}
+			if pos != n {
+				return .Err(MpError(.Parse, "web.multipart", "trailing bytes after closing boundary"))
+			}
+			break
+		}
+		if pos + 2 <= n && body[pos] == b'\r' && body[pos + 1] == b'\n' {
+			pos += 2
+		} else if pos < n && body[pos] == b'\n' {
+			pos += 1
+		} else {
+			return .Err(MpError(.Parse, "web.multipart", "malformed boundary line ending"))
+		}
+		if partCount >= opts.maxParts {
+			return .Err(MpError(.LimitExceeded, "web.multipart", "multipart part count exceeds maxParts"))
+		}
+		partCount += 1
+		var disposition: ?MpDisposition = .None
+		var hasDisposition = false
+		var partContentType = "application/octet-stream"
+		var headerBytes: I64 = 0
+		var bodyStart: I64 = -1
+		for true {
+			if pos > n {
+				return .Err(MpError(.Parse, "web.multipart", "truncated multipart headers"))
+			}
+			var lineEnd: I64 = -1
+			var scan = pos
+			for scan < n {
+				if body[scan] == b'\n' {
+					lineEnd = scan
+					break
+				}
+				scan += 1
+			}
+			if lineEnd < 0 {
+				return .Err(MpError(.Parse, "web.multipart", "truncated multipart headers"))
+			}
+			let contentEnd = if lineEnd > pos && body[lineEnd - 1] == b'\r' { lineEnd - 1 } else { lineEnd }
+			headerBytes += lineEnd - pos + 1
+			if headerBytes > 16384 {
+				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart headers exceed 16 KiB"))
+			}
+			if contentEnd == pos {
+				bodyStart = lineEnd + 1
+				break
+			}
+			let line = String.FromBytes(body[pos..contentEnd])
+			if line.Contains("\r") || line.Contains("\n") || line.Contains("\0") || MpHasControl(line.Trim()) {
+				return .Err(MpError(.InvalidInput, "web.multipart", "invalid control byte in multipart header"))
+			}
+			let first = line.ByteAt(0)
+			if first == b' ' || first == b'\t' {
+				return .Err(MpError(.InvalidInput, "web.multipart", "folded multipart header rejected"))
+			}
+			let colon = line.IndexOf(":") ?? -1
+			if colon <= 0 {
+				return .Err(MpError(.Parse, "web.multipart", "malformed multipart header"))
+			}
+			let headerName = line.Slice(0, colon)
+			if !WebIsHeaderName(headerName) {
+				return .Err(MpError(.InvalidInput, "web.multipart", "invalid multipart header name"))
+			}
+			let headerValue = line.Slice(colon + 1, line.Len()).Trim()
+			if !WebIsHeaderValue(headerValue) {
+				return .Err(MpError(.InvalidInput, "web.multipart", "invalid multipart header value"))
+			}
+			if WebAsciiEqualFold(headerName, "Content-Disposition") {
+				if hasDisposition {
+					return .Err(MpError(.Parse, "web.multipart", "duplicate Content-Disposition header"))
+				}
+				disposition = .Some(try MpParseDisposition(headerValue))
+				hasDisposition = true
+			} else if WebAsciiEqualFold(headerName, "Content-Type") {
+				if headerValue.Len() == 0 {
+					return .Err(MpError(.Parse, "web.multipart", "empty part Content-Type"))
+				}
+				partContentType = headerValue
+			} else {
+				return .Err(MpError(.InvalidInput, "web.multipart", "unsupported multipart header"))
+			}
+			pos = lineEnd + 1
+		}
+		let disp = match disposition {
+			.Some(d) => d
+			.None => return .Err(MpError(.Parse, "web.multipart", "part is missing Content-Disposition"))
+		}
+		if !MpSafeName(disp.name) {
+			return .Err(MpError(.InvalidInput, "web.multipart", "invalid multipart field name"))
+		}
+		let partEnd = MpFindPartEnd(body, bodyStart, openToken)
+		if partEnd < bodyStart {
+			return .Err(MpError(.Parse, "web.multipart", "missing closing multipart boundary"))
+		}
+		let partLen = partEnd - bodyStart
+		if disp.hasFilename {
+			if !MpSafeFilename(disp.filename) {
+				return .Err(MpError(.InvalidInput, "web.multipart", "unsafe multipart filename"))
+			}
+			if partLen > opts.maxFileBytes {
+				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart file exceeds maxFileBytes"))
+			}
+			let data = List[U8].WithCapacity(partLen)
+			if partLen > 0 {
+				data.AppendSlice(body[bodyStart..partEnd])
+			}
+			let file = FormFile{
+				fieldName: disp.name
+				filename: disp.filename
+				contentType: partContentType
+				data: data
+			}
+			let list = match fileMap.Get(disp.name) {
+				.Some(existing) => existing
+				.None => {
+					let fresh: List[FormFile] = []
+					fileMap.Set(disp.name, fresh)
+					fresh
+				}
+			}
+			list.Push(file)
+		} else {
+			if partLen > opts.maxFieldBytes {
+				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart field exceeds maxFieldBytes"))
+			}
+			let value = if partLen == 0 { "" } else { String.FromBytes(body[bodyStart..partEnd]) }
+			let list = match fieldMap.Get(disp.name) {
+				.Some(existing) => existing
+				.None => {
+					let fresh: List[String] = []
+					fieldMap.Set(disp.name, fresh)
+					fresh
+				}
+			}
+			list.Push(value)
+		}
+		// Advance past the newline and boundary token for the next iteration.
+		let newlineLen = if body[partEnd] == b'\r' { 2 } else { 1 }
+		pos = partEnd + newlineLen + openToken.Len()
+	}
+	.Ok(MultipartForm{ fields: fieldMap; files: fileMap })
+}
+
+def Context {
+	/// Parses the request body as bounded `multipart/form-data` using default limits.
+	pub fun ParseMultipart(self) -> MultipartForm ! err.GroveError {
+		self.ParseMultipartWith(MultipartOptions{})
+	}
+
+	/// Parses the request body as bounded `multipart/form-data` using `opts`.
+	pub fun ParseMultipartWith(self, opts: MultipartOptions) -> MultipartForm ! err.GroveError {
+		if self.body.Len() > opts.maxTotalBytes {
+			return .Err(MpError(.LimitExceeded, "web.multipart", "multipart body exceeds maxTotalBytes"))
+		}
+		let contentType = match HeaderGetCI(self.headers, "Content-Type") {
+			.Some(v) => v
+			.None => return .Err(MpError(.InvalidInput, "web.multipart", "missing multipart Content-Type"))
+		}
+		ParseMultipartBody(self.body.Bytes(), contentType, opts)
+	}
+
+	/// Parses the request body as `application/x-www-form-urlencoded` form fields.
+	pub fun Form(self) -> Map[String, List[String]] ! err.GroveError {
+		if self.body.Len() > self.bodyLimit {
+			return .Err(MpError(.LimitExceeded, "web.form", "request body exceeds body limit"))
+		}
+		let values = match url.ParseForm(self.body) {
+			.Ok(v) => v
+			.Err(msg) => return .Err(MpError(.Parse, "web.form", "invalid form body: " + msg))
+		}
+		let out: Map[String, List[String]] = [:]
+		let keys = values.Keys()
+		var i: I64 = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			out.Set(k, values.GetAll(k))
+			i += 1
+		}
+		.Ok(out)
+	}
+}

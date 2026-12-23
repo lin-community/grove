@@ -88,5 +88,5 @@ jobs:
           set -euo pipefail
           for m in http img crypto testing archive cli log web; do
             echo "==> race src/$m"
-            lin test --no-cache --race "src/$m"
+            lin test --no-cache --race -v "src/$m"
           done

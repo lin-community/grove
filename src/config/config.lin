@@ -916,6 +916,33 @@ def Config {
 			}
 		}
 	}
+
+	/// Validates that every dotted key in `keys` is present in the config.
+	///
+	/// Returns `.Err(.InvalidConfig)` naming the missing keys when any are absent.
+	pub fun ValidateRequired(self, keys: List[String]) -> Unit ! err.GroveError {
+		let missing: List[String] = []
+		var i: I64 = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			if k.Len() == 0 || !self.Has(k) {
+				missing.Push(k)
+			}
+			i += 1
+		}
+		if missing.Len() == 0 { return .Ok(.()) }
+		let sb = StringBuilder.New()
+		sb.Append("missing required config keys: ")
+		i = 0
+		for i < missing.Len() {
+			if i > 0 {
+				sb.Append(", ")
+			}
+			sb.Append(missing[i])
+			i += 1
+		}
+		.Err(err.GroveError.New(.InvalidConfig, "config.validate_required", sb.Build()))
+	}
 }
 
 /// Loads a configuration file, auto-detecting format from its extension.

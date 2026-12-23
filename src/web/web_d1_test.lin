@@ -1,0 +1,296 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+
+import grove.err
+import std.fs
+import std.testing
+
+fun D1_Bytes(s: String) -> List[U8] {
+	let out: List[U8] = []
+	if s.Len() > 0 {
+		out.AppendSlice(s.Bytes())
+	}
+	out
+}
+
+fun D1_Text(bs: List[U8]) -> String {
+	if bs.Len() == 0 {
+		""
+	} else {
+		String.FromBytes(bs.AsSlice())
+	}
+}
+
+@Test
+fun TestWebMultipleSetCookiesAndCookieLookup(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/login", (ctx: ^Context) => {
+		match ctx.SetCookie(CookieOptions{
+			name: "session"
+			value: "abc123"
+			path: "/"
+			maxAgeSec: 3600
+			httpOnly: true
+			secure: true
+			sameSite: .Lax
+		}) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(e)
+		}
+		match ctx.SetCookie(CookieOptions{
+			name: "csrf"
+			value: "xyz789"
+			path: "/"
+			httpOnly: false
+			secure: true
+			sameSite: .Strict
+		}) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(e)
+		}
+		let seen = ctx.Cookie("theme") ?? "missing"
+		ctx.Text(200, seen)
+		.Ok(.())
+	})
+	let reqHeaders: Map[String, String] = [:]
+	reqHeaders.Set("Cookie", "foo=bar; theme=\"dark\"")
+	let resp = app.Dispatch(TestRequest{ method: "GET"; path: "/login"; headers: reqHeaders })
+	t.Equal(resp.status, 200)
+	t.Equal(D1_Text(resp.body), "dark")
+	t.Equal(resp.cookies.Len(), 2)
+	t.Assert(resp.cookies[0].Contains("session=abc123"), "first cookie missing")
+	t.Assert(resp.cookies[0].Contains("Max-Age=3600"), "max-age missing")
+	t.Assert(resp.cookies[0].Contains("SameSite=Lax"), "samesite lax missing")
+	t.Assert(resp.cookies[1].Contains("csrf=xyz789"), "second cookie missing")
+	t.Assert(resp.cookies[1].Contains("SameSite=Strict"), "samesite strict missing")
+	// Single-valued wire header keeps last Set-Cookie without comma-joining or CRLF.
+	let wire = resp.headers.Get("Set-Cookie") ?? ""
+	t.Assert(wire.Contains("csrf=xyz789"), "wire header should keep last cookie")
+	t.Assert(!wire.Contains("\r") && !wire.Contains("\n"), "wire header must not contain CRLF")
+	t.Assert(!wire.Contains("session=abc123"), "wire header must not comma-join multiple cookies")
+}
+
+@Test
+fun TestWebCookieAdversarialRejection(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/bad", (ctx: ^Context) => {
+		let badCases = [CookieOptions{ name: "a;b"; value: "1" }, CookieOptions{ name: "ok"; value: "1\r\nX-Evil: 1" }, CookieOptions{ name: "ok"; value: "1; Path=/evil" }, CookieOptions{ name: "ok"; value: "1"; path: "/a\nb" }, CookieOptions{ name: "ok"; value: "1"; domain: "ex.com\0bad" }, CookieOptions{
+			name: "ok"
+			value: "1"
+			sameSite: .None
+			secure: false
+		}]
+		var rejected: I64 = 0
+		var i: I64 = 0
+		for i < badCases.Len() {
+			match ctx.SetCookie(badCases[i]) {
+				.Ok(_) => {}
+				.Err(e) => {
+					if e.kind == .InvalidInput {
+						rejected += 1
+					}
+				}
+			}
+			i += 1
+		}
+		ctx.Text(200, rejected.ToString())
+		.Ok(.())
+	})
+	let resp = app.Dispatch(TestRequest{ method: "GET"; path: "/bad" })
+	t.Equal(resp.status, 200)
+	t.Equal(D1_Text(resp.body), "6")
+	t.Equal(resp.cookies.Len(), 0)
+}
+
+@Test
+fun TestWebMultipartAndForm(t: ^testing.Test) {
+	let boundary = "----TestBound"
+	let body = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"title\"\r\n\r\n" + "hello world\r\n" + "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n" + "Content-Type: application/octet-stream\r\n\r\n" + "BIN!\r\n" + "--" + boundary + "--\r\n"
+	var app = App.New()
+	app.Post("/upload", (ctx: ^Context) => {
+		let form = match ctx.ParseMultipart() {
+			.Ok(f) => f
+			.Err(e) => return .Err(e)
+		}
+		let title = match form.fields.Get("title") {
+			.Some(vs) => vs[0]
+			.None => ""
+		}
+		let fileContent = match form.files.Get("file") {
+			.Some(fsList) => fsList[0].filename + ":" + D1_Text(fsList[0].data)
+			.None => ""
+		}
+		ctx.Text(200, title + "|" + fileContent)
+		.Ok(.())
+	})
+	app.Post("/form", (ctx: ^Context) => {
+		let vals = match ctx.Form() {
+			.Ok(v) => v
+			.Err(e) => return .Err(e)
+		}
+		let q = match vals.Get("q") {
+			.Some(vs) => vs[0]
+			.None => ""
+		}
+		ctx.Text(200, q)
+		.Ok(.())
+	})
+	let mpHeaders: Map[String, String] = [:]
+	mpHeaders.Set("Content-Type", "multipart/form-data; boundary=" + boundary)
+	let r1 = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/upload"
+		headers: mpHeaders
+		body: D1_Bytes(body)
+	})
+	t.Equal(r1.status, 200)
+	t.Equal(D1_Text(r1.body), "hello world|a.bin:BIN!")
+
+	let formHeaders: Map[String, String] = [:]
+	formHeaders.Set("Content-Type", "application/x-www-form-urlencoded")
+	let r2 = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/form"
+		headers: formHeaders
+		body: D1_Bytes("q=lin+lang&x=1")
+	})
+	t.Equal(r2.status, 200)
+	t.Equal(D1_Text(r2.body), "lin lang")
+}
+
+@Test
+fun TestWebMultipartAdversarial(t: ^testing.Test) {
+	let boundary = "B1"
+	let traversalBody = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"f\"; filename=\"../../etc/passwd\"\r\n\r\n" + "x\r\n--" + boundary + "--\r\n"
+	var app = App.New()
+	app.Post("/up", (ctx: ^Context) => {
+		match ctx.ParseMultipart() {
+			.Ok(_) => ctx.Text(200, "unexpected")
+			.Err(e) => ctx.Text(400, e.ToString())
+		}
+		.Ok(.())
+	})
+	app.Post("/up-small", (ctx: ^Context) => {
+		match ctx.ParseMultipartWith(MultipartOptions{ maxTotalBytes: 20 }) {
+			.Ok(_) => ctx.Text(200, "unexpected")
+			.Err(e) => ctx.Text(413, e.ToString())
+		}
+		.Ok(.())
+	})
+	let headers: Map[String, String] = [:]
+	headers.Set("Content-Type", "multipart/form-data; boundary=" + boundary)
+	let r1 = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/up"
+		headers: headers
+		body: D1_Bytes(traversalBody)
+	})
+	t.Equal(r1.status, 400)
+
+	let r2 = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/up-small"
+		headers: headers
+		body: D1_Bytes(traversalBody)
+	})
+	t.Equal(r2.status, 413)
+
+	let crlfHeaders: Map[String, String] = [:]
+	crlfHeaders.Set("Content-Type", "multipart/form-data; boundary=abc\r\ndef")
+	let r3 = app.Dispatch(TestRequest{
+		method: "POST"
+		path: "/up"
+		headers: crlfHeaders
+		body: D1_Bytes("")
+	})
+	t.Equal(r3.status, 400)
+}
+
+@Test
+fun TestWebSseFormatAndResponse(t: ^testing.Test) {
+	let frame = match FormatSseEvent(SseEvent{
+		event: "msg"
+		id: "42"
+		data: "line1\nline2"
+		retryMs: 2500
+	}) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("FormatSseEvent failed: " + e.ToString())
+			""
+		}
+	}
+	t.Assert(frame.Contains("event: msg\n"), "event line missing")
+	t.Assert(frame.Contains("id: 42\n"), "id line missing")
+	t.Assert(frame.Contains("retry: 2500\n"), "retry line missing")
+	t.Assert(frame.Contains("data: line1\ndata: line2\n\n"), "data lines missing")
+
+	var rejected = false
+	match FormatSseEvent(SseEvent{ event: "bad\nevent"; data: "x" }) {
+		.Ok(_) => {}
+		.Err(e) => {
+			rejected = e.kind == .InvalidInput
+		}
+	}
+	t.Assert(rejected, "SSE CRLF event name must be rejected")
+
+	var app = App.New()
+	app.Get("/events", (ctx: ^Context) => {
+		ctx.SseResponse([SseEvent{ id: "1"; data: "ping" }, SseEvent{ event: "done"; id: "2"; data: "ok" }])
+		.Ok(.())
+	})
+	let resp = app.Dispatch(TestRequest{ method: "GET"; path: "/events" })
+	t.Equal(resp.status, 200)
+	t.Equal(resp.headers.Get("Content-Type") ?? "", "text/event-stream; charset=utf-8")
+	t.Equal(resp.headers.Get("Cache-Control") ?? "", "no-cache")
+	t.Assert(D1_Text(resp.body).Contains("data: ping"), "missing ping event")
+}
+
+@Test
+fun TestWebStaticSpaMimeAndSendFile(t: ^testing.Test) {
+	t.Equal(StaticContentType("app.woff"), "font/woff")
+	t.Equal(StaticContentType("app.woff2"), "font/woff2")
+	t.Equal(StaticContentType("app.ttf"), "font/ttf")
+	t.Equal(StaticContentType("app.eot"), "application/vnd.ms-fontobject")
+	t.Equal(StaticContentType("app.js.map"), "application/json")
+
+	let dir = t.TempDir()
+	let indexPath = dir + "/index.html"
+	let fontPath = dir + "/font.woff2"
+	match fs.WriteText(indexPath, "<html>spa</html>") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("WriteText index failed: " + e.ToString())
+	}
+	match fs.WriteText(fontPath, "WOF2") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("WriteText font failed: " + e.ToString())
+	}
+
+	var app = App.New()
+	match app.StaticSpa("/ui", dir, "index.html") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("StaticSpa mount failed: " + e.ToString())
+	}
+	app.Get("/dl", (ctx: ^Context) => ctx.SendFile(fontPath, "my\"font.woff2"))
+
+	// History fallback for extensionless route -> index.html with no-cache.
+	let rIndex = app.Dispatch(TestRequest{ method: "GET"; path: "/ui/dashboard/users" })
+	t.Equal(rIndex.status, 200)
+	t.Equal(D1_Text(rIndex.body), "<html>spa</html>")
+	t.Equal(rIndex.headers.Get("Cache-Control") ?? "", "no-cache")
+
+	// Direct font asset returns font/woff2.
+	let rFont = app.Dispatch(TestRequest{ method: "GET"; path: "/ui/font.woff2" })
+	t.Equal(rFont.status, 200)
+	t.Equal(rFont.headers.Get("Content-Type") ?? "", "font/woff2")
+	t.Equal(D1_Text(rFont.body), "WOF2")
+
+	// Traversal rejected with 403.
+	let rTrav = app.Dispatch(TestRequest{ method: "GET"; path: "/ui/../secret" })
+	t.Assert(rTrav.status == 403 || rTrav.status == 404, "traversal must not serve files")
+
+	// SendFile escapes quotes in Content-Disposition.
+	let rDl = app.Dispatch(TestRequest{ method: "GET"; path: "/dl" })
+	t.Equal(rDl.status, 200)
+	t.Equal(rDl.headers.Get("Content-Disposition") ?? "", "attachment; filename=\"my\\\"font.woff2\"")
+	t.Equal(D1_Text(rDl.body), "WOF2")
+}

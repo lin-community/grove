@@ -1,0 +1,115 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.io
+import std.testing
+
+struct MW_FailWriter {
+	calls: ^I64
+}
+
+def MW_FailWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let c = self.calls
+		*c = *c + 1
+		.Err(io.IoError.New(.Other, "boom"))
+	}
+}
+
+struct MW_MemWriter {
+	buf: ^List[U8]
+}
+
+def MW_MemWriter: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let b = self.buf
+		(*b).AppendSlice(data)
+		.Ok(data.Len())
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_THREADS)
+fun TestRotatingFileWriterConcurrentRotations(t: ^testing.Test) {
+	// C19: keep the concurrent --race test first in the file.
+	let dir = t.TempDir()
+	let logPath = dir + "/app.log"
+	var writer = match RotatingFileWriter.New(RotatingOptions{ path: logPath; maxFileBytes: 400; maxBackups: 3 }) {
+		.Ok(w) => w
+		.Err(e) => {
+			t.Fail("RotatingFileWriter.New failed: " + e.ToString())
+			return
+		}
+	}
+	// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-069 (C19 token gate advances race epoch without serializing).
+	let gate: Channel[I64] = Channel[I64].New(6)
+	var g: I64 = 0
+	for g < 6 {
+		_ = gate.TrySend(g)
+		g += 1
+	}
+	let tasks: List[Task[I64]] = []
+	var wIdx: I64 = 0
+	for wIdx < 6 {
+		let id = wIdx
+		let handle = writer
+		let task = spawn {
+			var h = handle
+			var okLines: I64 = 0
+			var i: I64 = 0
+			for i < 20 {
+				let tok = match <-gate {
+					.Some(v) => v
+					.None => id
+				}
+				let line = "w" + id.ToString() + "-line-" + i.ToString() + "\n"
+				match h.Write(line.Bytes()) {
+					.Ok(_) => {
+						okLines += 1
+					}
+					.Err(_) => {}
+				}
+				_ = gate.TrySend(tok)
+				i += 1
+			}
+			okLines
+		}
+		tasks.Push(task)
+		wIdx += 1
+	}
+	var totalWritten: I64 = 0
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		totalWritten += tasks[ti].Join()
+		ti += 1
+	}
+	writer.Close()
+	// Idempotent Close.
+	writer.Close()
+	t.Equal(totalWritten, 120)
+	t.Assert(fs.Exists(logPath), "active log file missing")
+	t.Assert(fs.Exists(logPath + ".1"), "expected at least one rotated backup")
+	t.Assert(!fs.Exists(logPath + ".4"), "backup chain exceeded maxBackups=3")
+}
+
+@Test
+fun TestMultiWriterFansOutAndIsolatesFailures(t: ^testing.Test) {
+	let failCalls = box 0
+	let buf1 = box List[U8].New()
+	let buf2 = box List[U8].New()
+	let failW = MW_FailWriter{ calls: failCalls }
+	let w1 = MW_MemWriter{ buf: buf1 }
+	let w2 = MW_MemWriter{ buf: buf2 }
+	var mw = MultiWriter.New([failW, w1, w2])
+	let written = match mw.Write("hello".Bytes()) {
+		.Ok(n) => n
+		.Err(e) => {
+			t.Fail("MultiWriter.Write failed: " + e.ToString())
+			0
+		}
+	}
+	t.Equal(written, 5)
+	t.Equal(*failCalls, 1)
+	t.Equal(String.FromBytes((*buf1).AsSlice()), "hello")
+	t.Equal(String.FromBytes((*buf2).AsSlice()), "hello")
+}

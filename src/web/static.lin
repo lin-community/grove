@@ -144,6 +144,11 @@ fun StaticContentType(rel: String) -> String {
 	if ext == "wasm" { return "application/wasm" }
 	if ext == "xml" { return "application/xml" }
 	if ext == "pdf" { return "application/pdf" }
+	if ext == "woff" { return "font/woff" }
+	if ext == "woff2" { return "font/woff2" }
+	if ext == "ttf" { return "font/ttf" }
+	if ext == "eot" { return "application/vnd.ms-fontobject" }
+	if ext == "map" { return "application/json" }
 	"application/octet-stream"
 }
 
@@ -204,6 +209,217 @@ fun StaticServeHandler(root: String) -> Handler {
 			}
 		}
 		ctx.Bytes(200, StaticContentType(rel), data)
+		.Ok(.())
+	}
+}
+
+fun StaticJoinPath(root: String, rel: String) -> String {
+	if root == "/" {
+		"/" + rel
+	} else {
+		root + "/" + rel
+	}
+}
+
+fun StaticBaseName(path: String) -> String {
+	var lastSep: I64 = -1
+	var i: I64 = 0
+	for i < path.Len() {
+		let b = path.ByteAt(i)
+		if b == b'/' || b == b'\\' {
+			lastSep = i
+		}
+		i += 1
+	}
+	let base = path.Slice(lastSep + 1, path.Len())
+	if base.Len() == 0 {
+		"download"
+	} else {
+		base
+	}
+}
+
+fun StaticRelHasExtension(rel: String) -> Bool {
+	let base = StaticBaseName(rel)
+	let dot = base.LastIndexOf(".") ?? -1
+	dot > 0 && dot < base.Len() - 1
+}
+
+fun StaticContentDisposition(downloadName: String) -> String ! err.GroveError {
+	if downloadName.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "download name must not be empty"))
+	}
+	var i: I64 = 0
+	for i < downloadName.Len() {
+		let b = downloadName.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b < 0x20u8 || b == 0x7fu8 {
+			return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "download name contains invalid control bytes"))
+		}
+		i += 1
+	}
+	let sb = StringBuilder.WithCapacity(downloadName.Len() + 32)
+	sb.Append("attachment; filename=\"")
+	i = 0
+	for i < downloadName.Len() {
+		let b = downloadName.ByteAt(i)
+		if b == b'"' || b == b'\\' {
+			sb.AppendByte(b'\\')
+		}
+		sb.AppendByte(b)
+		i += 1
+	}
+	sb.AppendByte(b'"')
+	.Ok(sb.Build())
+}
+
+fun StaticSpaServeHandler(root: String, indexFile: String) -> Handler {
+	(ctx: ^Context) => {
+		let rel = ctx.Param("rest")
+		let reqPath = ctx.Path()
+		let trailingSlash = reqPath.Len() > 0 && reqPath.ByteAt(reqPath.Len() - 1) == b'/'
+		var serveRel = indexFile
+		var serveIndex = true
+		if rel.Len() > 0 {
+			if StaticPathIsUnsafe(rel) {
+				ctx.Text(403, "forbidden")
+				return .Ok(.())
+			}
+			if !trailingSlash && StaticRelHasExtension(rel) {
+				serveRel = rel
+				serveIndex = rel == indexFile
+			} else if !trailingSlash {
+				match StaticCheckComponents(root, rel) {
+					.Ok(meta) => {
+						if meta.isFile {
+							serveRel = rel
+							serveIndex = false
+						} else {
+							serveRel = indexFile
+							serveIndex = true
+						}
+					}
+					.Err(e) => match e.kind {
+						.InvalidInput => {
+							ctx.Text(403, "forbidden")
+							return .Ok(.())
+						}
+						_ => {
+							serveRel = indexFile
+							serveIndex = true
+						}
+					}
+				}
+			}
+		}
+		if StaticPathIsUnsafe(serveRel) {
+			ctx.Text(403, "forbidden")
+			return .Ok(.())
+		}
+		let meta = match StaticCheckComponents(root, serveRel) {
+			.Ok(m) => m
+			.Err(e) => match e.kind {
+				.InvalidInput => {
+					ctx.Text(403, "forbidden")
+					return .Ok(.())
+				}
+				.NotFound => {
+					ctx.Text(404, "not found")
+					return .Ok(.())
+				}
+				_ => return .Err(e)
+			}
+		}
+		if !meta.isFile {
+			ctx.Text(404, "not found")
+			return .Ok(.())
+		}
+		let limit = ctx.EffectiveBodyLimit()
+		if meta.size > limit {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.static", "static file exceeds maxBodyBytes"))
+		}
+		let fullPath = StaticJoinPath(root, serveRel)
+		let data = match limits.ReadFileBounded(fullPath, limit) {
+			.Ok(d) => d
+			.Err(e) => return .Err(e)
+		}
+		match fs.Lstat(fullPath) {
+			.Ok(after) => {
+				if after.isSymlink || !after.isFile {
+					ctx.Text(403, "forbidden")
+					return .Ok(.())
+				}
+			}
+			.Err(_) => {
+				ctx.Text(404, "not found")
+				return .Ok(.())
+			}
+		}
+		if serveIndex || StaticBaseName(serveRel) == "index.html" {
+			_ = ctx.SetHeader("Cache-Control", "no-cache")
+		}
+		ctx.Bytes(200, StaticContentType(serveRel), data)
+		.Ok(.())
+	}
+}
+
+def Context {
+	/// Sends a local file as an attachment with a safe `Content-Disposition` filename.
+	///
+	/// Rejects symbolic links via `fs.Lstat`/`fs.ReadLink`, rejects CR/LF/NUL in
+	/// `downloadName`, escapes quotes/backslashes, and reads within the effective body limit.
+	pub fun SendFile(var self, filePath: String, downloadName: String) -> Unit ! err.GroveError {
+		if filePath.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "file path must not be empty"))
+		}
+		let meta = match fs.Lstat(filePath) {
+			.Ok(m) => m
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					_ => .Io
+				}
+				return .Err(err.GroveError.New(kind, "web.send_file", "file not accessible: " + e.ToString()))
+			}
+		}
+		if meta.isSymlink {
+			let target = match fs.ReadLink(filePath) {
+				.Ok(t) => t
+				.Err(_) => ""
+			}
+			_ = target
+			return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "symbolic links are not served"))
+		}
+		if !meta.isFile {
+			return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "path is not a regular file"))
+		}
+		var download = downloadName
+		if download.Len() == 0 {
+			download = StaticBaseName(filePath)
+		}
+		let disposition = try StaticContentDisposition(download)
+		let limit = self.bodyLimit
+		if meta.size > limit {
+			return .Err(err.GroveError.New(.LimitExceeded, "web.send_file", "file exceeds response body limit"))
+		}
+		let data = match limits.ReadFileBounded(filePath, limit) {
+			.Ok(d) => d
+			.Err(e) => return .Err(e)
+		}
+		match fs.Lstat(filePath) {
+			.Ok(after) => {
+				if after.isSymlink || !after.isFile {
+					return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "file changed type while reading"))
+				}
+			}
+			.Err(e) => {
+				return .Err(err.GroveError.New(.NotFound, "web.send_file", "file disappeared while reading: " + e.ToString()))
+			}
+		}
+		self.status = 200
+		self.respHeaders.Set("Content-Type", StaticContentType(download))
+		self.respHeaders.Set("Content-Disposition", disposition)
+		self.respHeaders.Set("Content-Length", data.Len().ToString())
+		self.respBody = if data.Len() == 0 { "" } else { String.FromBytes(data.AsSlice()) }
 		.Ok(.())
 	}
 }

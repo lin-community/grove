@@ -1,0 +1,51 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.fs
+import std.hash
+import std.testing
+
+@Test
+fun TestCryptoConstantTimeEqualAndZeroize(t: ^testing.Test) {
+	let a: List[U8] = [1u8, 2u8, 3u8, 4u8]
+	let b: List[U8] = [1u8, 2u8, 3u8, 4u8]
+	let c: List[U8] = [1u8, 2u8, 9u8, 4u8]
+	let d: List[U8] = [1u8, 2u8]
+	t.Assert(ConstantTimeEqual(a, b), "equal lists")
+	t.Assert(!ConstantTimeEqual(a, c), "different byte")
+	t.Assert(!ConstantTimeEqual(a, d), "different length")
+	t.Assert(ConstantTimeEqual(a.AsSlice(), b.AsSlice()), "equal slices")
+	t.Assert(!ConstantTimeEqual(a.AsSlice(), c.AsSlice()), "different slices")
+
+	var secret: List[U8] = [0xAAu8, 0xBBu8, 0xCCu8]
+	ZeroizeBytes(var secret)
+	t.Equal(secret[0], 0u8)
+	t.Equal(secret[1], 0u8)
+	t.Equal(secret[2], 0u8)
+}
+
+@Test
+@When(BuildTarget.HAS_FS)
+fun TestCryptoSha256FileOver1MiB(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let filePath = dir + "/big.bin"
+	let size: I64 = 1_100_000
+	let payload = List[U8].WithCapacity(size)
+	var i: I64 = 0
+	for i < size {
+		payload.Push((i & 0xff) as U8)
+		i += 1
+	}
+	match fs.WriteBytes(filePath, payload.AsSlice()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("WriteBytes failed: " + e.ToString())
+	}
+	let got = match Sha256File(filePath) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("Sha256File failed: " + e.ToString())
+			return
+		}
+	}
+	let expected = hash.Sha256(payload.AsSlice())
+	t.Assert(ConstantTimeEqual(got.AsSlice(), expected.AsSlice()), "Sha256File mismatch")
+}

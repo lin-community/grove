@@ -26,6 +26,8 @@ pub struct App {
 	mws: List[Middleware]
 	patternMethods: Map[String, List[String]]
 	patternFallbacks: Map[String, Bool]
+	dispatchSeq: Mutex[I64]
+	dispatchCookies: Mutex[Map[String, List[String]]]
 }
 
 /// A route group sharing a URL prefix and its own middleware chain.
@@ -37,7 +39,10 @@ pub struct Group {
 	patternMethods: Map[String, List[String]]
 	patternFallbacks: Map[String, Bool]
 	opts: ServerOptions
+	dispatchCookies: Mutex[Map[String, List[String]]]
 }
+
+const INTERNAL_DISPATCH_ID_HEADER: String = "X-Grove-Internal-Dispatch-Id"
 
 @When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 pub struct RunningServer {
@@ -163,8 +168,29 @@ fun ComposeWebChain(mws: List[Middleware], target: Handler) -> Handler {
 	chain
 }
 
-fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> ^Context {
-	NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, rctx.req.headers, rctx.req.body, opts.maxBodyBytes)
+fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> struct(^Context, String) {
+	let cleanHeaders: Map[String, String] = [:]
+	var dispatchId = ""
+	for k, v in rctx.req.headers {
+		if WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
+			dispatchId = v
+		} else {
+			cleanHeaders.Set(k, v)
+		}
+	}
+	let ctx = NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, cleanHeaders, rctx.req.body, opts.maxBodyBytes)
+	.(ctx, dispatchId)
+}
+
+fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, List[String]]], dispatchId: String, cookies: List[String]) {
+	if dispatchId.Len() == 0 || cookies.Len() == 0 { return }
+	let snapshot: List[String] = List[String].WithCapacity(cookies.Len())
+	snapshot.AppendAll(cookies)
+	dispatchCookies.With((m) => {
+		if (*m).Has(dispatchId) {
+			(*m).Set(dispatchId, snapshot)
+		}
+	})
 }
 
 fun BuildHttpResponse(ctx: ^Context) -> http.Response {
@@ -179,8 +205,10 @@ fun BuildHttpResponse(ctx: ^Context) -> http.Response {
 
 /// Runs the application middleware chain plus `groupMws` around `target`, mapping
 /// errors and panics into responses honoring `opts.exposeInternalErrors`.
-fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions) -> http.Response {
-	let ctx = ContextFromRouter(rctx, opts)
+fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions, dispatchCookies: Mutex[Map[String, List[String]]]) -> http.Response {
+	let built = ContextFromRouter(rctx, opts)
+	let ctx = built.0
+	let dispatchId = built.1
 	let appLen = appMws.Len()
 	let groupLen = groupMws.Len()
 	if appLen == 0 && groupLen == 0 {
@@ -225,6 +253,7 @@ fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: Lis
 			.Err(panicMsg) => ApplyPanicToContext(ctx, panicMsg, opts.exposeInternalErrors)
 		}
 	}
+	RecordDispatchCookies(dispatchCookies, dispatchId, ctx.ResponseCookies())
 	BuildHttpResponse(ctx)
 }
 
@@ -243,24 +272,24 @@ fun MethodNotAllowedTarget(patternMethods: Map[String, List[String]], fullPatter
 	}
 }
 
-fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool]) {
+fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, List[String]]]) {
 	if patternFallbacks.Has(fullPattern) { return }
 	patternFallbacks.Set(fullPattern, true)
 	let methodsMap = patternMethods
 	let full = fullPattern
 	let target = MethodNotAllowedTarget(methodsMap, full)
 	let groupSnapshot = CloneWebMiddlewares(groupMws)
-	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies)
 	r.Handle("*", pattern, handler)
 }
 
-fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], target: Handler) {
+fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, List[String]]], target: Handler) {
 	let full = WebJoinPattern(prefix, pattern)
 	RecordPatternMethod(patternMethods, full, method)
 	let groupSnapshot = CloneWebMiddlewares(groupMws)
-	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies)
 	r.Handle(method, pattern, handler)
-	EnsureMethodFallback(var r, pattern, full, groupSnapshot, appMws, opts, patternMethods, patternFallbacks)
+	EnsureMethodFallback(var r, pattern, full, groupSnapshot, appMws, opts, patternMethods, patternFallbacks, dispatchCookies)
 }
 
 fun ValidateServerOptions(opts: ServerOptions) -> Unit ! err.GroveError {
@@ -398,13 +427,18 @@ def App {
 		let patternFallbacks: Map[String, Bool] = [:]
 		let appMws = mws
 		let notFoundTarget = NotFoundTarget()
-		r.SetNotFound((rctx: router.Context) => RunWebPipeline(rctx, appMws, [], notFoundTarget, opts))
+		let dispatchSeq = Mutex[I64].New(0)
+		let emptyCookieSlots: Map[String, List[String]] = [:]
+		let dispatchCookies = Mutex[Map[String, List[String]]].New(emptyCookieSlots)
+		r.SetNotFound((rctx: router.Context) => RunWebPipeline(rctx, appMws, [], notFoundTarget, opts, dispatchCookies))
 		.Ok(App{
 			opts: opts
 			r: r
 			mws: mws
 			patternMethods: patternMethods
 			patternFallbacks: patternFallbacks
+			dispatchSeq: dispatchSeq
+			dispatchCookies: dispatchCookies
 		})
 	}
 
@@ -426,32 +460,33 @@ def App {
 			patternMethods: self.patternMethods
 			patternFallbacks: self.patternFallbacks
 			opts: self.opts
+			dispatchCookies: self.dispatchCookies
 		}
 	}
 
 	/// Registers a `GET` route handler.
 	pub fun Get(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `POST` route handler.
 	pub fun Post(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "POST", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, "/", pattern, "POST", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `PUT` route handler.
 	pub fun Put(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "PUT", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, "/", pattern, "PUT", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `PATCH` route handler.
 	pub fun Patch(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "PATCH", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, "/", pattern, "PATCH", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `DELETE` route handler.
 	pub fun Delete(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "DELETE", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, "/", pattern, "DELETE", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Mounts a static directory at `urlPrefix`, serving files under `rootDir` for `GET`/`HEAD`.
@@ -464,21 +499,47 @@ def App {
 		let pattern = try StaticPrefixPattern(urlPrefix)
 		let root = try ValidateStaticRoot(rootDir)
 		let handler = StaticServeHandler(root)
-		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, handler)
+		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, handler)
+		.Ok(.())
+	}
+
+	/// Mounts a single-page application directory at `urlPrefix`, serving static files
+	/// under `rootDir` and falling back extensionless paths to `indexFile` with
+	/// `Cache-Control: no-cache`. Traversal attempts and symbolic links are rejected
+	/// with `403` via `fs.Lstat`.
+	pub fun StaticSpa(var self, urlPrefix: String, rootDir: String, indexFile: String) -> Unit ! err.GroveError {
+		let pattern = try StaticPrefixPattern(urlPrefix)
+		let root = try ValidateStaticRoot(rootDir)
+		if indexFile.Len() == 0 || StaticPathIsUnsafe(indexFile) {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.static_spa", "invalid SPA index file path"))
+		}
+		let handler = StaticSpaServeHandler(root, indexFile)
+		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, handler)
 		.Ok(.())
 	}
 
 	/// Dispatches `req` in memory through the full middleware chain and route table.
 	///
 	/// This zero-port test client exercises identical routing, parsing, body limits,
-	/// error mapping, recovery, and response construction as the real server.
+	/// error mapping, recovery, and response construction as the real server, and
+	/// preserves every `Set-Cookie` value in `TestResponse.cookies`.
 	pub fun Dispatch(self, req: TestRequest) -> TestResponse {
 		let method = WebAsciiUpper(WebTrimAscii(req.method))
 		let rawPath = if req.path.Len() == 0 { "/" } else { req.path }
 		let headers: Map[String, String] = [:]
 		for k, v in req.headers {
-			headers.Set(k, v)
+			if !WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
+				headers.Set(k, v)
+			}
 		}
+		let dispatchId = self.dispatchSeq.With((seq) => {
+			let next = *seq + 1
+			*seq = next
+			next.ToString()
+		})
+		let emptySlot: List[String] = []
+		self.dispatchCookies.With((m) => { (*m).Set(dispatchId, emptySlot) })
+		headers.Set(INTERNAL_DISPATCH_ID_HEADER, dispatchId)
 		let body = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
 		let hreq = http.Request{
 			method: method
@@ -487,13 +548,29 @@ def App {
 			body: body
 		}
 		let resp = self.r.Dispatch(hreq)
+		let outCookies = self.dispatchCookies.With((m) => {
+			let captured = match (*m).Get(dispatchId) {
+				.Some(cs) => cs
+				.None => {
+					let none: List[String] = []
+					none
+				}
+			}
+			_ = (*m).Delete(dispatchId)
+			captured
+		})
 		let outHeaders: Map[String, String] = [:]
 		for k, v in resp.headers {
 			outHeaders.Set(k, v)
 		}
 		let emptyOutBody: List[U8] = []
 		let outBody = if resp.body.Len() == 0 { emptyOutBody } else { WebCopyBytes(resp.body.Bytes()) }
-		TestResponse{ status: resp.status; headers: outHeaders; body: outBody }
+		TestResponse{
+			status: resp.status
+			headers: outHeaders
+			body: outBody
+			cookies: outCookies
+		}
 	}
 
 	/// Binds the configured listen address and starts a concurrent `std.http.Server`
@@ -580,31 +657,32 @@ def Group {
 			patternMethods: self.patternMethods
 			patternFallbacks: self.patternFallbacks
 			opts: self.opts
+			dispatchCookies: self.dispatchCookies
 		}
 	}
 
 	/// Registers a `GET` route handler inside this group.
 	pub fun Get(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, self.prefix, pattern, "GET", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, self.prefix, pattern, "GET", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `POST` route handler inside this group.
 	pub fun Post(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, self.prefix, pattern, "POST", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, self.prefix, pattern, "POST", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `PUT` route handler inside this group.
 	pub fun Put(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, self.prefix, pattern, "PUT", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, self.prefix, pattern, "PUT", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `PATCH` route handler inside this group.
 	pub fun Patch(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, self.prefix, pattern, "PATCH", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, self.prefix, pattern, "PATCH", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
 	/// Registers a `DELETE` route handler inside this group.
 	pub fun Delete(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, self.prefix, pattern, "DELETE", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, h)
+		RegisterWebRoute(var self.r, self.prefix, pattern, "DELETE", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 }
