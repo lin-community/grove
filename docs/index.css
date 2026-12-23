@@ -136,9 +136,9 @@ code, kbd, pre { font-family: var(--mono); }
   z-index: -1;
   inset: 0 0 0 auto;
   width: min(72%, 50% + 256px);
-  background: var(--scene) 62% 55% / cover no-repeat;
+  background: var(--scene) 55% 76% / cover no-repeat;
   image-rendering: pixelated;
-  mask-image: linear-gradient(to right, transparent, #0001 9%, #0006 24%, #000 46%);
+  mask-image: linear-gradient(to right, transparent, #0001 9%, #0006 24%, #000 40%);
 }
 .hero-inner {
   display: flex;
@@ -409,7 +409,7 @@ details[open] summary .icon { transform: rotate(180deg); }
 .resource-actions { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
 .resources article > :last-child { margin-top: auto; }
 .resources .art-resource { padding: 0; display: grid; grid-template-columns: 34% 1fr; align-items: stretch; }
-.art-preview { background: var(--scene) 81% center / cover; image-rendering: pixelated; }
+.art-preview { background: var(--scene) 54% 76% / cover; image-rendering: pixelated; }
 .art-resource > div:last-child { margin: 0; display: flex; align-items: flex-start; flex-direction: column; padding: 23px; }
 .art-resource .text-link { margin-top: auto; }
 .footer-inner { justify-content: space-between; gap: 20px; padding-block: 26px; flex-wrap: wrap; }
@@ -437,12 +437,12 @@ details[open] summary .icon { transform: rotate(180deg); }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-@media (min-width: 2100px) {
-  .landscape { width: 1370px; right: calc((100% - 2100px) / 2); mask-image: linear-gradient(to right, transparent 6%, black 42%, black 83%, transparent); }
+@media (min-width: 1920px) {
+  .landscape { width: 1216px; right: calc((100% - 1920px) / 2); mask-image: linear-gradient(to right, transparent 6%, black 39%, black 89%, transparent); }
 }
 @media (max-width: 1140px) {
   :root { --gutter: 4.5vw; }
-  .landscape { mask-image: linear-gradient(to right, transparent 6%, #0002 23%, #000 53%); }
+  .landscape { background-position-x: 40%; mask-image: linear-gradient(to right, transparent 6%, #0001 22%, #000 40%); }
   .hero-lead { width: 46vw; }
   .install { padding-inline: 12px; gap: 7px; }
   .install .icon { margin-left: 4px; }
@@ -451,7 +451,6 @@ details[open] summary .icon { transform: rotate(180deg); }
   .mod-card { --card-padding: 18px; }
   .resources { grid-template-columns: 1fr 1fr; }
   .resources .art-resource { grid-column: 1 / -1; grid-template-columns: 36% 1fr; }
-  .art-preview { background-position: 78% 58%; }
 }
 @media (max-width: 960px) {
   .main-nav { gap: 18px; }
@@ -508,7 +507,7 @@ details[open] summary .icon { transform: rotate(180deg); }
   }
   .main-nav.open { display: block; }
   .main-nav a { padding: 11px 0; font-size: 15px; }
-  .landscape { width: 65%; background-position: 64% 60%; mask-image: linear-gradient(to right, transparent 5%, #0002 21%, black 49%); }
+  .landscape { width: 65%; background-position-x: 49%; mask-image: linear-gradient(to right, transparent 3%, #0002 16%, black 33%); }
   .hero-inner { padding-block: 32px; }
   h1 { font-size: 68px; }
   .hero-lead { width: 48%; }
@@ -582,6 +581,7 @@ details[open] summary .icon { transform: rotate(180deg); }
   .resources { grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 19px; }
   .resources article { margin: 0; padding: 18px; }
   .resources .art-resource { padding: 0; }
+  .art-preview { background-position-x: 50%; }
   .art-resource > div:last-child { padding: 18px; }
   .footer-links { column-gap: 18px; }
 }
