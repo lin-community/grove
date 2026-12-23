@@ -727,6 +727,7 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 		let conn = match borrowed {
 			.Some(c) => {
 				reused = true
+				ConnSetTimeouts(c, ioTimeoutMs)
 				c
 			}
 			.None => {

@@ -1,7 +1,10 @@
 @file:When(BuildTarget.IS_TEST)
 
+import std.fs
 import std.io
+import std.os
 import std.testing
+import std.time
 
 fun T_BenchLogger(opts: LogOptions) -> Logger {
 	match Logger.NewWithWriter(opts, io.Discard.New()) {
@@ -48,4 +51,39 @@ fun BenchLogPrettyStructured(b: ^testing.Bench) {
 	let latency = Float("latency_ms", 1.25)
 	let cached = Bool("cached", false)
 	b.Iter(() => { logger.Info(msg, method, path, status, latency, cached) })
+}
+
+/// Rotating file writer hot path: locked write + Sync with periodic C13 rotation.
+@Bench
+@When(BuildTarget.HAS_FS)
+fun BenchRotatingLogWrite(b: ^testing.Bench) {
+	let dir = os.TempDir() + "/grove-log-bench-rot-" + time.NowNanos().ToString()
+	match fs.EnsureDir(dir) {
+		.Ok(_) => {}
+		.Err(_) => panic "log bench dir"
+	}
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+	let logPath = dir + "/bench.log"
+	var writer = match RotatingFileWriter.New(RotatingOptions{ path: logPath; maxFileBytes: 65536; maxBackups: 3 }) {
+		.Ok(w) => w
+		.Err(_) => panic "log bench rotating writer"
+	}
+	defer {
+		writer.Close()
+	}
+	let line = "2026-12-23T00:00:00Z INFO request completed method=GET status=200\n"
+	let lineBytes = line.Bytes()
+	b.SetBytes(lineBytes.Len())
+	b.Iter(() => {
+		var w = writer
+		match w.Write(lineBytes) {
+			.Ok(n) => b.Keep(n)
+			.Err(_) => panic "log bench rotating write"
+		}
+	})
 }

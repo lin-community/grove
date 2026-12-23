@@ -1,6 +1,9 @@
 @file:When(BuildTarget.IS_TEST)
 
+import std.fs
+import std.os
 import std.testing
+import std.time
 
 fun BenchPayload(n: I64, seed: I64) -> List[U8] {
 	let out: List[U8] = []
@@ -34,6 +37,37 @@ fun BenchXChaCha20EncryptDecrypt_4KiB(b: ^testing.Bench) {
 				}
 			}
 			.Err(_) => {}
+		}
+	})
+}
+
+/// Streaming SHA-256 of a 1 MiB file via `Sha256File` (32 KiB bounded chunks).
+@Bench
+@When(BuildTarget.HAS_FS)
+fun BenchSha256File1MB(b: ^testing.Bench) {
+	let dir = os.TempDir() + "/grove-crypto-bench-sha-" + time.NowNanos().ToString()
+	match fs.EnsureDir(dir) {
+		.Ok(_) => {}
+		.Err(_) => panic "crypto bench dir"
+	}
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+	let filePath = dir + "/one_mb.bin"
+	let size: I64 = 1_048_576
+	let payload = BenchPayload(size, 23)
+	match fs.WriteBytes(filePath, payload.AsSlice()) {
+		.Ok(_) => {}
+		.Err(_) => panic "crypto bench write"
+	}
+	b.SetBytes(size)
+	b.Iter(() => {
+		match Sha256File(filePath) {
+			.Ok(digest) => b.Keep(digest[0] as I64)
+			.Err(_) => panic "crypto bench sha256file"
 		}
 	})
 }

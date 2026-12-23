@@ -9,6 +9,7 @@ import gzip
 import std.io
 import std.net
 import std.strings
+import std.time
 import tls
 
 /// Internal closed transport union; never exposed publicly.
@@ -220,6 +221,24 @@ fun ConnReadChunk(conn: ^HttpConn, maxBytes: I64) -> List[U8] ! err.GroveError {
 				.Ok(data) => .Ok(data)
 				.Err(msg) => .Err(MapIoError("http.recv", msg))
 			}
+		}
+	}
+}
+
+fun ConnSetTimeouts(conn: ^HttpConn, ioTimeoutMs: I64) {
+	let d = time.Duration.FromMillis(ioTimeoutMs)
+	match *conn {
+		.Plain(tcp) => {
+			var t = tcp
+			t.SetReadTimeout(d)
+			t.SetWriteTimeout(d)
+			*conn = .Plain(t)
+		}
+		.Tls(tlsStream) => {
+			var s = tlsStream
+			s.SetReadTimeout(d)
+			s.SetWriteTimeout(d)
+			*conn = .Tls(s)
 		}
 	}
 }

@@ -395,6 +395,10 @@ done
 | `BenchWebMiddlewareChain` | `web` | 27.2 us | 3.2 KB | 35 | RequestId + SecurityHeaders + AccessLog (NDJSON) |
 | `BenchWebStaticFileServe` | `web` | 54.1 us | 68.9 KB | 37 | 512-byte file, `Lstat` walk + bounded read (9.0 MB/s) |
 | `BenchWebDispatchNotFound` | `web` | 11.8 us | 2.2 KB | 19 | synthesized JSON 404 |
+| `BenchParseMultipart64KB` | `web` | 809.8 us | 65.8 KB | 25 | 64 KiB multipart parse (77.5 MB/s) |
+| `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 SSE events format + `http.ParseSseStream` |
+| `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | locked write + `Sync()` + 64 KiB C13 rotation |
+| `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB streaming SHA-256 (O(1) 32 KiB buffer) |
 
 The zero-copy `Canvas`, gradient, and ASCII-text benchmarks report **0 B/op and 0 allocs/op**, confirming in-place drawing reuses the single pixel buffer.
 

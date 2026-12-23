@@ -395,6 +395,10 @@ done
 | `BenchWebMiddlewareChain` | `web` | 27.2 us | 3.2 KB | 35 | RequestId + SecurityHeaders + AccessLog（NDJSON） |
 | `BenchWebStaticFileServe` | `web` | 54.1 us | 68.9 KB | 37 | 512 字节文件，`Lstat` 遍历 + 受限读取（9.0 MB/s） |
 | `BenchWebDispatchNotFound` | `web` | 11.8 us | 2.2 KB | 19 | 合成 JSON 404 |
+| `BenchParseMultipart64KB` | `web` | 809.8 us | 65.8 KB | 25 | 64 KiB multipart 解析（77.5 MB/s） |
+| `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 条 SSE 格式化 + `http.ParseSseStream` 往返 |
+| `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | 加锁写入 + `Sync()` + 64 KiB C13 轮转 |
+| `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB 流式 SHA-256（O(1) 32 KiB 缓冲） |
 
 零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。
 

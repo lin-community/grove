@@ -46,7 +46,9 @@ pub struct Client { /* private */ }; pub struct RequestBuilder { /* private */ }
 pub fun Client.Default() -> Client; pub fun Client.New(opts: ClientOptions) -> Client ! err.GroveError; pub fun Client.Request(self, method: String, rawUrl: String) -> RequestBuilder
 pub fun Client.CloseIdleConnections(self); pub fun Client.IdleConnectionCount(self) -> I64  // drain/observe idle pool
 pub fun Client.Get(self, rawUrl: String) -> Response ! err.GroveError; pub fun Client.PostJson(self, rawUrl: String, jsonBody: String) -> Response ! err.GroveError
-pub fun Client.PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError; pub fun Client.Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Client.Delete(self, rawUrl: String) -> Response ! err.GroveError
+pub fun Client.PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError; pub fun Client.PostMultipart(self, rawUrl: String, fields: Map[String, String], files: List[MultipartPart]) -> Response ! err.GroveError; pub fun Client.Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Client.Delete(self, rawUrl: String) -> Response ! err.GroveError
+pub struct SseEvent { pub event: String = ""; pub id: String = ""; pub data: String; pub retryMs: I64 = 0 }
+pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.GroveError  // CRLF/LF safe, per-event byte budget
 pub fun RequestBuilder.Header(self, name: String, value: String) -> RequestBuilder; pub fun RequestBuilder.BearerAuth(self, token: String) -> RequestBuilder; pub fun RequestBuilder.BasicAuth(self, user: String, pass: String) -> RequestBuilder
 pub fun RequestBuilder.Query(self, key: String, value: String) -> RequestBuilder; pub fun RequestBuilder.TextBody(self, text: String) -> RequestBuilder; pub fun RequestBuilder.JsonBody(self, jsonText: String) -> RequestBuilder
 pub fun RequestBuilder.FormBody(self, fields: Map[String, String]) -> RequestBuilder; pub fun RequestBuilder.BytesBody(self, contentType: String, data: List[U8]) -> RequestBuilder
@@ -77,7 +79,7 @@ pub fun Config.Has(self, path: String) -> Bool; pub fun Config.Get(self, path: S
 pub fun Config.Int(self, path: String) -> I64 ! err.GroveError; pub fun Config.IntStrict(self, path: String) -> ?I64 ! err.GroveError; pub fun Config.IntOr(self, path: String, fallback: I64) -> I64
 pub fun Config.Float(self, path: String) -> F64 ! err.GroveError; pub fun Config.FloatStrict(self, path: String) -> ?F64 ! err.GroveError; pub fun Config.FloatOr(self, path: String, fallback: F64) -> F64
 pub fun Config.Bool(self, path: String) -> Bool ! err.GroveError; pub fun Config.BoolStrict(self, path: String) -> ?Bool ! err.GroveError; pub fun Config.BoolOr(self, path: String, fallback: Bool) -> Bool
-pub fun Config.StrList(self, path: String) -> List[String] ! err.GroveError; pub fun Config.Sub(self, path: String) -> Config ! err.GroveError
+pub fun Config.StrList(self, path: String) -> List[String] ! err.GroveError; pub fun Config.Sub(self, path: String) -> Config ! err.GroveError; pub fun Config.ValidateRequired(self, keys: List[String]) -> Unit ! err.GroveError
 @When(BuildTarget.HAS_FS) pub fun Load(filePath: String) -> Config ! err.GroveError; @When(BuildTarget.HAS_FS) pub fun LoadFile(filePath: String) -> Config ! err.GroveError; pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError
 ```
 Strict accessors: missing key -> `.Ok(.None)`; present invalid value, wrong type, or surrounding whitespace -> `.Err(.InvalidConfig)`. JSON uses strict `std.json` (duplicate keys/trailing commas/trailing garbage rejected). `WithEnv` only overrides existing leaf paths; use `WithEnvKeys`/`WithEnvMap` for new keys.
@@ -270,11 +272,13 @@ Note: `LoopbackServer` uses the official `std.http.Server` handle. On Lin 0.20.2
 ```lin
 // Hashes (lowercase hex)
 pub fun Sha256Hex(data: List[U8]) -> String; pub fun Sha256Text(text: String) -> String
+@When(BuildTarget.HAS_FS) pub fun Sha256File(path: String) -> Array[U8, 32] ! err.GroveError  // 32 KiB streaming buffer
 pub fun Sha512Hex(data: List[U8]) -> String; pub fun Sha512Text(text: String) -> String
 // HMAC-SHA256 (lowercase hex) + constant-time verify (strict hex decode first; malformed hex -> false)
 pub fun HmacSha256Hex(key: List[U8], data: List[U8]) -> String; pub fun HmacSha256Text(key: String, text: String) -> String
 pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) -> Bool
-pub fun ConstantTimeEqual(a: List[U8], b: List[U8]) -> Bool
+pub fun ConstantTimeEqual[T](a: T, b: T) -> Bool where T: ReadSeq[U8]  // accepts List[U8] or Slice[U8]
+pub fun ZeroizeBytes(var buf: List[U8])  // overwrites buffer bytes with 0 in place
 // Strict hex helpers (lowercase output; HexDecode accepts upper/lower, rejects odd length/whitespace/non-hex with .InvalidInput)
 pub fun HexEncode(data: List[U8]) -> String; pub fun HexDecode(hex: String) -> List[U8] ! err.GroveError
 // OS CSPRNG (GenerateKey = 32 bytes; RandomBytes n in 1..1_048_576; RandomHex = nBytes*2 hex chars)
@@ -348,6 +352,10 @@ pub fun Logger.Trace(self, msg: String, fields: ...Field); pub fun Logger.Debug(
 // Global default logger shortcuts (all @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS))
 pub fun SetDefault(logger: Logger)
 pub fun Trace(msg: String, fields: ...Field); pub fun Debug(msg: String, fields: ...Field); pub fun Info(msg: String, fields: ...Field); pub fun Warn(msg: String, fields: ...Field); pub fun Error(msg: String, fields: ...Field)
+// Additional sinks (src/log/writers.lin)
+pub struct RotatingOptions { pub path: String; pub maxFileBytes: I64 = 10485760; pub maxBackups: I64 = 5 }
+pub struct MultiWriter { /* private */ }; pub fun MultiWriter.New(writers: List[dyn io.Writer]) -> MultiWriter  // fan-out, isolates sink errors
+pub struct RotatingFileWriter { /* private */ }; @When(BuildTarget.HAS_FS) pub fun RotatingFileWriter.New(opts: RotatingOptions) -> RotatingFileWriter ! err.GroveError  // ^RotatingState box + sibling Channel[Bool](1) lock + C13 Sync()->Close()->Rename
 ```
 Pretty layout: `HH:MM:SS.mmm LEVEL message key=value ...`; timestamp ANSI 90; fixed 5-byte badge (TRACE gray 90 / DEBUG cyan 36 / INFO green 32 / WARN yellow 33 / ERROR bold red 1;31, `INFO `/`WARN ` padded); message/fields escaped to one physical line; fields soft `2;37m`; `NO_COLOR` non-empty or `color=false` yields plain but identical visible alignment. JSON: strict single-line NDJSON with `time`/`level`/`msg`; fields deduped (last value wins, first-seen order), reserved keys moved to `field.time`/`field.level`/`field.msg`; `Int`/`Float`/`Bool` emitted as native JSON scalars; `NaN`/`±Inf` -> `null`; invalid raw tokens quoted safely; `maxRecordBytes` includes trailing newline, truncates on UTF-8 boundary with `...(truncated)`; whole record written under a write lock (no interleaving).
 
@@ -359,7 +367,7 @@ pub struct CorsOptions { pub allowOrigins: List[String] = []; pub allowMethods: 
 pub type Handler = (^Context) -> Unit ! err.GroveError
 pub type Middleware = (^Context, Handler) -> Unit ! err.GroveError
 pub struct TestRequest { pub method: String = "GET"; pub path: String = "/"; pub headers: Map[String, String] = [:]; pub body: List[U8] = [] }
-pub struct TestResponse { pub status: I64; pub headers: Map[String, String]; pub body: List[U8] }
+pub struct TestResponse { pub status: I64; pub headers: Map[String, String]; pub body: List[U8]; pub cookies: List[String] = [] }
 pub fun TestResponse.Text(self) -> String; pub fun TestResponse.Header(self, name: String) -> ?String
 pub struct RunningServer { /* private */ }
 pub fun RunningServer.Addr(self) -> String  // actual bound listen address, e.g. "127.0.0.1:54321"
@@ -371,6 +379,7 @@ pub fun App.NewWith(opts: ServerOptions) -> App ! err.GroveError  // invalid max
 pub fun App.Use(var self, mw: Middleware); pub fun App.Group(var self, prefix: String) -> Group
 pub fun App.Get(var self, pattern: String, h: Handler); pub fun App.Post(var self, pattern: String, h: Handler); pub fun App.Put(var self, pattern: String, h: Handler); pub fun App.Patch(var self, pattern: String, h: Handler); pub fun App.Delete(var self, pattern: String, h: Handler)
 pub fun App.Static(var self, urlPrefix: String, rootDir: String) -> Unit ! err.GroveError  // rejects symlink/non-dir/missing root
+pub fun App.StaticSpa(var self, urlPrefix: String, rootDir: String, indexFile: String) -> Unit ! err.GroveError  // History fallback + fs.Lstat guard + no-cache index.html + .woff/.woff2/.ttf/.eot/.map MIME
 pub fun App.Dispatch(self, req: TestRequest) -> TestResponse  // zero-port full pipeline test client
 pub fun App.Start(self) -> RunningServer ! err.GroveError  // supports "127.0.0.1:0", hostnames, bracketed IPv6
 pub fun App.Serve(self) -> Unit ! err.GroveError  // bind and serve until closed
@@ -385,6 +394,21 @@ pub fun Context.Status(var self, code: I64)  // out of 100..599 -> 500
 pub fun Context.Text(var self, code: I64, text: String); pub fun Context.Html(var self, code: I64, html: String); pub fun Context.Json(var self, code: I64, val: json.JsonValue); pub fun Context.JsonRaw(var self, code: I64, rawJson: String); pub fun Context.Bytes(var self, code: I64, contentType: String, data: List[U8])
 pub fun Context.Redirect(var self, code: I64, location: String) -> Unit ! err.GroveError  // code 300..399; rejects CR/LF/NUL/control bytes
 pub fun Context.NoContent(var self)  // 204, clears Content-Type/Length
+// Multipart, forms, cookies, SSE, file downloads (D1-1)
+pub struct MultipartOptions { pub maxTotalBytes: I64 = 16777216; pub maxFileBytes: I64 = 10485760; pub maxParts: I64 = 64; pub maxFieldBytes: I64 = 65536 }
+pub struct FormFile { pub fieldName: String; pub filename: String; pub contentType: String; pub data: List[U8] }
+pub struct MultipartForm { pub fields: Map[String, List[String]]; pub files: Map[String, List[FormFile]] }
+pub enum SameSite { Default Lax Strict None }
+pub struct CookieOptions { pub name: String; pub value: String; pub path: String = "/"; pub domain: String = ""; pub maxAgeSec: I64 = 0; pub httpOnly: Bool = true; pub secure: Bool = false; pub sameSite: SameSite = .Lax }
+pub struct SseEvent { pub event: String = ""; pub id: String = ""; pub data: String; pub retryMs: I64 = 0 }
+pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError
+pub fun Context.ParseMultipart(self) -> MultipartForm ! err.GroveError
+pub fun Context.ParseMultipartWith(self, opts: MultipartOptions) -> MultipartForm ! err.GroveError
+pub fun Context.Form(self) -> Map[String, List[String]] ! err.GroveError
+pub fun Context.Cookie(self, name: String) -> ?String
+pub fun Context.SetCookie(var self, opt: CookieOptions) -> Unit ! err.GroveError  // preserves all in TestResponse.cookies; wire header keeps last (single-valued std.http.Response.headers)
+pub fun Context.SseResponse(var self, events: List[SseEvent])  // batch text/event-stream response
+pub fun Context.SendFile(var self, filePath: String, downloadName: String) -> Unit ! err.GroveError  // fs.Lstat symlink guard + escaped Content-Disposition + HeaderSetCI
 // Built-in middleware
 pub fun RequestIdMiddleware() -> Middleware  // propagates/generates safe X-Request-Id, stores req_id
 pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware  // logs "http_request" with method/path/status/latency_ms/req_id

@@ -416,9 +416,9 @@ def Context {
 			}
 		}
 		self.status = 200
-		self.respHeaders.Set("Content-Type", StaticContentType(download))
-		self.respHeaders.Set("Content-Disposition", disposition)
-		self.respHeaders.Set("Content-Length", data.Len().ToString())
+		HeaderSetCI(self.respHeaders, "Content-Type", StaticContentType(download))
+		HeaderSetCI(self.respHeaders, "Content-Disposition", disposition)
+		HeaderSetCI(self.respHeaders, "Content-Length", data.Len().ToString())
 		self.respBody = if data.Len() == 0 { "" } else { String.FromBytes(data.AsSlice()) }
 		.Ok(.())
 	}
