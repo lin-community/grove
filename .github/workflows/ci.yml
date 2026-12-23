@@ -61,12 +61,20 @@ jobs:
           for m in err limits http config cli img datetime html tmpl testing crypto archive log web fs id csv task desktop validate; do
             echo "==> src/$m"
             lin check --deny-warnings "src/$m"
-            if ! out=$(lin test --no-cache -v "src/$m" 2>&1); then
-              printf '%s\n' "$out"
-              exit 1
+            tmp=$(mktemp)
+            if command -v timeout >/dev/null 2>&1; then
+              if ! timeout 120 lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+                rm -f "$tmp"
+                exit 1
+              fi
+            else
+              if ! lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+                rm -f "$tmp"
+                exit 1
+              fi
             fi
-            printf '%s\n' "$out"
-            passed=$(printf '%s\n' "$out" | sed -n 's/^\([0-9][0-9]*\) passed.*/\1/p' | tail -n 1)
+            passed=$(sed -n 's/^\([0-9][0-9]*\) passed.*/\1/p' "$tmp" | tail -n 1)
+            rm -f "$tmp"
             if [ -z "$passed" ] || [ "$passed" -le 0 ]; then
               echo "::error::src/$m ran no tests"
               exit 1
