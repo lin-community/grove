@@ -1,0 +1,377 @@
+//! Additional batteries-included middleware and handlers for `grove.web` (`0.3.3`).
+//!
+//! Includes `GzipMiddleware`, `BearerAuthMiddleware`, `BasicAuthMiddleware`,
+//! `RateLimitOptions`/`RateLimitMiddleware`, and `HealthHandler`.
+
+import grove.err
+import gzip
+import std.encoding
+import std.json
+import std.strings
+import std.time
+
+fun WebHeaderHasToken(value: String, token: String) -> Bool {
+	let target = WebAsciiLower(token)
+	let parts = value.Split(",")
+	var i: I64 = 0
+	for i < parts.Len() {
+		let item = WebTrimAscii(parts[i])
+		var name = item
+		match item.IndexOf(";") {
+			.Some(semi) => {
+				name = WebTrimAscii(item.Slice(0, semi))
+			}
+			.None => {}
+		}
+		if WebAsciiLower(name) == target {
+			// Respect explicit `q=0` rejection if present.
+			if item.Contains(";") {
+				let segs = item.Split(";")
+				var rejected = false
+				var j: I64 = 1
+				for j < segs.Len() {
+					let param = WebAsciiLower(WebTrimAscii(segs[j]))
+					if param == "q=0" || param == "q=0.0" || param == "q=0.00" || param == "q=0.000" {
+						rejected = true
+					}
+					j += 1
+				}
+				if !rejected { return true }
+			} else {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+fun WebVaryAddToken(ctx: ^Context, token: String) {
+	let headers = ctx.ResponseHeaders()
+	let lowerTok = WebAsciiLower(token)
+	match HeaderGetCI(headers, "Vary") {
+		.Some(existing) => {
+			if !WebHeaderHasToken(existing, lowerTok) {
+				HeaderSetCI(headers, "Vary", existing + ", " + token)
+			}
+		}
+		.None => HeaderSetCI(headers, "Vary", token)
+	}
+}
+
+fun WebIsCompressedContentType(ct: String) -> Bool {
+	if ct.Len() == 0 { return false }
+	var mime = WebAsciiLower(WebTrimAscii(ct))
+	match mime.IndexOf(";") {
+		.Some(semi) => {
+			mime = WebTrimAscii(mime.Slice(0, semi))
+		}
+		.None => {}
+	}
+	if mime.StartsWith("image/") || mime.StartsWith("video/") || mime.StartsWith("audio/") {
+		return true
+	}
+	mime == "application/gzip" || mime == "application/zip" || mime == "font/woff2"
+}
+
+/// Returns response compression middleware backed by `lin-community/gzip`.
+///
+/// Compresses only when the request accepts `gzip`, the response is not `HEAD`/`1xx`/`204`/`304`,
+/// no `Content-Encoding` is already set, `Content-Type` is not already compressed, and the body
+/// size is at least `minBytes`. Adds `Content-Encoding: gzip` + `Vary: Accept-Encoding` and
+/// weakens strong `ETag` values (`"x"` -> `W/"x"`).
+pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
+	if minBytes < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.gzip", "minBytes must be >= 0"))
+	}
+	let mw: Middleware = (ctx: ^Context, next: Handler) => {
+		let res = next(ctx)
+		match res {
+			.Ok(_) => {}
+			.Err(e) => return .Err(e)
+		}
+		if ctx.Method() == "HEAD" { return res }
+		let status = ctx.CurrentStatus()
+		if status >= 100 && status < 200 || status == 204 || status == 304 {
+			return res
+		}
+		let accept = ctx.HeaderValue("Accept-Encoding")
+		if !WebHeaderHasToken(accept, "gzip") { return res }
+		let headers = ctx.ResponseHeaders()
+		if HeaderGetCI(headers, "Content-Encoding") != .None { return res }
+		let ct = match HeaderGetCI(headers, "Content-Type") {
+			.Some(v) => v
+			.None => ""
+		}
+		if WebIsCompressedContentType(ct) { return res }
+		let rawBody = ctx.ResponseBody()
+		let rawBytes = rawBody.Bytes()
+		if rawBytes.Len() < minBytes { return res }
+
+		let inList = List[U8].WithCapacity(rawBytes.Len())
+		inList.AppendSlice(rawBytes)
+		let gz = gzip.GzipCompress(inList)
+		(*ctx).respBody = String.FromBytes(gz.AsSlice())
+		HeaderSetCI(headers, "Content-Encoding", "gzip")
+		HeaderSetCI(headers, "Content-Length", gz.Len().ToString())
+		WebVaryAddToken(ctx, "Accept-Encoding")
+		match HeaderGetCI(headers, "ETag") {
+			.Some(etag) => {
+				if etag.Len() >= 2 && etag.ByteAt(0) == b'"' && !etag.StartsWith("W/") {
+					HeaderSetCI(headers, "ETag", "W/" + etag)
+				}
+			}
+			.None => {}
+		}
+		res
+	}
+
+	.Ok(mw)
+}
+
+/// Returns Bearer-token authentication middleware.
+///
+/// The `verifyFn` callback runs lock-free (P8). Missing, malformed, or rejected tokens
+/// return `401 Unauthorized` with `WWW-Authenticate: Bearer`.
+pub fun BearerAuthMiddleware(verifyFn: (String) -> Bool) -> Middleware {
+	(ctx: ^Context, next: Handler) => {
+		let auth = ctx.HeaderValue("Authorization")
+		let headers = ctx.ResponseHeaders()
+		if auth.Len() < 8 {
+			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			ctx.JsonRaw(401, WebDefaultErrorBody(401))
+			return .Ok(.())
+		}
+		let prefix = auth.Slice(0, 7)
+		if !WebAsciiEqualFold(prefix, "Bearer ") {
+			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			ctx.JsonRaw(401, WebDefaultErrorBody(401))
+			return .Ok(.())
+		}
+		let token = WebTrimAscii(auth.Slice(7, auth.Len()))
+		if token.Len() == 0 || !WebIsHeaderValue(token) || !verifyFn(token) {
+			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			ctx.JsonRaw(401, WebDefaultErrorBody(401))
+			return .Ok(.())
+		}
+		next(ctx)
+	}
+}
+
+fun WebSanitizeRealm(realm: String) -> String {
+	if realm.Len() == 0 { return "Restricted" }
+	let bs = realm.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b != b'\r' && b != b'\n' && b != b'"' && b != b'\\' && b >= 0x20u8 && b != 0x7Fu8 {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	let out = sb.Build()
+	if out.Len() == 0 {
+		"Restricted"
+	} else {
+		out
+	}
+}
+
+/// Returns HTTP Basic authentication middleware.
+///
+/// The `verifyFn(user, password)` callback runs lock-free (P8). Missing, malformed, or
+/// rejected credentials return `401 Unauthorized` with `WWW-Authenticate: Basic realm="..."`.
+pub fun BasicAuthMiddleware(realm: String, verifyFn: (String, String) -> Bool) -> Middleware {
+	let safeRealm = WebSanitizeRealm(realm)
+	let challenge = "Basic realm=\"" + safeRealm + "\""
+	(ctx: ^Context, next: Handler) => {
+		let auth = ctx.HeaderValue("Authorization")
+		let headers = ctx.ResponseHeaders()
+		if auth.Len() < 7 || !WebAsciiEqualFold(auth.Slice(0, 6), "Basic ") {
+			HeaderSetCI(headers, "WWW-Authenticate", challenge)
+			ctx.JsonRaw(401, WebDefaultErrorBody(401))
+			return .Ok(.())
+		}
+		let encoded = WebTrimAscii(auth.Slice(6, auth.Len()))
+		let decodedBytes = match encoding.Base64Decode(encoded) {
+			.Ok(bs) => bs
+			.Err(_) => {
+				HeaderSetCI(headers, "WWW-Authenticate", challenge)
+				ctx.JsonRaw(401, WebDefaultErrorBody(401))
+				return .Ok(.())
+			}
+		}
+		let creds = String.FromBytes(decodedBytes.AsSlice())
+		let colon = match creds.IndexOf(":") {
+			.Some(idx) => idx
+			.None => {
+				HeaderSetCI(headers, "WWW-Authenticate", challenge)
+				ctx.JsonRaw(401, WebDefaultErrorBody(401))
+				return .Ok(.())
+			}
+		}
+		let user = creds.Slice(0, colon)
+		let pass = creds.Slice(colon + 1, creds.Len())
+		if !verifyFn(user, pass) {
+			HeaderSetCI(headers, "WWW-Authenticate", challenge)
+			ctx.JsonRaw(401, WebDefaultErrorBody(401))
+			return .Ok(.())
+		}
+		next(ctx)
+	}
+}
+
+/// Configuration for `RateLimitMiddleware`.
+///
+/// `trustProxyHeaders` defaults to `false`: `X-Forwarded-For` is ignored unless explicitly
+/// opted in or overridden via `keyFn`.
+pub struct RateLimitOptions {
+	pub requestsPerSecond: F64 = 10.0
+	pub burst: I64 = 20
+	pub maxKeys: I64 = 10000
+	pub trustProxyHeaders: Bool = false
+	pub keyFn: ?((^Context) -> String) = .None
+}
+
+struct RateBucket {
+	tokens: F64
+	lastRefillNanos: I64
+}
+
+struct RateLimiterState {
+	rps: F64
+	burst: F64
+	maxKeys: I64
+	buckets: Map[String, RateBucket]
+}
+
+fun WebIsFinitePos(x: F64) -> Bool {
+	x == x && x > 0.0 && x < 1.0e18
+}
+
+fun WebFirstForwardedIp(xff: String) -> String {
+	let first = match xff.IndexOf(",") {
+		.Some(idx) => xff.Slice(0, idx)
+		.None => xff
+	}
+	WebTrimAscii(first)
+}
+
+fun WebRateLimitKey(ctx: ^Context, opts: RateLimitOptions) -> String {
+	match opts.keyFn {
+		.Some(fn) => {
+			let k = fn(ctx)
+			if k.Len() > 0 {
+				k
+			} else {
+				"default"
+			}
+		}
+		.None => {
+			if opts.trustProxyHeaders {
+				let xff = ctx.HeaderValue("X-Forwarded-For")
+				if xff.Len() > 0 {
+					let ip = WebFirstForwardedIp(xff)
+					if ip.Len() > 0 { return ip }
+				}
+			}
+			let real = WebTrimAscii(ctx.HeaderValue("X-Real-Client"))
+			if real.Len() > 0 {
+				real
+			} else {
+				"default"
+			}
+		}
+	}
+}
+
+fun WebRateEvictOldest(buckets: Map[String, RateBucket]) {
+	var oldestKey = ""
+	var oldestTime: I64 = 9223372036854775807
+	var found = false
+	for k, b in buckets {
+		if !found || b.lastRefillNanos < oldestTime {
+			oldestKey = k
+			oldestTime = b.lastRefillNanos
+			found = true
+		}
+	}
+	if found {
+		_ = buckets.Delete(oldestKey)
+	}
+}
+
+/// Returns a bounded monotonic-clock token-bucket rate limiter middleware.
+///
+/// Rejects invalid `requestsPerSecond` (non-finite or `<= 0`), `burst <= 0`, or `maxKeys <= 0`.
+/// Exceeded buckets return `429 Too Many Requests` with `Retry-After`.
+/// `trustProxyHeaders` defaults to `false` so spoofed `X-Forwarded-For` headers cannot bypass limits.
+pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveError {
+	if !WebIsFinitePos(opts.requestsPerSecond) {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.rate_limit", "requestsPerSecond must be finite and > 0"))
+	}
+	if opts.burst <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.rate_limit", "burst must be > 0"))
+	}
+	if opts.maxKeys <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.rate_limit", "maxKeys must be > 0"))
+	}
+	let emptyBuckets: Map[String, RateBucket] = [:]
+	let mu = Mutex[RateLimiterState].New(RateLimiterState{
+		rps: opts.requestsPerSecond
+		burst: opts.burst as F64
+		maxKeys: opts.maxKeys
+		buckets: emptyBuckets
+	})
+	let snapshot = opts
+	let mw: Middleware = (ctx: ^Context, next: Handler) => {
+		let key = WebRateLimitKey(ctx, snapshot)
+		let nowNs = time.NowNanos()
+		let allowed = mu.With((st) => {
+			let cur = match (*st).buckets.Get(key) {
+				.Some(b) => {
+					let dtNs = if nowNs > b.lastRefillNanos { nowNs - b.lastRefillNanos } else { 0 }
+					let added = dtNs as F64 / 1000000000.0 * (*st).rps
+					var toks = b.tokens + added
+					if toks > (*st).burst {
+						toks = (*st).burst
+					}
+					RateBucket{ tokens: toks; lastRefillNanos: nowNs }
+				}
+				.None => {
+					if (*st).buckets.Len() >= (*st).maxKeys {
+						WebRateEvictOldest((*st).buckets)
+					}
+					RateBucket{ tokens: (*st).burst; lastRefillNanos: nowNs }
+				}
+			}
+			if cur.tokens >= 1.0 {
+				(*st).buckets.Set(key, RateBucket{ tokens: cur.tokens - 1.0; lastRefillNanos: nowNs })
+				true
+			} else {
+				(*st).buckets.Set(key, cur)
+				false
+			}
+		})
+		if !allowed {
+			HeaderSetCI(ctx.ResponseHeaders(), "Retry-After", "1")
+			ctx.JsonRaw(429, WebDefaultErrorBody(429))
+			return .Ok(.())
+		}
+		next(ctx)
+	}
+	.Ok(mw)
+}
+
+/// Returns a standard health-check handler emitting `{"status":"ok","version":"<version>"}`.
+pub fun HealthHandler(version: String) -> Handler {
+	let obj: Map[String, json.JsonValue] = [:]
+	obj.Set("status", json.JsonValue.Str("ok"))
+	obj.Set("version", json.JsonValue.Str(version))
+	let payload = json.JsonValue.Obj(obj).StringifyWith(json.StringifyOptions{ sortKeys: true })
+	(ctx: ^Context) => {
+		ctx.JsonRaw(200, payload)
+		.Ok(.())
+	}
+}

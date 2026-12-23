@@ -1,0 +1,224 @@
+//! Tree rendering (`NO_COLOR` compatible) and shell completion generation for `grove.cli`.
+
+import ansi
+
+/// A node in a rendered CLI tree.
+pub struct TreeNode {
+	pub label: String
+	pub children: List[TreeNode] = []
+}
+
+/// Supported shell completion script targets.
+pub enum CompletionShell {
+	Bash
+	Zsh
+	Fish
+	Pwsh
+}
+
+struct CliTreeFrame {
+	node: TreeNode
+	prefix: String
+	isLast: Bool
+}
+
+/// Renders `root` and its descendants as a Unicode tree, honoring `NO_COLOR`.
+pub fun RenderTree(root: TreeNode) -> String {
+	let useColor = ColorEnabled()
+	let sb = StringBuilder.New()
+	let title = if useColor { ansi.Bold(root.label) } else { root.label }
+	sb.Append(title)
+	sb.AppendByte(b'\n')
+	let stack: List[CliTreeFrame] = []
+	var i = root.children.Len() - 1
+	for i >= 0 {
+		stack.Push(CliTreeFrame{
+			node: root.children[i]
+			prefix: ""
+			isLast: i + 1 == root.children.Len()
+		})
+		i -= 1
+	}
+	for stack.Len() > 0 {
+		let frame = match stack.Pop() {
+			.Some(f) => f
+			.None => break
+		}
+		let connector = if frame.isLast { "└── " } else { "├── " }
+		let styledConn = if useColor { ansi.Dim(frame.prefix + connector) } else { frame.prefix + connector }
+		sb.Append(styledConn)
+		sb.Append(frame.node.label)
+		sb.AppendByte(b'\n')
+		let nextPrefix = if frame.isLast { frame.prefix + "    " } else { frame.prefix + "│   " }
+		let kids = frame.node.children
+		i = kids.Len() - 1
+		for i >= 0 {
+			stack.Push(CliTreeFrame{ node: kids[i]; prefix: nextPrefix; isLast: i + 1 == kids.Len() })
+			i -= 1
+		}
+	}
+	sb.Build()
+}
+
+fun CliCompletionSafeWord(s: String) -> String {
+	let bs = s.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_'
+		if ok {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun CliCompletionFlagWords(flags: List[FlagSpec]) -> List[String] {
+	let out: List[String] = []
+	var i: I64 = 0
+	for i < flags.Len() {
+		let f = flags[i]
+		if f.name.Len() > 0 {
+			out.Push("--" + CliCompletionSafeWord(f.name))
+		}
+		if f.short.Len() > 0 {
+			out.Push("-" + CliCompletionSafeWord(f.short))
+		}
+		i += 1
+	}
+	out.Push("--help")
+	out.Push("-h")
+	out
+}
+
+/// Generates a shell completion script for `app` targeting `Bash`, `Zsh`, `Fish`, or `Pwsh`.
+pub fun GenerateCompletion(app: App, shell: CompletionShell) -> String {
+	let bin = CliCompletionSafeWord(app.name)
+	let globalFlags = CliCompletionFlagWords(app.flags)
+	let sb = StringBuilder.New()
+	match shell {
+		.Bash => {
+			sb.Append("_" + bin + "_completions() {\n")
+			sb.Append("  local cur=\"\${COMP_WORDS[COMP_CWORD]}\"\n")
+			sb.Append("  local opts=\"")
+			var i: I64 = 0
+			for i < globalFlags.Len() {
+				if i > 0 {
+					sb.AppendByte(b' ')
+				}
+				sb.Append(globalFlags[i])
+				i += 1
+			}
+			sb.Append("\"\n")
+			if app.subcommands.Len() > 0 {
+				sb.Append("  local cmds=\"")
+				i = 0
+				for i < app.subcommands.Len() {
+					if i > 0 {
+						sb.AppendByte(b' ')
+					}
+					sb.Append(CliCompletionSafeWord(app.subcommands[i].name))
+					i += 1
+				}
+				sb.Append("\"\n")
+				sb.Append("  if [ \"$COMP_CWORD\" -eq 1 ]; then\n")
+				sb.Append("    COMPREPLY=( $(compgen -W \"$cmds $opts\" -- \"$cur\") )\n")
+				sb.Append("    return 0\n")
+				sb.Append("  fi\n")
+			}
+			sb.Append("  COMPREPLY=( $(compgen -W \"$opts\" -- \"$cur\") )\n")
+			sb.Append("}\n")
+			sb.Append("complete -F _" + bin + "_completions " + bin + "\n")
+		}
+		.Zsh => {
+			sb.Append("#compdef " + bin + "\n")
+			sb.Append("_" + bin + "() {\n")
+			sb.Append("  local -a cmds opts\n")
+			sb.Append("  opts=(")
+			var i: I64 = 0
+			for i < globalFlags.Len() {
+				if i > 0 {
+					sb.AppendByte(b' ')
+				}
+				sb.Append("'" + globalFlags[i] + "'")
+				i += 1
+			}
+			sb.Append(")\n")
+			if app.subcommands.Len() > 0 {
+				sb.Append("  cmds=(\n")
+				i = 0
+				for i < app.subcommands.Len() {
+					let c = app.subcommands[i]
+					let cname = CliCompletionSafeWord(c.name)
+					sb.Append("    '" + cname + ":" + c.about.Replace("'", " ") + "'\n")
+					i += 1
+				}
+				sb.Append("  )\n")
+				sb.Append("  _describe 'command' cmds\n")
+			}
+			sb.Append("  _arguments $opts\n")
+			sb.Append("}\n")
+			sb.Append("_" + bin + " \"$@\"\n")
+		}
+		.Fish => {
+			var i: I64 = 0
+			for i < app.flags.Len() {
+				let f = app.flags[i]
+				sb.Append("complete -c " + bin)
+				if f.short.Len() > 0 {
+					sb.Append(" -s " + CliCompletionSafeWord(f.short))
+				}
+				if f.name.Len() > 0 {
+					sb.Append(" -l " + CliCompletionSafeWord(f.name))
+				}
+				if f.help.Len() > 0 {
+					sb.Append(" -d '" + f.help.Replace("'", " ") + "'")
+				}
+				sb.AppendByte(b'\n')
+				i += 1
+			}
+			i = 0
+			for i < app.subcommands.Len() {
+				let c = app.subcommands[i]
+				sb.Append("complete -c " + bin + " -f -n '__fish_use_subcommand' -a '" + CliCompletionSafeWord(c.name) + "'")
+				if c.about.Len() > 0 {
+					sb.Append(" -d '" + c.about.Replace("'", " ") + "'")
+				}
+				sb.AppendByte(b'\n')
+				i += 1
+			}
+		}
+		.Pwsh => {
+			sb.Append("Register-ArgumentCompleter -Native -CommandName '" + bin + "' -ScriptBlock {\n")
+			sb.Append("  param($wordToComplete, $commandAst, $cursorPosition)\n")
+			sb.Append("  $items = @(")
+			var first = true
+			var i: I64 = 0
+			for i < app.subcommands.Len() {
+				if !first {
+					sb.Append(", ")
+				}
+				sb.Append("'" + CliCompletionSafeWord(app.subcommands[i].name) + "'")
+				first = false
+				i += 1
+			}
+			i = 0
+			for i < globalFlags.Len() {
+				if !first {
+					sb.Append(", ")
+				}
+				sb.Append("'" + globalFlags[i] + "'")
+				first = false
+				i += 1
+			}
+			sb.Append(")\n")
+			sb.Append("  $items | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+			sb.Append("    [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
+			sb.Append("  }\n")
+			sb.Append("}\n")
+		}
+	}
+	sb.Build()
+}

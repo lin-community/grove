@@ -1,0 +1,281 @@
+//! Password hashing, Base64 thin wrappers, and algorithm-locked JWT helpers (`grove.crypto`).
+
+import bytes as byteutil
+import crypto
+import grove.err
+import std.encoding
+import std.json
+import std.strings
+
+const JWT_MAX_TOKEN_BYTES: I64 = 16384
+const PWD_DEFAULT_DK_LEN: I64 = 32
+const PWD_SALT_LEN: I64 = 16
+
+// --- Base64 thin wrappers over std.encoding ---
+
+/// Encodes `data` as standard padded Base64.
+pub fun Base64Encode(data: Slice[U8]) -> String {
+	encoding.Base64Encode(data)
+}
+
+/// Decodes standard Base64 text.
+pub fun Base64Decode(s: String) -> List[U8] ! err.GroveError {
+	match encoding.Base64Decode(s) {
+		.Ok(bs) => .Ok(bs)
+		.Err(e) => .Err(InvalidInput("crypto.base64_decode", e.ToString()))
+	}
+}
+
+/// Encodes `data` as unpadded URL-safe Base64.
+pub fun Base64UrlEncode(data: Slice[U8]) -> String {
+	encoding.Base64UrlEncode(data)
+}
+
+/// Decodes unpadded URL-safe Base64 text.
+pub fun Base64UrlDecode(s: String) -> List[U8] ! err.GroveError {
+	match encoding.Base64UrlDecode(s) {
+		.Ok(bs) => .Ok(bs)
+		.Err(e) => .Err(InvalidInput("crypto.base64url_decode", e.ToString()))
+	}
+}
+
+// --- Password hashing (PBKDF2-HMAC-SHA256) ---
+
+/// Hashes `password` with PBKDF2-HMAC-SHA256 and a fresh 16-byte CSPRNG salt.
+///
+/// Format: `$pbkdf2-sha256$<iterations>$<salt_b64url>$<dk_b64url>`.
+/// Rejects `iterations < 10_000`. For high-security password storage, prefer `argon2`.
+pub fun HashPassword(password: String, iterations: I64) -> String ! err.GroveError {
+	if iterations < PBKDF2_MIN_ITERATIONS {
+		return .Err(InvalidInput("crypto.hash_password", "iterations must be >= 10000"))
+	}
+	let salt = try RandomBytesWithOp("crypto.hash_password", PWD_SALT_LEN)
+	let dk = try DeriveKeyPbkdf2(password, salt, iterations, PWD_DEFAULT_DK_LEN)
+	let saltB64 = encoding.Base64UrlEncode(salt.AsSlice())
+	let dkB64 = encoding.Base64UrlEncode(dk.AsSlice())
+	.Ok("$pbkdf2-sha256$" + iterations.ToString() + "$" + saltB64 + "$" + dkB64)
+}
+
+fun CryptoParseStrictPosI64(s: String) -> ?I64 {
+	let bs = s.Bytes()
+	if bs.Len() == 0 || bs.Len() > 12 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b < b'0' || b > b'9' { return .None }
+		let d = (b - b'0') as I64
+		if acc > (9223372036854775807 - d) / 10 { return .None }
+		acc = acc * 10 + d
+		i += 1
+	}
+	if acc <= 0 {
+		.None
+	} else {
+		.Some(acc)
+	}
+}
+
+/// Verifies `password` against an encoded hash from `HashPassword` in constant time.
+pub fun VerifyPassword(password: String, encoded: String) -> Bool {
+	let parts = encoded.Split("$")
+	if parts.Len() != 5 { return false }
+	if parts[0].Len() != 0 || parts[1] != "pbkdf2-sha256" { return false }
+	let iterations = match CryptoParseStrictPosI64(parts[2]) {
+		.Some(v) => v
+		.None => return false
+	}
+	if iterations < PBKDF2_MIN_ITERATIONS { return false }
+	let salt = match encoding.Base64UrlDecode(parts[3]) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	let expectedDk = match encoding.Base64UrlDecode(parts[4]) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	if salt.Len() == 0 || expectedDk.Len() == 0 || expectedDk.Len() > 1024 {
+		return false
+	}
+	let actualDk = match DeriveKeyPbkdf2(password, salt, iterations, expectedDk.Len()) {
+		.Ok(bs) => bs
+		.Err(_) => return false
+	}
+	ConstantTimeEqual(actualDk.AsSlice(), expectedDk.AsSlice())
+}
+
+// --- Lightweight algorithm-locked JWT (HS256 & EdDSA) ---
+
+const JWT_HEADER_HS256: String = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
+const JWT_HEADER_EDDSA: String = "{\"alg\":\"EdDSA\",\"typ\":\"JWT\"}"
+
+fun JwtDecodePart(part: String, op: String) -> List[U8] ! err.GroveError {
+	if part.Len() == 0 || part.Contains("=") {
+		return .Err(InvalidInput(op, "invalid base64url segment"))
+	}
+	match encoding.Base64UrlDecode(part) {
+		.Ok(bs) => .Ok(bs)
+		.Err(_) => .Err(InvalidInput(op, "invalid base64url segment"))
+	}
+}
+
+fun JwtCheckClaims(payloadJson: String, nowUnixSec: I64, op: String) -> Unit ! err.GroveError {
+	let parsed = match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+		.Ok(v) => v
+		.Err(e) => return .Err(InvalidInput(op, "invalid JWT payload JSON: " + e.ToString()))
+	}
+	match parsed {
+		.Obj(m) => {
+			match m.Get("exp") {
+				.Some(.Int(exp)) => {
+					if nowUnixSec >= exp { return .Err(InvalidInput(op, "JWT token expired")) }
+				}
+				.Some(.Float(expF)) => {
+					if nowUnixSec as F64 >= expF {
+						return .Err(InvalidInput(op, "JWT token expired"))
+					}
+				}
+				.Some(_) => return .Err(InvalidInput(op, "JWT exp claim must be numeric"))
+				.None => {}
+			}
+			match m.Get("nbf") {
+				.Some(.Int(nbf)) => {
+					if nowUnixSec < nbf { return .Err(InvalidInput(op, "JWT token not yet valid")) }
+				}
+				.Some(.Float(nbfF)) => {
+					if nowUnixSec as F64 < nbfF {
+						return .Err(InvalidInput(op, "JWT token not yet valid"))
+					}
+				}
+				.Some(_) => return .Err(InvalidInput(op, "JWT nbf claim must be numeric"))
+				.None => {}
+			}
+			.Ok(.())
+		}
+		_ => .Err(InvalidInput(op, "JWT payload must be a JSON object"))
+	}
+}
+
+fun JwtCheckAlgLock(headerJson: String, expectedAlg: String, op: String) -> Unit ! err.GroveError {
+	let parsed = match json.JsonValue.ParseWith(headerJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 16 }) {
+		.Ok(v) => v
+		.Err(_) => return .Err(InvalidInput(op, "invalid JWT header"))
+	}
+	match parsed {
+		.Obj(m) => {
+			match m.Get("alg") {
+				.Some(.Str(alg)) => {
+					if alg != expectedAlg {
+						return .Err(InvalidInput(op, "JWT algorithm mismatch"))
+					}
+					.Ok(.())
+				}
+				_ => .Err(InvalidInput(op, "JWT missing alg header"))
+			}
+		}
+		_ => .Err(InvalidInput(op, "JWT header must be a JSON object"))
+	}
+}
+
+/// Signs `payloadJson` (must be a valid JSON object) using HS256.
+pub fun JwtSignHs256(secret: Slice[U8], payloadJson: String) -> String ! err.GroveError {
+	if secret.Len() == 0 {
+		return .Err(InvalidInput("crypto.jwt_sign_hs256", "secret must not be empty"))
+	}
+	match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+		.Ok(.Obj(_)) => {}
+		_ => return .Err(InvalidInput("crypto.jwt_sign_hs256", "payloadJson must be a valid JSON object"))
+	}
+	let hB64 = encoding.Base64UrlEncode(JWT_HEADER_HS256.Bytes())
+	let pB64 = encoding.Base64UrlEncode(payloadJson.Bytes())
+	let signingInput = hB64 + "." + pB64
+	let keyList = List[U8].WithCapacity(secret.Len())
+	keyList.AppendSlice(secret)
+	let sig = crypto.HmacSha256(keyList, byteutil.FromStringBytes(signingInput))
+	let sB64 = encoding.Base64UrlEncode(sig.AsSlice())
+	.Ok(signingInput + "." + sB64)
+}
+
+/// Verifies an HS256 JWT with strict algorithm lock (`alg == "HS256"`), rejecting
+/// `alg: none`, algorithm confusion, invalid base64url, expired `exp`, and future `nbf`.
+/// Returns the verified payload JSON string.
+pub fun JwtVerifyHs256(secret: Slice[U8], token: String, nowUnixSec: I64) -> String ! err.GroveError {
+	if secret.Len() == 0 {
+		return .Err(InvalidInput("crypto.jwt_verify_hs256", "secret must not be empty"))
+	}
+	if token.Len() == 0 || token.Bytes().Len() > JWT_MAX_TOKEN_BYTES {
+		return .Err(InvalidInput("crypto.jwt_verify_hs256", "invalid JWT token size"))
+	}
+	let parts = token.Split(".")
+	if parts.Len() != 3 {
+		return .Err(InvalidInput("crypto.jwt_verify_hs256", "invalid JWT format"))
+	}
+	let headerBytes = try JwtDecodePart(parts[0], "crypto.jwt_verify_hs256")
+	let payloadBytes = try JwtDecodePart(parts[1], "crypto.jwt_verify_hs256")
+	let sigBytes = try JwtDecodePart(parts[2], "crypto.jwt_verify_hs256")
+	let headerJson = byteutil.ToStringBytes(headerBytes)
+	try JwtCheckAlgLock(headerJson, "HS256", "crypto.jwt_verify_hs256")
+
+	let signingInput = parts[0] + "." + parts[1]
+	let keyList = List[U8].WithCapacity(secret.Len())
+	keyList.AppendSlice(secret)
+	let expectedSig = crypto.HmacSha256(keyList, byteutil.FromStringBytes(signingInput))
+	if !ConstantTimeEqual(expectedSig.AsSlice(), sigBytes.AsSlice()) {
+		return .Err(InvalidInput("crypto.jwt_verify_hs256", "invalid JWT signature"))
+	}
+	let payloadJson = byteutil.ToStringBytes(payloadBytes)
+	try JwtCheckClaims(payloadJson, nowUnixSec, "crypto.jwt_verify_hs256")
+	.Ok(payloadJson)
+}
+
+/// Signs `payloadJson` (must be a valid JSON object) using EdDSA (Ed25519).
+pub fun JwtSignEdDsa(seed32: Slice[U8], payloadJson: String) -> String ! err.GroveError {
+	if seed32.Len() != ED25519_SEED_SIZE {
+		return .Err(InvalidInput("crypto.jwt_sign_eddsa", "seed must be 32 bytes"))
+	}
+	match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+		.Ok(.Obj(_)) => {}
+		_ => return .Err(InvalidInput("crypto.jwt_sign_eddsa", "payloadJson must be a valid JSON object"))
+	}
+	let hB64 = encoding.Base64UrlEncode(JWT_HEADER_EDDSA.Bytes())
+	let pB64 = encoding.Base64UrlEncode(payloadJson.Bytes())
+	let signingInput = hB64 + "." + pB64
+	let seedList = List[U8].WithCapacity(32)
+	seedList.AppendSlice(seed32)
+	let sig = try Sign(seedList, byteutil.FromStringBytes(signingInput))
+	let sB64 = encoding.Base64UrlEncode(sig.AsSlice())
+	.Ok(signingInput + "." + sB64)
+}
+
+/// Verifies an EdDSA (Ed25519) JWT with strict algorithm lock (`alg == "EdDSA"`), rejecting
+/// `alg: none`, algorithm confusion, invalid base64url, expired `exp`, and future `nbf`.
+/// Returns the verified payload JSON string.
+pub fun JwtVerifyEdDsa(pubKey32: Slice[U8], token: String, nowUnixSec: I64) -> String ! err.GroveError {
+	if pubKey32.Len() != 32 {
+		return .Err(InvalidInput("crypto.jwt_verify_eddsa", "public key must be 32 bytes"))
+	}
+	if token.Len() == 0 || token.Bytes().Len() > JWT_MAX_TOKEN_BYTES {
+		return .Err(InvalidInput("crypto.jwt_verify_eddsa", "invalid JWT token size"))
+	}
+	let parts = token.Split(".")
+	if parts.Len() != 3 {
+		return .Err(InvalidInput("crypto.jwt_verify_eddsa", "invalid JWT format"))
+	}
+	let headerBytes = try JwtDecodePart(parts[0], "crypto.jwt_verify_eddsa")
+	let payloadBytes = try JwtDecodePart(parts[1], "crypto.jwt_verify_eddsa")
+	let sigBytes = try JwtDecodePart(parts[2], "crypto.jwt_verify_eddsa")
+	let headerJson = byteutil.ToStringBytes(headerBytes)
+	try JwtCheckAlgLock(headerJson, "EdDSA", "crypto.jwt_verify_eddsa")
+	if sigBytes.Len() != 64 {
+		return .Err(InvalidInput("crypto.jwt_verify_eddsa", "invalid JWT signature"))
+	}
+	let signingInput = parts[0] + "." + parts[1]
+	let pkList = List[U8].WithCapacity(32)
+	pkList.AppendSlice(pubKey32)
+	if !Verify(pkList, byteutil.FromStringBytes(signingInput), sigBytes) {
+		return .Err(InvalidInput("crypto.jwt_verify_eddsa", "invalid JWT signature"))
+	}
+	let payloadJson = byteutil.ToStringBytes(payloadBytes)
+	try JwtCheckClaims(payloadJson, nowUnixSec, "crypto.jwt_verify_eddsa")
+	.Ok(payloadJson)
+}

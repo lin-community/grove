@@ -1,0 +1,101 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestCryptoPasswordBase64AndJwt(t: ^testing.Test) {
+	// Base64 wrappers.
+	let b64 = Base64Encode(b"hello grove")
+	match Base64Decode(b64) {
+		.Ok(bs) => t.Equal(String.FromBytes(bs.AsSlice()), "hello grove")
+		.Err(e) => t.Fail("Base64Decode failed: " + e.ToString())
+	}
+	let b64u = Base64UrlEncode(b"hello?world+1")
+	t.Assert(!b64u.Contains("="))
+	match Base64UrlDecode(b64u) {
+		.Ok(bs) => t.Equal(String.FromBytes(bs.AsSlice()), "hello?world+1")
+		.Err(e) => t.Fail("Base64UrlDecode failed: " + e.ToString())
+	}
+
+	// HashPassword / VerifyPassword (PBKDF2-HMAC-SHA256 >= 10k).
+	match HashPassword("weak-iter", 9999) {
+		.Ok(_) => t.Fail("iterations < 10000 must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	let encoded = match HashPassword("correct-horse-battery", 10000) {
+		.Ok(h) => h
+		.Err(e) => {
+			t.Fail("HashPassword failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(encoded.StartsWith("$pbkdf2-sha256$10000$"))
+	t.Assert(VerifyPassword("correct-horse-battery", encoded))
+	t.Assert(!VerifyPassword("wrong-password", encoded))
+	t.Assert(!VerifyPassword("correct-horse-battery", "$pbkdf2-sha256$100$aa$bb"))
+
+	// JWT HS256 sign/verify + adversarial cases.
+	let secret = b"super-secret-hs256-key-32-bytes!"
+	let payload = "{\"sub\":\"u1\",\"exp\":2000,\"nbf\":1000}"
+	let hsTok = match JwtSignHs256(secret, payload) {
+		.Ok(tok) => tok
+		.Err(e) => {
+			t.Fail("JwtSignHs256 failed: " + e.ToString())
+			return
+		}
+	}
+	match JwtVerifyHs256(secret, hsTok, 1500) {
+		.Ok(p) => t.Equal(p, payload)
+		.Err(e) => t.Fail("JwtVerifyHs256 failed: " + e.ToString())
+	}
+	// Expired (now >= exp) and not-before (now < nbf).
+	match JwtVerifyHs256(secret, hsTok, 2000) {
+		.Ok(_) => t.Fail("expired JWT must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	match JwtVerifyHs256(secret, hsTok, 999) {
+		.Ok(_) => t.Fail("future nbf JWT must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	// Wrong secret.
+	match JwtVerifyHs256(b"other-secret-key", hsTok, 1500) {
+		.Ok(_) => t.Fail("wrong secret must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	// alg: none attack rejected.
+	let noneHdr = Base64UrlEncode(b"{\"alg\":\"none\",\"typ\":\"JWT\"}")
+	let pPart = Base64UrlEncode(payload.Bytes())
+	match JwtVerifyHs256(secret, noneHdr + "." + pPart + ".sig", 1500) {
+		.Ok(_) => t.Fail("alg=none must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+
+	// JWT EdDSA sign/verify + algorithm confusion rejected.
+	let sk = match GenerateSigningKey() {
+		.Ok(k) => k
+		.Err(e) => {
+			t.Fail("GenerateSigningKey failed: " + e.ToString())
+			return
+		}
+	}
+	let edTok = match JwtSignEdDsa(sk.seed.AsSlice(), payload) {
+		.Ok(tok) => tok
+		.Err(e) => {
+			t.Fail("JwtSignEdDsa failed: " + e.ToString())
+			return
+		}
+	}
+	match JwtVerifyEdDsa(sk.publicKey.AsSlice(), edTok, 1500) {
+		.Ok(p) => t.Equal(p, payload)
+		.Err(e) => t.Fail("JwtVerifyEdDsa failed: " + e.ToString())
+	}
+	// Algorithm confusion: HS256 token verified as EdDSA, and EdDSA token verified as HS256!
+	match JwtVerifyEdDsa(sk.publicKey.AsSlice(), hsTok, 1500) {
+		.Ok(_) => t.Fail("HS256 token must be rejected by JwtVerifyEdDsa")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	match JwtVerifyHs256(sk.publicKey.AsSlice(), edTok, 1500) {
+		.Ok(_) => t.Fail("EdDSA token must be rejected by JwtVerifyHs256")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+}

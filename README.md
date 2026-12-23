@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.3.0` — all 14 submodules implemented (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. This release ships the full `0.3.0` API set (logger, web framework, Keep-Alive pool, image text/TrueType, dogfood refinements).
+> Status: `0.3.3` — **20 modules permanently frozen** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Direct dependencies stay at **16 (+0)**.
 
 ## Installation
 
@@ -12,7 +12,7 @@ Requires Lin `>=0.20.0`; validated with official Lin `0.20.2`. Grove is a pure-L
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.3.0"
+"lin-community/grove" = ">=0.3.3"
 ```
 
 ## Modules
@@ -35,7 +35,13 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.crypto` | Hashes, HMAC, OS CSPRNG, XChaCha20-Poly1305/AES-256-GCM AEAD, HKDF/PBKDF2, Ed25519 signatures, and strict hex helpers (`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`) |
 | `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets; built-in pure-Lin ZIP codec and real `fs.Lstat` symlink rejection |
 | `grove.log` | Zero-external-dependency structured logger: `Logger`/`Level`/`Field`/`LogOptions`, Pretty terminal output (compact timestamp, fixed 5-char semantic badges, soft `key=value`, `NO_COLOR` aligned) and strict NDJSON, immutable `With`, 8-coroutine safe |
-| `grove.web` | FastAPI/Flask-style web framework on `router` + `std.http.Server`: `App`/`Group`/`Context`, zero-port `App.Dispatch`, `Start`/`Serve`/`RunningServer`, middleware (`AccessLog`, `RequestId`, `SecurityHeaders`, strict `CORS`, `BodyLimit`, `Recovery`), secure static files, 10 MiB body cap, hidden internal errors |
+| `grove.web` | FastAPI/Flask-style web framework on `router` + `std.http.Server`: `App`/`Group`/`Context`, `HEAD`/`OPTIONS`, zero-port `App.Dispatch`, `Start`/`Serve`/`RunningServer`, middleware (`AccessLog`, `RequestId`, `SecurityHeaders`, strict `CORS`, `BodyLimit`, `Recovery`, `Gzip`, `BearerAuth`, `BasicAuth`, bounded `RateLimit`), `HealthHandler`, secure static files, 10 MiB body cap, hidden internal errors |
+| `grove.fs` | Pure Sans-IO DP `GlobMatch` (zero ReDoS) + `HAS_FS` `WriteAtomic`/`WriteTextAtomic` (C13), symlink-safe `WalkDir`/`CopyDir`, and idempotent `TempDir` |
+| `grove.id` | OS CSPRNG monotonic `UuidV7`, `UuidV4`, `Ulid`, unbiased rejection-sampled `NanoId`/`NanoIdWithAlphabet`, `SecureToken`, `@NoGC` `IsValidUuid`/`IsValidUlid` |
+| `grove.csv` | Pure Sans-IO strict RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
+| `grove.task` | Fixed worker pool `MapConcurrent`, lock-free backoff `Retry`, monotonic `TtlCache[V]` (LRU + expiry), and counting `Semaphore` |
+| `grove.desktop` | 100% pure-Lin desktop shell core: fail-closed `Capability`, 256-bit `LaunchToken`, loopback Host/Origin checks, `WebViewDriver` trait, `DesktopApp`, `MockWebViewDriver` |
+| `grove.validate` | Pure Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`, Windows-safe `SanitizeFilename`, `Slugify`, case converters, `MaskEmail`/`MaskPhone`/`MaskSecret` |
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
@@ -49,15 +55,16 @@ Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` requir
 - **Base hardening**: `grove.archive` embeds a pure-Lin ZIP EOCD/Central-Directory/Local-Header codec (using `gzip` + `std.hash.Crc32` + `core.bits`) and removes the `lin-community/zip` dependency; `PackDir` uses `fs.Lstat`/`fs.ReadLink` to reject real file/directory symlinks and symlinked roots with `.Unsupported`. `grove.config` JSON uses strict `std.json`. `grove.http` strict JSON replaces the old YAML bridge.
 - **Benchmark lock**: nine test-only `@Bench` suites (`img`, `html`, `tmpl`, `crypto`, `archive`, `cli`, `log`, `http`, `web`) — see [Performance Baselines](#performance-baselines).
 
-## Upcoming in `0.3.2` (in development on `main`)
+## What's New in 0.3.3 (20 Modules Permanently Frozen, +0 Dependencies)
 
-- **Strict typed request parsing (`grove.web`)**: `Context.ParamIntStrict`, `Context.QueryIntStrict`, `Context.QueryIntOr`, and `Context.QueryBoolOr` — strict decimal `I64` and exact `"true"`/`"1"` / `"false"`/`"0"` parsing with no silent trimming or fallback on malformed/overflowing input (`.Err(.InvalidInput)` → `400`).
-- **Weak `ETag`/`304 Not Modified` and single-byte `Range` (`206`/`416`) (`grove.web`)**: `ByteRangeResult` and `ParseSingleByteRange(header, totalLen)` applied across `Static`, `StaticSpa`, and `SendFile` strictly after all `fs.Lstat` symlink/traversal and size checks. Emits `Accept-Ranges: bytes` and deterministic weak `ETag` (`W/"<len>-<fnv64hex>"`), handles `If-None-Match` (single, comma-separated list, `*`) → `304`, single byte ranges (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`) → `206`, out-of-bounds/empty ranges → `416`, and ignores multi-range or malformed headers back to `200 OK`.
-- **Zero-glue SSE formatting (`grove.web`)**: `AppendSseEvent(var sb, ev)` formats frames directly into a caller `StringBuilder` using `AppendSlice`/`AppendI64` (atomic on error); `FormatSseEvent` and `Context.SseResponse` delegate to it.
-- **Targeted allocation & perf upgrades (zero `unsafe`)**:
-  - `grove.limits.ReadFileBounded`: size-hint pre-allocation and direct `File.Read` into `out` (per-read `maxBytes` guard preserved), cutting `BenchWebStaticFileServe` from `70.3 KB` → `6.0 KB` (`11.7×` less memory, `2.2×` faster).
-  - `grove.http.ParseSseStream`: single-pass byte-cursor scanner over `raw.Bytes()` (CRLF/LF/CR + UTF-8 BOM tolerant), cutting `BenchFormatParseSse100` from `1.8 ms / 99.9 KB / 1,020 allocs` → `317.7 us / 25.8 KB / 111 allocs` (`5.7×` faster, `9.2×` fewer allocs).
-  - `grove.img.ImgDrawText`: call-local `Map[U32, CachedGlyph]` glyph raster cache (zero global state, `--race` safe), cutting `BenchDrawTextTrueType512` from `13.5 ms` → `7.3 ms` (`1.85×` faster, pixel-exact).
+- **6 new zero-dep submodules**: `grove.fs` (DP `GlobMatch`, `WriteAtomic`/`WriteTextAtomic`, `WalkDir`, `CopyDir`, `TempDir`), `grove.id` (monotonic CSPRNG `UuidV7`, `UuidV4`, `Ulid`, unbiased `NanoId`, `SecureToken`, `@NoGC` validators), `grove.csv` (strict RFC 4180 `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto`), `grove.task` (`MapConcurrent`, lock-free `Retry`, monotonic `TtlCache[V]`, `Semaphore`), `grove.desktop` (100% pure-Lin fail-closed capability shell, 256-bit `LaunchToken`, loopback Host/Origin check, `WebViewDriver`, `MockWebViewDriver`), and `grove.validate` (formats, Windows-safe `SanitizeFilename`, `Slugify`, case converters, masking).
+- **5 module enhancements (+0 deps)**:
+  - `grove.web`: `Head`/`Options`, `GzipMiddleware`, `BearerAuthMiddleware`, `BasicAuthMiddleware`, `RateLimitOptions`/`RateLimitMiddleware` (`trustProxyHeaders: false` default), `HealthHandler`.
+  - `grove.http`: `Client.Head`, O(1) 32 KiB streaming `Client.DownloadToFile`, `ClientOptions.proxyUrl`/`useEnvProxy` (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`, HTTPS `CONNECT` TLS tunnel, isolated `Proxy-Authorization`, hashed proxy creds in pool key).
+  - `grove.crypto`: `HashPassword`/`VerifyPassword` (PBKDF2-HMAC-SHA256 `>=10k` iters), `Base64*` thin wrappers, algorithm-locked `JwtSignHs256`/`JwtVerifyHs256`/`JwtSignEdDsa`/`JwtVerifyEdDsa`.
+  - `grove.datetime`: RFC 9110 `DateTime.FormatHttpDate`/`ParseHttpDate`, `FormatDurationHuman`.
+  - `grove.cli`: `TreeNode`/`RenderTree` (`NO_COLOR` aware), `CompletionShell`/`GenerateCompletion`.
+- **Previously in 0.3.2**: strict `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`, weak `ETag`/`304`, single-byte `Range` `206`/`416`, zero-glue `AppendSseEvent`, pre-allocated `ReadFileBounded`, byte-cursor `ParseSseStream`, and call-local glyph raster cache in `grove.img`.
 
 ```lin
 import grove.err
@@ -418,6 +425,17 @@ done
 | `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **5.7× faster, 3.9× less B/op, 9.2× fewer allocs** (`AppendSseEvent` + byte-cursor `ParseSseStream`) |
 | `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **1.85× faster (-46%), 78 fewer allocs** (call-local `Map[U32, CachedGlyph]`, pixel-exact) |
 | `BenchWebRangeAndEtag304` | `web` | — (new in 0.3.2) | **271.2 us / 18.5 KB / 102** | 4 KiB static `304 Not Modified` + `206 Partial Content` round-trip |
+
+### `0.3.3` New Submodule Benchmarks (Lin 0.20.2, `aarch64-macos`, `--samples 5 --time 200ms`)
+
+| Benchmark | Module | Median | B/op | allocs/op | Notes |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `BenchFsGlobMatch1k` | `fs` | 11.3 ms | 804.6 KB | 7500 | 1,000 non-recursive DP glob matches |
+| `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG monotonic RFC 9562 UUIDv7 |
+| `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 quoted RFC 4180 rows (4.1 MB/s) |
+| `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | Monotonic `TtlCache.Get` hit |
+| `BenchDesktopInvokeDispatch` | `desktop` | 3.8 us | **0 B** | **0** | Constant-time token + Host/Origin + P8 dispatch |
+| `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 sanitize + snake/camel conversions |
 
 The zero-copy `Canvas`, gradient, and ASCII-text benchmarks report **0 B/op and 0 allocs/op**, confirming in-place drawing reuses the single pixel buffer.
 

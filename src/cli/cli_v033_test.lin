@@ -1,0 +1,61 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.os
+import std.testing
+
+@Test
+fun TestCliTreeAndShellCompletions(t: ^testing.Test) {
+	let prev = os.LookupEnv("NO_COLOR")
+	_ = os.SetEnv("NO_COLOR", "1")
+	defer {
+		match prev {
+			.Some(v) => {
+				_ = os.SetEnv("NO_COLOR", v)
+			}
+			.None => {
+				_ = os.UnsetEnv("NO_COLOR")
+			}
+		}
+	}
+
+	let root = TreeNode{
+		label: "grove"
+		children: [TreeNode{
+			label: "src"
+			children: [TreeNode{ label: "fs"; children: [] }, TreeNode{ label: "id"; children: [] }]
+		}, TreeNode{ label: "lin.toml"; children: [] }]
+	}
+	let rendered = RenderTree(root)
+	t.Assert(rendered.Contains("grove\n"))
+	t.Assert(rendered.Contains("├── src\n"))
+	t.Assert(rendered.Contains("│   ├── fs\n"))
+	t.Assert(rendered.Contains("│   └── id\n"))
+	t.Assert(rendered.Contains("└── lin.toml\n"))
+	// NO_COLOR=1 must emit zero ANSI escape sequences.
+	t.Assert(!rendered.Contains("\x1B["))
+
+	let app = App.New("sprout", "0.1.0", "Project scaffolder").Flag(FlagSpec{
+		name: "preset"
+		short: "p"
+		kind: .Str
+		help: "Template preset"
+	}).Subcommand(Command.New("new", "Create a project")).Subcommand(Command.New("doctor", "Check toolchain"))
+
+	let bash = GenerateCompletion(app, .Bash)
+	t.Assert(bash.Contains("complete -F _sprout_completions sprout"))
+	t.Assert(bash.Contains("new doctor"))
+	t.Assert(bash.Contains("--preset"))
+	t.Assert(bash.Contains("\${COMP_WORDS[COMP_CWORD]}"))
+
+	let zsh = GenerateCompletion(app, .Zsh)
+	t.Assert(zsh.Contains("#compdef sprout"))
+	t.Assert(zsh.Contains("new:Create a project"))
+
+	let fish = GenerateCompletion(app, .Fish)
+	t.Assert(fish.Contains("complete -c sprout"))
+	t.Assert(fish.Contains("-l preset"))
+
+	let pwsh = GenerateCompletion(app, .Pwsh)
+	t.Assert(pwsh.Contains("Register-ArgumentCompleter"))
+	t.Assert(pwsh.Contains("'doctor'"))
+}

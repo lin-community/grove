@@ -1,0 +1,25 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchCsvParse1kRows(b: ^testing.Bench) {
+	let sb = StringBuilder.New()
+	sb.Append("id,name,email,score\n")
+	var i: I64 = 0
+	for i < 1000 {
+		sb.AppendI64(i)
+		sb.Append(",\"User, ")
+		sb.AppendI64(i)
+		sb.Append("\",user@example.com,99.5\n")
+		i += 1
+	}
+	let data = sb.Build()
+	b.SetBytes(data.Bytes().Len())
+	b.Iter(() => {
+		match Parse(data) {
+			.Ok(rows) => b.Keep(rows.Len())
+			.Err(_) => panic "csv bench: Parse failed"
+		}
+	})
+}

@@ -1,0 +1,29 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchFsGlobMatch1k(b: ^testing.Bench) {
+	let patterns = ["**/*.lin", "src/*/test_*.lin", "a*b*c*d", "docs/[a-z]*.md"]
+	let paths = ["src/fs/ops.lin", "src/web/test_auth.lin", "axxxbyyyczzzd", "docs/guide.md"]
+	b.Iter(() => {
+		var hits: I64 = 0
+		var i: I64 = 0
+		for i < 250 {
+			if GlobMatch(patterns[0], paths[0]) {
+				hits += 1
+			}
+			if GlobMatch(patterns[1], paths[1]) {
+				hits += 1
+			}
+			if GlobMatch(patterns[2], paths[2]) {
+				hits += 1
+			}
+			if GlobMatch(patterns[3], paths[3]) {
+				hits += 1
+			}
+			i += 1
+		}
+		b.Keep(hits)
+	})
+}

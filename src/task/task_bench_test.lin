@@ -1,0 +1,22 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchTaskTtlCacheHit(b: ^testing.Bench) {
+	let cache = match TtlCache[I64].New(64, 60000) {
+		.Ok(c) => c
+		.Err(_) => panic "task bench: TtlCache.New failed"
+	}
+	var k: I64 = 0
+	for k < 16 {
+		cache.Set("key-" + k.ToString(), k)
+		k += 1
+	}
+	b.Iter(() => {
+		match cache.Get("key-7") {
+			.Some(v) => b.Keep(v)
+			.None => panic "task bench: missing key"
+		}
+	})
+}

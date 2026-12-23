@@ -1,0 +1,244 @@
+//! Pure Sans-IO, non-recursive DP glob matcher for `grove.fs`.
+//!
+//! Supports `*`, `?`, `**`, and bracket character classes `[abc]`, `[a-z]`, `[!a-z]`
+//! (and `[^a-z]`). Uses dynamic programming over parsed tokens so pathological
+//! patterns such as `a*a*a*...b` run in guaranteed polynomial time with zero ReDoS
+//! backtracking and zero recursion.
+
+const GLOB_MAX_PATTERN_BYTES: I64 = 4096
+const GLOB_MAX_TEXT_BYTES: I64 = 65536
+const GLOB_MAX_TOKENS: I64 = 512
+
+enum GlobTokKind {
+	Lit(U8)
+	AnyChar
+	AnySeg
+	AnyDeep
+	AnyDeepSlash
+	CharClass(I64, I64, Bool)
+}
+
+fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
+	let n = pat.Len()
+	let tokens: List[GlobTokKind] = []
+	var i: I64 = 0
+	for i < n {
+		if tokens.Len() >= GLOB_MAX_TOKENS { return .None }
+		let b = pat[i]
+		if b == b'*' {
+			if i + 1 < n && pat[i + 1] == b'*' {
+				for i < n && pat[i] == b'*' {
+					i += 1
+				}
+				let hasSlash = i < n && pat[i] == b'/'
+				if hasSlash {
+					i += 1
+				}
+				let tok: GlobTokKind = if hasSlash { .AnyDeepSlash } else { .AnyDeep }
+				// Collapse consecutive `**` / `**/` tokens.
+				if tokens.Len() == 0 {
+					tokens.Push(tok)
+				} else {
+					match tokens[tokens.Len() - 1] {
+						.AnyDeep => {}
+						.AnyDeepSlash => {
+							if !hasSlash {
+								tokens.Set(tokens.Len() - 1, .AnyDeep)
+							}
+						}
+						_ => tokens.Push(tok)
+					}
+				}
+			} else {
+				i += 1
+				if tokens.Len() == 0 {
+					tokens.Push(.AnySeg)
+				} else {
+					match tokens[tokens.Len() - 1] {
+						.AnySeg => {}
+						.AnyDeep => {}
+						_ => tokens.Push(.AnySeg)
+					}
+				}
+			}
+		} else if b == b'?' {
+			tokens.Push(.AnyChar)
+			i += 1
+		} else if b == b'[' {
+			let start = i + 1
+			if start >= n { return .None }
+			var neg = false
+			var j = start
+			if pat[j] == b'!' || pat[j] == b'^' {
+				neg = true
+				j += 1
+			}
+			let classStart = j
+			var closed = false
+			var first = true
+			for j < n {
+				let c = pat[j]
+				if c == b']' && !first {
+					closed = true
+					break
+				}
+				if c == b'\\' && j + 1 < n {
+					j += 2
+				} else {
+					j += 1
+				}
+				first = false
+			}
+			if !closed || j == classStart { return .None }
+			tokens.Push(.CharClass(classStart, j, neg))
+			i = j + 1
+		} else if b == b'\\' {
+			if i + 1 >= n { return .None }
+			tokens.Push(.Lit(pat[i + 1]))
+			i += 2
+		} else {
+			tokens.Push(.Lit(b))
+			i += 1
+		}
+	}
+	.Some(tokens)
+}
+
+fun GlobMatchClass(pat: Slice[U8], start: I64, end: I64, neg: Bool, ch: U8) -> Bool {
+	if ch == b'/' { return false }
+	var matched = false
+	var i = start
+	for i < end {
+		var lo = pat[i]
+		var nextIdx = i + 1
+		if lo == b'\\' && nextIdx < end {
+			lo = pat[nextIdx]
+			nextIdx += 1
+		}
+		if nextIdx + 1 < end && pat[nextIdx] == b'-' {
+			var hi = pat[nextIdx + 1]
+			var afterHi = nextIdx + 2
+			if hi == b'\\' && afterHi < end {
+				hi = pat[afterHi]
+				afterHi += 1
+			}
+			if ch >= lo && ch <= hi {
+				matched = true
+			}
+			i = afterHi
+		} else {
+			if ch == lo {
+				matched = true
+			}
+			i = nextIdx
+		}
+	}
+	if neg {
+		!matched
+	} else {
+		matched
+	}
+}
+
+/// Matches `text` against glob `pattern` using non-recursive dynamic programming.
+///
+/// Supports `*` (matches within a path segment, not `/`), `**` (matches across `/`),
+/// `?` (matches any single non-`/` byte), `[abc]`, `[a-z]`, `[!a-z]`/`[^a-z]`, and
+/// `\` escapes. Returns `false` safely without panicking on malformed character classes
+/// or inputs exceeding internal bounds (4 KiB pattern / 64 KiB text).
+pub fun GlobMatch(pattern: String, text: String) -> Bool {
+	let pBytes = pattern.Bytes()
+	let tBytes = text.Bytes()
+	if pBytes.Len() > GLOB_MAX_PATTERN_BYTES || tBytes.Len() > GLOB_MAX_TEXT_BYTES {
+		return false
+	}
+	let tokens = match GlobParseTokens(pBytes) {
+		.Some(toks) => toks
+		.None => return false
+	}
+	let m = tokens.Len()
+	let n = tBytes.Len()
+	let prev = List[Bool].WithCapacity(n + 1)
+	let curr = List[Bool].WithCapacity(n + 1)
+	var j: I64 = 0
+	for j <= n {
+		prev.Push(false)
+		curr.Push(false)
+		j += 1
+	}
+	prev.Set(0, true)
+
+	var i: I64 = 0
+	for i < m {
+		let tok = tokens[i]
+		match tok {
+			.Lit(c) => {
+				curr.Set(0, false)
+				j = 1
+				for j <= n {
+					curr.Set(j, prev[j - 1] && tBytes[j - 1] == c)
+					j += 1
+				}
+			}
+			.AnyChar => {
+				curr.Set(0, false)
+				j = 1
+				for j <= n {
+					let ch = tBytes[j - 1]
+					curr.Set(j, prev[j - 1] && ch != b'/')
+					j += 1
+				}
+			}
+			.AnySeg => {
+				curr.Set(0, prev[0])
+				j = 1
+				for j <= n {
+					let ch = tBytes[j - 1]
+					if ch == b'/' {
+						curr.Set(j, prev[j])
+					} else {
+						curr.Set(j, prev[j] || curr[j - 1])
+					}
+					j += 1
+				}
+			}
+			.AnyDeep => {
+				curr.Set(0, prev[0])
+				j = 1
+				for j <= n {
+					curr.Set(j, prev[j] || curr[j - 1])
+					j += 1
+				}
+			}
+			.AnyDeepSlash => {
+				// Matches zero chars or any prefix ending with '/'.
+				var anyPrev = prev[0]
+				curr.Set(0, prev[0])
+				j = 1
+				for j <= n {
+					let isSlash = tBytes[j - 1] == b'/'
+					curr.Set(j, prev[j] || isSlash && anyPrev)
+					if prev[j] {
+						anyPrev = true
+					}
+					j += 1
+				}
+			}
+			.CharClass(cs, ce, neg) => {
+				curr.Set(0, false)
+				j = 1
+				for j <= n {
+					curr.Set(j, prev[j - 1] && GlobMatchClass(pBytes, cs, ce, neg, tBytes[j - 1]))
+					j += 1
+				}
+			}
+		}
+		j = 0
+		for j <= n {
+			prev.Set(j, curr[j])
+			j += 1
+		}
+		i += 1
+	}
+	prev[n]
+}

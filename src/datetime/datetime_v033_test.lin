@@ -1,0 +1,40 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestDateTimeHttpDateAndDurationHuman(t: ^testing.Test) {
+	// RFC 9110 canonical example: Sun, 06 Nov 1994 08:49:37 GMT
+	let dt = match DateTime.ParseHttpDate("Sun, 06 Nov 1994 08:49:37 GMT") {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("ParseHttpDate failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(dt.Year(), 1994)
+	t.Equal(dt.Month(), 11)
+	t.Equal(dt.Day(), 6)
+	t.Equal(dt.Hour(), 8)
+	t.Equal(dt.Minute(), 49)
+	t.Equal(dt.Second(), 37)
+	t.Equal(dt.FormatHttpDate(), "Sun, 06 Nov 1994 08:49:37 GMT")
+
+	// Reject malformed / non-GMT HTTP dates.
+	match DateTime.ParseHttpDate("Sun, 06 Nov 1994 08:49:37 UTC") {
+		.Ok(_) => t.Fail("non-GMT suffix must fail")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+	match DateTime.ParseHttpDate("Sun, 32 Nov 1994 08:49:37 GMT") {
+		.Ok(_) => t.Fail("invalid day must fail")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+
+	// FormatDurationHuman.
+	t.Equal(FormatDurationHuman(0), "0ms")
+	t.Equal(FormatDurationHuman(420), "420ms")
+	t.Equal(FormatDurationHuman(5000), "5s")
+	t.Equal(FormatDurationHuman(8103000), "2h 15m 3s")
+	t.Equal(FormatDurationHuman(93600000), "1d 2h")
+	t.Equal(FormatDurationHuman(-1500), "-1s 500ms")
+}

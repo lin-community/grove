@@ -1,0 +1,180 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import gzip
+import std.encoding
+import std.strings
+import std.testing
+
+@Test
+fun TestWebRateLimitConcurrentRace(t: ^testing.Test) {
+	let mw = match RateLimitMiddleware(RateLimitOptions{ requestsPerSecond: 1000.0; burst: 500; maxKeys: 64 }) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("RateLimitMiddleware failed: " + e.ToString())
+			return
+		}
+	}
+	var app = App.New()
+	app.Use(mw)
+	app.Get("/ping", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let tk = spawn {
+			var ok = true
+			var i: I64 = 0
+			for i < 100 {
+				let hdrs: Map[String, String] = [:]
+				hdrs.Set("X-Real-Client", "client-" + wid.ToString())
+				let r = app.Dispatch(TestRequest{ method: "GET"; path: "/ping"; headers: hdrs })
+				if r.status != 200 && r.status != 429 {
+					ok = false
+				}
+				i += 1
+			}
+			ok
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	w = 0
+	for w < 4 {
+		t.Assert(tasks[w].Join())
+		w += 1
+	}
+}
+
+@Test
+fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
+	var app = App.New()
+	app.Head("/ping", (ctx: ^Context) => {
+		ctx.Status(200)
+		.Ok(.())
+	})
+	app.Options("/ping", (ctx: ^Context) => {
+		ctx.Status(204)
+		.Ok(.())
+	})
+	var g = app.Group("/api")
+	g.Head("/check", (ctx: ^Context) => {
+		ctx.Status(200)
+		.Ok(.())
+	})
+	g.Options("/check", (ctx: ^Context) => {
+		ctx.Status(204)
+		.Ok(.())
+	})
+	app.Get("/health", HealthHandler("0.3.3"))
+
+	t.Equal(app.Dispatch(TestRequest{ method: "HEAD"; path: "/ping" }).status, 200)
+	t.Equal(app.Dispatch(TestRequest{ method: "OPTIONS"; path: "/ping" }).status, 204)
+	t.Equal(app.Dispatch(TestRequest{ method: "HEAD"; path: "/api/check" }).status, 200)
+	t.Equal(app.Dispatch(TestRequest{ method: "OPTIONS"; path: "/api/check" }).status, 204)
+
+	let hr = app.Dispatch(TestRequest{ method: "GET"; path: "/health" })
+	t.Equal(hr.status, 200)
+	t.Equal(hr.Text(), "{\"status\":\"ok\",\"version\":\"0.3.3\"}")
+
+	// GzipMiddleware: compresses >= minBytes, weakens strong ETag, adds Vary, skips image/.
+	let gzMw = match GzipMiddleware(16) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("GzipMiddleware failed: " + e.ToString())
+			return
+		}
+	}
+	var gzApp = App.New()
+	gzApp.Use(gzMw)
+	gzApp.Get("/text", (ctx: ^Context) => {
+		_ = ctx.SetHeader("ETag", "\"abc123\"")
+		ctx.Text(200, "hello grove gzip compression ".Repeat(10))
+		.Ok(.())
+	})
+	gzApp.Get("/img", (ctx: ^Context) => {
+		ctx.Bytes(200, "image/png", [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8])
+		.Ok(.())
+	})
+	let gzHdrs: Map[String, String] = [:]
+	gzHdrs.Set("Accept-Encoding", "gzip, deflate")
+	let gzResp = gzApp.Dispatch(TestRequest{ method: "GET"; path: "/text"; headers: gzHdrs })
+	t.Equal(gzResp.status, 200)
+	t.Equal(gzResp.Header("Content-Encoding") ?? "", "gzip")
+	t.Assert((gzResp.Header("Vary") ?? "").Contains("Accept-Encoding"))
+	t.Equal(gzResp.Header("ETag") ?? "", "W/\"abc123\"")
+	match gzip.GzipDecompressWithLimit(gzResp.body, 4096) {
+		.Ok(dec) => t.Equal(String.FromBytes(dec.AsSlice()), "hello grove gzip compression ".Repeat(10))
+		.Err(e) => t.Fail("gzip decompress failed: " + e)
+	}
+	let imgResp = gzApp.Dispatch(TestRequest{ method: "GET"; path: "/img"; headers: gzHdrs })
+	t.Equal(imgResp.Header("Content-Encoding") ?? "", "")
+
+	// BearerAuthMiddleware.
+	var bearerApp = App.New()
+	bearerApp.Use(BearerAuthMiddleware((tok: String) => tok == "secret-tok"))
+	bearerApp.Get("/priv", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	t.Equal(bearerApp.Dispatch(TestRequest{ method: "GET"; path: "/priv" }).status, 401)
+	let badBearer: Map[String, String] = [:]
+	badBearer.Set("Authorization", "Bearer nope")
+	t.Equal(bearerApp.Dispatch(TestRequest{ method: "GET"; path: "/priv"; headers: badBearer }).status, 401)
+	let okBearer: Map[String, String] = [:]
+	okBearer.Set("Authorization", "Bearer secret-tok")
+	t.Equal(bearerApp.Dispatch(TestRequest{ method: "GET"; path: "/priv"; headers: okBearer }).status, 200)
+
+	// BasicAuthMiddleware.
+	var basicApp = App.New()
+	basicApp.Use(BasicAuthMiddleware("Admin\r\nEvil", (u: String, p: String) => u == "admin" && p == "pw123"))
+	basicApp.Get("/admin", (ctx: ^Context) => {
+		ctx.Text(200, "welcome")
+		.Ok(.())
+	})
+	let unauth = basicApp.Dispatch(TestRequest{ method: "GET"; path: "/admin" })
+	t.Equal(unauth.status, 401)
+	let wwwAuth = unauth.Header("WWW-Authenticate") ?? ""
+	t.Assert(!wwwAuth.Contains("\r"))
+	let okBasic: Map[String, String] = [:]
+	okBasic.Set("Authorization", "Basic " + encoding.Base64Encode(b"admin:pw123"))
+	t.Equal(basicApp.Dispatch(TestRequest{ method: "GET"; path: "/admin"; headers: okBasic }).status, 200)
+
+	// RateLimitMiddleware default MUST ignore spoofed X-Forwarded-For!
+	let rlMw = match RateLimitMiddleware(RateLimitOptions{
+		requestsPerSecond: 0.01
+		burst: 1
+		maxKeys: 2
+		trustProxyHeaders: false
+	}) {
+		.Ok(m) => m
+		.Err(e) => {
+			t.Fail("RateLimitMiddleware failed: " + e.ToString())
+			return
+		}
+	}
+	var rlApp = App.New()
+	rlApp.Use(rlMw)
+	rlApp.Get("/r", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let spoof1: Map[String, String] = [:]
+	spoof1.Set("X-Forwarded-For", "1.1.1.1")
+	let spoof2: Map[String, String] = [:]
+	spoof2.Set("X-Forwarded-For", "2.2.2.2")
+	t.Equal(rlApp.Dispatch(TestRequest{ method: "GET"; path: "/r"; headers: spoof1 }).status, 200)
+	t.Equal(rlApp.Dispatch(TestRequest{ method: "GET"; path: "/r"; headers: spoof2 }).status, 429)
+
+	// Invalid RateLimitOptions rejected.
+	match RateLimitMiddleware(RateLimitOptions{ requestsPerSecond: 0.0 / 0.0 }) {
+		.Ok(_) => t.Fail("NaN rps must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
+	}
+	match RateLimitMiddleware(RateLimitOptions{ burst: 0 }) {
+		.Ok(_) => t.Fail("burst=0 must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
+	}
+}

@@ -101,6 +101,9 @@ fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
 	if !ValidateHeaderValue(opts.userAgent) {
 		return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "userAgent contains invalid control bytes"))
 	}
+	if opts.proxyUrl.Trim().Len() > 0 {
+		_ = try ParseProxyUrl(opts.proxyUrl)
+	}
 	if opts.baseUrl.Len() > 0 {
 		let base = match url.Parse(opts.baseUrl) {
 			.Ok(u) => u
@@ -162,6 +165,18 @@ def Client {
 	/// Performs an HTTP(S) GET request.
 	pub fun Get(self, rawUrl: String) -> Response ! err.GroveError {
 		self.Request("GET", rawUrl).Send()
+	}
+
+	/// Performs an HTTP(S) HEAD request.
+	pub fun Head(self, rawUrl: String) -> Response ! err.GroveError {
+		self.Request("HEAD", rawUrl).Send()
+	}
+
+	/// Streams an HTTP(S) GET response directly to `destPath` using a 32 KiB O(1) buffer
+	/// and atomic replacement (`Sync()` -> `Close()` -> `fs.Rename`), enforcing `maxBytes`.
+	@When(BuildTarget.HAS_FS)
+	pub fun DownloadToFile(self, rawUrl: String, destPath: String, maxBytes: I64) -> I64 ! err.GroveError {
+		DownloadUrlToFile(self, rawUrl, destPath, maxBytes)
 	}
 
 	/// Performs an HTTP(S) POST with a JSON body (`application/json`).
@@ -702,23 +717,54 @@ fun IsIdempotentMethod(method: String) -> Bool {
 }
 
 /// Strict pool isolation key: scheme, lowercase host (SNI), effective port, TLS verify mode,
-/// custom CA PEM hash, and both socket timeouts. No cross-origin or cross-TLS-config reuse.
+/// custom CA PEM hash, and both socket timeouts (direct connections).
 fun PoolKeyFor(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> String {
+	PoolKeyForProxy(parsed, opts, "direct", ioTimeoutMs, connectTimeoutMs)
+}
+
+/// Strict pool isolation key including normalized proxy URL (with hashed credentials).
+fun PoolKeyForProxy(parsed: url.Url, opts: ClientOptions, proxyNorm: String, ioTimeoutMs: I64, connectTimeoutMs: I64) -> String {
 	let scheme = byteutil.AsciiLower(parsed.scheme)
 	let host = byteutil.AsciiLower(parsed.host)
 	let port = parsed.EffectivePort()
 	let verify = if opts.insecureSkipVerify { "insecure" } else { "verify" }
 	let caHash = if opts.customRootCasPem.Len() > 0 { hash.Sha256Hex(opts.customRootCasPem.Bytes()) } else { "none" }
-	scheme + "|" + host + "|" + port.ToString() + "|" + verify + "|" + caHash + "|" + ioTimeoutMs.ToString() + "|" + connectTimeoutMs.ToString()
+	scheme + "|" + host + "|" + port.ToString() + "|" + verify + "|" + caHash + "|" + proxyNorm + "|" + ioTimeoutMs.ToString() + "|" + connectTimeoutMs.ToString()
 }
 
 fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
+	let proxyOpt = try ResolveProxyForTarget(parsed, client.opts)
+	let proxyNorm = match proxyOpt {
+		.Some(px) => px.rawNormalized
+		.None => "direct"
+	}
+	let usePlainProxy = match proxyOpt {
+		.Some(_) => parsed.scheme == "http"
+		.None => false
+	}
+	let reqHeaders = if usePlainProxy {
+		var h = CloneHeaders(outgoing)
+		h.Remove("Proxy-Authorization")
+		match proxyOpt {
+			.Some(px) => {
+				if px.authHeader.Len() > 0 {
+					h.Set("Proxy-Authorization", px.authHeader)
+				}
+			}
+			.None => {}
+		}
+		h
+	} else {
+		var h = CloneHeaders(outgoing)
+		h.Remove("Proxy-Authorization")
+		h
+	}
 	let poolEnabled = client.opts.pool.enabled
-	let requestClose = HeadersHaveToken(outgoing, "Connection", "close")
+	let requestClose = HeadersHaveToken(reqHeaders, "Connection", "close")
 	let allowPool = poolEnabled && !requestClose
-	let key = PoolKeyFor(parsed, client.opts, ioTimeoutMs, connectTimeoutMs)
+	let key = PoolKeyForProxy(parsed, client.opts, proxyNorm, ioTimeoutMs, connectTimeoutMs)
 	let safeRetry = IsIdempotentMethod(method)
-	let target = parsed.RequestUri()
+	let target = if usePlainProxy { parsed.ToString() } else { parsed.RequestUri() }
 	var staleRetries: I64 = 0
 	var forceFresh = false
 	for true {
@@ -731,14 +777,31 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 				c
 			}
 			.None => {
-				let c0 = match ConnectHttp(parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
-					.Ok(c) => c
-					.Err(e) => return .Err(e)
+				let c0 = match proxyOpt {
+					.Some(px) => {
+						if parsed.scheme == "https" {
+							match ConnectHttpsViaProxy(px, parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
+								.Ok(c) => c
+								.Err(e) => return .Err(e)
+							}
+						} else {
+							match DialProxyTcp(px, ioTimeoutMs, connectTimeoutMs) {
+								.Ok(tcp) => HttpConn.Plain(tcp)
+								.Err(e) => return .Err(e)
+							}
+						}
+					}
+					.None => {
+						match ConnectHttp(parsed, client.opts, ioTimeoutMs, connectTimeoutMs) {
+							.Ok(c) => c
+							.Err(e) => return .Err(e)
+						}
+					}
 				}
 				box c0
 			}
 		}
-		match SendHttpRequest(conn, method, target, outgoing, body) {
+		match SendHttpRequest(conn, method, target, reqHeaders, body) {
 			.Ok(_) => .()
 			.Err(e) => {
 				ConnClose(conn)
@@ -906,6 +969,7 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 			if crossOrigin {
 				carried.Remove("Authorization")
 				carried.Remove("Cookie")
+				carried.Remove("Proxy-Authorization")
 			}
 			// Remove stale auto-computed Content-Length if method/body changed.
 			if nextMethod != currentMethod || nextHasBody != hasBody {

@@ -1,0 +1,21 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchDesktopInvokeDispatch(b: ^testing.Bench) {
+	let app = match DesktopApp.New(WindowOptions{ title: "Bench" }) {
+		.Ok(a) => a
+		.Err(_) => panic "desktop bench: New failed"
+	}
+	_ = match app.Command("echo", (args: String) => .Ok(args)) {
+		.Ok(a) => a
+		.Err(_) => panic "desktop bench: Command failed"
+	}
+	let tok = app.LaunchToken()
+	let req = InvokeRequest{ id: "1"; command: "echo"; argsJson: "{\"n\":1}" }
+	b.Iter(() => {
+		let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", req)
+		b.Keep(resp.ok)
+	})
+}

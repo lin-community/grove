@@ -132,6 +132,8 @@ pub struct ClientOptions {
 	pub retryBaseDelayMs: I64 = 100
 	pub customRootCasPem: String = ""
 	pub insecureSkipVerify: Bool = false
+	pub proxyUrl: String = ""
+	pub useEnvProxy: Bool = false
 	pub pool: PoolOptions = PoolOptions{}
 }
 

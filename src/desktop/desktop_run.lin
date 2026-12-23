@@ -1,0 +1,135 @@
+//! Loopback `grove.web` runner for `grove.desktop.DesktopApp.RunWith`.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import grove.err
+import grove.web
+import std.json
+
+fun DesktopExtractPort(addr: String) -> I64 {
+	match addr.LastIndexOf(":") {
+		.Some(idx) => {
+			let p = addr.Slice(idx + 1, addr.Len())
+			match DesktopParsePort(p) {
+				.Some(v) => v
+				.None => 0
+			}
+		}
+		.None => 0
+	}
+}
+
+def DesktopApp {
+	/// Binds `127.0.0.1:0`, mounts IPC (`/__lin/invoke`), static directories, and SPA fallback,
+	/// opens `driver`, injects the bridge script via `driver.EvalJs`, and guarantees deterministic
+	/// cleanup of both the server and `driver` via `defer`.
+	///
+	/// Note: No unauthenticated HTTP endpoint serves `BridgeScript()` (prevents cross-origin
+	/// `<script>` XSSI exfiltration of the 256-bit `launchToken`).
+	pub fun RunWith(self, driver: dyn WebViewDriver) -> Unit ! err.GroveError {
+		self.lock.Lock()
+		let opts = (*self.state).opts
+		let lim = (*self.state).limits
+		let mounts: List[DesktopStaticMount] = []
+		var mi: I64 = 0
+		for mi < (*self.state).staticMounts.Len() {
+			mounts.Push((*self.state).staticMounts[mi])
+			mi += 1
+		}
+		let spaDir = (*self.state).spaDir
+		self.lock.Unlock()
+
+		var app = try web.App.NewWith(web.ServerOptions{
+			addr: "127.0.0.1:0"
+			maxBodyBytes: lim.maxCommandBodyBytes + 4096
+			exposeInternalErrors: false
+		})
+		app.Use(web.SecurityHeadersMiddleware())
+
+		let bridge = self.BridgeScript()
+		let selfApp = self
+		app.Post("/__lin/invoke", (ctx: ^web.Context) => {
+			let token = match ctx.Header("X-Lin-Token") {
+				.Some(v) => v
+				.None => ""
+			}
+			let host = match ctx.Header("Host") {
+				.Some(v) => v
+				.None => ""
+			}
+			let origin = match ctx.Header("Origin") {
+				.Some(v) => v
+				.None => ""
+			}
+			let rawBody = try ctx.BodyText()
+			let parsed = match json.JsonValue.Parse(rawBody) {
+				.Ok(v) => v
+				.Err(e) => return .Err(err.GroveError.New(.Parse, "desktop.invoke", e.ToString()))
+			}
+			var reqId = ""
+			var cmdName = ""
+			var argsJson = ""
+			match parsed {
+				.Obj(m) => {
+					match m.Get("id") {
+						.Some(.Str(s)) => {
+							reqId = s
+						}
+						_ => {}
+					}
+					match m.Get("command") {
+						.Some(.Str(s)) => {
+							cmdName = s
+						}
+						_ => {}
+					}
+					match m.Get("argsJson") {
+						.Some(.Str(s)) => {
+							argsJson = s
+						}
+						_ => {}
+					}
+				}
+				_ => return .Err(err.GroveError.New(.InvalidInput, "desktop.invoke", "request body must be a JSON object"))
+			}
+			let resp = selfApp.DispatchInvoke(token, host, origin, InvokeRequest{ id: reqId; command: cmdName; argsJson: argsJson })
+			let out: Map[String, json.JsonValue] = [:]
+			out.Set("id", json.JsonValue.Str(resp.id))
+			out.Set("ok", json.JsonValue.Bool(resp.ok))
+			out.Set("dataJson", json.JsonValue.Str(resp.dataJson))
+			out.Set("error", json.JsonValue.Str(resp.error))
+			let status: I64 = if resp.ok {
+				200
+			} else if resp.error.StartsWith("forbidden:") {
+				403
+			} else {
+				400
+			}
+			ctx.Json(status, json.JsonValue.Obj(out))
+			.Ok(.())
+		})
+
+		mi = 0
+		for mi < mounts.Len() {
+			try app.Static(mounts[mi].urlPrefix, mounts[mi].dir)
+			mi += 1
+		}
+		if spaDir.Len() > 0 {
+			try app.StaticSpa("/", spaDir, "index.html")
+		}
+
+		let srv = try app.Start()
+		defer {
+			driver.Close()
+			srv.Close()
+		}
+		let port = DesktopExtractPort(srv.Addr())
+		self.lock.Lock()
+		(*self.state).boundPort = port
+		self.lock.Unlock()
+
+		try driver.Open(srv.BaseUrl() + "/", opts)
+		try driver.EvalJs(bridge)
+		.Ok(.())
+	}
+}

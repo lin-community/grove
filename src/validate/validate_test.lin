@@ -1,0 +1,80 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestValidateFormatsAndAdversarial(t: ^testing.Test) {
+	// Email.
+	t.Assert(IsEmail("alice@example.com"))
+	t.Assert(IsEmail("a.b+tag@sub.example.co.uk"))
+	t.Assert(!IsEmail(""))
+	t.Assert(!IsEmail("alice"))
+	t.Assert(!IsEmail("alice@@example.com"))
+	t.Assert(!IsEmail(".alice@example.com"))
+	t.Assert(!IsEmail("alice.@example.com"))
+	t.Assert(!IsEmail("alice..bob@example.com"))
+	t.Assert(!IsEmail("alice@example"))
+	t.Assert(!IsEmail("alice@example.123"))
+	t.Assert(!IsEmail("alice@example.com\r\n"))
+
+	// HTTP URL.
+	t.Assert(IsHttpUrl("http://example.com"))
+	t.Assert(IsHttpUrl("https://[::1]:8443/api?x=1"))
+	t.Assert(!IsHttpUrl("ftp://example.com"))
+	t.Assert(!IsHttpUrl("javascript:alert(1)"))
+	t.Assert(!IsHttpUrl("http://example.com/a b"))
+	t.Assert(!IsHttpUrl("http://example.com/\r\nX: 1"))
+	t.Assert(!IsHttpUrl("https://"))
+
+	// IPv4 (leading zeros rejected!).
+	t.Assert(IsIpv4("127.0.0.1"))
+	t.Assert(IsIpv4("0.0.0.0"))
+	t.Assert(IsIpv4("255.255.255.255"))
+	t.Assert(!IsIpv4("01.2.3.4"))
+	t.Assert(!IsIpv4("256.0.0.1"))
+	t.Assert(!IsIpv4("1.2.3"))
+	t.Assert(!IsIpv4("1.2.3.4.5"))
+
+	// IPv6.
+	t.Assert(IsIpv6("::1"))
+	t.Assert(IsIpv6("::"))
+	t.Assert(IsIpv6("2001:db8::1"))
+	t.Assert(IsIpv6("2001:0db8:85a3:0000:0000:8a2e:0370:7334"))
+	t.Assert(IsIpv6("::ffff:192.0.2.1"))
+	t.Assert(!IsIpv6("2001::db8::1"))
+	t.Assert(!IsIpv6("1:2:3:4:5:6:7"))
+	t.Assert(!IsIpv6("gggg::1"))
+	t.Assert(!IsIpv6("::ffff:999.0.2.1"))
+
+	// AsciiAlphaNum.
+	t.Assert(IsAsciiAlphaNum("abc123XYZ"))
+	t.Assert(!IsAsciiAlphaNum(""))
+	t.Assert(!IsAsciiAlphaNum("abc-123"))
+}
+
+@Test
+fun TestValidateSanitizeCaseSlugAndMask(t: ^testing.Test) {
+	// Windows reserved device names & traversal.
+	t.Equal(SanitizeFilename("CON", 64), "_CON")
+	t.Equal(SanitizeFilename("con.txt", 64), "_con.txt")
+	t.Equal(SanitizeFilename("LPT1.log", 64), "_LPT1.log")
+	t.Equal(SanitizeFilename("com9", 64), "_com9")
+	t.Equal(SanitizeFilename("nul", 64), "_nul")
+	t.Assert(!SanitizeFilename("../../etc/passwd", 64).Contains(".."))
+	t.Assert(!SanitizeFilename("a\\b/c:d*e?f\r\n", 64).Contains("/"))
+	t.Equal(SanitizeFilename("   ...   ", 64), "file")
+
+	// Slugify & case conversion.
+	t.Equal(Slugify("Hello, Grove v0.3.3!", 32), "hello-grove-v0-3-3")
+	t.Equal(ToSnakeCase("helloWorldHTTPServer"), "hello_world_http_server")
+	t.Equal(ToKebabCase("HelloWorld_API"), "hello-world-api")
+	t.Equal(ToCamelCase("hello_world-api_v2"), "helloWorldApiV2")
+
+	// Masking.
+	t.Equal(MaskEmail("alice@example.com"), "a***@example.com")
+	t.Equal(MaskEmail("ab@x.io"), "***@x.io")
+	t.Equal(MaskPhone("+1-415-555-0199"), "+*-***-***-0199")
+	t.Equal(MaskPhone("12"), "****")
+	t.Equal(MaskSecret("sk_live_1234567890", 3, 4), "sk_********7890")
+	t.Equal(MaskSecret("abc", 2, 2), "***")
+}

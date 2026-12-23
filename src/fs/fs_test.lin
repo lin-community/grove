@@ -1,0 +1,170 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.fs
+import std.path
+import std.strings
+import std.testing
+
+@Test
+fun TestFsGlobMatchAndAdversarial(t: ^testing.Test) {
+	t.Assert(GlobMatch("*.lin", "main.lin"))
+	t.Assert(!GlobMatch("*.lin", "src/main.lin"))
+	t.Assert(GlobMatch("**/*.lin", "src/fs/ops.lin"))
+	t.Assert(GlobMatch("**/*.lin", "main.lin"))
+	t.Assert(GlobMatch("file?.txt", "file1.txt"))
+	t.Assert(!GlobMatch("file?.txt", "file/.txt"))
+	t.Assert(GlobMatch("test_[a-z]_[0-9].lin", "test_a_7.lin"))
+	t.Assert(!GlobMatch("test_[!a-z].lin", "test_m.lin"))
+	t.Assert(GlobMatch("test_[!a-z].lin", "test_5.lin"))
+	t.Assert(GlobMatch("test_[^0-9].lin", "test_x.lin"))
+	t.Assert(GlobMatch("", ""))
+	t.Assert(!GlobMatch("", "a"))
+	t.Assert(GlobMatch("a\\*b", "a*b"))
+	t.Assert(!GlobMatch("a\\*b", "axb"))
+
+	// Malformed character classes must safely return false (zero panic).
+	t.Assert(!GlobMatch("[abc", "a"))
+	t.Assert(!GlobMatch("[]", "]"))
+	t.Assert(!GlobMatch("trailing\\", "trailing"))
+
+	// ReDoS bomb must terminate instantaneously (polynomial DP, zero backtracking).
+	let bombPat = "a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*b"
+	let bombText = "a".Repeat(64)
+	t.Assert(!GlobMatch(bombPat, bombText))
+	t.Assert(GlobMatch(bombPat, bombText + "b"))
+
+	// Over-limit pattern safely returns false.
+	t.Assert(!GlobMatch("a".Repeat(5000), "a"))
+}
+
+@Test
+@When(BuildTarget.HAS_FS)
+fun TestFsWriteAtomicAndTempDir(t: ^testing.Test) {
+	let td = match TempDir.New("grove-fs-test-") {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("TempDir.New failed: " + e.ToString())
+			return
+		}
+	}
+	let target = path.Path.New(td.Path()).Join("data.txt").AsString()
+
+	match WriteTextAtomic(target, "v1-content") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("first WriteTextAtomic failed: " + e.ToString())
+	}
+	match fs.ReadText(target) {
+		.Ok(s) => t.Equal(s, "v1-content")
+		.Err(e) => t.Fail("ReadText v1 failed: " + e.ToString())
+	}
+
+	// Overwrite atomically.
+	match WriteTextAtomic(target, "v2-updated") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("second WriteTextAtomic failed: " + e.ToString())
+	}
+	match fs.ReadText(target) {
+		.Ok(s) => t.Equal(s, "v2-updated")
+		.Err(e) => t.Fail("ReadText v2 failed: " + e.ToString())
+	}
+
+	// Invalid path must leave existing file intact.
+	match WriteAtomic("", b"bad") {
+		.Ok(_) => t.Fail("empty path must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	match fs.ReadText(target) {
+		.Ok(s) => t.Equal(s, "v2-updated")
+		.Err(e) => t.Fail("ReadText after bad write failed: " + e.ToString())
+	}
+
+	// Adversarial TempDir prefixes rejected.
+	let badPrefixes = ["a/b", "a\\b", "..evil", "foo..bar", "bad\0name"]
+	var i: I64 = 0
+	for i < badPrefixes.Len() {
+		match TempDir.New(badPrefixes[i]) {
+			.Ok(_) => t.Fail("TempDir.New should reject: " + badPrefixes[i])
+			.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+		}
+		i += 1
+	}
+
+	// Cleanup is idempotent.
+	let dirPath = td.Path()
+	t.Assert(fs.Exists(dirPath))
+	match td.Cleanup() {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("first Cleanup failed: " + e.ToString())
+	}
+	t.Assert(!fs.Exists(dirPath))
+	match td.Cleanup() {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("second Cleanup must be idempotent: " + e.ToString())
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_FS)
+fun TestFsWalkDirAndCopyDir(t: ^testing.Test) {
+	let td = match TempDir.New("grove-fs-walk-") {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("TempDir.New failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		_ = td.Cleanup()
+	}
+
+	let src = path.Path.New(td.Path()).Join("src").AsString()
+	let sub = path.Path.New(src).Join("sub").AsString()
+	let dst = path.Path.New(td.Path()).Join("dst").AsString()
+	_ = fs.EnsureDir(sub)
+	_ = WriteTextAtomic(path.Path.New(src).Join("a.txt").AsString(), "hello")
+	_ = WriteTextAtomic(path.Path.New(sub).Join("b.txt").AsString(), "world!!")
+
+	let entries = match WalkDir(src, WalkOptions{}) {
+		.Ok(xs) => xs
+		.Err(e) => {
+			t.Fail("WalkDir failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(entries.Len(), 3)
+
+	// maxEntries budget enforced.
+	match WalkDir(src, WalkOptions{ maxEntries: 2 }) {
+		.Ok(_) => t.Fail("expected LimitExceeded for maxEntries=2")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+
+	// CopyDir into itself or its subdirectory must be rejected.
+	let inside = path.Path.New(src).Join("nested_dst").AsString()
+	match CopyDir(src, inside, CopyOptions{}) {
+		.Ok(_) => t.Fail("CopyDir into subdirectory must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	match CopyDir(src, src, CopyOptions{}) {
+		.Ok(_) => t.Fail("CopyDir into itself must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+
+	// CopyDir maxBytes budget enforced (total is 5 + 7 = 12 bytes).
+	match CopyDir(src, dst, CopyOptions{ maxBytes: 11 }) {
+		.Ok(_) => t.Fail("expected LimitExceeded for maxBytes=11")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+
+	// Valid CopyDir with exact budget succeeds.
+	let dst2 = path.Path.New(td.Path()).Join("dst2").AsString()
+	match CopyDir(src, dst2, CopyOptions{ maxBytes: 12 }) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("CopyDir failed: " + e.ToString())
+	}
+	match fs.ReadText(path.Path.New(dst2).Join("sub").Join("b.txt").AsString()) {
+		.Ok(s) => t.Equal(s, "world!!")
+		.Err(e) => t.Fail("copied file missing: " + e.ToString())
+	}
+}

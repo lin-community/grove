@@ -1,0 +1,325 @@
+//! HTTP/HTTPS proxy resolution (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`), `CONNECT` TLS
+//! tunneling, and O(1) memory streaming `Client.DownloadToFile` for `grove.http`.
+
+@file:When(BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import grove.err
+import std.encoding
+import std.hash
+import std.net
+import std.os
+import std.strings
+import std.time
+import tls
+import url
+
+struct ProxySpec {
+	rawNormalized: String
+	host: String
+	port: I64
+	authHeader: String
+}
+
+fun ProxyHasControlOrCrlf(s: String) -> Bool {
+	let bs = s.Bytes()
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		i += 1
+	}
+	false
+}
+
+/// Validates and parses an explicit proxy URL (`http://[user:pass@]host[:port]`).
+fun ParseProxyUrl(raw: String) -> ProxySpec ! err.GroveError {
+	if ProxyHasControlOrCrlf(raw) {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "proxyUrl contains CR/LF or control bytes"))
+	}
+	let trimmed = raw.Trim()
+	if trimmed.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "proxyUrl must not be empty"))
+	}
+	let u = match url.Parse(trimmed) {
+		.Ok(parsed) => parsed
+		.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "invalid proxyUrl: " + e))
+	}
+	let scheme = byteutil.AsciiLower(u.scheme)
+	if scheme != "http" {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "only http:// proxies are supported"))
+	}
+	if u.host.Len() == 0 || ProxyHasControlOrCrlf(u.host) {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "proxyUrl must include a valid host"))
+	}
+	let port: I64 = if u.port.Len() > 0 {
+		match I64.Parse(u.port.Trim()) {
+			.Some(p) => p
+			.None => return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "invalid proxy port"))
+		}
+	} else {
+		80
+	}
+	if port <= 0 || port > 65535 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "invalid proxy port"))
+	}
+	var authHeader = ""
+	var credTag = "anon"
+	if u.username.Len() > 0 || u.password.Len() > 0 {
+		let rawCred = u.username + ":" + u.password
+		if ProxyHasControlOrCrlf(rawCred) {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "proxy credentials contain control bytes"))
+		}
+		authHeader = "Basic " + encoding.Base64Encode(byteutil.FromStringBytes(rawCred).AsSlice())
+		// Hash credentials so pool keys isolate different users without exposing secrets.
+		credTag = hash.Sha256Hex(rawCred.Bytes())
+	}
+	let hostLower = byteutil.AsciiLower(u.host)
+	let norm = "http://" + hostLower + ":" + port.ToString() + "#" + credTag
+	.Ok(ProxySpec{
+		rawNormalized: norm
+		host: u.host
+		port: port
+		authHeader: authHeader
+	})
+}
+
+fun ProxyStripBrackets(host: String) -> String {
+	if host.Len() >= 2 && host.ByteAt(0) == b'[' && host.ByteAt(host.Len() - 1) == b']' {
+		host.Slice(1, host.Len() - 1)
+	} else {
+		host
+	}
+}
+
+/// Evaluates a comma-separated `NO_PROXY` list against `target`.
+///
+/// Supports `*`, exact hostnames/IPs, `.suffix` and bare domain suffix matching,
+/// loopback equivalents (`localhost`/`127.0.0.1`/`::1`), and optional `:port`.
+fun MatchesNoProxy(noProxyEnv: String, target: url.Url) -> Bool {
+	if noProxyEnv.Len() == 0 { return false }
+	let tHost = ProxyStripBrackets(byteutil.AsciiLower(target.host))
+	let tPort = target.EffectivePort()
+	let items = noProxyEnv.Split(",")
+	var i: I64 = 0
+	for i < items.Len() {
+		let entry = byteutil.AsciiLower(items[i].Trim())
+		if entry.Len() == 0 {
+			i += 1
+			continue
+		}
+		if entry == "*" { return true }
+		var patHost = entry
+		var patPort: I64 = -1
+		if entry.StartsWith("[") {
+			match entry.IndexOf("]") {
+				.Some(close) => {
+					patHost = entry.Slice(1, close)
+					if close + 2 < entry.Len() && entry.ByteAt(close + 1) == b':' {
+						match I64.Parse(entry.Slice(close + 2, entry.Len()).Trim()) {
+							.Some(p) => {
+								patPort = p
+							}
+							.None => {}
+						}
+					}
+				}
+				.None => {}
+			}
+		} else {
+			match entry.LastIndexOf(":") {
+				.Some(colon) => {
+					// Avoid treating bare IPv6 like "::1" as host:port.
+					let prefix = entry.Slice(0, colon)
+					if !prefix.Contains(":") {
+						match I64.Parse(entry.Slice(colon + 1, entry.Len()).Trim()) {
+							.Some(p) => {
+								patHost = prefix
+								patPort = p
+							}
+							.None => {}
+						}
+					}
+				}
+				.None => {}
+			}
+		}
+		if patPort > 0 && patPort != tPort {
+			i += 1
+			continue
+		}
+		patHost = ProxyStripBrackets(patHost)
+		if patHost == tHost { return true }
+		if patHost.StartsWith(".") {
+			let bare = patHost.Slice(1, patHost.Len())
+			if bare.Len() > 0 && (tHost == bare || tHost.EndsWith(patHost)) { return true }
+		} else if tHost.EndsWith("." + patHost) {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun ProxyLookupEnv(upper: String, lower: String) -> String {
+	match os.LookupEnv(upper) {
+		.Some(v) => {
+			if v.Trim().Len() > 0 { return v }
+		}
+		.None => {}
+	}
+	match os.LookupEnv(lower) {
+		.Some(v) => v
+		.None => ""
+	}
+}
+
+@When(!BuildTarget.HAS_PROCESS)
+fun ProxyLookupEnv(upper: String, lower: String) -> String {
+	_ = upper
+	_ = lower
+	""
+}
+
+/// Resolves the active proxy for `target`, honoring `opts.proxyUrl` or `opts.useEnvProxy` + `NO_PROXY`.
+fun ResolveProxyForTarget(target: url.Url, opts: ClientOptions) -> ?ProxySpec ! err.GroveError {
+	if opts.proxyUrl.Trim().Len() > 0 {
+		let spec = try ParseProxyUrl(opts.proxyUrl)
+		return .Ok(.Some(spec))
+	}
+	if !opts.useEnvProxy { return .Ok(.None) }
+	let noProxy = ProxyLookupEnv("NO_PROXY", "no_proxy")
+	if MatchesNoProxy(noProxy, target) { return .Ok(.None) }
+	let raw = if target.scheme == "https" {
+		let p = ProxyLookupEnv("HTTPS_PROXY", "https_proxy")
+		if p.Trim().Len() > 0 {
+			p
+		} else {
+			ProxyLookupEnv("HTTP_PROXY", "http_proxy")
+		}
+	} else {
+		ProxyLookupEnv("HTTP_PROXY", "http_proxy")
+	}
+	if raw.Trim().Len() == 0 { return .Ok(.None) }
+	let spec = try ParseProxyUrl(raw)
+	.Ok(.Some(spec))
+}
+
+/// Dials `proxy.host:proxy.port` over TCP and returns the connected socket.
+fun DialProxyTcp(proxy: ProxySpec, ioTimeoutMs: I64, connectTimeoutMs: I64) -> net.TcpStream ! err.GroveError {
+	let addrs = match net.Resolve(proxy.host) {
+		.Ok(v) => v
+		.Err(e) => return .Err(err.GroveError.New(.Network, "http.proxy", "failed to resolve proxy host: " + e.ToString()))
+	}
+	if addrs.Len() == 0 {
+		return .Err(err.GroveError.New(.Network, "http.proxy", "proxy host resolved to no addresses"))
+	}
+	let addr = net.SocketAddr.New(addrs[0], proxy.port as U16)
+	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
+		.Ok(s) => s
+		.Err(e) => return .Err(MapNetError("http.proxy", e.ToString()))
+	}
+	_ = tcp.SetNoDelay(true)
+	tcp.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
+	tcp.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
+	.Ok(tcp)
+}
+
+/// Opens an HTTPS tunnel through an HTTP proxy via `CONNECT host:port HTTP/1.1`
+/// and upgrades the socket with `tls.TlsClient.Handshake`.
+fun ConnectHttpsViaProxy(proxy: ProxySpec, target: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> HttpConn ! err.GroveError {
+	let host = target.host
+	let port = target.EffectivePort()
+	if port <= 0 || port > 65535 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.proxy", "invalid target port"))
+	}
+	let authority = if host.Contains(":") && !host.StartsWith("[") { "[" + host + "]:" + port.ToString() } else { host + ":" + port.ToString() }
+	if ProxyHasControlOrCrlf(authority) {
+		return .Err(err.GroveError.New(.InvalidInput, "http.proxy", "invalid target authority for CONNECT"))
+	}
+	var tcp = try DialProxyTcp(proxy, ioTimeoutMs, connectTimeoutMs)
+	let reqSb = StringBuilder.New()
+	reqSb.Append("CONNECT " + authority + " HTTP/1.1\r\n")
+	reqSb.Append("Host: " + authority + "\r\n")
+	if proxy.authHeader.Len() > 0 {
+		reqSb.Append("Proxy-Authorization: " + proxy.authHeader + "\r\n")
+	}
+	reqSb.Append("\r\n")
+	let reqBytes = byteutil.FromStringBytes(reqSb.Build())
+	match TcpWriteAllBytes(var tcp, reqBytes) {
+		.Ok(_) => {}
+		.Err(e) => {
+			tcp.Close()
+			return .Err(e)
+		}
+	}
+	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+	let buf: List[U8] = []
+	var headerEnd: I64 = -1
+	for true {
+		let chunk: List[U8] = []
+		match tcp.Read(chunk, 4096) {
+			.Ok(n) => {
+				if n <= 0 {
+					tcp.Close()
+					return .Err(err.GroveError.New(.Network, "http.proxy", "proxy closed connection during CONNECT"))
+				}
+				buf.AppendAll(chunk)
+			}
+			.Err(e) => {
+				tcp.Close()
+				return .Err(MapNetError("http.proxy", e.ToString()))
+			}
+		}
+		let idx = byteutil.FindBytesFrom(buf, delim, 0)
+		if idx >= 0 {
+			headerEnd = idx
+			break
+		}
+		if buf.Len() > opts.maxHeaderBytes {
+			tcp.Close()
+			return .Err(err.GroveError.New(.LimitExceeded, "http.proxy", "CONNECT response headers exceed limit"))
+		}
+	}
+	let headText = byteutil.ToStringBytesRange(buf, 0, headerEnd)
+	let statusLine = match headText.IndexOf("\r\n") {
+		.Some(pos) => headText.Slice(0, pos)
+		.None => headText
+	}
+	let sp = statusLine.IndexOf(" ") ?? -1
+	if sp <= 0 || sp + 4 > statusLine.Len() {
+		tcp.Close()
+		return .Err(err.GroveError.New(.Http, "http.proxy", "malformed proxy CONNECT response"))
+	}
+	let codeStr = statusLine.Slice(sp + 1, sp + 4)
+	if codeStr != "200" {
+		tcp.Close()
+		return .Err(err.GroveError.New(.Http, "http.proxy", "proxy CONNECT failed with status " + codeStr))
+	}
+	var cfg = tls.TlsClientConfig.Default()
+	cfg.serverName = host
+	cfg.readTimeoutMs = ioTimeoutMs
+	cfg.writeTimeoutMs = ioTimeoutMs
+	cfg.insecureSkipVerify = opts.insecureSkipVerify
+	if opts.customRootCasPem.Len() > 0 {
+		match cfg.AddRootCaPem(opts.customRootCasPem) {
+			.Ok(_) => {}
+			.Err(e) => {
+				tcp.Close()
+				return .Err(err.GroveError.Wrap(.Tls, "http.tls", "invalid custom root CA PEM", e))
+			}
+		}
+	}
+	match tls.TlsClient.Handshake(tcp, host, cfg) {
+		.Ok(stream) => .Ok(HttpConn.Tls(stream))
+		.Err(msg) => {
+			tcp.Close()
+			if IsTimeoutMessage(msg) {
+				.Err(err.GroveError.New(.Timeout, "http.tls", msg))
+			} else {
+				.Err(err.GroveError.New(.Tls, "http.tls", msg))
+			}
+		}
+	}
+}

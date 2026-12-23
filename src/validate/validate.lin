@@ -1,0 +1,520 @@
+//! Pure Sans-IO validation, safe filename sanitization, case conversion, and masking.
+
+import std.strings
+
+@NoGC
+fun ValIsAsciiAlpha(b: U8) -> Bool {
+	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z'
+}
+
+@NoGC
+fun ValIsAsciiDigit(b: U8) -> Bool {
+	b >= b'0' && b <= b'9'
+}
+
+@NoGC
+fun ValIsAsciiAlphaNumByte(b: U8) -> Bool {
+	ValIsAsciiAlpha(b) || ValIsAsciiDigit(b)
+}
+
+@NoGC
+fun ValIsHex(b: U8) -> Bool {
+	ValIsAsciiDigit(b) || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+}
+
+@NoGC
+fun ValToLowerByte(b: U8) -> U8 {
+	if b >= b'A' && b <= b'Z' {
+		b + 32u8
+	} else {
+		b
+	}
+}
+
+@NoGC
+fun ValToUpperByte(b: U8) -> U8 {
+	if b >= b'a' && b <= b'z' {
+		b - 32u8
+	} else {
+		b
+	}
+}
+
+/// Returns `true` when `s` is non-empty and contains only ASCII letters and digits.
+@NoGC
+pub fun IsAsciiAlphaNum(s: String) -> Bool {
+	let bs = s.Bytes()
+	if bs.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < bs.Len() {
+		if !ValIsAsciiAlphaNumByte(bs[i]) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` when `s` is a valid pragmatic email address (strictly rejects controls,
+/// spaces, empty local/domain parts, consecutive dots, leading/trailing dots, and missing TLD).
+@NoGC
+pub fun IsEmail(s: String) -> Bool {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n < 5 || n > 254 { return false }
+	var atIdx: I64 = -1
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b <= 0x20u8 || b >= 0x7Fu8 { return false }
+		if b == b'@' {
+			if atIdx >= 0 { return false }
+			atIdx = i
+		}
+		i += 1
+	}
+	if atIdx <= 0 || atIdx > 64 || atIdx + 3 > n { return false }
+	// Local part check.
+	if bs[0] == b'.' || bs[atIdx - 1] == b'.' { return false }
+	var prevDot = false
+	i = 0
+	for i < atIdx {
+		let b = bs[i]
+		if b == b'.' {
+			if prevDot { return false }
+			prevDot = true
+		} else {
+			prevDot = false
+			let ok = ValIsAsciiAlphaNumByte(b) || b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'/' || b == b'=' || b == b'?' || b == b'^' || b == b'_' || b == b'`' || b == b'{' || b == b'|' || b == b'}' || b == b'~'
+			if !ok { return false }
+		}
+		i += 1
+	}
+	// Domain part check.
+	let domStart = atIdx + 1
+	if bs[domStart] == b'.' || bs[domStart] == b'-' || bs[n - 1] == b'.' || bs[n - 1] == b'-' {
+		return false
+	}
+	var labelLen: I64 = 0
+	var lastDot: I64 = -1
+	i = domStart
+	for i < n {
+		let b = bs[i]
+		if b == b'.' {
+			if labelLen == 0 || labelLen > 63 || bs[i - 1] == b'-' { return false }
+			lastDot = i
+			labelLen = 0
+		} else if ValIsAsciiAlphaNumByte(b) || b == b'-' {
+			if labelLen == 0 && b == b'-' { return false }
+			labelLen += 1
+			if labelLen > 63 { return false }
+		} else {
+			return false
+		}
+		i += 1
+	}
+	if lastDot < 0 || labelLen < 2 { return false }
+	// TLD must be ASCII letters.
+	i = lastDot + 1
+	for i < n {
+		if !ValIsAsciiAlpha(bs[i]) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` when `s` is an `http://` or `https://` URL with a non-empty host
+/// and no whitespace or control bytes.
+@NoGC
+pub fun IsHttpUrl(s: String) -> Bool {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n < 8 || n > 2048 { return false }
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b <= 0x20u8 || b >= 0x7Fu8 { return false }
+		i += 1
+	}
+	var rest: I64 = 0
+	if n >= 7 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' && ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' && bs[4] == b':' && bs[5] == b'/' && bs[6] == b'/' {
+		rest = 7
+	} else if n >= 8 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' && ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' && ValToLowerByte(bs[4]) == b's' && bs[5] == b':' && bs[6] == b'/' && bs[7] == b'/' {
+		rest = 8
+	} else {
+		return false
+	}
+	if rest >= n { return false }
+	var authEnd = rest
+	for authEnd < n && bs[authEnd] != b'/' && bs[authEnd] != b'?' && bs[authEnd] != b'#' {
+		authEnd += 1
+	}
+	if authEnd == rest { return false }
+	// Reject userinfo with empty host or bare '@'
+	var hostStart = rest
+	i = rest
+	for i < authEnd {
+		if bs[i] == b'@' {
+			hostStart = i + 1
+		}
+		i += 1
+	}
+	if hostStart >= authEnd { return false }
+	if bs[hostStart] == b'[' {
+		var close: I64 = -1
+		i = hostStart + 1
+		for i < authEnd {
+			if bs[i] == b']' {
+				close = i
+				break
+			}
+			i += 1
+		}
+		if close <= hostStart + 1 { return false }
+		if close + 1 < authEnd {
+			if bs[close + 1] != b':' || close + 2 >= authEnd { return false }
+			if !ValIsValidPort(bs, close + 2, authEnd) { return false }
+		}
+		return true
+	}
+	var colon: I64 = -1
+	i = hostStart
+	for i < authEnd {
+		if bs[i] == b':' {
+			if colon >= 0 { return false }
+			colon = i
+		}
+		i += 1
+	}
+	let hostEnd = if colon >= 0 { colon } else { authEnd }
+	if hostEnd == hostStart { return false }
+	if colon >= 0 && !ValIsValidPort(bs, colon + 1, authEnd) { return false }
+	i = hostStart
+	for i < hostEnd {
+		let b = bs[i]
+		if !(ValIsAsciiAlphaNumByte(b) || b == b'.' || b == b'-') { return false }
+		i += 1
+	}
+	true
+}
+
+@NoGC
+fun ValIsValidPort(bs: Slice[U8], start: I64, end: I64) -> Bool {
+	let len = end - start
+	if len <= 0 || len > 5 { return false }
+	var val: I64 = 0
+	var i = start
+	for i < end {
+		let b = bs[i]
+		if !ValIsAsciiDigit(b) { return false }
+		val = val * 10 + (b - b'0') as I64
+		i += 1
+	}
+	val >= 1 && val <= 65535
+}
+
+@NoGC
+fun ValIsIpv4Slice(bs: Slice[U8]) -> Bool {
+	let n = bs.Len()
+	if n < 7 || n > 15 { return false }
+	var octets: I64 = 0
+	var i: I64 = 0
+	for octets < 4 {
+		if i >= n { return false }
+		let start = i
+		var val: I64 = 0
+		var digits: I64 = 0
+		for i < n && bs[i] != b'.' {
+			let b = bs[i]
+			if !ValIsAsciiDigit(b) { return false }
+			val = val * 10 + (b - b'0') as I64
+			digits += 1
+			if digits > 3 { return false }
+			i += 1
+		}
+		if digits == 0 { return false }
+		if digits > 1 && bs[start] == b'0' { return false }
+		if val > 255 { return false }
+		octets += 1
+		if octets < 4 {
+			if i >= n || bs[i] != b'.' { return false }
+			i += 1
+		}
+	}
+	i == n
+}
+
+/// Returns `true` when `s` is a canonical dotted-quad IPv4 address (rejecting leading zeros).
+@NoGC
+pub fun IsIpv4(s: String) -> Bool {
+	ValIsIpv4Slice(s.Bytes())
+}
+
+/// Returns `true` when `s` is a valid IPv6 literal (including `::` compression and IPv4-mapped tails).
+@NoGC
+pub fun IsIpv6(s: String) -> Bool {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n < 2 || n > 45 { return false }
+	var i: I64 = 0
+	var groups: I64 = 0
+	var hasDoubleColon = false
+	var sawIpv4 = false
+
+	if bs[0] == b':' {
+		if n < 2 || bs[1] != b':' { return false }
+		hasDoubleColon = true
+		i = 2
+		if i == n { return true }
+	}
+
+	for i < n {
+		let start = i
+		var hexdigits: I64 = 0
+		var hasDot = false
+		for i < n && bs[i] != b':' {
+			let b = bs[i]
+			if b == b'.' {
+				hasDot = true
+				break
+			}
+			if !ValIsHex(b) { return false }
+			hexdigits += 1
+			if hexdigits > 4 { return false }
+			i += 1
+		}
+		if hasDot {
+			if !ValIsIpv4Slice(bs[start..n]) { return false }
+			groups += 2
+			sawIpv4 = true
+			i = n
+			break
+		}
+		if hexdigits == 0 { return false }
+		groups += 1
+		if i == n { break }
+		// Current byte is ':'
+		if i + 1 >= n { return false }
+		if bs[i + 1] == b':' {
+			if hasDoubleColon { return false }
+			hasDoubleColon = true
+			i += 2
+			if i == n { break }
+		} else {
+			i += 1
+		}
+	}
+
+	if sawIpv4 {
+		if hasDoubleColon {
+			groups < 8
+		} else {
+			groups == 8
+		}
+	} else if hasDoubleColon {
+		groups < 8
+	} else {
+		groups == 8
+	}
+}
+
+fun ValIsWindowsReservedStem(stemLower: String) -> Bool {
+	if stemLower == "con" || stemLower == "prn" || stemLower == "aux" || stemLower == "nul" {
+		return true
+	}
+	let bs = stemLower.Bytes()
+	if bs.Len() == 4 {
+		if bs[0] == b'c' && bs[1] == b'o' && bs[2] == b'm' && bs[3] >= b'1' && bs[3] <= b'9' {
+			return true
+		}
+		if bs[0] == b'l' && bs[1] == b'p' && bs[2] == b't' && bs[3] >= b'1' && bs[3] <= b'9' {
+			return true
+		}
+	}
+	false
+}
+
+/// Sanitizes an untrusted filename: strips path separators, `..`, control bytes,
+/// dangerous punctuation, leading/trailing dots/spaces, and neutralizes Windows reserved
+/// device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`).
+pub fun SanitizeFilename(name: String, maxLen: I64) -> String {
+	let limit = if maxLen <= 0 { 128 } else { maxLen }
+	let bs = name.Bytes()
+	let sb = StringBuilder.WithCapacity(if bs.Len() < limit { bs.Len() } else { limit })
+	var i: I64 = 0
+	var prevUnderscore = false
+	for i < bs.Len() {
+		let b = bs[i]
+		if b < 0x20u8 || b == 0x7Fu8 {
+			i += 1
+			continue
+		}
+		let bad = b == b'/' || b == b'\\' || b == b':' || b == b'*' || b == b'?' || b == b'"' || b == b'<' || b == b'>' || b == b'|'
+		if bad {
+			if !prevUnderscore {
+				sb.AppendByte(b'_')
+				prevUnderscore = true
+			}
+		} else {
+			sb.AppendByte(b)
+			prevUnderscore = b == b'_'
+		}
+		i += 1
+	}
+	var cleaned = sb.Build()
+	// Neutralize any `..` traversal sequences.
+	for cleaned.Contains("..") {
+		cleaned = cleaned.Replace("..", "_")
+	}
+	// Trim leading/trailing spaces and dots.
+	let cbs = cleaned.Bytes()
+	var a: I64 = 0
+	var e = cbs.Len()
+	for a < e && (cbs[a] == b' ' || cbs[a] == b'.' || cbs[a] == b'_') {
+		a += 1
+	}
+	for e > a && (cbs[e - 1] == b' ' || cbs[e - 1] == b'.') {
+		e -= 1
+	}
+	if a >= e { return "file" }
+	var out = if a == 0 && e == cbs.Len() { cleaned } else { String.FromBytes(cbs[a..e]) }
+
+	// Check Windows reserved device names (with or without extension).
+	let obs = out.Bytes()
+	var dotIdx: I64 = obs.Len()
+	i = 0
+	for i < obs.Len() {
+		if obs[i] == b'.' {
+			dotIdx = i
+			break
+		}
+		i += 1
+	}
+	let lsb = StringBuilder.WithCapacity(dotIdx)
+	i = 0
+	for i < dotIdx {
+		lsb.AppendByte(ValToLowerByte(obs[i]))
+		i += 1
+	}
+	if ValIsWindowsReservedStem(lsb.Build()) {
+		out = "_" + out
+	}
+
+	// Safe byte-length truncation without splitting a multi-byte UTF-8 sequence.
+	let finalBs = out.Bytes()
+	if finalBs.Len() > limit {
+		var cut = limit
+		for cut > 0 && finalBs[cut] & 0xC0u8 == 0x80u8 {
+			cut -= 1
+		}
+		if cut == 0 { return "file" }
+		out = String.FromBytes(finalBs[0..cut])
+	}
+	if out.Len() == 0 {
+		"file"
+	} else {
+		out
+	}
+}
+
+/// Converts `s` into a lowercase ASCII URL slug separated by `-`, capped at `maxLen` bytes.
+pub fun Slugify(s: String, maxLen: I64) -> String {
+	let limit = if maxLen <= 0 { 64 } else { maxLen }
+	let bs = s.Bytes()
+	let sb = StringBuilder.WithCapacity(if bs.Len() < limit { bs.Len() } else { limit })
+	var needDash = false
+	var i: I64 = 0
+	for i < bs.Len() && sb.Len() < limit {
+		let b = ValToLowerByte(bs[i])
+		if b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' {
+			if needDash && sb.Len() > 0 {
+				if sb.Len() + 1 >= limit { break }
+				sb.AppendByte(b'-')
+			}
+			sb.AppendByte(b)
+			needDash = false
+		} else {
+			if sb.Len() > 0 {
+				needDash = true
+			}
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun ValConvertDelimitedCase(s: String, sep: U8) -> String {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	let sb = StringBuilder.WithCapacity(n + 8)
+	var i: I64 = 0
+	var wrote = false
+	var needSep = false
+	for i < n {
+		let b = bs[i]
+		let isDelim = b == b'_' || b == b'-' || b == b' ' || b == b'\t' || b == b'.'
+		if isDelim {
+			if wrote {
+				needSep = true
+			}
+			i += 1
+			continue
+		}
+		let isUpper = b >= b'A' && b <= b'Z'
+		let isLower = b >= b'a' && b <= b'z'
+		let isDigit = b >= b'0' && b <= b'9'
+		if isUpper && wrote && !needSep {
+			let prev = bs[i - 1]
+			let prevLower = prev >= b'a' && prev <= b'z' || prev >= b'0' && prev <= b'9'
+			let nextLower = i + 1 < n && bs[i + 1] >= b'a' && bs[i + 1] <= b'z'
+			let prevUpper = prev >= b'A' && prev <= b'Z'
+			if prevLower || prevUpper && nextLower {
+				needSep = true
+			}
+		}
+		if needSep && wrote {
+			sb.AppendByte(sep)
+		}
+		if isUpper {
+			sb.AppendByte(b + 32u8)
+		} else if isLower || isDigit {
+			sb.AppendByte(b)
+		} else {
+			sb.AppendByte(b)
+		}
+		wrote = true
+		needSep = false
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Converts identifiers or phrases to `snake_case`.
+pub fun ToSnakeCase(s: String) -> String {
+	ValConvertDelimitedCase(s, b'_')
+}
+
+/// Converts identifiers or phrases to `kebab-case`.
+pub fun ToKebabCase(s: String) -> String {
+	ValConvertDelimitedCase(s, b'-')
+}
+
+/// Converts identifiers or phrases to `camelCase`.
+pub fun ToCamelCase(s: String) -> String {
+	let snake = ValConvertDelimitedCase(s, b'_')
+	let bs = snake.Bytes()
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	var upperNext = false
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b == b'_' {
+			upperNext = sb.Len() > 0
+		} else if upperNext {
+			sb.AppendByte(ValToUpperByte(b))
+			upperNext = false
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}

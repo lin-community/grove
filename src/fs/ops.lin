@@ -1,0 +1,516 @@
+//! Atomic writes, symlink-safe directory walking/copying, and production temp dirs.
+//!
+//! All operations are gated by `@file:When(BuildTarget.HAS_FS)`.
+//! Atomic replacement follows C13: write same-directory temp file → `Sync()` → `Close()`
+//! → `fs.Rename(tmp, dst)`. Note C17 (`#ISSUE-065`): on Linux under `Lin 0.20.2`,
+//! `File.Sync()` calls `fflush` rather than `fsync`.
+
+@file:When(BuildTarget.HAS_FS)
+
+import grove.err
+import std.encoding
+import std.fs
+import std.os
+import std.path
+import std.rand
+
+/// Traversal options for `WalkDir`.
+pub struct WalkOptions {
+	pub followSymlinks: Bool = false
+	pub maxDepth: I64 = 64
+	pub maxEntries: I64 = 100000
+}
+
+/// One filesystem entry yielded by `WalkDir`.
+pub struct WalkEntry {
+	pub path: String
+	pub name: String
+	pub depth: I64
+	pub isDir: Bool
+	pub isFile: Bool
+	pub isSymlink: Bool
+	pub size: I64
+}
+
+/// Recursive directory copy options for `CopyDir`.
+pub struct CopyOptions {
+	pub overwrite: Bool = false
+	pub followSymlinks: Bool = false
+	pub maxBytes: I64 = 536870912
+	pub maxEntries: I64 = 100000
+}
+
+struct TempDirState {
+	dir: String
+	cleaned: Bool
+}
+
+/// Production temporary directory handle with idempotent `Cleanup()`.
+pub struct TempDir {
+	state: ^TempDirState
+}
+
+fun FsRandomSuffix() -> String ! err.GroveError {
+	let bs = match rand.RandomBytes(12) {
+		.Ok(b) => b
+		.Err(e) => return .Err(err.GroveError.New(.Io, "fs.rand", e.ToString()))
+	}
+	.Ok(encoding.HexEncode(bs.AsSlice()))
+}
+
+fun FsMapIoErr(op: String, e: String) -> err.GroveError {
+	err.GroveError.New(.Io, op, e)
+}
+
+fun FsBaseName(p: String) -> String {
+	path.Path.New(p).Base()
+}
+
+fun FsDirName(p: String) -> String {
+	let d = path.Path.New(p).Dir().AsString()
+	if d.Len() == 0 {
+		"."
+	} else {
+		d
+	}
+}
+
+fun FsJoin(dir: String, name: String) -> String {
+	if dir == "." { return name }
+	path.Path.New(dir).Join(name).AsString()
+}
+
+fun FsHasInvalidPrefix(prefix: String) -> Bool {
+	let bs = prefix.Bytes()
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b == b'/' || b == b'\\' || b == 0u8 || b < 0x20u8 || b == 0x7fu8 {
+			return true
+		}
+		i += 1
+	}
+	if prefix.Contains("..") { return true }
+	false
+}
+
+fun FsNormalizeAbsForPrefixCheck(raw: String) -> String {
+	let p = path.Path.New(raw)
+	let cleaned = if p.IsAbs() {
+		p.Clean().AsString()
+	} else {
+		match os.Cwd() {
+			.Ok(cwd) => path.Path.New(cwd).JoinPath(p).Clean().AsString()
+			.Err(_) => p.Clean().AsString()
+		}
+	}
+	// Normalize backslashes to `/` for consistent boundary checking.
+	let bs = cleaned.Bytes()
+	var hasBack = false
+	var i: I64 = 0
+	for i < bs.Len() {
+		if bs[i] == b'\\' {
+			hasBack = true
+			break
+		}
+		i += 1
+	}
+	let norm = if !hasBack {
+		cleaned
+	} else {
+		let sb = StringBuilder.WithCapacity(bs.Len())
+		i = 0
+		for i < bs.Len() {
+			if bs[i] == b'\\' {
+				sb.AppendByte(b'/')
+			} else {
+				sb.AppendByte(bs[i])
+			}
+			i += 1
+		}
+		sb.Build()
+	}
+	if norm.Len() > 1 && norm.ByteAt(norm.Len() - 1) == b'/' {
+		norm.Slice(0, norm.Len() - 1)
+	} else {
+		norm
+	}
+}
+
+fun FsIsSameOrInside(parent: String, candidate: String) -> Bool {
+	let p = FsNormalizeAbsForPrefixCheck(parent)
+	let c = FsNormalizeAbsForPrefixCheck(candidate)
+	if c == p { return true }
+	if p == "/" { return c.StartsWith("/") }
+	c.StartsWith(p + "/")
+}
+
+/// Atomically writes `data` to `targetPath` via a same-directory random temp file,
+/// calling `Sync()`, closing the handle, and replacing with `fs.Rename`.
+///
+/// On failure, the temporary file is removed and any existing target file is left intact.
+pub fun WriteAtomic(targetPath: String, data: Slice[U8]) -> Unit ! err.GroveError {
+	if targetPath.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.write_atomic", "path must not be empty"))
+	}
+	let dir = FsDirName(targetPath)
+	let base = FsBaseName(targetPath)
+	if base.Len() == 0 || base == "." || base == ".." || base == "/" {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.write_atomic", "invalid target file path"))
+	}
+	let suffix = try FsRandomSuffix()
+	let tmpPath = FsJoin(dir, "." + base + ".tmp." + suffix)
+
+	var file = match fs.File.Create(tmpPath) {
+		.Ok(f) => f
+		.Err(e) => return .Err(FsMapIoErr("fs.write_atomic", e.ToString()))
+	}
+	var off: I64 = 0
+	var writeErr: ?err.GroveError = .None
+	for off < data.Len() {
+		match file.Write(data[off..data.Len()]) {
+			.Ok(n) => {
+				if n <= 0 {
+					writeErr = .Some(err.GroveError.New(.Io, "fs.write_atomic", "short write to temp file"))
+					break
+				}
+				off += n
+			}
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				writeErr = .Some(FsMapIoErr("fs.write_atomic", e.ToString()))
+				break
+			}
+		}
+	}
+	if writeErr == .None {
+		match file.Sync() {
+			.Ok(_) => {}
+			.Err(e) => {
+				writeErr = .Some(FsMapIoErr("fs.write_atomic", e.ToString()))
+			}
+		}
+	}
+	file.Close()
+
+	match writeErr {
+		.Some(e) => {
+			_ = fs.Remove(tmpPath)
+			return .Err(e)
+		}
+		.None => {}
+	}
+	match fs.Rename(tmpPath, targetPath) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => {
+			_ = fs.Remove(tmpPath)
+			.Err(FsMapIoErr("fs.write_atomic", e.ToString()))
+		}
+	}
+}
+
+/// Atomically writes UTF-8 `text` to `targetPath`.
+pub fun WriteTextAtomic(targetPath: String, text: String) -> Unit ! err.GroveError {
+	WriteAtomic(targetPath, text.Bytes())
+}
+
+struct WalkFrame {
+	dir: String
+	depth: I64
+}
+
+/// Walks `root` iteratively and returns collected entries.
+///
+/// By default (`followSymlinks: false`), uses `fs.Lstat` and never descends into
+/// symbolic-link directories so symlink cycles cannot cause infinite traversal.
+pub fun WalkDir(root: String, opts: WalkOptions) -> List[WalkEntry] ! err.GroveError {
+	if root.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.walk_dir", "root path must not be empty"))
+	}
+	if opts.maxDepth < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "fs.walk_dir", "maxDepth must be >= 0"))
+	}
+	if opts.maxEntries <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "fs.walk_dir", "maxEntries must be > 0"))
+	}
+	let rootMeta = match if opts.followSymlinks { fs.Stat(root) } else { fs.Lstat(root) } {
+		.Ok(m) => m
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				_ => .Io
+			}
+			return .Err(err.GroveError.New(kind, "fs.walk_dir", e.ToString()))
+		}
+	}
+	if !rootMeta.isDir {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.walk_dir", "root path is not a directory"))
+	}
+
+	let entries: List[WalkEntry] = []
+	let stack: List[WalkFrame] = [WalkFrame{ dir: root; depth: 0 }]
+	let visitedLinks: Map[String, Bool] = [:]
+	for stack.Len() > 0 {
+		let frame = match stack.Pop() {
+			.Some(f) => f
+			.None => break
+		}
+		if frame.depth >= opts.maxDepth { continue }
+		var names = match fs.ListEntries(frame.dir) {
+			.Ok(ns) => ns
+			.Err(e) => return .Err(FsMapIoErr("fs.walk_dir", e.ToString()))
+		}
+		names.Sort()
+		var i: I64 = 0
+		for i < names.Len() {
+			let name = names[i]
+			if name == "." || name == ".." {
+				i += 1
+				continue
+			}
+			if entries.Len() >= opts.maxEntries {
+				return .Err(err.GroveError.New(.LimitExceeded, "fs.walk_dir", "directory entry count exceeds maxEntries"))
+			}
+			let full = FsJoin(frame.dir, name)
+			let lmeta = match fs.Lstat(full) {
+				.Ok(m) => m
+				.Err(e) => return .Err(FsMapIoErr("fs.walk_dir", e.ToString()))
+			}
+			var isDir = lmeta.isDir
+			var isFile = lmeta.isFile
+			var size = lmeta.size
+			if lmeta.isSymlink && opts.followSymlinks {
+				let norm = FsNormalizeAbsForPrefixCheck(full)
+				if !visitedLinks.Has(norm) {
+					match fs.Stat(full) {
+						.Ok(sm) => {
+							isDir = sm.isDir
+							isFile = sm.isFile
+							size = sm.size
+							if sm.isDir {
+								visitedLinks.Set(norm, true)
+							}
+						}
+						.Err(_) => {}
+					}
+				} else {
+					isDir = false
+				}
+			}
+			let entryDepth = frame.depth + 1
+			entries.Push(WalkEntry{
+				path: full
+				name: name
+				depth: entryDepth
+				isDir: isDir
+				isFile: isFile
+				isSymlink: lmeta.isSymlink
+				size: size
+			})
+			if isDir && (!lmeta.isSymlink || opts.followSymlinks) && entryDepth < opts.maxDepth {
+				stack.Push(WalkFrame{ dir: full; depth: entryDepth })
+			}
+			i += 1
+		}
+	}
+	.Ok(entries)
+}
+
+fun CopySingleFileBounded(srcPath: String, dstPath: String, remainingBytes: I64, overwrite: Bool) -> I64 ! err.GroveError {
+	if fs.Exists(dstPath) && !overwrite {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "destination file already exists: " + dstPath))
+	}
+	var srcFile = match fs.File.Open(srcPath) {
+		.Ok(f) => f
+		.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+	}
+	defer srcFile.Close()
+	let dir = FsDirName(dstPath)
+	let base = FsBaseName(dstPath)
+	let suffix = try FsRandomSuffix()
+	let tmpPath = FsJoin(dir, "." + base + ".tmp." + suffix)
+	var dstFile = match fs.File.Create(tmpPath) {
+		.Ok(f) => f
+		.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+	}
+	let buf = List[U8].WithCapacity(32768)
+	var copied: I64 = 0
+	var failed: ?err.GroveError = .None
+	for true {
+		buf.Clear()
+		let n = match srcFile.Read(buf, 32768) {
+			.Ok(got) => got
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				failed = .Some(FsMapIoErr("fs.copy_dir", e.ToString()))
+				break
+			}
+		}
+		if n == 0 { break }
+		if n < 0 {
+			failed = .Some(err.GroveError.New(.Io, "fs.copy_dir", "negative read count"))
+			break
+		}
+		let chunkLen = if n > buf.Len() { buf.Len() } else { n }
+		if chunkLen > remainingBytes - copied {
+			failed = .Some(err.GroveError.New(.LimitExceeded, "fs.copy_dir", "CopyDir exceeded maxBytes budget"))
+			break
+		}
+		let view = buf.AsSlice()[0..chunkLen]
+		var off: I64 = 0
+		for off < view.Len() {
+			match dstFile.Write(view[off..view.Len()]) {
+				.Ok(w) => {
+					if w <= 0 {
+						failed = .Some(err.GroveError.New(.Io, "fs.copy_dir", "short write during copy"))
+						break
+					}
+					off += w
+				}
+				.Err(e) => {
+					if e.kind == .Interrupted { continue }
+					failed = .Some(FsMapIoErr("fs.copy_dir", e.ToString()))
+					break
+				}
+			}
+		}
+		if failed != .None { break }
+		copied += chunkLen
+	}
+	if failed == .None {
+		match dstFile.Sync() {
+			.Ok(_) => {}
+			.Err(e) => {
+				failed = .Some(FsMapIoErr("fs.copy_dir", e.ToString()))
+			}
+		}
+	}
+	dstFile.Close()
+	match failed {
+		.Some(e) => {
+			_ = fs.Remove(tmpPath)
+			return .Err(e)
+		}
+		.None => {}
+	}
+	match fs.Rename(tmpPath, dstPath) {
+		.Ok(_) => .Ok(copied)
+		.Err(e) => {
+			_ = fs.Remove(tmpPath)
+			.Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+		}
+	}
+}
+
+/// Copies directory tree `src` to `dst` while enforcing cumulative `maxBytes` and `maxEntries`.
+///
+/// Rejects copying a directory into itself or any of its subdirectories.
+pub fun CopyDir(src: String, dst: String, opts: CopyOptions) -> Unit ! err.GroveError {
+	if src.Len() == 0 || dst.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "src and dst must not be empty"))
+	}
+	if opts.maxBytes < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "fs.copy_dir", "maxBytes must be >= 0"))
+	}
+	if opts.maxEntries <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "fs.copy_dir", "maxEntries must be > 0"))
+	}
+	if FsIsSameOrInside(src, dst) {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "cannot copy directory into itself or a subdirectory"))
+	}
+	let srcMeta = match if opts.followSymlinks { fs.Stat(src) } else { fs.Lstat(src) } {
+		.Ok(m) => m
+		.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+	}
+	if !srcMeta.isDir {
+		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "src is not a directory"))
+	}
+	match fs.EnsureDir(dst) {
+		.Ok(_) => {}
+		.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+	}
+	let srcPrefix = FsNormalizeAbsForPrefixCheck(src)
+	let entries = try WalkDir(src, WalkOptions{
+		followSymlinks: opts.followSymlinks
+		maxDepth: 64
+		maxEntries: opts.maxEntries
+	})
+	var totalBytes: I64 = 0
+	var i: I64 = 0
+	for i < entries.Len() {
+		let ent = entries[i]
+		if ent.isSymlink && !opts.followSymlinks {
+			i += 1
+			continue
+		}
+		let entNorm = FsNormalizeAbsForPrefixCheck(ent.path)
+		let rel = if srcPrefix == "/" {
+			entNorm.Slice(1, entNorm.Len())
+		} else if entNorm.StartsWith(srcPrefix + "/") {
+			entNorm.Slice(srcPrefix.Len() + 1, entNorm.Len())
+		} else {
+			ent.name
+		}
+		let target = FsJoin(dst, rel)
+		if ent.isDir {
+			match fs.EnsureDir(target) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
+			}
+		} else if ent.isFile {
+			let remaining = opts.maxBytes - totalBytes
+			if ent.size > remaining {
+				return .Err(err.GroveError.New(.LimitExceeded, "fs.copy_dir", "CopyDir exceeded maxBytes budget"))
+			}
+			let n = try CopySingleFileBounded(ent.path, target, remaining, opts.overwrite)
+			totalBytes += n
+		}
+		i += 1
+	}
+	.Ok(.())
+}
+
+def TempDir {
+	/// Creates a new uniquely named temporary directory under `std.os.TempDir()`.
+	///
+	/// Rejects prefixes containing `/`, `\`, `..`, or control bytes.
+	pub fun New(prefix: String) -> TempDir ! err.GroveError {
+		if FsHasInvalidPrefix(prefix) {
+			return .Err(err.GroveError.New(.InvalidInput, "fs.temp_dir", "invalid temp dir prefix"))
+		}
+		let base = os.TempDir()
+		let safePrefix = if prefix.Len() == 0 { "grove-" } else { prefix }
+		var tries: I64 = 0
+		for tries < 16 {
+			let suffix = try FsRandomSuffix()
+			let candidate = FsJoin(base, safePrefix + suffix)
+			if !fs.Exists(candidate) {
+				match fs.EnsureDir(candidate) {
+					.Ok(_) => return .Ok(TempDir{ state: box TempDirState{ dir: candidate; cleaned: false } })
+					.Err(e) => return .Err(FsMapIoErr("fs.temp_dir", e.ToString()))
+				}
+			}
+			tries += 1
+		}
+		.Err(err.GroveError.New(.Io, "fs.temp_dir", "failed to allocate unique temporary directory"))
+	}
+
+	/// Returns the path of this temporary directory.
+	pub fun Path(self) -> String {
+		(*self.state).dir
+	}
+
+	/// Recursively removes this temporary directory. Safe to call multiple times.
+	pub fun Cleanup(self) -> Unit ! err.GroveError {
+		if (*self.state).cleaned { return .Ok(.()) }
+		let dir = (*self.state).dir
+		if fs.Exists(dir) {
+			match fs.RemoveAll(dir) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(FsMapIoErr("fs.temp_dir", e.ToString()))
+			}
+		}
+		(*self.state).cleaned = true
+		.Ok(.())
+	}
+}

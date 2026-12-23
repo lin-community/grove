@@ -1,0 +1,93 @@
+//! Sensitive data masking helpers for `grove.validate`.
+
+import std.strings
+
+/// Masks a secret string keeping at most `keepPrefix` leading and `keepSuffix` trailing bytes.
+pub fun MaskSecret(s: String, keepPrefix: I64, keepSuffix: I64) -> String {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	let pre = if keepPrefix < 0 { 0 } else { keepPrefix }
+	let suf = if keepSuffix < 0 { 0 } else { keepSuffix }
+	if n == 0 { return "" }
+	if pre + suf >= n {
+		let sb = StringBuilder.WithCapacity(n)
+		var i: I64 = 0
+		for i < n {
+			sb.AppendByte(b'*')
+			i += 1
+		}
+		return sb.Build()
+	}
+	let maskedLen = n - pre - suf
+	let stars = if maskedLen < 4 {
+		4
+	} else if maskedLen > 8 {
+		8
+	} else {
+		maskedLen
+	}
+	let sb = StringBuilder.WithCapacity(pre + stars + suf)
+	if pre > 0 {
+		sb.AppendSlice(bs[0..pre])
+	}
+	var i: I64 = 0
+	for i < stars {
+		sb.AppendByte(b'*')
+		i += 1
+	}
+	if suf > 0 {
+		sb.AppendSlice(bs[n - suf..n])
+	}
+	sb.Build()
+}
+
+/// Masks the local part of an email address (e.g., `"alice@example.com"` -> `"a***@example.com"`).
+pub fun MaskEmail(s: String) -> String {
+	let at = match s.IndexOf("@") {
+		.Some(idx) => idx
+		.None => return MaskSecret(s, 1, 0)
+	}
+	if at <= 0 { return "***" + s }
+	let bs = s.Bytes()
+	let keep: I64 = if at > 2 { 1 } else { 0 }
+	let sb = StringBuilder.WithCapacity(bs.Len())
+	if keep > 0 {
+		sb.AppendSlice(bs[0..keep])
+	}
+	sb.Append("***")
+	sb.AppendSlice(bs[at..bs.Len()])
+	sb.Build()
+}
+
+/// Masks a phone number, keeping the last 4 digits visible.
+pub fun MaskPhone(s: String) -> String {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n <= 4 { return "****" }
+	let sb = StringBuilder.WithCapacity(n)
+	var digitsSeen: I64 = 0
+	var i = n - 1
+	var keepFrom = n
+	for i >= 0 {
+		if ValIsAsciiDigit(bs[i]) {
+			digitsSeen += 1
+			if digitsSeen == 4 {
+				keepFrom = i
+				break
+			}
+		}
+		i -= 1
+	}
+	if keepFrom == n { return "****" }
+	i = 0
+	for i < keepFrom {
+		if ValIsAsciiDigit(bs[i]) {
+			sb.AppendByte(b'*')
+		} else {
+			sb.AppendByte(bs[i])
+		}
+		i += 1
+	}
+	sb.AppendSlice(bs[keepFrom..n])
+	sb.Build()
+}

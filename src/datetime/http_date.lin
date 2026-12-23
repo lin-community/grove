@@ -1,0 +1,166 @@
+//! RFC 9110 HTTP-date (`IMF-fixdate`) formatting/parsing and human duration formatting.
+
+import grove.err
+
+def DateTime {
+	/// Formats the UTC instant as an RFC 9110 `IMF-fixdate` (e.g. `"Sun, 06 Nov 1994 08:49:37 GMT"`).
+	pub fun FormatHttpDate(self) -> String {
+		let utc = self.ToUtc()
+		let days = LocalDays(utc)
+		let date = CivilFromDays(days)
+		let sod = LocalSecondOfDay(utc)
+		let wd = WeekdayFromDays(days)
+		let sb = StringBuilder.WithCapacity(29)
+		sb.Append(WeekdayShortName(wd))
+		sb.Append(", ")
+		AppendPadded(sb, date.day, 2)
+		sb.AppendByte(b' ')
+		sb.Append(MonthShortName(date.month))
+		sb.AppendByte(b' ')
+		AppendPadded(sb, date.year, 4)
+		sb.AppendByte(b' ')
+		AppendPadded(sb, sod / 3600, 2)
+		sb.AppendByte(b':')
+		AppendPadded(sb, sod % 3600 / 60, 2)
+		sb.AppendByte(b':')
+		AppendPadded(sb, sod % 60, 2)
+		sb.Append(" GMT")
+		sb.Build()
+	}
+
+	/// Strictly parses an RFC 9110 `IMF-fixdate` (`"Sun, 06 Nov 1994 08:49:37 GMT"`).
+	pub fun ParseHttpDate(s: String) -> DateTime ! err.GroveError {
+		// Expected exact layout: "Day, DD Mon YYYY HH:MM:SS GMT" (29 bytes).
+		if s.Len() != 29 {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected IMF-fixdate (29 bytes)"))
+		}
+		let wdNext = match MatchWeekdayName(s, 0, false) {
+			.Some(n) => n
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid weekday name"))
+		}
+		if wdNext != 3 || s.ByteAt(3) != b',' || s.ByteAt(4) != b' ' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "invalid weekday separator"))
+		}
+		let day = match ParseFixedDigits(s, 5, 2) {
+			.Some(v) => v
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid day"))
+		}
+		if s.ByteAt(7) != b' ' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected space after day"))
+		}
+		let monthPair = match MatchMonthName(s, 8, false) {
+			.Some(p) => p
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid month name"))
+		}
+		let month = monthPair.0
+		if monthPair.1 != 11 || s.ByteAt(11) != b' ' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected space after month"))
+		}
+		let year = match ParseFixedDigits(s, 12, 4) {
+			.Some(v) => v
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid year"))
+		}
+		if s.ByteAt(16) != b' ' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected space after year"))
+		}
+		let hour = match ParseFixedDigits(s, 17, 2) {
+			.Some(v) => v
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid hour"))
+		}
+		if s.ByteAt(19) != b':' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected ':' after hour"))
+		}
+		let minute = match ParseFixedDigits(s, 20, 2) {
+			.Some(v) => v
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid minute"))
+		}
+		if s.ByteAt(22) != b':' {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected ':' after minute"))
+		}
+		let second = match ParseFixedDigits(s, 23, 2) {
+			.Some(v) => v
+			.None => return .Err(DateTimeParseError("datetime.parse_http_date", "invalid second"))
+		}
+		if s.Slice(25, 29) != " GMT" {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "expected ' GMT' suffix"))
+		}
+		if !IsValidDate(year, month, day) {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "invalid calendar date"))
+		}
+		if !IsValidTime(hour, minute, second, 0) {
+			return .Err(DateTimeParseError("datetime.parse_http_date", "invalid time of day"))
+		}
+		let days = DaysFromCivil(year, month, day)
+		let unixSec = days * 86400 + hour * 3600 + minute * 60 + second
+		.Ok(DateTime{ unixSec: unixSec; nanos: 0; offsetSec: 0 })
+	}
+}
+
+/// Formats a duration in milliseconds as a concise human-readable string
+/// (for example `"420ms"`, `"5s"`, `"2h 15m 3s"`, `"1d 2h"`).
+pub fun FormatDurationHuman(ms: I64) -> String {
+	if ms == 0 { return "0ms" }
+	let neg = ms < 0
+	var rem: U64 = if neg {
+		if ms == -9223372036854775808 {
+			9223372036854775808u64
+		} else {
+			-ms as U64
+		}
+	} else {
+		ms as U64
+	}
+	let sb = StringBuilder.New()
+	if neg {
+		sb.AppendByte(b'-')
+	}
+	if rem < 1000u64 {
+		sb.AppendI64(rem as I64)
+		sb.Append("ms")
+		return sb.Build()
+	}
+	let totalSec = rem / 1000u64
+	let remMs = rem % 1000u64
+	let days = totalSec / 86400u64
+	let hours = totalSec % 86400u64 / 3600u64
+	let mins = totalSec % 3600u64 / 60u64
+	let secs = totalSec % 60u64
+	var wrote = false
+	if days > 0u64 {
+		sb.AppendI64(days as I64)
+		sb.AppendByte(b'd')
+		wrote = true
+	}
+	if hours > 0u64 {
+		if wrote {
+			sb.AppendByte(b' ')
+		}
+		sb.AppendI64(hours as I64)
+		sb.AppendByte(b'h')
+		wrote = true
+	}
+	if mins > 0u64 {
+		if wrote {
+			sb.AppendByte(b' ')
+		}
+		sb.AppendI64(mins as I64)
+		sb.AppendByte(b'm')
+		wrote = true
+	}
+	if secs > 0u64 {
+		if wrote {
+			sb.AppendByte(b' ')
+		}
+		sb.AppendI64(secs as I64)
+		sb.AppendByte(b's')
+		wrote = true
+	}
+	if remMs > 0u64 && days == 0u64 && hours == 0u64 && mins == 0u64 {
+		if wrote {
+			sb.AppendByte(b' ')
+		}
+		sb.AppendI64(remMs as I64)
+		sb.Append("ms")
+	}
+	sb.Build()
+}

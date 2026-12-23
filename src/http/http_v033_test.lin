@@ -1,0 +1,167 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import std.fs
+import std.net
+import std.os
+import std.path
+import std.strings
+import std.testing
+import std.time
+import url
+
+@Test
+fun TestHttpProxyValidationAndNoProxy(t: ^testing.Test) {
+	// Reject CRLF / unsupported scheme / empty host in proxyUrl.
+	let badProxies = ["http://127.0.0.1:8080\r\nX: 1", "socks5://127.0.0.1:1080", "http://", "not-a-url"]
+	var i: I64 = 0
+	for i < badProxies.Len() {
+		match Client.New(ClientOptions{ proxyUrl: badProxies[i] }) {
+			.Ok(_) => t.Fail("Client.New must reject proxyUrl: " + badProxies[i])
+			.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
+		}
+		i += 1
+	}
+
+	// Valid proxyUrl with credentials keeps creds out of plaintext pool key.
+	let p1 = match ParseProxyUrl("http://user:secret@proxy.local:8080") {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("ParseProxyUrl failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(!p1.rawNormalized.Contains("secret"))
+	t.Assert(p1.authHeader.StartsWith("Basic "))
+
+	let p2 = match ParseProxyUrl("http://user:other@proxy.local:8080") {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("ParseProxyUrl failed: " + e.ToString())
+			return
+		}
+	}
+	t.NotEqual(p1.rawNormalized, p2.rawNormalized)
+
+	// NO_PROXY rules.
+	let uLocal = match url.Parse("http://localhost:8080/a") {
+		.Ok(u) => u
+		.Err(_) => return
+	}
+	let uSub = match url.Parse("https://api.internal.example:443/v1") {
+		.Ok(u) => u
+		.Err(_) => return
+	}
+	let uExt = match url.Parse("https://public.example.org/x") {
+		.Ok(u) => u
+		.Err(_) => return
+	}
+	let uV6 = match url.Parse("http://[::1]:9000/test") {
+		.Ok(u) => u
+		.Err(_) => return
+	}
+	let np = "localhost:8080,.internal.example,::1"
+	t.Assert(MatchesNoProxy(np, uLocal))
+	t.Assert(MatchesNoProxy(np, uSub))
+	t.Assert(!MatchesNoProxy(np, uExt))
+	t.Assert(MatchesNoProxy(np, uV6))
+	t.Assert(MatchesNoProxy("*", uExt))
+	t.Assert(!MatchesNoProxy("localhost:9999", uLocal))
+}
+
+@Test
+@When(BuildTarget.HAS_FS && BuildTarget.HAS_THREADS)
+fun TestHttpHeadAndDownloadToFile(t: ^testing.Test) {
+	let payload = "grove-streaming-download-".Repeat(2000)
+	let payloadBytes = byteutil.FromStringBytes(payload)
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("listen failed: " + e.ToString())
+			return
+		}
+	}
+	let port = match listener.LocalAddr() {
+		.Ok(a) => a.port as I64
+		.Err(e) => {
+			listener.Close()
+			t.Fail("LocalAddr failed: " + e.ToString())
+			return
+		}
+	}
+	let baseUrl = "http://127.0.0.1:" + port.ToString()
+	let srvTask = spawn {
+		var l = listener
+		var handled: I64 = 0
+		for handled < 3 {
+			let stream = match l.Accept() {
+				.Ok(s) => s
+				.Err(_) => break
+			}
+			match T_ReadRequestStream(stream) {
+				.Ok(pair) => {
+					let line = T_RequestLine(pair.0)
+					if line.StartsWith("HEAD ") {
+						let hdrs = [T_H("X-Head-Ok", "yes"), T_H("Content-Length", "0"), T_H("Connection", "close")]
+						_ = T_SendResponse(stream, 200, "OK", hdrs, [])
+					} else {
+						let hdrs = [T_H("Content-Length", payloadBytes.Len().ToString()), T_H("Connection", "close")]
+						_ = T_SendResponse(stream, 200, "OK", hdrs, payloadBytes)
+					}
+				}
+				.Err(_) => {}
+			}
+			T_CloseTcp(stream)
+			handled += 1
+		}
+		true
+	}
+	defer {
+		listener.Close()
+		_ = srvTask.Join()
+	}
+
+	let client = Client.Default()
+	defer {
+		client.CloseIdleConnections()
+	}
+
+	let headResp = match client.Head(baseUrl + "/info") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Client.Head failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(headResp.status, 200)
+	t.Equal(headResp.Header("X-Head-Ok") ?? "", "yes")
+	t.Equal(headResp.body.Len(), 0)
+
+	let tmpDir = path.Path.New(os.TempDir()).Join("grove-http-dl-" + time.NowNanos().ToString()).AsString()
+	_ = fs.EnsureDir(tmpDir)
+	defer {
+		_ = fs.RemoveAll(tmpDir)
+	}
+	let dest = path.Path.New(tmpDir).Join("out.bin").AsString()
+
+	// Over-limit download must fail with LimitExceeded and NOT leave dest file.
+	match client.DownloadToFile(baseUrl + "/big", dest, payloadBytes.Len() - 1) {
+		.Ok(_) => t.Fail("DownloadToFile over maxBytes must fail")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+	t.Assert(!fs.Exists(dest))
+
+	// Exact-limit download succeeds atomically.
+	let n = match client.DownloadToFile(baseUrl + "/big", dest, payloadBytes.Len()) {
+		.Ok(got) => got
+		.Err(e) => {
+			t.Fail("DownloadToFile failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(n, payloadBytes.Len())
+	match fs.ReadText(dest) {
+		.Ok(s) => t.Equal(s, payload)
+		.Err(e) => t.Fail("downloaded file read failed: " + e.ToString())
+	}
+}

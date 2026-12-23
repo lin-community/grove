@@ -1,0 +1,20 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchValidateSanitizeAndCase1k(b: ^testing.Bench) {
+	let names = ["../../CON.txt", "my report:final?.pdf", "HelloWorldHTTPServer", "user_profile_id"]
+	b.Iter(() => {
+		var acc: I64 = 0
+		var i: I64 = 0
+		for i < 250 {
+			acc += SanitizeFilename(names[0], 64).Len()
+			acc += SanitizeFilename(names[1], 64).Len()
+			acc += ToSnakeCase(names[2]).Len()
+			acc += ToCamelCase(names[3]).Len()
+			i += 1
+		}
+		b.Keep(acc)
+	})
+}

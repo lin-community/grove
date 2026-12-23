@@ -1,0 +1,95 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestCsvParseEncodeRfc4180(t: ^testing.Test) {
+	let input = "﻿name,role,note\r\nAlice,admin,\"hello, \"\"world\"\"\"\r\nBob,user,\"line1\nline2\"\r\n"
+	let rows = match Parse(input) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(rows.Len(), 3)
+	t.Equal(rows[0][0], "name")
+	t.Equal(rows[1][2], "hello, \"world\"")
+	t.Equal(rows[2][2], "line1\nline2")
+
+	let encoded = match Encode(rows) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("Encode failed: " + e.ToString())
+			return
+		}
+	}
+	let roundTrip = match Parse(encoded) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("round-trip Parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(roundTrip.Len(), 3)
+	t.Equal(roundTrip[1][2], "hello, \"world\"")
+	t.Equal(roundTrip[2][2], "line1\nline2")
+
+	// ParseRecords + TSV delimiter.
+	let tsv = "k\tv\nalpha\t1\nbeta\t2\n"
+	let recs = match ParseRecords(tsv, CsvOptions{ delimiter: b'\t'; hasHeader: true }) {
+		.Ok(rs) => rs
+		.Err(e) => {
+			t.Fail("ParseRecords failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(recs.Len(), 2)
+	t.Equal(recs[0].GetOr("k", ""), "alpha")
+	t.Equal(recs[1].GetOr("v", ""), "2")
+}
+
+@Test
+fun TestCsvAdversarialAndLimits(t: ^testing.Test) {
+	// Unclosed quote.
+	match Parse("\"unclosed") {
+		.Ok(_) => t.Fail("unclosed quote must fail")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+	// Dirty char after closing quote.
+	match Parse("\"ok\"dirty,next\n") {
+		.Ok(_) => t.Fail("dirty char after closing quote must fail")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+	// Quote inside unquoted field.
+	match Parse("abc\"def,ghi\n") {
+		.Ok(_) => t.Fail("quote inside unquoted field must fail")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+	// Invalid delimiters.
+	match ParseWith("a,b", CsvOptions{ delimiter: b'\n' }) {
+		.Ok(_) => t.Fail("newline delimiter must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
+	}
+	match ParseWith("a,b", CsvOptions{ delimiter: b'"' }) {
+		.Ok(_) => t.Fail("quote delimiter must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
+	}
+	// Boundary maxRows / maxCols / maxFieldBytes.
+	match ParseWith("a,b\nc,d\n", CsvOptions{ maxRows: 2 }) {
+		.Ok(r) => t.Equal(r.Len(), 2)
+		.Err(e) => t.Fail("exact maxRows=2 must succeed: " + e.ToString())
+	}
+	match ParseWith("a,b\nc,d\ne,f\n", CsvOptions{ maxRows: 2 }) {
+		.Ok(_) => t.Fail("maxRows+1 must fail")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+	match ParseWith("1,2,3,4\n", CsvOptions{ maxCols: 3 }) {
+		.Ok(_) => t.Fail("maxCols+1 must fail")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+	match ParseWith("123456\n", CsvOptions{ maxFieldBytes: 5 }) {
+		.Ok(_) => t.Fail("maxFieldBytes+1 must fail")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+}

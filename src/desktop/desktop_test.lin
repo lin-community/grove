@@ -1,0 +1,242 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.net
+import std.strings
+import std.testing
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestDesktopConcurrentInvokeRace(t: ^testing.Test) {
+	let app = match DesktopApp.New(WindowOptions{ title: "Race" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("DesktopApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	_ = match app.Command("echo", (args: String) => .Ok(args)) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("Command failed: " + e.ToString())
+			return
+		}
+	}
+	let tok = app.LaunchToken()
+	let driver = MockWebViewDriver.New()
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let tk = spawn {
+			var ok = true
+			var i: I64 = 0
+			for i < 200 {
+				let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", InvokeRequest{
+					id: i.ToString()
+					command: "echo"
+					argsJson: "{\"w\":" + wid.ToString() + "}"
+				})
+				if !resp.ok {
+					ok = false
+				}
+				_ = driver.EvalJs("void " + i.ToString())
+				i += 1
+			}
+			ok
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	w = 0
+	for w < 4 {
+		t.Assert(tasks[w].Join())
+		w += 1
+	}
+	t.Equal(driver.EvalCount(), 800)
+}
+
+@Test
+fun TestDesktopSecurityFailClosedAndBridge(t: ^testing.Test) {
+	let app = match DesktopApp.New(WindowOptions{ title: "Secure" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("DesktopApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	// Default capabilities must be empty (fail-closed).
+	t.Assert(!app.HasCapability(.FsRead))
+	t.Assert(!app.HasCapability(.FsWrite))
+	t.Assert(!app.HasCapability(.NetHttp))
+	t.Assert(!app.HasCapability(.Clipboard))
+	t.Assert(!app.HasCapability(.Dialogs))
+	_ = app.AllowCapability(.FsRead)
+	t.Assert(app.HasCapability(.FsRead))
+	t.Assert(!app.HasCapability(.FsWrite))
+
+	let app2 = match app.WithLimits(DesktopLimits{ maxCommandBodyBytes: 32; maxCommands: 4; maxCommandNameBytes: 32 }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("WithLimits failed: " + e.ToString())
+			return
+		}
+	}
+	_ = match app2.Command("ping", (args: String) => .Ok("{\"pong\":" + args + "}")) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("Command failed: " + e.ToString())
+			return
+		}
+	}
+
+	let tok = app2.LaunchToken()
+	// 256-bit token encoded as unpadded base64url is 43 chars.
+	t.Equal(tok.Len(), 43)
+	t.Assert(app2.BridgeScript().Contains("window.__lin"))
+
+	// Happy path.
+	let okResp = app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000", InvokeRequest{ id: "1"; command: "ping"; argsJson: "true" })
+	t.Assert(okResp.ok)
+	t.Equal(okResp.dataJson, "{\"pong\":true}")
+
+	// Forged / missing token.
+	t.Assert(!app2.DispatchInvoke("", "127.0.0.1:5000", "", InvokeRequest{ id: "2"; command: "ping"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke("wrong-token", "127.0.0.1:5000", "", InvokeRequest{ id: "3"; command: "ping"; argsJson: "true" }).ok)
+
+	// DNS rebinding / malicious Origin & CRLF.
+	t.Assert(!app2.DispatchInvoke(tok, "evil.com:5000", "", InvokeRequest{ id: "4"; command: "ping"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "127.0.0.1:5000", "https://evil.com", InvokeRequest{ id: "5"; command: "ping"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "127.0.0.1\r\nX:1", "", InvokeRequest{ id: "6"; command: "ping"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000\r\n", InvokeRequest{ id: "7"; command: "ping"; argsJson: "true" }).ok)
+
+	// Unknown command & oversized payload.
+	t.Assert(!app2.DispatchInvoke(tok, "localhost:5000", "http://localhost:5000", InvokeRequest{ id: "8"; command: "nope"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "[::1]:5000", "http://[::1]:5000", InvokeRequest{ id: "9"; command: "ping"; argsJson: "x".Repeat(33) }).ok)
+
+	// Invalid command name rejected at registration.
+	match app2.Command("bad command!", (args: String) => .Ok(args)) {
+		.Ok(_) => t.Fail("bad command name must fail")
+		.Err(e) => t.Equal(e.KindName(), "InvalidInput")
+	}
+	_ = err.GroveError.New(.InvalidInput, "", "")
+}
+
+@Test
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+fun TestDesktopRunWithMockDriver(t: ^testing.Test) {
+	let app = match DesktopApp.New(WindowOptions{ title: "Headless" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("DesktopApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	let drv = MockWebViewDriver.New()
+	match app.RunWith(drv) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("RunWith failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(drv.OpenedUrl().StartsWith("http://127.0.0.1:"))
+	t.Equal(drv.EvalCount(), 1)
+	t.Assert(drv.LastScript().Contains("window.__lin"))
+	t.Assert(drv.IsClosed())
+}
+
+struct BridgeProbeState {
+	statusLine: String = ""
+	body: String = ""
+}
+
+struct BridgeProbeDriver {
+	state: ^BridgeProbeState
+}
+
+def BridgeProbeDriver: WebViewDriver {
+	pub fun Open(self, url: String, _opts: WindowOptions) -> Unit ! err.GroveError {
+		let rest = url.Slice("http://127.0.0.1:".Len(), url.Len())
+		let portStr = match rest.IndexOf("/") {
+			.Some(i) => rest.Slice(0, i)
+			.None => rest
+		}
+		let port = match DesktopParsePort(portStr) {
+			.Some(p) => p
+			.None => return .Err(err.GroveError.New(.InvalidInput, "probe", "bad port"))
+		}
+		let tcp = match net.TcpStream.Connect(net.SocketAddr.New(net.IpAddr.LocalhostV4(), port as U16)) {
+			.Ok(s) => s
+			.Err(e) => return .Err(err.GroveError.New(.Io, "probe", e.ToString()))
+		}
+		var s = tcp
+		defer {
+			s.Close()
+		}
+		let req = "GET /__lin/bridge.js HTTP/1.1\r\nHost: 127.0.0.1:" + port.ToString() + "\r\nConnection: close\r\n\r\n"
+		let reqBytes = req.Bytes()
+		var off: I64 = 0
+		for off < reqBytes.Len() {
+			match s.Write(reqBytes[off..reqBytes.Len()]) {
+				.Ok(n) => {
+					if n <= 0 { return .Err(err.GroveError.New(.Io, "probe", "short write")) }
+					off += n
+				}
+				.Err(e) => return .Err(err.GroveError.New(.Io, "probe", e.ToString()))
+			}
+		}
+		let respBuf: List[U8] = []
+		let chunk: List[U8] = []
+		for true {
+			chunk.Clear()
+			match s.Read(chunk, 4096) {
+				.Ok(n) => {
+					if n == 0 { break }
+					respBuf.AppendSlice(chunk.AsSlice())
+				}
+				.Err(_) => break
+			}
+		}
+		let raw = String.FromBytes(respBuf.AsSlice())
+		let firstLine = match raw.IndexOf("\r\n") {
+			.Some(i) => raw.Slice(0, i)
+			.None => raw
+		}
+		(*self.state).statusLine = firstLine
+		(*self.state).body = raw
+		.Ok(.())
+	}
+
+	pub fun EvalJs(self, _script: String) -> Unit ! err.GroveError {
+		.Ok(.())
+	}
+
+	pub fun Close(self) {
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+fun TestDesktopBridgeRouteIsNotServedOverHttp(t: ^testing.Test) {
+	let app = match DesktopApp.New(WindowOptions{ title: "NoXssi" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("DesktopApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	let tok = app.LaunchToken()
+	let st = box BridgeProbeState{}
+	let drv = BridgeProbeDriver{ state: st }
+	match app.RunWith(drv) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("RunWith failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert((*st).statusLine.Contains(" 404 "), "GET /__lin/bridge.js must return 404, got: " + (*st).statusLine)
+	t.Assert(!(*st).body.Contains(tok), "response must not leak launchToken")
+	t.Assert(!(*st).body.Contains("window.__lin"), "response must not expose bridge script")
+}

@@ -1,0 +1,478 @@
+//! Lightweight concurrency and resilience primitives for `grove.task`.
+//!
+//! Provides a bounded-concurrency `MapConcurrent` worker pool, lock-free exponential
+//! backoff `Retry`, monotonic-clock `TtlCache[V]` with bounded capacity eviction, and
+//! a channel-backed counting `Semaphore`.
+
+import grove.err
+import std.rand
+import std.time
+
+/// Configuration for exponential backoff retry in `Retry`.
+pub struct RetryOptions {
+	pub maxAttempts: I64 = 3
+	pub baseDelayMs: I64 = 50
+	pub maxDelayMs: I64 = 2000
+	pub jitterRatio: F64 = 0.2
+}
+
+@When(BuildTarget.HAS_THREADS)
+struct TaskLock {
+	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def TaskLock {
+	fun New() -> TaskLock {
+		let ch: Channel[Bool] = Channel[Bool].New(1)
+		_ = ch.TrySend(true)
+		TaskLock{ ch: ch }
+	}
+
+	fun Lock(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun Unlock(self) {
+		let ch = self.ch
+		match ch <- true {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct TaskLock {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def TaskLock {
+	fun New() -> TaskLock {
+		TaskLock{ dummy: false }
+	}
+
+	fun Lock(self) {
+	}
+
+	fun Unlock(self) {
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+fun TaskSleepMs(ms: I64) {
+	if ms > 0 {
+		time.SleepMillis(ms)
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+fun TaskSleepMs(ms: I64) {
+	if ms < 0 { return }
+}
+
+fun TaskIsFinite(x: F64) -> Bool {
+	// NaN != NaN; ±Inf fail bounded check.
+	x == x && x > -1.0e308 && x < 1.0e308
+}
+
+fun TaskJitterFactor(ratio: F64) -> F64 {
+	if !TaskIsFinite(ratio) || ratio <= 0.0 { return 1.0 }
+	let clamped = if ratio > 1.0 { 1.0 } else { ratio }
+	let u = match rand.RandomU64() {
+		.Ok(v) => v
+		.Err(_) => return 1.0
+	}
+	// Map top 53 bits uniformly into [0.0, 1.0].
+	let unit = (u >> 11u64) as F64 / 9007199254740992.0
+	let delta = (unit * 2.0 - 1.0) * clamped
+	let factor = 1.0 + delta
+	if factor < 0.0 {
+		0.0
+	} else {
+		factor
+	}
+}
+
+/// Computes bounded exponential backoff delay in milliseconds (overflow & NaN/Inf safe).
+fun TaskComputeDelayMs(baseDelayMs: I64, maxDelayMs: I64, jitterRatio: F64, attempt: I64) -> I64 {
+	if baseDelayMs <= 0 || maxDelayMs <= 0 { return 0 }
+	let base = if baseDelayMs > maxDelayMs { maxDelayMs } else { baseDelayMs }
+	var delay = base
+	var k: I64 = 0
+	for k < attempt && delay < maxDelayMs {
+		if delay > maxDelayMs / 2 {
+			delay = maxDelayMs
+			break
+		}
+		delay = delay * 2
+		k += 1
+	}
+	if delay > maxDelayMs {
+		delay = maxDelayMs
+	}
+	let factor = TaskJitterFactor(jitterRatio)
+	let scaled = delay as F64 * factor
+	if !TaskIsFinite(scaled) || scaled <= 0.0 { return 0 }
+	if scaled >= maxDelayMs as F64 { return maxDelayMs }
+	scaled as I64
+}
+
+/// Executes `fn` up to `opts.maxAttempts` times with bounded exponential backoff and jitter.
+///
+/// The callback `fn` always runs lock-free (P8). Guards against invalid `maxAttempts`,
+/// negative delays, integer overflow, and `NaN`/`±Inf` `jitterRatio`.
+pub fun Retry[T](opts: RetryOptions, fn: () -> T ! err.GroveError) -> T ! err.GroveError {
+	if opts.maxAttempts < 1 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.retry", "maxAttempts must be >= 1"))
+	}
+	if opts.baseDelayMs < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.retry", "baseDelayMs must be >= 0"))
+	}
+	if opts.maxDelayMs < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.retry", "maxDelayMs must be >= 0"))
+	}
+	if !TaskIsFinite(opts.jitterRatio) || opts.jitterRatio < 0.0 || opts.jitterRatio > 1.0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.retry", "jitterRatio must be finite and in 0.0..1.0"))
+	}
+	var lastErr = err.GroveError.New(.Internal, "task.retry", "retry exhausted")
+	var attempt: I64 = 0
+	for attempt < opts.maxAttempts {
+		match fn() {
+			.Ok(v) => return .Ok(v)
+			.Err(e) => {
+				lastErr = e
+				if attempt + 1 < opts.maxAttempts {
+					let delay = TaskComputeDelayMs(opts.baseDelayMs, opts.maxDelayMs, opts.jitterRatio, attempt)
+					if delay > 0 {
+						TaskSleepMs(delay)
+					}
+				}
+			}
+		}
+		attempt += 1
+	}
+	.Err(lastErr)
+}
+
+struct MapSlotState[R] {
+	results: List[?R]
+	firstErr: ?err.GroveError
+}
+
+/// Applies `fn` across `items` using a fixed worker pool of size `min(concurrency, items.Len())`,
+/// returning results in the exact input order.
+///
+/// If any item returns an error, the first recorded error is returned after all workers join.
+/// Avoids early `return` inside `spawn` closures (`#ISSUE-057` / C2) and uses a heap-boxed
+/// slot table with a sibling `Channel[Bool](1)` lock (C4 / C7).
+@When(BuildTarget.HAS_THREADS)
+pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: (T) -> R ! err.GroveError) -> List[R] ! err.GroveError {
+	if concurrency < 1 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.map_concurrent", "concurrency must be >= 1"))
+	}
+	let total = items.Len()
+	if total == 0 {
+		let empty: List[R] = []
+		return .Ok(empty)
+	}
+	let workers = if concurrency < total { concurrency } else { total }
+	let results: List[?R] = List[?R].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		results.Push(.None)
+		i += 1
+	}
+	let state: ^MapSlotState[R] = box MapSlotState[R]{ results: results; firstErr: .None }
+	let lock = TaskLock.New()
+	var jobs: Channel[I64] = Channel[I64].New(total)
+	i = 0
+	for i < total {
+		_ = jobs.TrySend(i)
+		i += 1
+	}
+	jobs.Close()
+
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < workers {
+		let t = spawn {
+			var keepGoing = true
+			for keepGoing {
+				match <-jobs {
+					.Some(idx) => {
+						lock.Lock()
+						let alreadyFailed = (*state).firstErr != .None
+						lock.Unlock()
+						if alreadyFailed { continue }
+						match fn(items[idx]) {
+							.Ok(val) => {
+								lock.Lock()
+								(*state).results.Set(idx, .Some(val))
+								lock.Unlock()
+							}
+							.Err(e) => {
+								lock.Lock()
+								if (*state).firstErr == .None {
+									(*state).firstErr = .Some(e)
+								}
+								lock.Unlock()
+							}
+						}
+					}
+					.None => {
+						keepGoing = false
+					}
+				}
+			}
+			true
+		}
+		tasks.Push(t)
+		w += 1
+	}
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		_ = tasks[ti].Join()
+		ti += 1
+	}
+
+	match (*state).firstErr {
+		.Some(e) => return .Err(e)
+		.None => {}
+	}
+	let out: List[R] = List[R].WithCapacity(total)
+	i = 0
+	for i < total {
+		match (*state).results[i] {
+			.Some(v) => out.Push(v)
+			.None => return .Err(err.GroveError.New(.Internal, "task.map_concurrent", "missing worker result slot"))
+		}
+		i += 1
+	}
+	.Ok(out)
+}
+
+struct CacheEntry[V] {
+	value: V
+	expiresAtNanos: I64
+	lastAccessSeq: I64
+}
+
+struct TtlCacheState[V] {
+	maxEntries: I64
+	defaultTtlNanos: I64
+	seq: I64
+	entries: Map[String, CacheEntry[V]]
+}
+
+/// Thread-safe bounded in-memory TTL/LRU cache backed by monotonic `time.NowNanos()`.
+pub struct TtlCache[V] {
+	state: ^TtlCacheState[V]
+	lock: TaskLock
+}
+
+fun TaskMsToNanosSaturated(ms: I64) -> I64 {
+	if ms <= 0 { return 0 }
+	let maxMs = 9223372036854775807 / 1_000_000
+	if ms >= maxMs { return 9223372036854775807 }
+	ms * 1_000_000
+}
+
+fun TaskAddNanosSaturated(nowNs: I64, deltaNs: I64) -> I64 {
+	if deltaNs <= 0 { return nowNs }
+	if nowNs > 9223372036854775807 - deltaNs { return 9223372036854775807 }
+	nowNs + deltaNs
+}
+
+fun TaskEvictExpiredLocked[V](st: ^TtlCacheState[V], nowNs: I64) -> I64 {
+	let expiredKeys: List[String] = []
+	for k, e in (*st).entries {
+		if e.expiresAtNanos <= nowNs {
+			expiredKeys.Push(k)
+		}
+	}
+	var i: I64 = 0
+	for i < expiredKeys.Len() {
+		_ = (*st).entries.Delete(expiredKeys[i])
+		i += 1
+	}
+	expiredKeys.Len()
+}
+
+fun TaskEvictLruOneLocked[V](st: ^TtlCacheState[V]) {
+	var oldestKey = ""
+	var oldestSeq: I64 = 9223372036854775807
+	var found = false
+	for k, e in (*st).entries {
+		if !found || e.lastAccessSeq < oldestSeq {
+			oldestKey = k
+			oldestSeq = e.lastAccessSeq
+			found = true
+		}
+	}
+	if found {
+		_ = (*st).entries.Delete(oldestKey)
+	}
+}
+
+def[V] TtlCache[V] {
+	/// Creates a new TTL/LRU cache capped at `maxEntries` (`> 0`) with `defaultTtlMs` (`> 0`).
+	pub fun New(maxEntries: I64, defaultTtlMs: I64) -> TtlCache[V] ! err.GroveError {
+		if maxEntries <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.ttl_cache", "maxEntries must be > 0"))
+		}
+		if defaultTtlMs <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.ttl_cache", "defaultTtlMs must be > 0"))
+		}
+		let map: Map[String, CacheEntry[V]] = [:]
+		.Ok(TtlCache[V]{
+			state: box TtlCacheState[V]{
+				maxEntries: maxEntries
+				defaultTtlNanos: TaskMsToNanosSaturated(defaultTtlMs)
+				seq: 0
+				entries: map
+			}
+			lock: TaskLock.New()
+		})
+	}
+
+	/// Looks up `key`, returning `.None` if absent or expired.
+	pub fun Get(self, key: String) -> ?V {
+		let now = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		let out: ?V = match (*st).entries.Get(key) {
+			.Some(e) => {
+				if e.expiresAtNanos <= now {
+					_ = (*st).entries.Delete(key)
+					.None
+				} else {
+					let nextSeq = (*st).seq + 1
+					(*st).seq = nextSeq
+					(*st).entries.Set(key, CacheEntry[V]{
+						value: e.value
+						expiresAtNanos: e.expiresAtNanos
+						lastAccessSeq: nextSeq
+					})
+					.Some(e.value)
+				}
+			}
+			.None => .None
+		}
+		self.lock.Unlock()
+		out
+	}
+
+	/// Inserts or updates `key` using the cache's default TTL.
+	pub fun Set(self, key: String, value: V) {
+		let now = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		let expires = TaskAddNanosSaturated(now, (*st).defaultTtlNanos)
+		let isExisting = (*st).entries.Has(key)
+		if !isExisting && (*st).entries.Len() >= (*st).maxEntries {
+			_ = TaskEvictExpiredLocked(st, now)
+			if (*st).entries.Len() >= (*st).maxEntries {
+				TaskEvictLruOneLocked(st)
+			}
+		}
+		let nextSeq = (*st).seq + 1
+		(*st).seq = nextSeq
+		(*st).entries.Set(key, CacheEntry[V]{ value: value; expiresAtNanos: expires; lastAccessSeq: nextSeq })
+		self.lock.Unlock()
+	}
+
+	/// Inserts or updates `key` with an explicit `ttlMs`. Non-positive `ttlMs` removes `key`.
+	pub fun SetWithTtl(self, key: String, value: V, ttlMs: I64) {
+		if ttlMs <= 0 {
+			_ = self.Delete(key)
+			return
+		}
+		let now = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		let expires = TaskAddNanosSaturated(now, TaskMsToNanosSaturated(ttlMs))
+		let isExisting = (*st).entries.Has(key)
+		if !isExisting && (*st).entries.Len() >= (*st).maxEntries {
+			_ = TaskEvictExpiredLocked(st, now)
+			if (*st).entries.Len() >= (*st).maxEntries {
+				TaskEvictLruOneLocked(st)
+			}
+		}
+		let nextSeq = (*st).seq + 1
+		(*st).seq = nextSeq
+		(*st).entries.Set(key, CacheEntry[V]{ value: value; expiresAtNanos: expires; lastAccessSeq: nextSeq })
+		self.lock.Unlock()
+	}
+
+	/// Removes `key`, returning `true` if it existed.
+	pub fun Delete(self, key: String) -> Bool {
+		self.lock.Lock()
+		let existed = (*self.state).entries.Delete(key)
+		self.lock.Unlock()
+		existed
+	}
+
+	/// Returns the number of currently stored entries (including not-yet-purged expired ones).
+	pub fun Len(self) -> I64 {
+		self.lock.Lock()
+		let n = (*self.state).entries.Len()
+		self.lock.Unlock()
+		n
+	}
+
+	/// Removes all expired entries and returns the count evicted.
+	pub fun PurgeExpired(self) -> I64 {
+		let now = time.NowNanos()
+		self.lock.Lock()
+		let removed = TaskEvictExpiredLocked(self.state, now)
+		self.lock.Unlock()
+		removed
+	}
+}
+
+/// Counting semaphore backed by a buffered `Channel[Bool]`.
+pub struct Semaphore {
+	ch: Channel[Bool]
+	permits: I64
+}
+
+def Semaphore {
+	/// Creates a semaphore initialized with `permits` (`>= 1`) available slots.
+	pub fun New(permits: I64) -> Semaphore ! err.GroveError {
+		if permits < 1 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.semaphore", "permits must be >= 1"))
+		}
+		let ch: Channel[Bool] = Channel[Bool].New(permits)
+		var i: I64 = 0
+		for i < permits {
+			_ = ch.TrySend(true)
+			i += 1
+		}
+		.Ok(Semaphore{ ch: ch; permits: permits })
+	}
+
+	/// Blocks until a permit is acquired.
+	pub fun Acquire(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	/// Attempts to acquire a permit without blocking.
+	pub fun TryAcquire(self) -> Bool {
+		let ch = self.ch
+		match ch.TryRecv() {
+			.Ok(_) => true
+			.Empty => false
+			.Closed => false
+		}
+	}
+
+	/// Releases a permit back to the semaphore (never blocks if already full).
+	pub fun Release(self) {
+		let ch = self.ch
+		_ = ch.TrySend(true)
+	}
+}

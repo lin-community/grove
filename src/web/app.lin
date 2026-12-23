@@ -489,6 +489,16 @@ def App {
 		RegisterWebRoute(var self.r, "/", pattern, "DELETE", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 
+	/// Registers a `HEAD` route handler.
+	pub fun Head(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "HEAD", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
+	}
+
+	/// Registers an `OPTIONS` route handler.
+	pub fun Options(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, "/", pattern, "OPTIONS", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
+	}
+
 	/// Mounts a static directory at `urlPrefix`, serving files under `rootDir` for `GET`/`HEAD`.
 	///
 	/// Returns `.Err(.InvalidConfig)` for malformed prefixes or a symlinked/non-directory
@@ -684,5 +694,15 @@ def Group {
 	/// Registers a `DELETE` route handler inside this group.
 	pub fun Delete(var self, pattern: String, h: Handler) {
 		RegisterWebRoute(var self.r, self.prefix, pattern, "DELETE", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
+	}
+
+	/// Registers a `HEAD` route handler inside this group.
+	pub fun Head(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "HEAD", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
+	}
+
+	/// Registers an `OPTIONS` route handler inside this group.
+	pub fun Options(var self, pattern: String, h: Handler) {
+		RegisterWebRoute(var self.r, self.prefix, pattern, "OPTIONS", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, h)
 	}
 }

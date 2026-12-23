@@ -12,7 +12,7 @@
       "nav.api": "API Docs",
       "nav.footer": "Footer",
       "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, command-line tools, and image pipelines with 14 pure Lin modules. Import only what you need.",
+      "hero.lead": "Build web services, command-line tools, and image pipelines with 20 pure Lin modules. Import only what you need.",
       "hero.ctaApi": "API reference",
       "hero.copy": "Copy install command",
       "fact.ffi": "Zero FFI",
@@ -84,7 +84,7 @@
       "nav.api": "API 文档",
       "nav.footer": "页脚",
       "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n14 个模块按需导入，独立于编译器发布。",
+      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n20 个模块按需导入，独立于编译器发布。",
       "hero.ctaApi": "查看 API 文档",
       "hero.copy": "复制安装命令",
       "fact.ffi": "零 FFI",
@@ -246,6 +246,48 @@
       en: "Handle errors across modules with a shared type and operation context.",
       zh: "统一错误类型，保留失败操作的上下文。",
       kw: "error result kind wrap diagnostics 错误 处理 tostring context 诊断 类型"
+    },
+    {
+      id: "desktop", cat: "cat.web",
+      icon: "M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm4 16h8m-4-3v3",
+      en: "Pure-Lin desktop shell core with fail-closed capabilities, launch token, and WebView IPC bridge.",
+      zh: "纯 Lin 桌面壳核心：默认零信任能力授权、启动令牌与 WebView IPC 桥接。",
+      kw: "desktop webview tauri ipc bridge capability token loopback 桌面 桥接 能力 令牌"
+    },
+    {
+      id: "fs", cat: "cat.app",
+      icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z",
+      en: "Atomic writes, symlink-safe WalkDir/CopyDir, DP GlobMatch, and temp dirs.",
+      zh: "原子写、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。",
+      kw: "fs file atomic rename walkdir copydir glob tempdir 文件 原子写 遍历 拷贝 临时目录"
+    },
+    {
+      id: "task", cat: "cat.app",
+      icon: "M12 2v4m0 12v4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M2 12h4m12 0h4M4.9 19.1l2.8-2.8m8.6-8.6 2.8-2.8",
+      en: "Bounded MapConcurrent pool, backoff Retry, monotonic TTL/LRU cache, and Semaphore.",
+      zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存与信号量。",
+      kw: "task concurrent map retry backoff ttl cache lru semaphore 并发 重试 缓存 信号量"
+    },
+    {
+      id: "csv", cat: "cat.media",
+      icon: "M3 5h18v14H3V5Zm0 5h18M3 14h18M9 5v14m6-14v14",
+      en: "Strict RFC 4180 CSV and TSV parsing, records mapping, and safe encoding.",
+      zh: "严格 RFC 4180 CSV/TSV 解析、表头映射与安全编码。",
+      kw: "csv tsv rfc4180 parse encode records delimiter 表格 解析 编码"
+    },
+    {
+      id: "validate", cat: "cat.media",
+      icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
+      en: "Validate emails/URLs/IPs, sanitize filenames, convert cases, and mask secrets.",
+      zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感信息脱敏。",
+      kw: "validate email url ipv4 ipv6 sanitize filename slug camel snake kebab mask 校验 脱敏 文件名"
+    },
+    {
+      id: "id", cat: "cat.sec",
+      icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3 9h6m-3-3v6",
+      en: "Monotonic CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and secure tokens.",
+      zh: "基于 OS CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。",
+      kw: "id uuid uuidv7 uuidv4 ulid nanoid token csprng monotonic 唯一标识 令牌"
     }
   ];
 

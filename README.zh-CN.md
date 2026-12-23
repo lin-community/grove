@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.3.0` — 14 个子模块全部实现（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。本版本包含完整的 `0.3.0` API 集合（日志、Web 框架、Keep-Alive 连接池、图像文字/TrueType、Dogfood 精修）。
+> 状态：`0.3.3` — **20 模块永久封盘**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。直接依赖严格保持 **16 个（+0）**。
 
 ## 安装
 
@@ -12,7 +12,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.3.0"
+"lin-community/grove" = ">=0.3.3"
 ```
 
 ## 模块
@@ -35,7 +35,13 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2、Ed25519 签名与严格 hex 助手（`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`） |
 | `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收 |
 | `grove.log` | 零外部依赖结构化日志：`Logger`/`Level`/`Field`/`LogOptions`，Pretty 终端输出（紧凑时间戳、固定 5 字符语义徽章、柔和 `key=value`、`NO_COLOR` 对齐）与严格 NDJSON，不可变 `With`，8 协程安全 |
-| `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架：`App`/`Group`/`Context`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`）、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
+| `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架：`App`/`Group`/`Context`、`HEAD`/`OPTIONS`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`、`Gzip`、`BearerAuth`、`BasicAuth`、有界 `RateLimit`）、`HealthHandler`、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
+| `grove.fs` | 纯 Sans-IO DP `GlobMatch`（无 ReDoS）+ `HAS_FS` `WriteAtomic`/`WriteTextAtomic`（C13）、防符号链接环 `WalkDir`/`CopyDir` 与幂等 `TempDir` |
+| `grove.id` | OS CSPRNG 单调 `UuidV7`、`UuidV4`、`Ulid`、拒绝采样无偏 `NanoId`/`NanoIdWithAlphabet`、`SecureToken` 与 `@NoGC` `IsValidUuid`/`IsValidUlid` |
+| `grove.csv` | 纯 Sans-IO 严格 RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
+| `grove.task` | 固定 worker 池 `MapConcurrent`、无锁退避 `Retry`、单调时钟 `TtlCache[V]`（LRU + 过期）与计数 `Semaphore` |
+| `grove.desktop` | 100% 纯 Lin 桌面壳核心：默认零信任 `Capability`、256-bit `LaunchToken`、环回 Host/Origin 校验、`WebViewDriver` trait、`DesktopApp`、`MockWebViewDriver` |
+| `grove.validate` | 纯 Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换与 `MaskEmail`/`MaskPhone`/`MaskSecret` |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
@@ -49,15 +55,16 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 - **基座加固**：`grove.archive` 内置纯 Lin ZIP EOCD/Central Directory/Local Header 读写（复用 `gzip` + `std.hash.Crc32` + `core.bits`），彻底移除 `lin-community/zip` 依赖；`PackDir` 通过 `fs.Lstat`/`fs.ReadLink` 对真实文件/目录符号链接与符号链接根目录返回 `.Unsupported`。`grove.config` JSON 切换严格 `std.json`。`grove.http` 严格 JSON 取代旧 YAML 桥接。
 - **性能基准锁**：9 个测试专用 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`、`log`、`http`、`web`）——见[性能基线](#性能基线)。
 
-## `0.3.2` 预览更新（`main` 开发中）
+## 0.3.3 更新亮点（20 模块永久封盘，+0 外部依赖）
 
-- **严格类型化请求参数解析（`grove.web`）**：新增 `Context.ParamIntStrict`、`Context.QueryIntStrict`、`Context.QueryIntOr`、`Context.QueryBoolOr`，严格十进制 `I64` 与精确 `"true"`/`"1"`、`"false"`/`"0"` 解析，绝不静默 Trim 或在非法/溢出值时静默回退（统一返 `.Err(.InvalidInput)` → `400`）。
-- **弱 `ETag`/`304 Not Modified` 与单段字节 `Range`（`206`/`416`）（`grove.web`）**：新增 `ByteRangeResult` 与 `ParseSingleByteRange(header, totalLen)`，应用于 `Static`、`StaticSpa` 与 `SendFile`（所有 `fs.Lstat` 符号链接/路径穿越与大小上限检查均严格前置）。统一输出 `Accept-Ranges: bytes` 与确定性弱 `ETag`（`W/"<len>-<fnv64hex>"`）；支持 `If-None-Match`（单值、逗号多值、`*`）→ `304`、单段 `Range`（`bytes=start-end`、`bytes=start-`、`bytes=-suffix`）→ `206`、越界/空文件 → `416`，多段或畸形头按 RFC 9110 回退完整 `200 OK`。
-- **零胶水 SSE 追加（`grove.web`）**：新增 `AppendSseEvent(var sb, ev)`，使用 `AppendSlice`/`AppendI64` 直接写入调用方 `StringBuilder`（报错时原子不改动 `sb`），`FormatSseEvent` 与 `Context.SseResponse` 统一委托于此。
-- **定向内存分配与性能优化（零 `unsafe`）**：
-  - `grove.limits.ReadFileBounded`：按文件长度预分配并直读入 `out`（每次真实读取仍严格执行 `maxBytes` 防护），`BenchWebStaticFileServe` 分配从 `70.3 KB` → `6.0 KB`（下降 `11.7×`，提速 `2.2×`）。
-  - `grove.http.ParseSseStream`：改为 `raw.Bytes()` 单遍字节游标扫描（兼容 `\r\n`/`\n`/`\r` 与 UTF-8 BOM），`BenchFormatParseSse100` 从 `1.8 ms / 99.9 KB / 1,020 allocs` → `317.7 us / 25.8 KB / 111 allocs`（提速 `5.7×`，分配次数降 `9.2×`）。
-  - `grove.img.ImgDrawText`：单次调用栈内建局部 `Map[U32, CachedGlyph]` 字形栅格缓存（零全局可变状态、`--race` 安全），`BenchDrawTextTrueType512` 从 `13.5 ms` → `7.3 ms`（提速 `1.85×`，逐像素完全一致）。
+- **6 个零依赖新子模块**：`grove.fs`（DP `GlobMatch`、`WriteAtomic`/`WriteTextAtomic`、`WalkDir`、`CopyDir`、`TempDir`）、`grove.id`（单调 CSPRNG `UuidV7`、`UuidV4`、`Ulid`、无偏 `NanoId`、`SecureToken`、`@NoGC` 校验器）、`grove.csv`（严格 RFC 4180 `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto`）、`grove.task`（`MapConcurrent`、无锁 `Retry`、单调 `TtlCache[V]`、`Semaphore`）、`grove.desktop`（100% 纯 Lin 零信任能力壳、256-bit `LaunchToken`、环回 Host/Origin 防重绑定/CSRF、`WebViewDriver`、`MockWebViewDriver`）与 `grove.validate`（格式校验、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换、敏感脱敏）。
+- **5 个既有模块增强（+0 依赖）**：
+  - `grove.web`：`Head`/`Options`、`GzipMiddleware`、`BearerAuthMiddleware`、`BasicAuthMiddleware`、`RateLimitOptions`/`RateLimitMiddleware`（默认 `trustProxyHeaders: false`）、`HealthHandler`。
+  - `grove.http`：`Client.Head`、O(1) 32 KiB 流式 `Client.DownloadToFile`、`ClientOptions.proxyUrl`/`useEnvProxy`（`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`、HTTPS `CONNECT` TLS 隧道、`Proxy-Authorization` 隔离、池键哈希代理凭证）。
+  - `grove.crypto`：`HashPassword`/`VerifyPassword`（PBKDF2-HMAC-SHA256 `>=10k`）、`Base64*` 薄包装、严格算法锁定 `JwtSignHs256`/`JwtVerifyHs256`/`JwtSignEdDsa`/`JwtVerifyEdDsa`。
+  - `grove.datetime`：RFC 9110 `DateTime.FormatHttpDate`/`ParseHttpDate`、`FormatDurationHuman`。
+  - `grove.cli`：`TreeNode`/`RenderTree`（兼容 `NO_COLOR`）、`CompletionShell`/`GenerateCompletion`。
+- **0.3.2 既有亮点**：严格 `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`、弱 `ETag`/`304`、单段 `Range` `206`/`416`、零胶水 `AppendSseEvent`、预分配 `ReadFileBounded`、字节游标 `ParseSseStream` 与局部字形栅格缓存。
 
 ```lin
 import grove.err
@@ -418,6 +425,17 @@ done
 | `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **提速 5.7×，B/op 降 3.9×，allocs 降 9.2×**（`AppendSseEvent` + 单遍字节游标 `ParseSseStream`） |
 | `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **提速 1.85×（-46%），减少 78 次分配**（调用局部 `Map[U32, CachedGlyph]`，逐像素一致） |
 | `BenchWebRangeAndEtag304` | `web` | —（0.3.2 新增） | **271.2 us / 18.5 KB / 102** | 4 KiB 静态文件 `304 Not Modified` + `206 Partial Content` 往返 |
+
+### `0.3.3` 新增子模块基准实测（Lin 0.20.2，`aarch64-macos`，`--samples 5 --time 200ms`）
+
+| 基准 | 模块 | 中位数 | B/op | allocs/op | 说明 |
+| :--- | :--- | ---: | ---: | ---: | :--- |
+| `BenchFsGlobMatch1k` | `fs` | 11.3 ms | 804.6 KB | 7500 | 1,000 次非递归 DP Glob 匹配 |
+| `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG 单调 RFC 9562 UUIDv7 |
+| `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 行带引号 RFC 4180 解析（4.1 MB/s） |
+| `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | 单调时钟 `TtlCache.Get` 命中 |
+| `BenchDesktopInvokeDispatch` | `desktop` | 3.8 us | **0 B** | **0** | 常量时间令牌 + Host/Origin + P8 分发 |
+| `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 次文件名清洗 + 命名转换 |
 
 零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。
 

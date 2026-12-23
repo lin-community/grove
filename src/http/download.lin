@@ -1,0 +1,363 @@
+//! O(1) memory 32 KiB streaming `Client.DownloadToFile` for `grove.http`.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_FS)
+
+import bytes as byteutil
+import grove.err
+import std.encoding
+import std.fs
+import std.path
+import std.rand
+import std.strings
+import url
+
+fun DownloadRandomSuffix() -> String ! err.GroveError {
+	let bs = match rand.RandomBytes(10) {
+		.Ok(b) => b
+		.Err(e) => return .Err(err.GroveError.New(.Io, "http.download", e.ToString()))
+	}
+	.Ok(encoding.HexEncode(bs.AsSlice()))
+}
+
+fun WriteSliceAllToFile(var file: fs.File, data: Slice[U8]) -> Unit ! err.GroveError {
+	var off: I64 = 0
+	for off < data.Len() {
+		match file.Write(data[off..data.Len()]) {
+			.Ok(w) => {
+				if w <= 0 {
+					return .Err(err.GroveError.New(.Io, "http.download", "short write to temp file"))
+				}
+				off += w
+			}
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				return .Err(err.GroveError.New(.Io, "http.download", e.ToString()))
+			}
+		}
+	}
+	.Ok(.())
+}
+
+/// Streams a `GET` response body directly to `destPath` using a 32 KiB O(1) buffer,
+/// enforcing `maxBytes` during read, deleting the temporary file on error/overflow,
+/// and atomically replacing `destPath` via `Sync()` -> `Close()` -> `fs.Rename`.
+fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes: I64) -> I64 ! err.GroveError {
+	if destPath.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.download", "destPath must not be empty"))
+	}
+	if maxBytes < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.download", "maxBytes must be >= 0"))
+	}
+	let p = path.Path.New(destPath)
+	let dir = p.Dir().AsString()
+	let base = p.Base()
+	if base.Len() == 0 || base == "." || base == ".." || base == "/" {
+		return .Err(err.GroveError.New(.InvalidInput, "http.download", "invalid destPath"))
+	}
+	var currentUrl = try ParseOrResolveUrl(client.opts, rawUrl)
+	let ioTimeoutMs = client.opts.ioTimeoutMs
+	let connectTimeoutMs = client.opts.connectTimeoutMs
+	var redirects: I64 = 0
+
+	for true {
+		let proxyOpt = try ResolveProxyForTarget(currentUrl, client.opts)
+		let usePlainProxy = match proxyOpt {
+			.Some(_) => currentUrl.scheme == "http"
+			.None => false
+		}
+		var outgoing = Headers.New()
+		outgoing.Set("Host", currentUrl.HostPort())
+		if client.opts.userAgent.Len() > 0 {
+			outgoing.Set("User-Agent", client.opts.userAgent)
+		}
+		outgoing.Set("Connection", "close")
+		let targetUri = if usePlainProxy { currentUrl.ToString() } else { currentUrl.RequestUri() }
+		match proxyOpt {
+			.Some(px) => {
+				if usePlainProxy && px.authHeader.Len() > 0 {
+					outgoing.Set("Proxy-Authorization", px.authHeader)
+				}
+			}
+			.None => {}
+		}
+
+		let conn0 = match proxyOpt {
+			.Some(px) => {
+				if currentUrl.scheme == "https" {
+					try ConnectHttpsViaProxy(px, currentUrl, client.opts, ioTimeoutMs, connectTimeoutMs)
+				} else {
+					let tcp = try DialProxyTcp(px, ioTimeoutMs, connectTimeoutMs)
+					HttpConn.Plain(tcp)
+				}
+			}
+			.None => try ConnectHttp(currentUrl, client.opts, ioTimeoutMs, connectTimeoutMs)
+		}
+		let conn = box conn0
+		let emptyBody: List[U8] = []
+		match SendHttpRequest(conn, "GET", targetUri, outgoing, emptyBody) {
+			.Ok(_) => {}
+			.Err(e) => {
+				ConnClose(conn)
+				return .Err(e)
+			}
+		}
+
+		// Read headers (bounded by maxHeaderBytes).
+		let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
+		let hbuf: List[U8] = []
+		var headerEnd: I64 = -1
+		for true {
+			let prevLen = hbuf.Len()
+			let chunk = match ConnReadChunk(conn, 16384) {
+				.Ok(c) => c
+				.Err(e) => {
+					ConnClose(conn)
+					return .Err(e)
+				}
+			}
+			if chunk.Len() == 0 {
+				ConnClose(conn)
+				return .Err(err.GroveError.New(.Http, "http.download", "truncated response headers"))
+			}
+			hbuf.AppendAll(chunk)
+			let scanFrom = if prevLen >= 3 { prevLen - 3 } else { 0 }
+			let idx = byteutil.FindBytesFrom(hbuf, delim, scanFrom)
+			if idx >= 0 {
+				if idx + 4 > client.opts.maxHeaderBytes {
+					ConnClose(conn)
+					return .Err(err.GroveError.New(.LimitExceeded, "http.download", "response headers exceed limit"))
+				}
+				headerEnd = idx
+				break
+			}
+			if hbuf.Len() >= client.opts.maxHeaderBytes {
+				ConnClose(conn)
+				return .Err(err.GroveError.New(.LimitExceeded, "http.download", "response headers exceed limit"))
+			}
+		}
+
+		let headText = byteutil.ToStringBytesRange(hbuf, 0, headerEnd)
+		let lines = headText.Split("\r\n")
+		if lines.Len() == 0 {
+			ConnClose(conn)
+			return .Err(err.GroveError.New(.Http, "http.download", "missing status line"))
+		}
+		let sp = lines[0].IndexOf(" ") ?? -1
+		if sp <= 0 || sp + 4 > lines[0].Len() {
+			ConnClose(conn)
+			return .Err(err.GroveError.New(.Http, "http.download", "malformed status line"))
+		}
+		let status = match I64.Parse(lines[0].Slice(sp + 1, sp + 4)) {
+			.Some(s) => s
+			.None => {
+				ConnClose(conn)
+				return .Err(err.GroveError.New(.Http, "http.download", "invalid status code"))
+			}
+		}
+		var headers = Headers.New()
+		var li: I64 = 1
+		for li < lines.Len() {
+			let line = lines[li]
+			if line.Len() > 0 {
+				let colon = line.IndexOf(":") ?? -1
+				if colon > 0 {
+					let k = line.Slice(0, colon)
+					let v = line.Slice(colon + 1, line.Len()).Trim()
+					headers.Add(k, v)
+				}
+			}
+			li += 1
+		}
+
+		let locOpt = headers.Get("Location")
+		if client.opts.followRedirects && IsRedirectStatus(status) && locOpt != .None {
+			ConnClose(conn)
+			if redirects >= client.opts.maxRedirects {
+				return .Err(err.GroveError.New(.Http, "http.redirect", "maximum redirects exceeded"))
+			}
+			let ref = match url.Parse(locOpt ?? "") {
+				.Ok(u) => u
+				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location: " + e))
+			}
+			let nextUrl = currentUrl.Resolve(ref)
+			if nextUrl.scheme != "http" && nextUrl.scheme != "https" || nextUrl.host.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "http.redirect", "invalid redirect target"))
+			}
+			currentUrl = nextUrl
+			redirects += 1
+			continue
+		}
+
+		if status < 200 || status >= 300 {
+			ConnClose(conn)
+			return .Err(err.GroveError.New(.Http, "http.download", "HTTP download failed with status " + status.ToString()))
+		}
+
+		let initial = byteutil.SliceBytes(hbuf, headerEnd + 4, hbuf.Len())
+		let clOpt = match ParseContentLength(headers) {
+			.Ok(v) => v
+			.Err(e) => {
+				ConnClose(conn)
+				return .Err(e)
+			}
+		}
+		match clOpt {
+			.Some(cl) => {
+				if cl > maxBytes {
+					ConnClose(conn)
+					return .Err(err.GroveError.New(.LimitExceeded, "http.download", "Content-Length exceeds maxBytes"))
+				}
+			}
+			.None => {}
+		}
+
+		let suffix = match DownloadRandomSuffix() {
+			.Ok(s) => s
+			.Err(e) => {
+				ConnClose(conn)
+				return .Err(e)
+			}
+		}
+		let tmpPath = if dir.Len() == 0 || dir == "." { "." + base + ".tmp." + suffix } else { path.Path.New(dir).Join("." + base + ".tmp." + suffix).AsString() }
+		var tmpFile = match fs.File.Create(tmpPath) {
+			.Ok(f) => f
+			.Err(e) => {
+				ConnClose(conn)
+				return .Err(err.GroveError.New(.Io, "http.download", e.ToString()))
+			}
+		}
+
+		var totalWritten: I64 = 0
+		var streamErr: ?err.GroveError = .None
+		let te = headers.Get("Transfer-Encoding")
+		match te {
+			.Some(teVal) => {
+				if byteutil.AsciiLower(teVal.Trim()) != "chunked" {
+					streamErr = .Some(err.GroveError.New(.Http, "http.download", "unsupported Transfer-Encoding"))
+				} else {
+					let extra = box false
+					match ReadChunkedBody(conn, initial, maxBytes, client.opts.maxHeaderBytes, extra) {
+						.Ok(decoded) => {
+							match WriteSliceAllToFile(var tmpFile, decoded.AsSlice()) {
+								.Ok(_) => {
+									totalWritten = decoded.Len()
+								}
+								.Err(e) => {
+									streamErr = .Some(e)
+								}
+							}
+						}
+						.Err(e) => {
+							streamErr = .Some(e)
+						}
+					}
+				}
+			}
+			.None => {
+				if initial.Len() > 0 {
+					let take = match clOpt {
+						.Some(cl) => if initial.Len() > cl { cl } else { initial.Len() }
+						.None => initial.Len()
+					}
+					if take > maxBytes {
+						streamErr = .Some(err.GroveError.New(.LimitExceeded, "http.download", "download exceeds maxBytes"))
+					} else if take > 0 {
+						match WriteSliceAllToFile(var tmpFile, initial.AsSlice()[0..take]) {
+							.Ok(_) => {
+								totalWritten += take
+							}
+							.Err(e) => {
+								streamErr = .Some(e)
+							}
+						}
+					}
+				}
+				if streamErr == .None {
+					for true {
+						match clOpt {
+							.Some(cl) => {
+								if totalWritten >= cl { break }
+							}
+							.None => {}
+						}
+						let remaining = match clOpt {
+							.Some(cl) => {
+								let r = cl - totalWritten
+								if r > 32768 {
+									32768
+								} else {
+									r
+								}
+							}
+							.None => {
+								let r = maxBytes - totalWritten
+								if r >= 32768 {
+									32768
+								} else {
+									r + 1
+								}
+							}
+						}
+						let chunk = match ConnReadChunk(conn, remaining) {
+							.Ok(c) => c
+							.Err(e) => {
+								streamErr = .Some(e)
+								break
+							}
+						}
+						if chunk.Len() == 0 {
+							match clOpt {
+								.Some(cl) => {
+									if totalWritten < cl {
+										streamErr = .Some(err.GroveError.New(.Http, "http.download", "truncated response body"))
+									}
+								}
+								.None => {}
+							}
+							break
+						}
+						if chunk.Len() > maxBytes - totalWritten {
+							streamErr = .Some(err.GroveError.New(.LimitExceeded, "http.download", "download exceeds maxBytes"))
+							break
+						}
+						match WriteSliceAllToFile(var tmpFile, chunk.AsSlice()) {
+							.Ok(_) => {
+								totalWritten += chunk.Len()
+							}
+							.Err(e) => {
+								streamErr = .Some(e)
+								break
+							}
+						}
+					}
+				}
+			}
+		}
+
+		ConnClose(conn)
+		if streamErr == .None {
+			match tmpFile.Sync() {
+				.Ok(_) => {}
+				.Err(e) => {
+					streamErr = .Some(err.GroveError.New(.Io, "http.download", e.ToString()))
+				}
+			}
+		}
+		tmpFile.Close()
+		match streamErr {
+			.Some(e) => {
+				_ = fs.Remove(tmpPath)
+				return .Err(e)
+			}
+			.None => {}
+		}
+		match fs.Rename(tmpPath, destPath) {
+			.Ok(_) => return .Ok(totalWritten)
+			.Err(e) => {
+				_ = fs.Remove(tmpPath)
+				return .Err(err.GroveError.New(.Io, "http.download", e.ToString()))
+			}
+		}
+	}
+	.Err(err.GroveError.New(.Internal, "http.download", "unreachable"))
+}
