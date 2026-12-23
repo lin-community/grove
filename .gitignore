@@ -1,4 +1,5 @@
 .lin/
+_site/
 *.exe
 *.out
 *.dll

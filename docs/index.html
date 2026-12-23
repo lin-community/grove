@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Grove __GROVE_VERSION__ — Pure-Lin Standard Extension Kit</title>
+<meta name="description" content="Pure-Lin batteries-included standard extension kit: 14 cohesive modules for web, HTTP/TLS, structured logging, config, CLI, image canvas, crypto, archive, HTML, templates, datetime, and testing. Zero FFI.">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Cdefs%3E%3ClinearGradient id='v' x1='14' y1='10' x2='26' y2='54' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%2329A8FF'/%3E%3Cstop offset='100%25' stop-color='%23007ACC'/%3E%3C/linearGradient%3E%3ClinearGradient id='h' x1='30' y1='48' x2='50' y2='48' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%23005A9E'/%3E%3Cstop offset='100%25' stop-color='%2306B6D4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='14' y='10' width='12' height='44' rx='2' fill='url(%23v)'/%3E%3Crect x='30' y='42' width='20' height='12' rx='2' fill='url(%23h)'/%3E%3C/svg%3E">
+<script>try { document.documentElement.dataset.theme = localStorage.getItem('lin-doc-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch {}</script>
+<link rel="stylesheet" href="index.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="#top" aria-label="Grove Home">
+      <svg class="brand-logo" viewBox="0 0 64 64" width="28" height="28" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="groveLogoV" x1="14" y1="10" x2="26" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#29A8FF"/>
+            <stop offset="100%" stop-color="#007ACC"/>
+          </linearGradient>
+          <linearGradient id="groveLogoH" x1="30" y1="48" x2="50" y2="48" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#005A9E"/>
+            <stop offset="100%" stop-color="#06B6D4"/>
+          </linearGradient>
+        </defs>
+        <rect x="14" y="10" width="12" height="44" rx="2" fill="url(#groveLogoV)"/>
+        <rect x="30" y="42" width="20" height="12" rx="2" fill="url(#groveLogoH)"/>
+      </svg>
+      <span class="brand-name">Grove</span>
+      <span class="ver-pill">__GROVE_VERSION__</span>
+    </a>
+
+    <nav class="main-nav" id="mainNav" aria-label="Primary">
+      <a href="#modules" data-i18n="nav.modules">Modules</a>
+      <a href="#recipes" data-i18n="nav.recipes">Recipes</a>
+      <a href="#bench" data-i18n="nav.bench">Benchmarks</a>
+      <a href="./api/" data-i18n="nav.api">API Docs</a>
+      <a href="./llms.txt">llms.txt</a>
+    </nav>
+
+    <div class="header-actions">
+      <button class="pill-btn" id="langBtn" type="button" aria-label="Switch language">中文</button>
+      <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle color theme"></button>
+      <a class="icon-btn" href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository" title="GitHub">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+        </svg>
+      </a>
+      <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="mobileNav">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="3" y1="6" x2="21" y2="6"/>
+          <line x1="3" y1="12" x2="21" y2="12"/>
+          <line x1="3" y1="18" x2="21" y2="18"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <nav class="mobile-nav" id="mobileNav" hidden aria-label="Mobile Navigation">
+    <a href="#modules" data-i18n="nav.modules">Modules</a>
+    <a href="#recipes" data-i18n="nav.recipes">Recipes</a>
+    <a href="#bench" data-i18n="nav.bench">Benchmarks</a>
+    <a href="./api/" data-i18n="nav.api">API Docs</a>
+    <a href="./llms.txt">llms.txt</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="container hero-inner">
+      <div class="eyebrow">
+        <span class="eyebrow-dot" aria-hidden="true"></span>
+        <span data-i18n="hero.eyebrow">Pure-Lin Standard Extension Kit · v__GROVE_VERSION__</span>
+      </div>
+      <h1 class="hero-title" data-i18n="hero.title">Batteries included for Lin.</h1>
+      <p class="hero-lead" data-i18n="hero.lead">
+        14 cohesive pure-Lin modules for web services, HTTP/TLS Keep-Alive clients, structured logging, unified config, CLI UI, zero-copy image canvas, crypto, archives, HTML, templates, datetime, and testing — built on one error model and safe default limits.
+      </p>
+
+      <div class="install-row">
+        <div class="install-box">
+          <span class="install-prompt" aria-hidden="true">$</span>
+          <code id="installCmd">lin add lin-community/grove</code>
+          <button class="copy-inline" type="button" data-copy="lin add lin-community/grove" data-i18n="btn.copy">Copy</button>
+        </div>
+      </div>
+
+      <div class="cta-row">
+        <a class="btn btn-primary" href="./api/" data-i18n="hero.ctaApi">Browse API Docs</a>
+        <button class="btn btn-secondary" type="button" data-copy="https://lin-community.github.io/grove/llms.txt" data-i18n="hero.ctaLlms">Copy llms.txt URL</button>
+        <a class="btn btn-ghost" href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer" data-i18n="hero.ctaGithub">GitHub Source</a>
+      </div>
+
+      <dl class="facts-grid">
+        <div class="fact-card">
+          <dt class="fact-value">14</dt>
+          <dd class="fact-label" data-i18n="fact.modules">Pure Lin Modules</dd>
+        </div>
+        <div class="fact-card">
+          <dt class="fact-value">0 FFI</dt>
+          <dd class="fact-label" data-i18n="fact.ffi">No C / Subprocess Deps</dd>
+        </div>
+        <div class="fact-card">
+          <dt class="fact-value">Lin &gt;= 0.20.0</dt>
+          <dd class="fact-label" data-i18n="fact.lin">Verified on 0.20.2</dd>
+        </div>
+        <div class="fact-card">
+          <dt class="fact-value">Apache-2.0</dt>
+          <dd class="fact-label" data-i18n="fact.license">Permissive License</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="section" id="modules">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title" data-i18n="modules.title">14 Cohesive Modules</h2>
+          <p class="section-sub" data-i18n="modules.sub">Import only the submodules you need. Every card links straight to the generated Lin API reference.</p>
+        </div>
+        <div class="search-wrap">
+          <svg class="search-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+          <input id="moduleSearch" class="search-input" type="search" autocomplete="off" spellcheck="false" placeholder="Filter modules or symbols (e.g. web, TLS, canvas, 日志)..." data-i18n-placeholder="modules.searchPlaceholder" aria-label="Filter modules">
+          <span class="search-count" id="moduleCount">14 / 14</span>
+        </div>
+      </div>
+
+      <div class="modules-grid" id="modulesGrid"></div>
+      <div class="empty-state" id="modulesEmpty" hidden>
+        <p data-i18n="modules.empty">No modules match your filter.</p>
+        <button class="btn btn-secondary btn-sm" id="clearSearchBtn" type="button" data-i18n="modules.clear">Reset filter</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="recipes">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title" data-i18n="recipes.title">Real-World Recipes</h2>
+          <p class="section-sub" data-i18n="recipes.sub">Five compact, compiler-verified Lin 0.20.2 snippets matching grove __GROVE_VERSION__ exports verbatim.</p>
+        </div>
+      </div>
+
+      <div class="recipe-shell">
+        <div class="recipe-tabs" id="recipeTabs" role="tablist" aria-label="Code recipes"></div>
+        <div class="recipe-bar">
+          <div class="recipe-meta">
+            <span class="recipe-mod-badge" id="recipeModBadge">grove.web</span>
+            <span class="recipe-desc" id="recipeDesc">Routes, middleware chain, strict JSON, and zero-port App.Dispatch.</span>
+          </div>
+          <div class="recipe-actions">
+            <a class="btn-link" id="recipeApiLink" href="./api/grove.web.html" data-i18n="recipes.viewApi">Module API &rarr;</a>
+            <button class="copy-inline" id="recipeCopyBtn" type="button" data-i18n="btn.copy">Copy</button>
+          </div>
+        </div>
+        <pre class="code-block"><code id="recipeCode">import grove.err
+import grove.log
+import grove.web
+import std.json
+
+pub fun Main() -&gt; I64 ! err.GroveError {
+	let logger = try log.Logger.New(log.LogOptions.Json())
+	var app = try web.App.NewWith(web.ServerOptions{ addr: "127.0.0.1:0" })
+	app.Use(web.RequestIdMiddleware())
+	app.Use(web.SecurityHeadersMiddleware())
+	app.Use(web.AccessLogMiddleware(logger))
+	app.Get("/health", (ctx: ^web.Context) =&gt; {
+		let body: Map[String, json.JsonValue] = [:]
+		body.Set("status", json.JsonValue.Str("ok"))
+		ctx.Json(200, json.JsonValue.Obj(body))
+		.Ok(.())
+	})
+	let resp = app.Dispatch(web.TestRequest{ method: "GET"; path: "/health" })
+	Println(resp.status.ToString() + " " + resp.Text())
+	.Ok(0)
+}</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="bench">
+    <div class="container">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title" data-i18n="bench.title">Performance Baselines</h2>
+          <p class="section-sub" data-i18n="bench.sub">Measured directly on official Lin 0.20.2 (aarch64-macos, --samples 5 --time 200ms) across Grove's 9 @Bench suites.</p>
+        </div>
+      </div>
+
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="kpi-kicker">BenchCanvas200Shapes512</div>
+          <div class="kpi-num">0 B<span class="kpi-unit">/op</span></div>
+          <div class="kpi-note" data-i18n="bench.kpi1">In-place RGBA8 Canvas batch drawing (0 allocs/op)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-kicker">BenchLogDisabledLevelFastPath</div>
+          <div class="kpi-num">27.6–31.4<span class="kpi-unit"> ns</span></div>
+          <div class="kpi-note" data-i18n="bench.kpi2">Disabled log level short-circuit (0 B / 0 allocs)</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-kicker">HTTPS Keep-Alive Pool</div>
+          <div class="kpi-num">~30&times;<span class="kpi-unit"> faster</span></div>
+          <div class="kpi-note" data-i18n="bench.kpi3">0.48–0.66 ms reused TLS 1.3 vs 16.7–22.5 ms fresh</div>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="bench-table">
+          <thead>
+            <tr>
+              <th scope="col" data-i18n="bench.colName">Benchmark</th>
+              <th scope="col" data-i18n="bench.colMod">Module</th>
+              <th scope="col" class="num" data-i18n="bench.colMedian">Median</th>
+              <th scope="col" class="num">B/op</th>
+              <th scope="col" class="num">allocs/op</th>
+              <th scope="col" data-i18n="bench.colNotes">Notes</th>
+            </tr>
+          </thead>
+          <tbody id="benchBody">
+            <tr class="bench-highlight">
+              <td><code>BenchLogDisabledLevelFastPath</code></td>
+              <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+              <td class="num">27.6–31.4 ns</td>
+              <td class="num good">0 B</td>
+              <td class="num good">0</td>
+              <td data-i18n="bench.n1">Disabled level short-circuit (&lt;50 ns target)</td>
+            </tr>
+            <tr>
+              <td><code>BenchLogPrettyStructured</code></td>
+              <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+              <td class="num">5.3 us</td>
+              <td class="num">223–225 B</td>
+              <td class="num">2</td>
+              <td data-i18n="bench.n2">Pretty terminal output, color on, 5 fields</td>
+            </tr>
+            <tr>
+              <td><code>BenchLogJsonStructured</code></td>
+              <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+              <td class="num">4.3–5.1 us</td>
+              <td class="num">224 B</td>
+              <td class="num">2</td>
+              <td data-i18n="bench.n3">Strict NDJSON with prebuilt fields</td>
+            </tr>
+            <tr>
+              <td><code>BenchRotatingLogWrite</code></td>
+              <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+              <td class="num">896.0 us</td>
+              <td class="num">1.1 KB</td>
+              <td class="num">17</td>
+              <td data-i18n="bench.n4">Locked write + Sync() + 64 KiB rotation</td>
+            </tr>
+            <tr>
+              <td><code>BenchWebDispatchJsonRoute</code></td>
+              <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+              <td class="num">14.0 us</td>
+              <td class="num">2.3 KB</td>
+              <td class="num">20</td>
+              <td data-i18n="bench.n5">Zero-port App.Dispatch JSON route</td>
+            </tr>
+            <tr>
+              <td><code>BenchWebMiddlewareChain</code></td>
+              <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+              <td class="num">27.2 us</td>
+              <td class="num">3.2 KB</td>
+              <td class="num">35</td>
+              <td data-i18n="bench.n6">RequestId + SecurityHeaders + AccessLog</td>
+            </tr>
+            <tr>
+              <td><code>BenchParseMultipart64KB</code></td>
+              <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+              <td class="num">809.8 us</td>
+              <td class="num">65.8 KB</td>
+              <td class="num">25</td>
+              <td data-i18n="bench.n7">64 KiB multipart form parse (77.5 MB/s)</td>
+            </tr>
+            <tr class="bench-highlight">
+              <td><code>BenchHttpsKeepAliveReuseGet</code></td>
+              <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
+              <td class="num good">0.48–0.66 ms</td>
+              <td class="num">46.5 KB</td>
+              <td class="num">403</td>
+              <td data-i18n="bench.n8">Loopback TLS 1.3 GET, reused pooled socket</td>
+            </tr>
+            <tr>
+              <td><code>BenchHttpsNewConnectionGet</code></td>
+              <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
+              <td class="num">16.7–22.5 ms</td>
+              <td class="num">1.1 MB</td>
+              <td class="num">~5300</td>
+              <td data-i18n="bench.n9">Fresh TLS 1.3 handshake per request (~30&times; slower)</td>
+            </tr>
+            <tr class="bench-highlight">
+              <td><code>BenchCanvas200Shapes512</code></td>
+              <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+              <td class="num">8.6–10.2 ms</td>
+              <td class="num good">0 B</td>
+              <td class="num good">0</td>
+              <td data-i18n="bench.n10">In-place Canvas batch drawing (zero-copy hot path)</td>
+            </tr>
+            <tr>
+              <td><code>BenchDrawAsciiText512</code></td>
+              <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+              <td class="num">1.9–3.4 ms</td>
+              <td class="num good">0 B</td>
+              <td class="num good">0</td>
+              <td data-i18n="bench.n11">Two 5&times;7 ASCII bitmap lines + fill</td>
+            </tr>
+            <tr>
+              <td><code>BenchSha256File1MB</code></td>
+              <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
+              <td class="num">311.9 ms</td>
+              <td class="num">32.1 KB</td>
+              <td class="num">3</td>
+              <td data-i18n="bench.n12">1 MiB streaming SHA-256 (O(1) 32 KiB buffer)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="bench-footnote" data-i18n="bench.footnote">
+        Reproduce locally per module: <code>lin bench src/&lt;mod&gt; --samples 5 --time 200ms</code>. Alloc counts are the primary regression signal; wall times vary with host load.
+      </p>
+    </div>
+  </section>
+
+  <section class="section section-alt" id="ecosystem">
+    <div class="container">
+      <div class="callout-grid">
+        <article class="callout-card">
+          <div class="callout-badge" data-i18n="ai.badge">AI-Native Context</div>
+          <h2 class="callout-title">llms.txt</h2>
+          <p class="callout-text" data-i18n="ai.desc">
+            Every exported type, function signature, target gate, safety limit, and idiomatic recipe in one machine-friendly document published straight from the repository root — so coding agents write verified Lin on the first try.
+          </p>
+          <div class="callout-url">
+            <code>https://lin-community.github.io/grove/llms.txt</code>
+          </div>
+          <div class="callout-actions">
+            <a class="btn btn-primary btn-sm" href="./llms.txt" data-i18n="ai.open">Open llms.txt</a>
+            <button class="btn btn-secondary btn-sm" type="button" data-copy="https://lin-community.github.io/grove/llms.txt" data-i18n="ai.copy">Copy URL</button>
+          </div>
+        </article>
+
+        <article class="callout-card">
+          <div class="callout-badge" data-i18n="pulse.badge">Flagship Dogfood Showcase</div>
+          <h2 class="callout-title">grove-pulse</h2>
+          <p class="callout-text" data-i18n="pulse.desc">
+            A pure-Lin site health prober, visual status card renderer, and Ed25519-signed archive bundler built to dogfood Grove end-to-end — proving cross-module ergonomics from CLI parsing and HTTP probing to Canvas PNG cards and TAR.GZ release bundles.
+          </p>
+          <div class="chip-list">
+            <span class="chip">cli</span>
+            <span class="chip">config</span>
+            <span class="chip">http</span>
+            <span class="chip">img</span>
+            <span class="chip">html</span>
+            <span class="chip">tmpl</span>
+            <span class="chip">datetime</span>
+            <span class="chip">crypto</span>
+            <span class="chip">archive</span>
+            <span class="chip">log</span>
+          </div>
+          <div class="callout-actions">
+            <a class="btn btn-secondary btn-sm" href="./api/" data-i18n="pulse.explore">Explore All 14 APIs</a>
+            <a class="btn btn-ghost btn-sm" href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer" data-i18n="pulse.repo">View Repository</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <svg viewBox="0 0 64 64" width="22" height="22" fill="none" aria-hidden="true">
+        <rect x="14" y="10" width="12" height="44" rx="2" fill="#0EA5E9"/>
+        <rect x="30" y="42" width="20" height="12" rx="2" fill="#06B6D4"/>
+      </svg>
+      <span class="footer-copy" data-i18n="footer.meta">Grove __GROVE_VERSION__ · Pure Lin · Apache-2.0</span>
+    </div>
+    <nav class="footer-links" aria-label="Footer">
+      <a href="./api/" data-i18n="nav.api">API Docs</a>
+      <a href="./llms.txt">llms.txt</a>
+      <a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer" data-i18n="footer.packages">Lin Packages</a>
+      <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer" data-i18n="footer.lin">Lin Language</a>
+      <a href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="index.js"></script>
+</body>
+</html>
