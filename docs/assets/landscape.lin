@@ -1,0 +1,522 @@
+//! Grove's homepage, drawn at 512 × 248 with grove.img.
+//! Run from a Lin project with Grove installed. Outputs grove-day.png and grove-night.png.
+import grove.err
+import grove.img
+
+const W: I64 = 512
+const H: I64 = 248
+const WATER: I64 = 157
+
+fun Rgb(n: I64) -> img.Color {
+	return img.Color.Rgb((n >> 16 & 255) as U8, (n >> 8 & 255) as U8, (n & 255) as U8)
+}
+
+fun Alpha(c: img.Color, a: I64) -> img.Color {
+	return img.Color.Rgba(c.r, c.g, c.b, a as U8)
+}
+
+fun Abs(a: I64) -> I64 {
+	if a < 0 { return -a }
+	a
+}
+
+// A fixed seed keeps the two compositions aligned when the theme changes.
+struct Scene {
+	canvas: img.Canvas
+	night: Bool
+	seed: I64
+}
+
+def Scene {
+	fun Ink(self, day: I64, night: I64) -> img.Color {
+		if self.night { return Rgb(night) }
+		Rgb(day)
+	}
+
+	fun Rand(var self, limit: I64) -> I64 {
+		self.seed = self.seed * 48271 % 2147483647
+		self.seed % limit
+	}
+
+	// Linear interpolation between the elevation samples of a ridge.
+	fun Height(self, profile: List[I64], x: I64) -> I64 {
+		let pos = x * (profile.Len() - 1)
+		let index = pos / W
+		let f = pos % W
+		(profile[index] * (W - f) + profile[index + 1] * f) / W
+	}
+
+	fun Cloud(var self, x: I64, y: I64, size: I64) {
+		let shade = self.Ink(0xd9efff, 0x273f78)
+		let light = self.Ink(0xfffefe, 0x466398)
+		for part in 0..10 {
+			let base = x + (part - 5) * size / 2
+			let r = (7 - Abs(part - 5)) * size / 6 + self.Rand(5)
+			for i in 0..r {
+				var j = r
+				for j * j + i * i > r * r {
+					j -= 1
+				}
+				self.canvas.FillRect(base - j, y - i, 2 * j + 1, 1, light)
+			}
+		}
+		for part in 0..12 {
+			let base = x + (part - 6) * size / 2
+			let r = self.Rand(size * 2 / 3) + 2
+			for i in 0..r {
+				self.canvas.FillRect(base - r + i / 2, y - i, 2 * r - i, 1, shade)
+			}
+		}
+		self.canvas.FillRect(x - 3 * size, y + 1, 6 * size, 1, light)
+		for _ in 0..8 {
+			self.canvas.FillRect(x - 3 * size + self.Rand(size * 5), y + 2 + self.Rand(5), self.Rand(size * 2), 1, Alpha(light, 190))
+		}
+	}
+
+	fun Sky(var self) {
+		self.canvas.FillLinearGradient(0, 0, W, WATER, self.Ink(0x55bafa, 0x081635), self.Ink(0xf2fffd, 0x6885ca), false)
+		if self.night {
+			for _ in 0..230 {
+				let x = self.Rand(W)
+				let y = self.Rand(122)
+				let light = Rgb(0xfff7df)
+				self.canvas.BlendPixel(x, y, Alpha(light, 75 + self.Rand(180)))
+				if self.Rand(15) == 0 {
+					self.canvas.FillRect(x - 1, y, 3, 1, Alpha(light, 110))
+					self.canvas.FillRect(x, y - 2, 1, 5, Alpha(light, 110))
+				}
+			}
+		}
+		let sun = self.Ink(0xfff8cc, 0xe0f6ff)
+		for i in 0..18 {
+			self.canvas.FillCircle(215, 60, 21 + i * 2, Alpha(sun, 6))
+		}
+		self.canvas.FillCircle(215, 60, 18, Rgb(0xffffff))
+		self.canvas.FillCircle(215, 60, 17, sun)
+		self.seed = 453
+		for _ in 0..24 {
+			let x = self.Rand(W)
+			let y = 24 + self.Rand(80)
+			self.canvas.FillRect(x, y, 6 + self.Rand(31), 1, Alpha(self.Ink(0xffffff, 0x628ee1), 80))
+		}
+	}
+
+	fun Peaks(var self) {
+		self.Cloud(120, 81, 27)
+		self.Cloud(297, 49, 9)
+		self.Cloud(415, 70, 25)
+		self.Cloud(496, 46, 18)
+		for i in 0..5 {
+			let x = 236 + i * 8 + self.Rand(7)
+			let y = 24 + self.Rand(17)
+			let ink = self.Ink(0x275788, 0x18294a)
+			let wing = 2 + self.Rand(3)
+			self.canvas.DrawLine(x - wing, y - 2, x, y, ink)
+			self.canvas.DrawLine(x, y, x + wing, y - 2, ink)
+		}
+		// Broken snow lines on the two high peaks above the lake.
+		let ridge: List[I64] = [106, 92, 104, 85, 97, 87, 104, 96, 87, 107, 101, 81, 73, 85, 95, 77, 61, 75, 53, 71, 88, 94, 80, 71, 95, 74, 93, 84, 79, 62, 85, 78, 84]
+		var off = 0
+		for x in 0..W {
+			off = off * 3 / 4 + self.Rand(5) - 2
+			let top = self.Height(ridge, x) + off
+			let lit = x / 16 % 2 == 1
+			let rock = if lit { self.Ink(0x83bdf0, 0x375593) } else { self.Ink(0x579ce0, 0x223e77) }
+			let snow = if lit { self.Ink(0xf3fbff, 0x9ab9e9) } else { self.Ink(0xbde3ff, 0x527bb9) }
+			self.canvas.FillLinearGradient(x, top, 1, WATER - top, rock, self.Ink(0xd1f2ff, 0x6379b2), false)
+			let cap = (94 - top) / 2 + self.Rand(6)
+			if cap > 5 {
+				self.canvas.FillRect(x, top, 1, cap - self.Rand(6), snow)
+				let len = self.Rand(cap)
+				self.canvas.DrawLine(x, top, x - len / 2, top + len, snow)
+				if x % 3 == 0 {
+					self.canvas.DrawLine(x, top + cap + 2, x - len / 2, top + cap + len, Alpha(snow, 150))
+				}
+			}
+		}
+	}
+
+	fun Ridge(var self, profile: List[I64], height: I64, top: img.Color, bottom: img.Color) {
+		for x in 0..W {
+			let y = self.Height(profile, x)
+			let h = self.Rand(height)
+			self.canvas.FillLinearGradient(x, y - h / 3, 1, WATER - y + h / 3, top, bottom, false)
+			if x % 2 == 0 {
+				for i in 0..h {
+					let w = i / 6
+					self.canvas.FillRect(x - w, y - h + i, 1 + w * 2, 1, top)
+				}
+			}
+		}
+	}
+
+	fun Lake(var self) -> Unit ! err.GroveError {
+		self.Ridge([112, 82, 103, 94, 110, 99, 129, 108, 89, 122, 99, 107, 86, 111, 98, 88, 100], 6, self.Ink(0x5a99cc, 0x243b70), self.Ink(0xafe2fa, 0x4d76aa))
+		self.Ridge([118, 99, 106, 126, 116, 127, 143, 133, 125, 108, 125, 120, 108, 139, 125, 111, 112], 11, self.Ink(0x307fb1, 0x132d61), self.Ink(0x8ad3e9, 0x326198))
+		self.Ridge([122, 102, 114, 118, 126, 138, 149, 146, 152, 129, 111, 114, 109, 120, 130, 128, 130], 15, self.Ink(0x176987, 0x0b2449), self.Ink(0x53abc4, 0x2c4a77))
+		let view = try self.canvas.ToImage()
+		self.canvas.FillLinearGradient(0, WATER, W, H - WATER, self.Ink(0x91e3ef, 0x35619c), self.Ink(0x087db2, 0x082049), false)
+		for y in WATER..H {
+			var x = 0
+			for x < W {
+				let dx = self.Rand(13) - 6
+				let len = 1 + self.Rand(11)
+				let sample = view.GetPixel(x + dx, 2 * WATER - y - 1 - self.Rand(4))
+				if let .Some(tint) = sample {
+					self.canvas.FillRect(x, y, len, 1, Alpha(tint, 110 - (y - WATER)))
+				}
+				x += len
+			}
+			let gleam = self.Ink(0xeffffb, 0x71bdfd)
+			for _ in 0..8 {
+				self.canvas.FillRect(self.Rand(372), y, 1 + self.Rand(13), 1, Alpha(gleam, 30 + self.Rand(90)))
+			}
+			let w = 9 + (y - WATER) / 3
+			for _ in 0..3 {
+				self.canvas.FillRect(210 + self.Rand(w * 2) - w, y, 1 + self.Rand(9), 1, Alpha(self.Ink(0xffffe5, 0xddf9ff), self.Rand(255)))
+			}
+		}
+		.Ok(.())
+	}
+
+	// Each branch is made of hanging clusters with a sunlit upper edge.
+	fun Pine(var self, x: I64, base: I64, h: I64, shadow: img.Color, body: img.Color, tip: img.Color) {
+		let top = base - h
+		self.canvas.FillRect(x, top, 1, h, shadow)
+		self.canvas.FillRect(x - h / 62, top + h / 2, 1 + h / 31, h / 2, shadow)
+		if h > 78 {
+			self.canvas.FillRect(x - h / 62, base - h / 4, 1, h / 4, body)
+		}
+		var k = 2
+		for k < h * 9 / 10 {
+			for d in 0..2 {
+				let side = 2 * d - 1
+				let width = 1 + k * (15 + self.Rand(11)) / 100
+				let slope = 2 + self.Rand(5)
+				for j in 0..width {
+					let xx = x + j * side
+					let yy = top + k + j * slope / 10
+					let needles = 2 + self.Rand(1 + h / 21) + (width - j) / 6
+					self.canvas.FillRect(xx, yy, 1, needles, shadow)
+					let lit = d == 0 || j * 3 > width * 2
+					if lit || self.Rand(5) == 1 {
+						self.canvas.FillRect(xx, yy - 1, 1, 1 + self.Rand(needles), body)
+					}
+					if lit && (j * 3 > width || h < 40) && self.Rand(3) > 0 {
+						self.canvas.FillRect(xx, yy - 2, 2, 1 + self.Rand(1 + h / 72), tip)
+					}
+				}
+			}
+			k += 1 + h / 37 + self.Rand(1 + h / 20)
+		}
+	}
+
+	fun Forest(var self) {
+		// A pair of wooded headlands behind the cabin.
+		for i in 0..2 {
+			let dir = 1 - i * 2
+			let start = if i == 0 { 135 } else { 276 }
+			for j in 0..95 {
+				let x = start - dir * j
+				let y = 158 + j / 6 + self.Rand(2)
+				self.canvas.FillRect(x - 1, y - 18, 3, 19, self.Ink(0x135976, 0x0d2244))
+				if j % 5 == 0 {
+					self.Pine(x, y - 2, 18 + j / 2 + self.Rand(25), self.Ink(0x105173, 0x092047), self.Ink(0x256e84, 0x162e5c), self.Ink(0x39949c, 0x244876))
+				}
+				self.canvas.FillRect(x - 1, y + 1, 3, self.Rand(9), Alpha(self.Ink(0x146580, 0x0b1b36), 115))
+			}
+		}
+		self.canvas.FillRect(327, 125, 186, 70, self.Ink(0x093c52, 0x091933))
+		let row: List[I64] = [300, 312, 317, 335, 367, 389, 407, 427, 443, 469, 494, 511]
+		for x in row {
+			let h = if x < 415 { 67 + self.Rand(42) } else { 93 + self.Rand(69) }
+			self.Pine(x, 181, h, self.Ink(0x0c475b, 0x0b1d3b), self.Ink(0x166475, 0x122d55), self.Ink(0x368e8c, 0x255080))
+		}
+		let near: List[I64] = [324, 299, 446, 474, 508]
+		for x in near {
+			let h = if x < 370 { 82 + self.Rand(32) } else { 129 + self.Rand(78) }
+			self.Pine(x, 190, h, self.Ink(0x06334a, 0x06122b), self.Ink(0x085060, 0x0d2044), self.Ink(0x167576, 0x133869))
+		}
+	}
+
+	fun Window(var self, x: I64, y: I64, w: I64, h: I64) {
+		let trim = self.Ink(0x4b302e, 0x24192d)
+		self.canvas.FillRect(x - 2, y - 2, w + 4, h + 5, trim)
+		self.canvas.FillLinearGradient(x, y, w, h, self.Ink(0xffd673, 0xfff6a6), self.Ink(0xf38837, 0xff8f2c), false)
+		self.canvas.FillRect(x + w / 2, y, 1, h, trim)
+		self.canvas.FillRect(x, y + h / 2 - 1, w, 1, trim)
+		self.canvas.FillRect(x - 3, y + h + 1, w + 6, 1, Rgb(0xffbd68))
+	}
+
+	fun Cabin(var self) {
+		let dark = self.Ink(0x291f2d, 0x101427)
+		let wood = self.Ink(0x764030, 0x412535)
+		let beam = self.Ink(0xad5434, 0x753939)
+		let trim = self.Ink(0xffce78, 0xba6550)
+		// Log walls. The gable faces the lake, the right wall recedes into the trees.
+		for y in 97..188 {
+			let width = if y < 146 { (y - 97) * 34 / 49 } else { 34 }
+			let board = if y % 5 == 2 { beam } else { self.Ink(0xe58b44, 0x974038) }
+			self.canvas.FillRect(350 - width, y, 2 * width + 1, 1, board)
+			if y % 5 == 3 {
+				self.canvas.FillRect(350 - width, y, 2 * width, 1, Alpha(trim, 150))
+			}
+			if y > 125 {
+				self.canvas.FillRect(350 + self.Rand(width) - width / 2, y, 5, 1, Alpha(beam, 105))
+			}
+		}
+		for x in 0..43 {
+			let y = 144 - x / 4
+			self.canvas.FillRect(385 + x, y, 1, 44, wood)
+			for i in 0..9 {
+				self.canvas.FillRect(385 + x, y + i * 5, 1, 1, dark)
+				self.canvas.FillRect(385 + x, y + i * 5 + 1, 1, 1, beam)
+			}
+		}
+		for i in 0..4 {
+			let x = 316 + i * 22
+			self.canvas.FillRect(x, 146, 4, 43, wood)
+			self.canvas.FillRect(x, 146, 1, 40, trim)
+		}
+		self.canvas.FillRect(346, 102, 8, 43, wood)
+		self.canvas.FillRect(315, 143, 70, 7, dark)
+		self.canvas.FillRect(315, 144, 70, 3, wood)
+		self.canvas.FillRect(316, 144, 68, 1, trim)
+		self.Window(343, 120, 15, 17)
+		self.Window(323, 156, 11, 15)
+		self.Window(367, 156, 11, 15)
+		self.Window(393, 154, 9, 13)
+		self.Window(411, 150, 9, 13)
+		self.canvas.FillRect(341, 153, 19, 35, dark)
+		self.canvas.FillRect(343, 155, 15, 32, wood)
+		self.Window(346, 157, 9, 11)
+		self.canvas.FillRect(345, 173, 10, 10, beam)
+		self.canvas.FillRect(355, 174, 2, 2, Rgb(0xffde7b))
+		// Slate shingles, gable fascia and a brick chimney.
+		for i in 0..60 {
+			let x = 350 + i * 43 / 60
+			let y = 93 + i
+			let roof = if i % 6 == 0 { self.Ink(0x397496, 0x294d85) } else { self.Ink(0x1a4667, 0x162e56) }
+			self.canvas.DrawLine(x, y, x + 44, y - 11, roof)
+			self.canvas.DrawLine(x + 1, y, x + 45, y - 11, roof)
+			for _ in 0..4 {
+				let dx = self.Rand(41)
+				self.canvas.FillRect(x + dx, y - dx / 4, 3, 1, Alpha(self.Ink(0x609ab1, 0x5176ad), 85))
+			}
+		}
+		for i in 0..5 {
+			self.canvas.DrawLine(393, 152 + i, 438, 141 + i, dark)
+		}
+		self.canvas.DrawLine(350, 92, 394, 81, self.Ink(0xffdf9e, 0x85aedf))
+		for i in 0..46 {
+			for side in 0..2 {
+				let x = 350 + (side * 2 - 1) * i
+				let y = 90 + i * 63 / 45
+				self.canvas.FillRect(x, y, 1, 10, dark)
+				self.canvas.FillRect(x, y + 2, 1, 4, beam)
+				self.canvas.FillRect(x, y, 1, 2, trim)
+			}
+		}
+		self.canvas.FillRect(384, 66, 12, 34, dark)
+		for i in 0..8 {
+			self.canvas.FillRect(385, 67 + i * 4, 6, 3, self.Ink(0xe3865b, 0x645572))
+			self.canvas.FillRect(391, 67 + i * 4, 4, 3, wood)
+			self.canvas.FillRect(386 + i % 2 * 3, 67 + i * 4, 1, 3, wood)
+		}
+		self.canvas.FillRect(382, 64, 16, 5, dark)
+		self.canvas.FillRect(382, 64, 16, 2, self.Ink(0xffd5a1, 0x817ba0))
+		for i in 0..8 {
+			self.canvas.FillCircle(389 + i * i / 3, 58 - i * 5, 3 + i / 2, Alpha(self.Ink(0xffffff, 0x9ec9fa), 160 - i * 18))
+		}
+		// Veranda, railing and wooden steps.
+		self.canvas.FillRect(308, 187, 87, 7, dark)
+		self.canvas.FillRect(308, 187, 87, 2, trim)
+		for i in 0..2 {
+			let x = 310 + i * 54
+			for j in 0..4 {
+				self.canvas.FillRect(x + j * 9, 175, 3, 12, dark)
+				self.canvas.FillRect(x + j * 9, 175, 1, 12, beam)
+			}
+			self.canvas.FillRect(x - 1, 174, 32, 4, dark)
+			self.canvas.FillRect(x - 1, 174, 32, 1, trim)
+		}
+		for i in 0..4 {
+			self.canvas.FillRect(339 - i * 2, 187 + i * 4, 23 + i * 4, 4, wood)
+			self.canvas.FillRect(339 - i * 2, 187 + i * 4, 23 + i * 4, 2, trim)
+		}
+		if self.night {
+			for i in 0..10 {
+				self.canvas.FillCircle(350, 158, 20 + i * 3, img.Color.Rgba(255, 125, 40, 3))
+			}
+		}
+	}
+
+	fun Rock(var self, x: I64, y: I64, r: I64) {
+		let shadow = self.Ink(0x163a54, 0x091735)
+		let mid = self.Ink(0x3a6475, 0x1c2c50)
+		let light = self.Ink(0x86b0ad, 0x385a85)
+		for i in 0..r {
+			let w = i + r / 2
+			self.canvas.FillRect(x - w, y - r + i, w * 2, 1, shadow)
+			self.canvas.FillRect(x - w, y - r + i, r - i / 3, 1, mid)
+			self.canvas.FillRect(x - w, y - r + i, 1 + i / 4, 1, light)
+		}
+		self.canvas.FillRect(x - r / 2, y - r, r, 1, light)
+	}
+
+	fun Bush(var self, x: I64, y: I64, r: I64) {
+		let dark = self.Ink(0x07394a, 0x071631)
+		let mid = self.Ink(0x106052, 0x0b3050)
+		let lit = self.Ink(0x31825a, 0x144365)
+		for _ in 0..16 {
+			let dx = self.Rand(r * 2) - r
+			let dy = self.Rand(r)
+			let w = 2 + self.Rand(r / 3)
+			self.canvas.FillCircle(x + dx, y - dy, w, dark)
+			self.canvas.FillCircle(x + dx - 1, y - dy - 1, w - 1, mid)
+			self.canvas.FillRect(x + dx - w, y - dy - w, w, 2, lit)
+		}
+		for _ in 0..r {
+			self.canvas.FillRect(x + self.Rand(2 * r) - r, y - self.Rand(r) - 4, 2, 1, self.Ink(0x8aba53, 0x36717b))
+		}
+	}
+
+	fun Shore(var self) {
+		let grass = self.Ink(0x5d9e4c, 0x134560)
+		let deep = self.Ink(0x26644d, 0x0c2b42)
+		let sunny = self.Ink(0xabcf52, 0x24617a)
+		let trail = self.Ink(0xe8b56b, 0x576589)
+		for y in 178..H {
+			let x = 316 - (y - 178) * 15 / 10 + self.Rand(10) - 4
+			self.canvas.FillRect(x - 10, y, W - x + 10, 1, deep)
+			self.canvas.FillRect(x, y, 165, 1, grass)
+			self.canvas.FillRect(x, y, 52 + self.Rand(62), 1, sunny)
+			for _ in 0..23 {
+				let xx = x + self.Rand(W - x)
+				let tint = if self.Rand(2) == 0 { sunny } else { deep }
+				self.canvas.FillRect(xx, y, self.Rand(9), 1, Alpha(tint, 130))
+			}
+			let dy = y - 197
+			let bend = dy * dy / 18 - dy * 2
+			self.canvas.FillRect(333 + bend + self.Rand(5), y, 28 + dy, 1, trail)
+			self.canvas.FillRect(336 + bend + self.Rand(24), y, 2 + self.Rand(11), 1, Alpha(self.Ink(0xffe39e, 0x83a2be), 135))
+		}
+		for i in 0..24 {
+			self.Rock(292 - i * 4 + self.Rand(13), 187 + i * 3, 5 + self.Rand(10))
+		}
+		for i in 0..1160 {
+			let x = 220 + self.Rand(292)
+			let y = 187 + self.Rand(61)
+			let dy = y - 197
+			let path = 333 + dy * dy / 18 - dy * 2
+			if x < 312 - (y - 178) * 15 / 10 || x > path && x < path + 32 + dy { continue }
+			let leaf = if i % 2 == 0 { sunny } else { deep }
+			self.canvas.DrawLine(x, y, x - 1 + self.Rand(4), y - self.Rand(6), leaf)
+			if i % 6 == 0 {
+				let petal = if i % 12 == 0 { self.Ink(0xffb63e, 0xd9a158) } else { self.Ink(0xfffcd5, 0x65c5ce) }
+				self.canvas.FillRect(x, y - 5, 2, 2, petal)
+			}
+		}
+		self.Pine(473, 198, 165, self.Ink(0x04293b, 0x050e22), self.Ink(0x074152, 0x0a1833), self.Ink(0x0c695d, 0x0d2e4d))
+		self.Pine(501, 210, 227, self.Ink(0x052337, 0x040d1e), self.Ink(0x063a41, 0x081633), self.Ink(0x12524d, 0x132e4b))
+	}
+
+	fun Mushroom(var self, x: I64, y: I64, r: I64) {
+		let ink = Rgb(0x102843)
+		self.canvas.FillRoundedRect(x - r / 2, y - r, r, r + 1, 3, ink)
+		self.canvas.FillRoundedRect(x - r / 2 + 1, y - r + 1, r - 2, r - 1, 2, self.Ink(0xffefb3, 0x91b4ae))
+		self.canvas.FillRoundedRect(x - r, y - r * 2, 2 * r + 1, r + 2, r / 2, ink)
+		self.canvas.FillRoundedRect(x - r + 1, y - r * 2 + 1, r * 2 - 1, r, r / 2, self.Ink(0x0877ed, 0x0b54c8))
+		self.canvas.FillRoundedRect(x - r + 2, y - r * 2 + 1, r * 2 - 4, r / 2, r / 4, self.Ink(0x18b5ff, 0x0a94f5))
+		self.canvas.FillCircle(x - r / 3, y - r * 2 + r / 3, r / 5, self.Ink(0xf1ffff, 0x9be6ff))
+		self.canvas.FillCircle(x + r / 2, y - r * 2 + r / 2, r / 6, self.Ink(0xa5ebff, 0x6cadff))
+	}
+
+	fun Garden(var self) {
+		self.Bush(311, 192, 11)
+		self.Bush(424, 189, 16)
+		self.Bush(395, 194, 10)
+		self.Bush(476, 201, 25)
+		self.Bush(504, 236, 36)
+		self.Bush(433, 238, 22)
+		self.Bush(312, 240, 15)
+		self.Rock(268, 240, 11)
+		self.Rock(403, 214, 8)
+		self.Bush(258, 258, 23)
+		self.Bush(448, 256, 18)
+		self.Mushroom(437, 236, 12)
+		self.Mushroom(421, 241, 7)
+		self.Mushroom(455, 242, 5)
+		self.Mushroom(292, 221, 5)
+		for _ in 0..32 {
+			let x = 244 + self.Rand(268)
+			let y = 136 + self.Rand(109)
+			let light = self.Ink(0xffeba3, 0xffea83)
+			if self.night {
+				self.canvas.FillCircle(x, y, 4, Alpha(light, 24))
+			}
+			self.canvas.SetPixel(x, y, light)
+		}
+	}
+
+	fun Pier(var self) {
+		let beam = self.Ink(0x593b36, 0x111b32)
+		let sun = self.Ink(0xffd380, 0x7892b5)
+		for i in 0..64 {
+			let x = 234 + i
+			let y = 192 - i / 9
+			self.canvas.FillRect(x, y + 6, 1, 4, beam)
+			self.canvas.FillRect(x, y, 1, 6, self.Ink(0xda8847, 0x364873))
+			if i % 7 == 5 {
+				self.canvas.DrawLine(x - 4, y, x, y + 5, beam)
+			}
+			self.canvas.SetPixel(x, y + 6, sun)
+			self.canvas.FillRect(x, y + 13 + self.Rand(4), 1, 3 + self.Rand(4), Alpha(beam, 95))
+		}
+		for i in 0..3 {
+			let x = 236 + i * 24
+			let y = 185 - i * 3
+			self.canvas.FillRect(x, y, 4, 21, beam)
+			self.canvas.FillRect(x, y, 1, 19, self.Ink(0xb27444, 0x3b5a87))
+			self.canvas.FillRect(x - 1, y - 1, 6, 2, sun)
+			self.canvas.FillRect(x - 2, y + 20, 7, 1, self.Ink(0xe2f9fe, 0x577a96))
+		}
+	}
+}
+
+fun Render(night: Bool, name: String) -> Unit ! err.GroveError {
+	var scene = Scene{
+		canvas: try img.Canvas.New(W, H, img.Color.White())
+		night: night
+		seed: 72
+	}
+	scene.Sky()
+	scene.Peaks()
+	try scene.Lake()
+	scene.Forest()
+	scene.Shore()
+	scene.Pier()
+	scene.Cabin()
+	scene.Garden()
+	let image = try scene.canvas.IntoImage()
+	try image.Save(name)
+	.Ok(.())
+}
+
+fun Main() -> I64 {
+	match Render(false, "grove-day.png") {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println(e.ToString())
+			return 1
+		}
+	}
+	match Render(true, "grove-night.png") {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println(e.ToString())
+			return 1
+		}
+	}
+	0
+}
