@@ -313,6 +313,7 @@ fun WebStatusText(code: I64) -> String {
 	if code == 301 { return "Moved Permanently" }
 	if code == 302 { return "Found" }
 	if code == 303 { return "See Other" }
+	if code == 304 { return "Not Modified" }
 	if code == 307 { return "Temporary Redirect" }
 	if code == 308 { return "Permanent Redirect" }
 	if code == 400 { return "Bad Request" }
@@ -323,6 +324,7 @@ fun WebStatusText(code: I64) -> String {
 	if code == 409 { return "Conflict" }
 	if code == 413 { return "Payload Too Large" }
 	if code == 415 { return "Unsupported Media Type" }
+	if code == 416 { return "Range Not Satisfiable" }
 	if code == 422 { return "Unprocessable Entity" }
 	if code == 429 { return "Too Many Requests" }
 	if code == 431 { return "Request Header Fields Too Large" }
@@ -520,6 +522,45 @@ fun ApplyPanicToContext(ctx: ^Context, panicMsg: String, exposeInternal: Bool) {
 	(*ctx).respBody = body
 }
 
+/// Strictly parses a base-10 signed 64-bit integer without trimming whitespace.
+fun WebParseStrictI64(s: String) -> ?I64 {
+	let n = s.Len()
+	if n == 0 { return .None }
+	var neg = false
+	var i: I64 = 0
+	let first = s.ByteAt(0)
+	if first == b'-' {
+		neg = true
+		i = 1
+	} else if first == b'+' {
+		i = 1
+	}
+	if i >= n { return .None }
+	var acc: I64 = 0
+	if neg {
+		for i < n {
+			let b = s.ByteAt(i)
+			if b < b'0' || b > b'9' { return .None }
+			let d = (b - b'0') as I64
+			if acc < -922337203685477580 || acc == -922337203685477580 && d > 8 {
+				return .None
+			}
+			acc = acc * 10 - d
+			i += 1
+		}
+	} else {
+		for i < n {
+			let b = s.ByteAt(i)
+			if b < b'0' || b > b'9' { return .None }
+			let d = (b - b'0') as I64
+			if acc > (9223372036854775807 - d) / 10 { return .None }
+			acc = acc * 10 + d
+			i += 1
+		}
+	}
+	.Some(acc)
+}
+
 def Context {
 	/// Returns the normalized uppercase request method.
 	pub fun Method(self) -> String {
@@ -538,9 +579,64 @@ def Context {
 		self.params.GetOr(name, "")
 	}
 
+	/// Strictly parses path parameter `name` as a decimal `I64` without trimming whitespace.
+	///
+	/// Returns `.Err(.InvalidInput)` when the parameter is missing, empty, contains whitespace,
+	/// is malformed, or overflows `I64`.
+	pub fun ParamIntStrict(self, name: String) -> I64 ! err.GroveError {
+		let raw = match self.params.Get(name) {
+			.Some(v) => v
+			.None => return .Err(err.GroveError.New(.InvalidInput, "web.param_int", "missing path parameter: " + name))
+		}
+		match WebParseStrictI64(raw) {
+			.Some(v) => .Ok(v)
+			.None => .Err(err.GroveError.New(.InvalidInput, "web.param_int", "invalid integer path parameter: " + name))
+		}
+	}
+
 	/// Looks up decoded query parameter `name`, returning `.None` when absent.
 	pub fun Query(self, name: String) -> ?String {
 		LookupWebQuery(self.rawQuery, name)
+	}
+
+	/// Strictly parses optional query parameter `name` as a decimal `I64` without trimming.
+	///
+	/// Absent parameters return `.Ok(.None)`. Present empty, whitespace-padded, malformed,
+	/// or overflowing values return `.Err(.InvalidInput)`.
+	pub fun QueryIntStrict(self, name: String) -> ?I64 ! err.GroveError {
+		match self.Query(name) {
+			.None => .Ok(.None)
+			.Some(raw) => match WebParseStrictI64(raw) {
+				.Some(v) => .Ok(.Some(v))
+				.None => .Err(err.GroveError.New(.InvalidInput, "web.query_int", "invalid integer query parameter: " + name))
+			}
+		}
+	}
+
+	/// Strictly parses query parameter `name` as a decimal `I64`, returning `fallback` when absent.
+	///
+	/// Present empty, whitespace-padded, malformed, or overflowing values return `.Err(.InvalidInput)`.
+	pub fun QueryIntOr(self, name: String, fallback: I64) -> I64 ! err.GroveError {
+		match self.QueryIntStrict(name) {
+			.Ok(.Some(v)) => .Ok(v)
+			.Ok(.None) => .Ok(fallback)
+			.Err(e) => .Err(e)
+		}
+	}
+
+	/// Strictly parses query parameter `name` as a boolean, returning `fallback` when absent.
+	///
+	/// Only exact `"true"`/`"1"` (`true`) and `"false"`/`"0"` (`false`) are accepted (no trimming
+	/// or case folding); any other present value returns `.Err(.InvalidInput)`.
+	pub fun QueryBoolOr(self, name: String, fallback: Bool) -> Bool ! err.GroveError {
+		match self.Query(name) {
+			.None => .Ok(fallback)
+			.Some(raw) => {
+				if raw == "true" || raw == "1" { return .Ok(true) }
+				if raw == "false" || raw == "0" { return .Ok(false) }
+				.Err(err.GroveError.New(.InvalidInput, "web.query_bool", "invalid boolean query parameter: " + name))
+			}
+		}
 	}
 
 	/// Returns query parameter `name`, or `fallback` when absent.

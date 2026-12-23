@@ -1,6 +1,143 @@
 @file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
 
+import grove.err
+import std.strings
 import std.testing
+
+fun T_RefSseParseRetry(raw: String) -> ?I64 {
+	let s = raw.Trim()
+	if s.Len() == 0 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		let d = (b - b'0') as I64
+		if acc > (9223372036854775807 - d) / 10 { return .None }
+		acc = acc * 10 + d
+		i += 1
+	}
+	.Some(acc)
+}
+
+fun T_RefSseSplitLines(raw: String) -> List[String] {
+	let lines: List[String] = []
+	let n = raw.Len()
+	var start: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let b = raw.ByteAt(i)
+		if b == b'\r' {
+			lines.Push(raw.Slice(start, i))
+			if i + 1 < n && raw.ByteAt(i + 1) == b'\n' {
+				i += 2
+			} else {
+				i += 1
+			}
+			start = i
+		} else if b == b'\n' {
+			lines.Push(raw.Slice(start, i))
+			i += 1
+			start = i
+		} else {
+			i += 1
+		}
+	}
+	if start < n {
+		lines.Push(raw.Slice(start, n))
+	}
+	lines
+}
+
+/// Naive line-splitting reference SSE parser used for 200-case differential testing.
+fun T_RefParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.GroveError {
+	if maxEventBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "http.sse", "maxEventBytes must be > 0"))
+	}
+	var src = raw
+	if src.Len() >= 3 && src.ByteAt(0) == 0xEFu8 && src.ByteAt(1) == 0xBBu8 && src.ByteAt(2) == 0xBFu8 {
+		src = src.Slice(3, src.Len())
+	}
+	let events: List[SseEvent] = []
+	let lines = T_RefSseSplitLines(src)
+	var eventName = ""
+	var eventId = ""
+	var retryMs: I64 = 0
+	var hasData = false
+	var dataBuf = StringBuilder.New()
+	var eventBytes: I64 = 0
+	var i: I64 = 0
+	for i < lines.Len() {
+		let line = lines[i]
+		i += 1
+		if line.Len() == 0 {
+			if hasData {
+				events.Push(SseEvent{
+					event: eventName
+					id: eventId
+					data: dataBuf.Build()
+					retryMs: retryMs
+				})
+				eventName = ""
+				eventId = ""
+				retryMs = 0
+				hasData = false
+				dataBuf.Clear()
+				eventBytes = 0
+			} else {
+				eventName = ""
+				eventId = ""
+				retryMs = 0
+				eventBytes = 0
+			}
+			continue
+		}
+		if line.ByteAt(0) == b':' { continue }
+		eventBytes += line.Len() + 1
+		if eventBytes > maxEventBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "http.sse", "SSE event exceeds maxEventBytes"))
+		}
+		let colon = line.IndexOf(":") ?? -1
+		var field = line
+		var value = ""
+		if colon >= 0 {
+			field = line.Slice(0, colon)
+			var valStart = colon + 1
+			if valStart < line.Len() && line.ByteAt(valStart) == b' ' {
+				valStart += 1
+			}
+			value = line.Slice(valStart, line.Len())
+		}
+		if field == "data" {
+			if hasData {
+				dataBuf.AppendByte(b'\n')
+			}
+			dataBuf.Append(value)
+			hasData = true
+		} else if field == "event" {
+			eventName = value
+		} else if field == "id" {
+			eventId = value
+		} else if field == "retry" {
+			if let .Some(ms) = T_RefSseParseRetry(value) {
+				retryMs = ms
+			}
+		}
+	}
+	if hasData {
+		events.Push(SseEvent{
+			event: eventName
+			id: eventId
+			data: dataBuf.Build()
+			retryMs: retryMs
+		})
+	}
+	.Ok(events)
+}
+
+fun T_LcgNext(state: I64) -> I64 {
+	state * 6364136223846793005 + 1442695040888963407 & 0x7FFFFFFF
+}
 
 @Test
 fun TestHttpParseSseStreamRoundTripAndLimits(t: ^testing.Test) {
@@ -38,4 +175,130 @@ fun TestHttpParseSseStreamRoundTripAndLimits(t: ^testing.Test) {
 		}
 	}
 	t.Assert(badCfg, "non-positive maxEventBytes must fail with InvalidConfig")
+}
+
+@Test
+fun TestHttpParseSseStreamBomCrEndingsAndSingleLineLimit(t: ^testing.Test) {
+	let bomPrefix = String.FromBytes([0xEFu8, 0xBBu8, 0xBFu8])
+	let raw = bomPrefix + "event: boot\rid: 7\rdata: first\rdata: second\r\r: ignored\rdata: tail"
+	let events = match ParseSseStream(raw, 4096) {
+		.Ok(es) => es
+		.Err(e) => {
+			t.Fail("BOM/CR ParseSseStream failed: " + e.ToString())
+			let empty: List[SseEvent] = []
+			empty
+		}
+	}
+	t.Equal(events.Len(), 2, "BOM + CR event count")
+	t.Equal(events[0].event, "boot", "BOM event name")
+	t.Equal(events[0].id, "7", "BOM event id")
+	t.Equal(events[0].data, "first\nsecond", "CR multi-line data")
+	t.Equal(events[1].data, "tail", "trailing event without final newline")
+
+	// Adversarial: single line exceeding maxEventBytes fails immediately without OOM.
+	let huge = StringBuilder.WithCapacity(65550)
+	huge.Append("data: ")
+	var i: I64 = 0
+	for i < 65536 {
+		huge.AppendByte(b'x')
+		i += 1
+	}
+	huge.Append("\n\n")
+	var over = false
+	match ParseSseStream(huge.Build(), 128) {
+		.Ok(_) => {}
+		.Err(e) => {
+			over = e.kind == .LimitExceeded
+		}
+	}
+	t.Assert(over, "single overlong SSE line must immediately fail with LimitExceeded")
+}
+
+@Test
+fun TestHttpParseSseStreamDifferential200Cases(t: ^testing.Test) {
+	let seps: List[String] = ["\n", "\r\n", "\r"]
+	let bomPrefix = String.FromBytes([0xEFu8, 0xBBu8, 0xBFu8])
+	var rng: I64 = 0x5EED0320
+	var c: I64 = 0
+	for c < 200 {
+		let sb = StringBuilder.WithCapacity(256)
+		rng = T_LcgNext(rng)
+		if rng % 5 == 0 {
+			sb.Append(bomPrefix)
+		}
+		rng = T_LcgNext(rng)
+		let numLines = 1 + rng % 14
+		var l: I64 = 0
+		for l < numLines {
+			rng = T_LcgNext(rng)
+			let sep = seps[rng % 3]
+			rng = T_LcgNext(rng)
+			let kind = rng % 12
+			if kind == 0 {
+				// Empty line (dispatch boundary or empty event)
+			} else if kind == 1 {
+				sb.Append(": comment-")
+				sb.AppendI64(l)
+			} else if kind == 2 {
+				sb.Append("event: ev")
+				sb.AppendI64(rng % 7)
+			} else if kind == 3 {
+				sb.Append("event:")
+			} else if kind == 4 {
+				sb.Append("id: id-")
+				sb.AppendI64(c)
+				sb.Append("-")
+				sb.AppendI64(l)
+			} else if kind == 5 {
+				sb.Append("retry: ")
+				sb.AppendI64(100 + rng % 5000)
+			} else if kind == 6 {
+				sb.Append("retry:   99999999999999999999999 ")
+			} else if kind == 7 {
+				sb.Append("retry: nope")
+			} else if kind == 8 {
+				sb.Append("data:  two-spaces-")
+				sb.AppendI64(l)
+			} else if kind == 9 {
+				sb.Append("data")
+			} else if kind == 10 {
+				sb.Append("unknown: ignore-me")
+			} else {
+				sb.Append("data: payload-")
+				sb.AppendI64(c)
+				sb.Append("-")
+				sb.AppendI64(l)
+			}
+			// Omit final line terminator on half the cases to test EOF flush.
+			if l + 1 < numLines || c % 2 == 0 {
+				sb.Append(sep)
+			}
+			l += 1
+		}
+		let raw = sb.Build()
+		let limit: I64 = if c % 11 == 0 { 24 } else { 4096 }
+		let got = ParseSseStream(raw, limit)
+		let want = T_RefParseSseStream(raw, limit)
+		match got {
+			.Ok(gs) => match want {
+				.Ok(ws) => {
+					t.Equal(gs.Len(), ws.Len(), "case " + c.ToString() + " event count")
+					var k: I64 = 0
+					for k < gs.Len() && k < ws.Len() {
+						t.Equal(gs[k].event, ws[k].event, "case " + c.ToString() + " event")
+						t.Equal(gs[k].id, ws[k].id, "case " + c.ToString() + " id")
+						t.Equal(gs[k].data, ws[k].data, "case " + c.ToString() + " data")
+						t.Equal(gs[k].retryMs, ws[k].retryMs, "case " + c.ToString() + " retryMs")
+						k += 1
+					}
+				}
+				.Err(we) => t.Fail("case " + c.ToString() + ": got Ok, ref Err " + we.ToString())
+			}
+			.Err(ge) => match want {
+				.Ok(_) => t.Fail("case " + c.ToString() + ": got Err " + ge.ToString() + ", ref Ok")
+				.Err(we) => t.Equal(ge.kind, we.kind, "case " + c.ToString() + " err kind")
+			}
+		}
+		c += 1
+	}
 }

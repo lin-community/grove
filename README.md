@@ -49,6 +49,16 @@ Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` requir
 - **Base hardening**: `grove.archive` embeds a pure-Lin ZIP EOCD/Central-Directory/Local-Header codec (using `gzip` + `std.hash.Crc32` + `core.bits`) and removes the `lin-community/zip` dependency; `PackDir` uses `fs.Lstat`/`fs.ReadLink` to reject real file/directory symlinks and symlinked roots with `.Unsupported`. `grove.config` JSON uses strict `std.json`. `grove.http` strict JSON replaces the old YAML bridge.
 - **Benchmark lock**: nine test-only `@Bench` suites (`img`, `html`, `tmpl`, `crypto`, `archive`, `cli`, `log`, `http`, `web`) — see [Performance Baselines](#performance-baselines).
 
+## Upcoming in `0.3.2` (in development on `main`)
+
+- **Strict typed request parsing (`grove.web`)**: `Context.ParamIntStrict`, `Context.QueryIntStrict`, `Context.QueryIntOr`, and `Context.QueryBoolOr` — strict decimal `I64` and exact `"true"`/`"1"` / `"false"`/`"0"` parsing with no silent trimming or fallback on malformed/overflowing input (`.Err(.InvalidInput)` → `400`).
+- **Weak `ETag`/`304 Not Modified` and single-byte `Range` (`206`/`416`) (`grove.web`)**: `ByteRangeResult` and `ParseSingleByteRange(header, totalLen)` applied across `Static`, `StaticSpa`, and `SendFile` strictly after all `fs.Lstat` symlink/traversal and size checks. Emits `Accept-Ranges: bytes` and deterministic weak `ETag` (`W/"<len>-<fnv64hex>"`), handles `If-None-Match` (single, comma-separated list, `*`) → `304`, single byte ranges (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`) → `206`, out-of-bounds/empty ranges → `416`, and ignores multi-range or malformed headers back to `200 OK`.
+- **Zero-glue SSE formatting (`grove.web`)**: `AppendSseEvent(var sb, ev)` formats frames directly into a caller `StringBuilder` using `AppendSlice`/`AppendI64` (atomic on error); `FormatSseEvent` and `Context.SseResponse` delegate to it.
+- **Targeted allocation & perf upgrades (zero `unsafe`)**:
+  - `grove.limits.ReadFileBounded`: size-hint pre-allocation and direct `File.Read` into `out` (per-read `maxBytes` guard preserved), cutting `BenchWebStaticFileServe` from `70.3 KB` → `6.0 KB` (`11.7×` less memory, `2.2×` faster).
+  - `grove.http.ParseSseStream`: single-pass byte-cursor scanner over `raw.Bytes()` (CRLF/LF/CR + UTF-8 BOM tolerant), cutting `BenchFormatParseSse100` from `1.8 ms / 99.9 KB / 1,020 allocs` → `317.7 us / 25.8 KB / 111 allocs` (`5.7×` faster, `9.2×` fewer allocs).
+  - `grove.img.ImgDrawText`: call-local `Map[U32, CachedGlyph]` glyph raster cache (zero global state, `--race` safe), cutting `BenchDrawTextTrueType512` from `13.5 ms` → `7.3 ms` (`1.85×` faster, pixel-exact).
+
 ```lin
 import grove.err
 import grove.log
@@ -142,7 +152,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let opts = gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
 	let client = try gh.Client.New(opts)
 	let resp = try client.Get("https://example.com/")
-	Println("status=" + I64ToString(resp.status) + " idle=" + I64ToString(client.IdleConnectionCount()))
+	Println("status=" + resp.status.ToString() + " idle=" + client.IdleConnectionCount().ToString())
 	client.CloseIdleConnections()
 	.Ok(0)
 }
@@ -189,7 +199,7 @@ pub fun Main() -> I64 {
 			return 1
 		}
 	}
-	Println("hello " + name + ", port=" + I64ToString(port))
+	Println("hello " + name + ", port=" + port.ToString())
 	0
 }
 ```
@@ -300,7 +310,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let listed = try archive.ListEntries(zipBytes, .Auto)
 	Println("entry=" + listed[0])
 	let out = try archive.UnpackBytes(zipBytes, .Auto, archive.ExtractOptions.Default())
-	Println("bytes=" + I64ToString(out[0].data.Len()))
+	Println("bytes=" + out[0].data.Len().ToString())
 	.Ok(0)
 }
 ```
@@ -325,7 +335,7 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 
 - **`grove.img` text scope.** `DrawAsciiText` is a single-line 5×7 bitmap font covering printable ASCII `0x20..0x7E` (scale clamped `1..16`; other bytes render as `?`). TrueType/OpenType text via `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` is single-line only (no shaping, kerning, ligatures, bidi, or wrapping) and relies on `lin-community/font >=0.1.1`; missing glyphs advance without panicking. `Canvas.IntoImage` consumes the canvas; use `ToImage` for a non-consuming copy.
 - **HTTP/1.1 scope only.** No HTTP/2, HTTP/3, proxy support, chunked request uploads, or persistent/on-disk cookies. Cookies are opt-in in-memory (`ClientOptions.enableCookies`). Redirects are capped by `maxRedirects`; cross-origin redirects drop `Authorization` and `Cookie`. The Keep-Alive pool reuses only known-framing HTTP/1.1 responses, never `close-delimited` or `Connection: close` connections, and never replays non-idempotent methods. JSON decoding is strict `std.json` (duplicate keys, trailing commas, raw control bytes, and trailing garbage rejected); `grove.http` has no YAML dependency.
-- **`grove.web` scope.** No ORM, session store, OpenAPI generation, HTTP/2, WebSocket, or ACME; responses are fully buffered in memory and capped by `maxBodyBytes` (default 10 MiB → `413`). `SseResponse` emits batch SSE frames (for long-lived streaming, use `std.http.OpenStream` / `TlsStream` + `io.BufReader`). `SendFile` does not yet support HTTP `Range` requests. Because `std.http.Response.headers` in Lin `0.20.2` is a single-valued `Map[String, String]` (and rejects CR/LF), the real `std.http.Server` wire path emits only the last `Set-Cookie` header when `SetCookie` is called multiple times (never comma-joined or CRLF-smuggled); `App.Dispatch` preserves every `Set-Cookie` value in `TestResponse.cookies`. Static serving and `StaticSpa` never list directories and reject traversal, encoded traversal, backslashes, NUL/control bytes, drive colons, and symbolic links (including symlinked roots). CORS rejects `allowCredentials=true` combined with `"*"`. Internal errors and panics are hidden unless `exposeInternalErrors=true`. `RunningServer.Close()` closes the official `std.http.Server` handle and joins the accept loop.
+- **`grove.web` scope.** No ORM, session store, OpenAPI generation, HTTP/2, WebSocket, or ACME; responses are fully buffered in memory and capped by `maxBodyBytes` (default 10 MiB → `413`). `SseResponse` emits batch SSE frames (for long-lived streaming, use `std.http.OpenStream` / `TlsStream` + `io.BufReader`). `Static`, `StaticSpa`, and `SendFile` support weak `ETag`/`If-None-Match` (`304`) and single-byte `Range` (`206`/`416`), while multi-range `multipart/byteranges` falls back to `200 OK` per RFC 9110 §14.2. Because `std.http.Response.headers` in Lin `0.20.2` is a single-valued `Map[String, String]` (and rejects CR/LF), the real `std.http.Server` wire path emits only the last `Set-Cookie` header when `SetCookie` is called multiple times (never comma-joined or CRLF-smuggled); `App.Dispatch` preserves every `Set-Cookie` value in `TestResponse.cookies`. Static serving and `StaticSpa` never list directories and reject traversal, encoded traversal, backslashes, NUL/control bytes, drive colons, and symbolic links (including symlinked roots). CORS rejects `allowCredentials=true` combined with `"*"`. Internal errors and panics are hidden unless `exposeInternalErrors=true`. `RunningServer.Close()` closes the official `std.http.Server` handle and joins the accept loop.
 - **`grove.log` scope.** Zero external dependencies; `Pretty` and strict single-line `Json` (NDJSON) only. `Field` is a flat key/value record (raw JSON scalars for `Int`/`Float`/`Bool`), not nested structured values. `maxRecordBytes` (default 64 KiB, must be `> 0`) truncates on a UTF-8 boundary with `...(truncated)`; write failures are ignored because the logging API is non-fallible. Global helpers are gated by `HAS_PROCESS && HAS_THREADS`; use `Logger.NewWithWriter` on restricted targets. `RotatingFileWriter` boxes mutable state in `^RotatingState` with a `Channel[Bool]` write lock and calls `Sync()` → `Close()` → `fs.Rename` on rotation; note **C17 (`#ISSUE-065`)**: on Linux `0.20.2`, `std.fs.File.Sync()` only calls `fflush` (no FFI `fsync`), so power-loss durability is not guaranteed on Linux. No sampling or async sink.
 - **HTML parser is tolerant, not a full HTML5 tree builder.** It handles comments, doctype, void/raw-text tags (`script`/`style`), RCDATA `<title>`/`<textarea>` (entities decoded, internal markup kept as text, no child elements), attributes, and common entities (`amp`, `lt`, `gt`, `quot`, `apos`, `nbsp`, plus numeric references); it does not implement implicit tag insertion, foster parenting, or the adoption agency algorithm.
 - **`grove.datetime` uses fixed offsets only.** Supported range is `0001-01-01` through `9999-12-31`; there is no IANA timezone database or DST handling. `Offset` is a fixed `-86400..+86400` seconds value.
@@ -399,6 +409,15 @@ done
 | `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 SSE events format + `http.ParseSseStream` |
 | `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | locked write + `Sync()` + 64 KiB C13 rotation |
 | `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB streaming SHA-256 (O(1) 32 KiB buffer) |
+
+### `0.3.2` Ergonomics & Perf Before vs After (same-host Lin 0.20.2, `aarch64-macos`, `--samples 5 --time 200ms`)
+
+| Benchmark | Module | Before (Median / B/op / allocs) | After (Median / B/op / allocs) | Delta |
+| :--- | :--- | ---: | ---: | :--- |
+| `BenchWebStaticFileServe` | `web` | 187.1 us / 70.3 KB / 51 | **84.3 us / 6.0 KB / 43** | **2.2× faster, 11.7× less B/op** (`ReadFileBounded` + zero-split path check) |
+| `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **5.7× faster, 3.9× less B/op, 9.2× fewer allocs** (`AppendSseEvent` + byte-cursor `ParseSseStream`) |
+| `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **1.85× faster (-46%), 78 fewer allocs** (call-local `Map[U32, CachedGlyph]`, pixel-exact) |
+| `BenchWebRangeAndEtag304` | `web` | — (new in 0.3.2) | **271.2 us / 18.5 KB / 102** | 4 KiB static `304 Not Modified` + `206 Partial Content` round-trip |
 
 The zero-copy `Canvas`, gradient, and ASCII-text benchmarks report **0 B/op and 0 allocs/op**, confirming in-place drawing reuses the single pixel buffer.
 

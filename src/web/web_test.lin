@@ -1196,7 +1196,10 @@ fun TestWebLoopback413BodyLimitAndMalformedWireRequests(t: ^testing.Test) {
 
 @Test
 fun TestWebLoopbackCloseUnder500msZeroAndWithRequests(t: ^testing.Test) {
-	var app = App.New()
+	var app = match App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }) {
+		.Ok(a) => a
+		.Err(_) => panic "close test app"
+	}
 	app.Get("/ping", (ctx: ^Context) => {
 		ctx.Text(200, "pong")
 		.Ok(.())

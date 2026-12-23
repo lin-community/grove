@@ -27,7 +27,7 @@ pub fun GroveError.KindName(self) -> String; pub fun GroveError.ToString(self) -
 // Defaults: maxBytes=67_108_864 (64 MiB), maxHeaderBytes=65_536, maxDepth=128, maxImageDim=8_192, maxImagePixels=16_777_216, connectTimeoutMs=10_000, ioTimeoutMs=30_000, maxRedirects=10 (consts DEFAULT_* mirror these).
 pub struct Limits { pub maxBytes: I64 = DEFAULT_MAX_BYTES; pub maxHeaderBytes: I64 = DEFAULT_MAX_HEADER_BYTES; pub maxDepth: I64 = DEFAULT_MAX_DEPTH; pub maxImageDim: I64 = DEFAULT_MAX_IMAGE_DIM; pub maxImagePixels: I64 = DEFAULT_MAX_IMAGE_PIXELS; pub connectTimeoutMs: I64 = DEFAULT_CONNECT_TIMEOUT_MS; pub ioTimeoutMs: I64 = DEFAULT_IO_TIMEOUT_MS; pub maxRedirects: I64 = DEFAULT_MAX_REDIRECTS }
 pub fun Limits.Default() -> Limits; pub fun Limits.Validate(self) -> Unit ! err.GroveError
-@When(BuildTarget.HAS_FS) pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // 32 KiB chunks, bulk AppendSlice, closes on every path
+@When(BuildTarget.HAS_FS) pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError  // size-hint prealloc, direct File.Read into out, per-read maxBytes guard, defer Close
 ```
 
 ## grove.http — HTTP/1.1 + TLS 1.3 client with Keep-Alive pool
@@ -48,7 +48,7 @@ pub fun Client.CloseIdleConnections(self); pub fun Client.IdleConnectionCount(se
 pub fun Client.Get(self, rawUrl: String) -> Response ! err.GroveError; pub fun Client.PostJson(self, rawUrl: String, jsonBody: String) -> Response ! err.GroveError
 pub fun Client.PostForm(self, rawUrl: String, fields: Map[String, String]) -> Response ! err.GroveError; pub fun Client.PostMultipart(self, rawUrl: String, fields: Map[String, String], files: List[MultipartPart]) -> Response ! err.GroveError; pub fun Client.Put(self, rawUrl: String, contentType: String, body: List[U8]) -> Response ! err.GroveError; pub fun Client.Delete(self, rawUrl: String) -> Response ! err.GroveError
 pub struct SseEvent { pub event: String = ""; pub id: String = ""; pub data: String; pub retryMs: I64 = 0 }
-pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.GroveError  // CRLF/LF safe, per-event byte budget
+pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.GroveError  // single-pass byte-cursor over raw.Bytes(), CRLF/LF/CR + UTF-8 BOM tolerant, per-event byte budget
 pub fun RequestBuilder.Header(self, name: String, value: String) -> RequestBuilder; pub fun RequestBuilder.BearerAuth(self, token: String) -> RequestBuilder; pub fun RequestBuilder.BasicAuth(self, user: String, pass: String) -> RequestBuilder
 pub fun RequestBuilder.Query(self, key: String, value: String) -> RequestBuilder; pub fun RequestBuilder.TextBody(self, text: String) -> RequestBuilder; pub fun RequestBuilder.JsonBody(self, jsonText: String) -> RequestBuilder
 pub fun RequestBuilder.FormBody(self, fields: Map[String, String]) -> RequestBuilder; pub fun RequestBuilder.BytesBody(self, contentType: String, data: List[U8]) -> RequestBuilder
@@ -386,7 +386,11 @@ pub fun App.Serve(self) -> Unit ! err.GroveError  // bind and serve until closed
 pub fun Group.Use(var self, mw: Middleware); pub fun Group.Group(var self, prefix: String) -> Group
 pub fun Group.Get(var self, pattern: String, h: Handler); pub fun Group.Post(var self, pattern: String, h: Handler); pub fun Group.Put(var self, pattern: String, h: Handler); pub fun Group.Patch(var self, pattern: String, h: Handler); pub fun Group.Delete(var self, pattern: String, h: Handler)
 pub fun Context.Method(self) -> String; pub fun Context.Path(self) -> String; pub fun Context.Param(self, name: String) -> String  // absent -> ""
+pub fun Context.ParamIntStrict(self, name: String) -> I64 ! err.GroveError  // strict decimal I64, no trim; missing/malformed/overflow -> .InvalidInput
 pub fun Context.Query(self, name: String) -> ?String; pub fun Context.QueryOr(self, name: String, fallback: String) -> String; pub fun Context.Header(self, name: String) -> ?String
+pub fun Context.QueryIntStrict(self, name: String) -> ?I64 ! err.GroveError  // absent -> .Ok(.None); present empty/whitespace/malformed/overflow -> .InvalidInput
+pub fun Context.QueryIntOr(self, name: String, fallback: I64) -> I64 ! err.GroveError  // absent -> .Ok(fallback); present invalid -> .InvalidInput
+pub fun Context.QueryBoolOr(self, name: String, fallback: Bool) -> Bool ! err.GroveError  // absent -> .Ok(fallback); exact "true"/"1" or "false"/"0" only; else .InvalidInput
 pub fun Context.BodyBytes(self) -> List[U8] ! err.GroveError; pub fun Context.BodyText(self) -> String ! err.GroveError; pub fun Context.BodyJson(self) -> json.JsonValue ! err.GroveError  // strict std.json; over limit -> .LimitExceeded
 pub fun Context.Set(var self, key: String, val: String); pub fun Context.Get(self, key: String) -> ?String
 pub fun Context.SetHeader(var self, name: String, value: String) -> Unit ! err.GroveError  // rejects CR/LF/NUL/control bytes
@@ -401,14 +405,17 @@ pub struct MultipartForm { pub fields: Map[String, List[String]]; pub files: Map
 pub enum SameSite { Default Lax Strict None }
 pub struct CookieOptions { pub name: String; pub value: String; pub path: String = "/"; pub domain: String = ""; pub maxAgeSec: I64 = 0; pub httpOnly: Bool = true; pub secure: Bool = false; pub sameSite: SameSite = .Lax }
 pub struct SseEvent { pub event: String = ""; pub id: String = ""; pub data: String; pub retryMs: I64 = 0 }
-pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError
+pub fun AppendSseEvent(var sb: StringBuilder, ev: SseEvent) -> Unit ! err.GroveError  // zero-glue append directly into StringBuilder; untouched on error
+pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError  // delegates to AppendSseEvent
+pub enum ByteRangeResult { None Satisfiable(I64, I64) Unsatisfiable Ignore }
+pub fun ParseSingleByteRange(header: String, totalLen: I64) -> ByteRangeResult  // bytes=start-end / start- / -suffix; multi-range or malformed -> .Ignore
 pub fun Context.ParseMultipart(self) -> MultipartForm ! err.GroveError
 pub fun Context.ParseMultipartWith(self, opts: MultipartOptions) -> MultipartForm ! err.GroveError
 pub fun Context.Form(self) -> Map[String, List[String]] ! err.GroveError
 pub fun Context.Cookie(self, name: String) -> ?String
 pub fun Context.SetCookie(var self, opt: CookieOptions) -> Unit ! err.GroveError  // preserves all in TestResponse.cookies; wire header keeps last (single-valued std.http.Response.headers)
-pub fun Context.SseResponse(var self, events: List[SseEvent])  // batch text/event-stream response
-pub fun Context.SendFile(var self, filePath: String, downloadName: String) -> Unit ! err.GroveError  // fs.Lstat symlink guard + escaped Content-Disposition + HeaderSetCI
+pub fun Context.SseResponse(var self, events: List[SseEvent])  // batch text/event-stream response via single pre-sized StringBuilder + AppendSseEvent
+pub fun Context.SendFile(var self, filePath: String, downloadName: String) -> Unit ! err.GroveError  // fs.Lstat symlink guard + escaped Content-Disposition + weak ETag/304 + single-byte Range 206/416
 // Built-in middleware
 pub fun RequestIdMiddleware() -> Middleware  // propagates/generates safe X-Request-Id, stores req_id
 pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware  // logs "http_request" with method/path/status/latency_ms/req_id
@@ -449,7 +456,7 @@ pub fun Main() -> I64 ! err.GroveError {
 		.Ok(.None) => 8080
 		.Err(e) => return .Err(e)
 	}
-	Println(host + ":" + I64ToString(port))
+	Println(host + ":" + port.ToString())
 	.Ok(0)
 }
 ```
@@ -578,7 +585,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let client = try gh.Client.New(gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4 } })
 	let r1 = try client.Get(srv.BaseUrl() + "/a")
 	let r2 = try client.Get(srv.BaseUrl() + "/b")
-	Println(r1.Text() + "|" + r2.Text() + "|idle=" + I64ToString(client.IdleConnectionCount()))
+	Println(r1.Text() + "|" + r2.Text() + "|idle=" + client.IdleConnectionCount().ToString())
 	client.CloseIdleConnections()
 	srv.Close()
 	.Ok(0)
@@ -614,7 +621,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let entries = [archive.ArchiveEntry{ path: "docs/hello.txt"; data: [104u8, 105u8] }]
 	let zip = try archive.PackBytes(entries, .Zip)
 	let out = try archive.UnpackBytes(zip, .Auto, archive.ExtractOptions.Default())
-	Println("entries=" + I64ToString(out.Len()))
+	Println("entries=" + out.Len().ToString())
 	.Ok(0)
 }
 ```
@@ -629,7 +636,7 @@ pub fun Main() -> I64 ! err.GroveError {
 
 - `grove.img`: ASCII text is single-line 5×7 (`0x20..0x7E`, non-ASCII `?`, scale `1..16`); TrueType text is single-line smooth-AA via `font >=0.1.1` with no shaping/kerning/wrapping; `Canvas.IntoImage` consumes the canvas (`ToImage` copies).
 - `grove.http`: HTTP/1.1 + TLS 1.3 only; no HTTP/2, HTTP/3, proxies, chunked uploads, or disk cookies (in-memory opt-in `enableCookies`); pool never reuses close-delimited/`Connection: close` connections and never replays non-idempotent methods; strict JSON (duplicate keys/trailing commas/control bytes/trailing garbage rejected); no YAML.
-- `grove.web`: no ORM/session/OpenAPI/HTTP2/WebSocket/SSE/ACME; buffered responses capped at 10 MiB default; static serving rejects symlinks and never lists directories; CORS rejects wildcard+credentials; internal errors hidden by default.
+- `grove.web`: no ORM/session/OpenAPI/HTTP2/WebSocket/ACME; buffered responses capped at 10 MiB default; single-byte `Range` (`206`/`416`) and weak `ETag`/`304` supported (multi-range `multipart/byteranges` falls back to `200 OK`); static serving rejects symlinks and never lists directories; CORS rejects wildcard+credentials; internal errors hidden by default.
 - `grove.log`: flat `Field` key/value model; Pretty/NDJSON only; non-fallible sink writes; UTF-8-safe truncation at `maxRecordBytes`; global helpers gated by process+threads; no async sink/sampling/rotation.
 - `grove.config.WithEnv` only overrides existing leaf paths (no `std.os.Environ()` in 0.20.x); use `WithEnvKeys`/`WithEnvMap` for new keys; `LoadFiles` uses default limits.
 - `grove.html` is a tolerant parser, not a full HTML5 tree builder; `<title>`/`<textarea>` are RCDATA and `script`/`style` RAWTEXT; entity table limited to `amp`/`lt`/`gt`/`quot`/`apos`/`nbsp` plus numeric references.

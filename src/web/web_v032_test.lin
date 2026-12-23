@@ -1,0 +1,405 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+
+import grove.err
+import std.fs
+import std.testing
+
+@Test
+fun TestWebStrictParamAndQueryParsers(t: ^testing.Test) {
+	var app = App.New()
+	app.Get("/items/:id", (ctx: ^Context) => {
+		let id = try ctx.ParamIntStrict("id")
+		let page = try ctx.QueryIntOr("page", 1)
+		let limitOpt = try ctx.QueryIntStrict("limit")
+		let active = try ctx.QueryBoolOr("active", false)
+		let limStr = match limitOpt {
+			.Some(v) => v.ToString()
+			.None => "none"
+		}
+		let actStr = if active { "true" } else { "false" }
+		ctx.Text(200, id.ToString() + "|" + page.ToString() + "|" + limStr + "|" + actStr)
+		.Ok(.())
+	})
+	app.Get("/missing-param", (ctx: ^Context) => {
+		let v = try ctx.ParamIntStrict("id")
+		ctx.Text(200, v.ToString())
+		.Ok(.())
+	})
+
+	// Valid happy paths including boundaries (I64.MIN, I64.MAX, 0, negative, +sign).
+	let r1 = app.Dispatch(TestRequest{ method: "GET"; path: "/items/42?page=3&limit=50&active=true" })
+	t.Equal(r1.status, 200)
+	t.Equal(r1.Text(), "42|3|50|true")
+
+	let r2 = app.Dispatch(TestRequest{ method: "GET"; path: "/items/-9223372036854775808?active=0" })
+	t.Equal(r2.status, 200)
+	t.Equal(r2.Text(), "-9223372036854775808|1|none|false")
+
+	let r3 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/items/9223372036854775807?page=-5&limit=0&active=1"
+	})
+	t.Equal(r3.status, 200)
+	t.Equal(r3.Text(), "9223372036854775807|-5|0|true")
+
+	let r4 = app.Dispatch(TestRequest{ method: "GET"; path: "/items/+7?active=false" })
+	t.Equal(r4.status, 200)
+	t.Equal(r4.Text(), "7|1|none|false")
+
+	// Missing path param -> 400 InvalidInput.
+	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/missing-param" }).status, 400)
+
+	// Adversarial strict int / bool rejections (no silent trim, no fallback on bad input).
+	let badPaths: List[String] = ["/items/abc", "/items/%2012%20", "/items/9223372036854775808", "/items/-9223372036854775809", "/items/99999999999999999999999", "/items/-", "/items/+", "/items/1?page=", "/items/1?page", "/items/1?page=%2012%20", "/items/1?page=12+", "/items/1?page=99999999999999999999999", "/items/1?limit=", "/items/1?limit=%205%20", "/items/1?limit=1.5", "/items/1?limit=99999999999999999999999", "/items/1?active=", "/items/1?active=TRUE", "/items/1?active=True", "/items/1?active=%20true%20", "/items/1?active=yes", "/items/1?active=2"]
+	var i: I64 = 0
+	for i < badPaths.Len() {
+		let resp = app.Dispatch(TestRequest{ method: "GET"; path: badPaths[i] })
+		t.Equal(resp.status, 400, "strict parser must reject: " + badPaths[i])
+		i += 1
+	}
+}
+
+@Test
+fun TestWebParseSingleByteRangeUnitAndAdversarial(t: ^testing.Test) {
+	// Empty header -> .None
+	match ParseSingleByteRange("", 100) {
+		.None => {}
+		_ => t.Fail("empty header must return .None")
+	}
+	// bytes=0-9 -> Satisfiable(0, 9)
+	match ParseSingleByteRange("bytes=0-9", 100) {
+		.Satisfiable(s, e) => {
+			t.Equal(s, 0)
+			t.Equal(e, 9)
+		}
+		_ => t.Fail("bytes=0-9 must be Satisfiable")
+	}
+	// bytes=10- -> Satisfiable(10, 99)
+	match ParseSingleByteRange("bytes=10-", 100) {
+		.Satisfiable(s, e) => {
+			t.Equal(s, 10)
+			t.Equal(e, 99)
+		}
+		_ => t.Fail("bytes=10- must be Satisfiable")
+	}
+	// bytes=-5 -> Satisfiable(95, 99)
+	match ParseSingleByteRange("bytes=-5", 100) {
+		.Satisfiable(s, e) => {
+			t.Equal(s, 95)
+			t.Equal(e, 99)
+		}
+		_ => t.Fail("bytes=-5 must be Satisfiable")
+	}
+	// Suffix larger than totalLen clamps to [0, totalLen-1].
+	match ParseSingleByteRange("bytes=-500", 100) {
+		.Satisfiable(s, e) => {
+			t.Equal(s, 0)
+			t.Equal(e, 99)
+		}
+		_ => t.Fail("bytes=-500 must clamp to 0..99")
+	}
+	// End larger than totalLen clamps to totalLen-1.
+	match ParseSingleByteRange("bytes=90-9999", 100) {
+		.Satisfiable(s, e) => {
+			t.Equal(s, 90)
+			t.Equal(e, 99)
+		}
+		_ => t.Fail("bytes=90-9999 must clamp to 90..99")
+	}
+
+	// Unsatisfiable cases.
+	let unsatHeaders: List[String] = ["bytes=100-", "bytes=9999-", "bytes=100-105", "bytes=-0"]
+	var i: I64 = 0
+	for i < unsatHeaders.Len() {
+		match ParseSingleByteRange(unsatHeaders[i], 100) {
+			.Unsatisfiable => {}
+			_ => t.Fail("expected Unsatisfiable for: " + unsatHeaders[i])
+		}
+		i += 1
+	}
+	match ParseSingleByteRange("bytes=0-0", 0) {
+		.Unsatisfiable => {}
+		_ => t.Fail("totalLen==0 must be Unsatisfiable")
+	}
+	match ParseSingleByteRange("bytes=-5", 0) {
+		.Unsatisfiable => {}
+		_ => t.Fail("suffix on totalLen==0 must be Unsatisfiable")
+	}
+
+	// Malformed / multi-range / non-bytes / overflow / CRLF -> .Ignore.
+	let ignoreHeaders: List[String] = ["bytes=0-1, 2-3", "items=0-5", "bytes=-", "bytes=5-2", "bytes=abc", "bytes=0-abc", "bytes=0-1-2", "bytes=123", "bytes=99999999999999999999999-", "bytes=-99999999999999999999999", "bytes=0-99999999999999999999999", "bytes=0-9\r\nX-Injected: 1", "bytes=0-9\0"]
+	i = 0
+	for i < ignoreHeaders.Len() {
+		match ParseSingleByteRange(ignoreHeaders[i], 100) {
+			.Ignore => {}
+			_ => t.Fail("expected Ignore for: " + ignoreHeaders[i])
+		}
+		i += 1
+	}
+}
+
+@Test
+fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
+	let base = t.TempDir()
+	defer {
+		_ = fs.RemoveAll(base)
+	}
+	let pubDir = base + "/pub"
+	let outsideDir = base + "/outside"
+	_ = fs.EnsureDir(pubDir)
+	_ = fs.EnsureDir(outsideDir)
+	let payload = "0123456789abcdefghij" // 20 bytes
+	_ = fs.WriteText(pubDir + "/data.txt", payload)
+	_ = fs.WriteText(pubDir + "/empty.txt", "")
+	_ = fs.WriteText(pubDir + "/index.html", "<html>0123456789</html>")
+	_ = fs.WriteText(outsideDir + "/secret.txt", "SECRET-CONTENT")
+
+	var app = App.New()
+	t.Assert(app.Static("/assets", pubDir).IsOk(), "Static mount")
+	t.Assert(app.StaticSpa("/spa", pubDir, "index.html").IsOk(), "StaticSpa mount")
+	let filePath = pubDir + "/data.txt"
+	app.Get("/dl", (ctx: ^Context) => ctx.SendFile(filePath, "data.txt"))
+
+	// 1. Static 200 emits Accept-Ranges: bytes and deterministic weak ETag.
+	let r200 = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/data.txt" })
+	t.Equal(r200.status, 200)
+	t.Equal(r200.Text(), payload)
+	t.Equal(r200.Header("Accept-Ranges"), .Some("bytes"))
+	let etag = r200.Header("ETag") ?? ""
+	t.Assert(etag.StartsWith("W/\"20-"), "weak ETag prefix: " + etag)
+	let r200Again = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/data.txt" })
+	t.Equal(r200Again.Header("ETag"), .Some(etag), "ETag deterministic")
+
+	// 2. If-None-Match: exact, multi-value list, and * -> 304 Not Modified.
+	let inmCases: List[String] = [etag, "W/\"1-0000000000000000\", " + etag + ", \"other\"", "*"]
+	var i: I64 = 0
+	for i < inmCases.Len() {
+		let r304 = app.Dispatch(TestRequest{
+			method: "GET"
+			path: "/assets/data.txt"
+			headers: ["If-None-Match": inmCases[i]]
+		})
+		t.Equal(r304.status, 304, "If-None-Match 304 for: " + inmCases[i])
+		t.Equal(r304.body.Len(), 0, "304 empty body")
+		t.Equal(r304.Header("ETag"), .Some(etag), "304 preserves ETag")
+		i += 1
+	}
+
+	// Non-matching If-None-Match returns 200.
+	let rMiss = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/data.txt"
+		headers: ["If-None-Match": "W/\"99-deadbeefdeadbeef\""]
+	})
+	t.Equal(rMiss.status, 200)
+	t.Equal(rMiss.Text(), payload)
+
+	// 3. Single byte Range -> 206 Partial Content.
+	let rRange1 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/data.txt"
+		headers: ["Range": "bytes=0-9"]
+	})
+	t.Equal(rRange1.status, 206)
+	t.Equal(rRange1.Header("Content-Range"), .Some("bytes 0-9/20"))
+	t.Equal(rRange1.Header("Content-Length"), .Some("10"))
+	t.Equal(rRange1.Header("Accept-Ranges"), .Some("bytes"))
+	t.Equal(rRange1.Text(), "0123456789")
+
+	let rRange2 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/data.txt"
+		headers: ["Range": "bytes=10-"]
+	})
+	t.Equal(rRange2.status, 206)
+	t.Equal(rRange2.Header("Content-Range"), .Some("bytes 10-19/20"))
+	t.Equal(rRange2.Text(), "abcdefghij")
+
+	let rRange3 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/data.txt"
+		headers: ["Range": "bytes=-5"]
+	})
+	t.Equal(rRange3.status, 206)
+	t.Equal(rRange3.Header("Content-Range"), .Some("bytes 15-19/20"))
+	t.Equal(rRange3.Text(), "fghij")
+
+	// 4. Out-of-bounds & empty-file Range -> 416 Range Not Satisfiable.
+	let r416 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/data.txt"
+		headers: ["Range": "bytes=9999-"]
+	})
+	t.Equal(r416.status, 416)
+	t.Equal(r416.Header("Content-Range"), .Some("bytes */20"))
+	t.Equal(r416.body.Len(), 0)
+
+	let r416Empty = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/empty.txt"
+		headers: ["Range": "bytes=0-0"]
+	})
+	t.Equal(r416Empty.status, 416)
+	t.Equal(r416Empty.Header("Content-Range"), .Some("bytes */0"))
+	t.Equal(r416Empty.body.Len(), 0)
+
+	// 5. Multi-range & malformed Range -> 200 OK fallback.
+	let fallbackRanges: List[String] = ["bytes=0-1, 3-4", "bytes=-", "bytes=5-2", "bytes=abc", "items=0-4", "bytes=0-5\r\nX-Bad: 1"]
+	i = 0
+	for i < fallbackRanges.Len() {
+		let rf = app.Dispatch(TestRequest{
+			method: "GET"
+			path: "/assets/data.txt"
+			headers: ["Range": fallbackRanges[i]]
+		})
+		t.Equal(rf.status, 200, "fallback 200 for Range: " + fallbackRanges[i])
+		t.Equal(rf.Text(), payload)
+		i += 1
+	}
+
+	// 6. StaticSpa supports ETag 304 and Range 206.
+	let spa200 = app.Dispatch(TestRequest{ method: "GET"; path: "/spa/app/route" })
+	t.Equal(spa200.status, 200)
+	let spaEtag = spa200.Header("ETag") ?? ""
+	t.Assert(spaEtag.StartsWith("W/\"23-"), "spa ETag")
+	let spa304 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/spa/app/route"
+		headers: ["If-None-Match": spaEtag]
+	})
+	t.Equal(spa304.status, 304)
+	t.Equal(spa304.body.Len(), 0)
+	let spa206 = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/spa/app/route"
+		headers: ["Range": "bytes=0-5"]
+	})
+	t.Equal(spa206.status, 206)
+	t.Equal(spa206.Text(), "<html>")
+	t.Equal(spa206.Header("Cache-Control"), .Some("no-cache"))
+
+	// 7. SendFile supports ETag 304, Range 206, and 416 while keeping Content-Disposition.
+	let dl206 = app.Dispatch(TestRequest{ method: "GET"; path: "/dl"; headers: ["Range": "bytes=2-5"] })
+	t.Equal(dl206.status, 206)
+	t.Equal(dl206.Text(), "2345")
+	t.Equal(dl206.Header("Content-Range"), .Some("bytes 2-5/20"))
+	t.Equal(dl206.Header("Content-Disposition"), .Some("attachment; filename=\"data.txt\""))
+	let dl304 = app.Dispatch(TestRequest{ method: "GET"; path: "/dl"; headers: ["If-None-Match": etag] })
+	t.Equal(dl304.status, 304)
+	t.Equal(dl304.body.Len(), 0)
+	let dl416 = app.Dispatch(TestRequest{ method: "GET"; path: "/dl"; headers: ["Range": "bytes=50-60"] })
+	t.Equal(dl416.status, 416)
+	t.Equal(dl416.Header("Content-Range"), .Some("bytes */20"))
+
+	// 8. Adversarial: symlink & traversal carrying Range + If-None-Match MUST still be rejected by Lstat.
+	let linkDir = pubDir + "/escape"
+	if W_MakeSymlink(outsideDir, linkDir) {
+		let rLink = app.Dispatch(TestRequest{
+			method: "GET"
+			path: "/assets/escape/secret.txt"
+			headers: ["If-None-Match": "*", "Range": "bytes=0-5"]
+		})
+		t.Equal(rLink.status, 403, "symlink with If-None-Match/Range must still be 403")
+		t.Assert(!rLink.Text().Contains("SECRET"), "symlink content must never leak")
+
+		let rSpaLink = app.Dispatch(TestRequest{
+			method: "GET"
+			path: "/spa/escape/secret.txt"
+			headers: ["If-None-Match": "*", "Range": "bytes=0-5"]
+		})
+		t.Equal(rSpaLink.status, 403, "StaticSpa symlink with Range/ETag must still be 403")
+	}
+	let linkFile = pubDir + "/link.txt"
+	if W_MakeSymlink(outsideDir + "/secret.txt", linkFile) {
+		app.Get("/dl-link", (ctx: ^Context) => ctx.SendFile(linkFile, "link.txt"))
+		let rDlLink = app.Dispatch(TestRequest{
+			method: "GET"
+			path: "/dl-link"
+			headers: ["If-None-Match": "*", "Range": "bytes=0-5"]
+		})
+		t.Equal(rDlLink.status, 400, "SendFile symlink with If-None-Match/Range must fail before ETag/Range")
+	}
+	let rTrav = app.Dispatch(TestRequest{
+		method: "GET"
+		path: "/assets/../outside/secret.txt"
+		headers: ["If-None-Match": "*", "Range": "bytes=0-5"]
+	})
+	t.Assert(rTrav.status == 400 || rTrav.status == 403 || rTrav.status == 404, "traversal rejected before ETag/Range")
+	t.Assert(!rTrav.Text().Contains("SECRET"), "traversal must not leak")
+}
+
+@Test
+fun TestWebAppendSseEventParityAndAtomicity(t: ^testing.Test) {
+	let events: List[SseEvent] = [SseEvent{ data: "" }, SseEvent{
+		event: "ping"
+		id: "1"
+		data: "hello"
+		retryMs: 500
+	}, SseEvent{
+		event: "multi"
+		id: "2"
+		data: "a\nb\r\nc\rd\n"
+		retryMs: 0
+	}, SseEvent{ data: "plain" }]
+	var combined = StringBuilder.New()
+	var expected = StringBuilder.New()
+	var i: I64 = 0
+	for i < events.Len() {
+		let formatted = match FormatSseEvent(events[i]) {
+			.Ok(s) => s
+			.Err(e) => {
+				t.Fail("FormatSseEvent failed: " + e.ToString())
+				""
+			}
+		}
+		var single = StringBuilder.New()
+		match AppendSseEvent(var single, events[i]) {
+			.Ok(_) => {}
+			.Err(e) => t.Fail("AppendSseEvent failed: " + e.ToString())
+		}
+		t.Equal(single.Build(), formatted, "AppendSseEvent byte-identical to FormatSseEvent")
+		match AppendSseEvent(var combined, events[i]) {
+			.Ok(_) => {}
+			.Err(e) => t.Fail("AppendSseEvent batch failed: " + e.ToString())
+		}
+		expected.Append(formatted)
+		i += 1
+	}
+	let expectedStream = expected.Build()
+	t.Equal(combined.Build(), expectedStream, "batch AppendSseEvent matches concatenated FormatSseEvent")
+
+	// Atomicity: invalid event must leave sb completely untouched.
+	var sb = StringBuilder.New()
+	sb.Append("prefix:")
+	let badEvents: List[SseEvent] = [SseEvent{ event: "bad\r\nev"; data: "x" }, SseEvent{ id: "bad\0id"; data: "x" }, SseEvent{ data: "x"; retryMs: -1 }]
+	i = 0
+	for i < badEvents.Len() {
+		match AppendSseEvent(var sb, badEvents[i]) {
+			.Ok(_) => t.Fail("invalid SseEvent must fail")
+			.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+		}
+		i += 1
+	}
+	t.Equal(sb.Build(), "prefix:", "failed AppendSseEvent must not mutate StringBuilder")
+
+	// Context.SseResponse delegates to AppendSseEvent with identical output.
+	var app = App.New()
+	app.Get("/sse", (ctx: ^Context) => {
+		ctx.SseResponse(events)
+		.Ok(.())
+	})
+	app.Get("/sse-bad", (ctx: ^Context) => {
+		ctx.SseResponse([SseEvent{ data: "ok" }, SseEvent{ event: "a\nb"; data: "bad" }])
+		.Ok(.())
+	})
+	let rOk = app.Dispatch(TestRequest{ method: "GET"; path: "/sse" })
+	t.Equal(rOk.status, 200)
+	t.Equal(rOk.Text(), expectedStream)
+	t.Equal(rOk.Header("Content-Type"), .Some("text/event-stream; charset=utf-8"))
+	t.Equal(rOk.Header("Cache-Control"), .Some("no-cache"))
+	t.Equal(rOk.Header("X-Accel-Buffering"), .Some("no"))
+
+	let rBad = app.Dispatch(TestRequest{ method: "GET"; path: "/sse-bad" })
+	t.Equal(rBad.status, 400)
+	t.Assert(rBad.Header("X-Accel-Buffering").IsNone(), "400 response strips SSE headers")
+}

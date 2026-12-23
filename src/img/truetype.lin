@@ -13,6 +13,7 @@ import grove.limits
 
 const IMG_FONT_MAX_EM_PX: F64 = 1_000_000.0
 const IMG_FONT_REPLACEMENT: U32 = 0xFFFD as U32
+const IMG_GLYPH_CACHE_MAX: I64 = 1024
 
 fun ImgFontErrMap(op: String, e: font.FontError) -> err.GroveError {
 	let kind: err.GroveErrorKind = match e.kind {
@@ -152,9 +153,15 @@ pub fun MeasureText(f: font.Font, size: F64, text: String) -> struct(I64, I64) {
 	.(width, height)
 }
 
+struct CachedGlyph {
+	bm: font.GlyphBitmap
+}
+
 /// Draws single-line TrueType `text` in place at top-left `(x, y)` using smooth
 /// anti-aliased alpha coverage blending (SrcOver) with `color`.
 ///
+/// Uses a call-local `Map[U32, CachedGlyph]` glyph raster cache (no global mutable state,
+/// `--race` safe) so repeated glyphs within `text` are rasterized once.
 /// `size <= 0`, non-finite sizes, and oversized sizes return `.InvalidInput`; a malformed
 /// glyph rasterization error is mapped to a structured Grove error. Pixels outside the
 /// canvas are clipped safely, empty text is a no-op, and missing glyphs advance through
@@ -171,51 +178,62 @@ fun ImgDrawText(canvas: ^Canvas, f: font.Font, x: I64, y: I64, size: F64, color:
 	let cw = canvas.width
 	let ch = canvas.height
 	let colorAlpha = color.a as I64
+	let glyphCache: Map[U32, CachedGlyph] = [:]
 	var penX = x
 	var pos: I64 = 0
-	for pos < text.Len() {
+	let textLen = text.Len()
+	for pos < textLen {
 		let decoded = ImgUtf8Next(text, pos)
 		let cp = decoded.0
 		pos = decoded.1
 		let gid = f.GlyphId(cp)
-		let bm = match f.Rasterize(gid, size) {
-			.Ok(b) => b
-			.Err(e) => return .Err(ImgFontErrMap("img.font.draw_text", e))
+		let bm = match glyphCache.Get(gid) {
+			.Some(cached) => cached.bm
+			.None => {
+				let rasterized = match f.Rasterize(gid, size) {
+					.Ok(b) => b
+					.Err(e) => return .Err(ImgFontErrMap("img.font.draw_text", e))
+				}
+				if glyphCache.Len() < IMG_GLYPH_CACHE_MAX {
+					glyphCache.Set(gid, CachedGlyph{ bm: rasterized })
+				}
+				rasterized
+			}
 		}
 		if bm.width > 0 && bm.height > 0 && bm.coverage.Len() >= bm.width * bm.height {
 			let gx = penX + bm.left
 			let gy = baselineY - bm.top
 			if gx + bm.width > 0 && gx < cw && gy + bm.height > 0 && gy < ch {
-				var row: I64 = 0
-				for row < bm.height {
+				let rowStart = if gy < 0 { -gy } else { 0 }
+				let rowEnd = if gy + bm.height > ch { ch - gy } else { bm.height }
+				let colStart = if gx < 0 { -gx } else { 0 }
+				let colEnd = if gx + bm.width > cw { cw - gx } else { bm.width }
+				var row = rowStart
+				for row < rowEnd {
 					let py = gy + row
-					if py >= 0 && py < ch {
-						let rowBase = row * bm.width
-						var col: I64 = 0
-						for col < bm.width {
-							let cov = bm.coverage[rowBase + col] as I64
-							if cov > 0 {
-								let px = gx + col
-								if px >= 0 && px < cw {
-									let alpha = if colorAlpha >= 255 {
-										cov
-									} else if cov >= 255 {
-										colorAlpha
-									} else {
-										(colorAlpha * cov + 127) / 255
-									}
-									if alpha > 0 {
-										ImgBlendPixelAt(canvas.pixels, cw, ch, px, py, Color{
-											r: color.r
-											g: color.g
-											b: color.b
-											a: ImgClampU8(alpha)
-										})
-									}
-								}
+					let rowBase = row * bm.width
+					var col = colStart
+					for col < colEnd {
+						let cov = bm.coverage[rowBase + col] as I64
+						if cov > 0 {
+							let px = gx + col
+							let alpha = if colorAlpha >= 255 {
+								cov
+							} else if cov >= 255 {
+								colorAlpha
+							} else {
+								(colorAlpha * cov + 127) / 255
 							}
-							col += 1
+							if alpha > 0 {
+								ImgBlendPixelAt(canvas.pixels, cw, ch, px, py, Color{
+									r: color.r
+									g: color.g
+									b: color.b
+									a: ImgClampU8(alpha)
+								})
+							}
 						}
+						col += 1
 					}
 					row += 1
 				}

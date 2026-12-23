@@ -24,39 +24,13 @@ fun SseHasLineBreak(s: String) -> Bool {
 	false
 }
 
-fun SseSplitDataLines(data: String) -> List[String] {
-	let lines: List[String] = []
-	let sb = StringBuilder.New()
-	var i: I64 = 0
-	let n = data.Len()
-	for i < n {
-		let b = data.ByteAt(i)
-		if b == b'\r' {
-			lines.Push(sb.Build())
-			sb.Clear()
-			if i + 1 < n && data.ByteAt(i + 1) == b'\n' {
-				i += 2
-			} else {
-				i += 1
-			}
-		} else if b == b'\n' {
-			lines.Push(sb.Build())
-			sb.Clear()
-			i += 1
-		} else {
-			sb.AppendByte(b)
-			i += 1
-		}
-	}
-	lines.Push(sb.Build())
-	lines
-}
-
-/// Formats one `SseEvent` into its wire representation (terminated by a blank line).
+/// Appends one formatted `SseEvent` frame (terminated by a blank line) directly into `sb`.
 ///
+/// Validates `event`, `id`, and `retryMs` before writing so `sb` is left untouched on error.
 /// Returns `.Err(.InvalidInput)` when `event` or `id` contains CR, LF, NUL, or when
-/// `retryMs` is negative. Multiline `data` is split into separate `data:` lines.
-pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError {
+/// `retryMs` is negative. Multiline `data` is emitted as separate `data:` lines without
+/// allocating intermediate strings.
+pub fun AppendSseEvent(var sb: StringBuilder, ev: SseEvent) -> Unit ! err.GroveError {
 	if SseHasLineBreak(ev.event) {
 		return .Err(err.GroveError.New(.InvalidInput, "web.sse", "event name contains CR/LF/NUL"))
 	}
@@ -66,7 +40,6 @@ pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError {
 	if ev.retryMs < 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "web.sse", "retryMs must be >= 0"))
 	}
-	let sb = StringBuilder.WithCapacity(ev.data.Len() + ev.event.Len() + ev.id.Len() + 32)
 	if ev.event.Len() > 0 {
 		sb.Append("event: ")
 		sb.Append(ev.event)
@@ -79,18 +52,54 @@ pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError {
 	}
 	if ev.retryMs > 0 {
 		sb.Append("retry: ")
-		sb.Append(ev.retryMs.ToString())
+		sb.AppendI64(ev.retryMs)
 		sb.AppendByte(b'\n')
 	}
-	let lines = SseSplitDataLines(ev.data)
+	let raw = ev.data.Bytes()
+	let n = raw.Len()
+	var start: I64 = 0
 	var i: I64 = 0
-	for i < lines.Len() {
-		sb.Append("data: ")
-		sb.Append(lines[i])
-		sb.AppendByte(b'\n')
-		i += 1
+	for i < n {
+		let b = raw[i]
+		if b == b'\r' {
+			sb.Append("data: ")
+			if i > start {
+				sb.AppendSlice(raw[start..i])
+			}
+			sb.AppendByte(b'\n')
+			if i + 1 < n && raw[i + 1] == b'\n' {
+				i += 2
+			} else {
+				i += 1
+			}
+			start = i
+		} else if b == b'\n' {
+			sb.Append("data: ")
+			if i > start {
+				sb.AppendSlice(raw[start..i])
+			}
+			sb.AppendByte(b'\n')
+			i += 1
+			start = i
+		} else {
+			i += 1
+		}
 	}
-	sb.AppendByte(b'\n')
+	sb.Append("data: ")
+	if start < n {
+		sb.AppendSlice(raw[start..n])
+	}
+	sb.Append("\n\n")
+	.Ok(.())
+}
+
+/// Formats one `SseEvent` into its wire representation (terminated by a blank line).
+///
+/// Returns `.Err(.InvalidInput)` when `event` or `id` contains CR, LF, NUL, or when
+/// `retryMs` is negative. Multiline `data` is split into separate `data:` lines.
+pub fun FormatSseEvent(ev: SseEvent) -> String ! err.GroveError {
+	var sb = StringBuilder.WithCapacity(ev.data.Len() + ev.event.Len() + ev.id.Len() + 32)
+	try AppendSseEvent(var sb, ev)
 	.Ok(sb.Build())
 }
 
@@ -98,12 +107,19 @@ def Context {
 	/// Writes a batch SSE response (`text/event-stream; charset=utf-8`) with standard
 	/// anti-buffering headers. Invalid event metadata produces a `400` JSON error response.
 	pub fun SseResponse(var self, events: List[SseEvent]) {
-		let sb = StringBuilder.New()
+		var est: I64 = 0
+		var k: I64 = 0
+		for k < events.Len() {
+			let ev = events[k]
+			est += ev.data.Len() + ev.event.Len() + ev.id.Len() + 32
+			k += 1
+		}
+		var sb = StringBuilder.WithCapacity(est)
 		var failed = false
 		var i: I64 = 0
 		for i < events.Len() {
-			match FormatSseEvent(events[i]) {
-				.Ok(frame) => sb.Append(frame)
+			match AppendSseEvent(var sb, events[i]) {
+				.Ok(_) => {}
 				.Err(_) => {
 					failed = true
 					break

@@ -76,9 +76,11 @@ def Limits {
 }
 
 /// Bounded binary file reader (since `std.fs` has no `ReadBytes` helper).
-/// Opens `path` via `fs.File.Open`, reads in 32 KiB chunks into a `List[U8]`,
-/// closes the file before returning on every branch (L4), and returns `.LimitExceeded`
-/// as soon as bytes read exceed `maxBytes` (or `.NotFound` / `.Io` on open/read error).
+/// Opens `path` via `fs.File.Open`, pre-allocates `out` using a size hint bounded by
+/// `maxBytes`, reads directly into `out` without an intermediate 32 KiB buffer while still
+/// enforcing `maxBytes` on every actual read (safe for growing or special files), closes
+/// the file on every return path (L4), and returns `.LimitExceeded` as soon as bytes read
+/// exceed `maxBytes` (or `.NotFound` / `.Io` on open/read error).
 @When(BuildTarget.HAS_FS)
 pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveError {
 	if maxBytes < 0 {
@@ -94,30 +96,67 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 			return .Err(err.GroveError.New(kind, "limits.read_file", e.ToString()))
 		}
 	}
-	let out: List[U8] = []
+	defer file.Close()
+	let hintSize: I64 = match fs.Stat(path) {
+		.Ok(m) => if m.isFile && m.size >= 0 { m.size } else { -1 }
+		.Err(_) => -1
+	}
+	let initCap: I64 = if hintSize >= 0 {
+		if hintSize <= maxBytes {
+			if hintSize < 9223372036854775807 {
+				hintSize + 1
+			} else {
+				hintSize
+			}
+		} else if maxBytes < 32768 {
+			maxBytes + 1
+		} else {
+			32768
+		}
+	} else {
+		if maxBytes < 4096 {
+			maxBytes + 1
+		} else {
+			4096
+		}
+	}
+	let out = List[U8].WithCapacity(initCap)
+	var probedEof = false
 	for true {
-		let remaining = maxBytes - out.Len()
-		let want = if remaining >= 32768 { 32768 } else { remaining + 1 }
-		let chunk: List[U8] = []
-		let n = match file.Read(chunk, want) {
+		let curLen = out.Len()
+		let remaining = maxBytes - curLen
+		let maxRead = if remaining >= 65536 { 65536 } else { remaining + 1 }
+		let want: I64 = if hintSize >= 0 && curLen < hintSize {
+			let diff = hintSize - curLen
+			if diff >= maxRead {
+				maxRead
+			} else {
+				diff + 1
+			}
+		} else if hintSize >= 0 && curLen == hintSize && !probedEof {
+			probedEof = true
+			1
+		} else {
+			if remaining >= 32768 {
+				32768
+			} else {
+				remaining + 1
+			}
+		}
+		let n = match file.Read(out, want) {
 			.Ok(got) => got
 			.Err(e) => {
 				if e.kind == .Interrupted { continue }
-				file.Close()
 				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
 			}
 		}
 		if n < 0 {
-			file.Close()
 			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
 		}
 		if n == 0 { break }
-		if n > maxBytes - out.Len() {
-			file.Close()
+		if out.Len() > maxBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit of " + maxBytes.ToString()))
 		}
-		out.AppendSlice(chunk[0..n])
 	}
-	file.Close()
 	.Ok(out)
 }

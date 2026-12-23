@@ -1783,3 +1783,148 @@ fun TestImgTrueTypeMeasureAlignmentCenterRight(t: ^testing.Test) {
 	T_AssertPixel(t, base, 0, 0, 0 as U8, 0 as U8, 0 as U8, 255 as U8, "Image.DrawText non-mutating source")
 	t.Assert(withText.Pixels().Len() == base.Pixels().Len(), "Image.DrawText same pixel count")
 }
+
+/// Uncached reference TrueType rasterization used to verify pixel-exact cache parity.
+fun T_UncachedDrawTextRef(canvas: ^Canvas, f: font.Font, x: I64, y: I64, size: F64, color: Color, text: String) -> Unit ! err.GroveError {
+	let scaleF = ImgFontScale(f, size)
+	let ascentPx = ImgFontAscentPx(f, scaleF)
+	let baselineY = ImgSafeAdd(y, ascentPx)
+	let cw = canvas.width
+	let ch = canvas.height
+	let colorAlpha = color.a as I64
+	var penX = x
+	var pos: I64 = 0
+	for pos < text.Len() {
+		let decoded = ImgUtf8Next(text, pos)
+		let cp = decoded.0
+		pos = decoded.1
+		let gid = f.GlyphId(cp)
+		let bm = match f.Rasterize(gid, size) {
+			.Ok(b) => b
+			.Err(e) => return .Err(ImgFontErrMap("img.font.draw_text_ref", e))
+		}
+		if bm.width > 0 && bm.height > 0 && bm.coverage.Len() >= bm.width * bm.height {
+			let gx = penX + bm.left
+			let gy = baselineY - bm.top
+			if gx + bm.width > 0 && gx < cw && gy + bm.height > 0 && gy < ch {
+				var row: I64 = 0
+				for row < bm.height {
+					let py = gy + row
+					if py >= 0 && py < ch {
+						let rowBase = row * bm.width
+						var col: I64 = 0
+						for col < bm.width {
+							let cov = bm.coverage[rowBase + col] as I64
+							if cov > 0 {
+								let px = gx + col
+								if px >= 0 && px < cw {
+									let alpha = if colorAlpha >= 255 {
+										cov
+									} else if cov >= 255 {
+										colorAlpha
+									} else {
+										(colorAlpha * cov + 127) / 255
+									}
+									if alpha > 0 {
+										ImgBlendPixelAt(canvas.pixels, cw, ch, px, py, Color{
+											r: color.r
+											g: color.g
+											b: color.b
+											a: ImgClampU8(alpha)
+										})
+									}
+								}
+							}
+							col += 1
+						}
+					}
+					row += 1
+				}
+			}
+		}
+		penX += bm.advancePx
+	}
+	.Ok(.())
+}
+
+@Test
+fun TestImgTrueTypeGlyphCachePixelExactDifferential(t: ^testing.Test) {
+	let maybeFont = T_LoadTestFont(t)
+	let f = match maybeFont {
+		.Some(v) => v
+		.None => return
+	}
+	let samples: List[String] = ["aaaaaaaaaa 999999 Grove Grove 0.3.2 Status 0.3.2", "Latency 12.4ms UP 99.98% 99.98%", "Mississippi Massachusetts 000111222", String.FromBytes([0x01u8, 0x01u8, b'A', b'A', 0x01u8])]
+	let sizes: List[F64] = [14.0, 20.0, 28.0, 22.0]
+	let xs: List[I64] = [6, -10, 4, 8]
+	let ys: List[I64] = [8, -4, 12, 6]
+	let colors: List[Color] = [Color.White(), Color.Rgba(80, 200, 255, 160), Color.Rgba(255, 180, 40, 255), Color.Rgba(200, 90, 120, 128)]
+
+	var i: I64 = 0
+	for i < samples.Len() {
+		let bg = Color.Rgba(18, 22, 30, 255)
+		var cvCached = T_CanvasOrFail(t, 280, 64, bg, "cached")
+		let cvUncached = box T_CanvasOrFail(t, 280, 64, bg, "uncached")
+		match cvCached.DrawText(f, xs[i], ys[i], sizes[i], colors[i], samples[i]) {
+			.Ok(_) => {}
+			.Err(e) => {
+				t.Fail("cached DrawText failed: " + e.ToString())
+				return
+			}
+		}
+		match T_UncachedDrawTextRef(cvUncached, f, xs[i], ys[i], sizes[i], colors[i], samples[i]) {
+			.Ok(_) => {}
+			.Err(e) => {
+				t.Fail("uncached ref DrawText failed: " + e.ToString())
+				return
+			}
+		}
+		let imgA = match cvCached.ToImage() {
+			.Ok(im) => im
+			.Err(_) => T_FallbackImage()
+		}
+		let imgB = match (*cvUncached).ToImage() {
+			.Ok(im) => im
+			.Err(_) => T_FallbackImage()
+		}
+		t.Assert(T_BytesEqual(imgA.Pixels(), imgB.Pixels()), "cached vs uncached DrawText must be pixel-exact for case " + i.ToString())
+		i += 1
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestImgTrueTypeGlyphCacheConcurrentRaceSafe(t: ^testing.Test) {
+	let maybeFont = T_LoadTestFont(t)
+	let f = match maybeFont {
+		.Some(v) => v
+		.None => return
+	}
+	let tasks: List[Task[Bool]] = []
+	var i: I64 = 0
+	for i < 8 {
+		let idx = i
+		let fontRef = f
+		tasks.Push(spawn {
+			var ok = true
+			let text = "Grove 0.3.2 Worker " + idx.ToString() + " Status 99.98%"
+			var cv = match Canvas.New(256, 48, Color.Rgb(12, 14, 20)) {
+				.Ok(v) => v
+				.Err(_) => return false
+			}
+			match cv.DrawText(fontRef, 8, 8, 20.0, Color.White(), text) {
+				.Ok(_) => {}
+				.Err(_) => {
+					ok = false
+				}
+			}
+			ok
+		})
+		i += 1
+	}
+	var j: I64 = 0
+	for j < tasks.Len() {
+		t.Assert(tasks[j].Join(), "concurrent DrawText coroutine " + j.ToString())
+		j += 1
+	}
+}

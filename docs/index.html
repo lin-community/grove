@@ -279,6 +279,38 @@ pub fun Main() -&gt; I64 ! err.GroveError {
               <td data-i18n="bench.n7">64 KiB multipart form parse (77.5 MB/s)</td>
             </tr>
             <tr class="bench-highlight">
+              <td><code>BenchWebStaticFileServe</code></td>
+              <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+              <td class="num good">84.3 us</td>
+              <td class="num good">6.0 KB</td>
+              <td class="num">43</td>
+              <td data-i18n="bench.n13">512 B static file, pre-allocated ReadFileBounded (11.7&times; less B/op)</td>
+            </tr>
+            <tr>
+              <td><code>BenchWebRangeAndEtag304</code></td>
+              <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+              <td class="num">271.2 us</td>
+              <td class="num">18.5 KB</td>
+              <td class="num">102</td>
+              <td data-i18n="bench.n14">Single-byte Range 206 + weak ETag 304 round-trip</td>
+            </tr>
+            <tr class="bench-highlight">
+              <td><code>BenchFormatParseSse100</code></td>
+              <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
+              <td class="num good">317.7 us</td>
+              <td class="num good">25.8 KB</td>
+              <td class="num good">111</td>
+              <td data-i18n="bench.n15">100 SSE frames, byte-cursor scan (5.7&times; faster, 9.2&times; fewer allocs)</td>
+            </tr>
+            <tr>
+              <td><code>BenchDrawTextTrueType512</code></td>
+              <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+              <td class="num good">7.3 ms</td>
+              <td class="num">173.8 KB</td>
+              <td class="num">953</td>
+              <td data-i18n="bench.n16">Smooth-AA TrueType with call-local glyph cache (-46% time)</td>
+            </tr>
+            <tr class="bench-highlight">
               <td><code>BenchHttpsKeepAliveReuseGet</code></td>
               <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
               <td class="num good">0.48–0.66 ms</td>

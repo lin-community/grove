@@ -1,10 +1,10 @@
 //! Sans-IO Server-Sent Events (SSE) stream parser for `grove.http`.
 //!
-//! Parses a buffered SSE wire payload (compatible with both `\r\n` and `\n` line
-//! endings) into `SseEvent` frames with an explicit per-event byte budget.
+//! Single-pass byte-cursor parser over `raw.Bytes()` (compatible with `\r\n`, `\n`, `\r`
+//! line endings and leading UTF-8 BOM) into `SseEvent` frames with an explicit per-event
+//! byte budget and zero intermediate line-list allocations.
 
 import grove.err
-import std.strings
 
 /// One parsed server-sent event frame.
 pub struct SseEvent {
@@ -14,15 +14,26 @@ pub struct SseEvent {
 	pub retryMs: I64 = 0
 }
 
-fun SseParseRetry(raw: String) -> ?I64 {
-	let s = raw.Trim()
-	if s.Len() == 0 { return .None }
+fun SseIsAsciiSpace(b: U8) -> Bool {
+	b == b' ' || b == b'\t' || b == b'\r' || b == b'\n'
+}
+
+fun SseParseRetrySlice(bytes: Slice[U8], start: I64, end: I64) -> ?I64 {
+	var a = start
+	var b = end
+	for a < b && SseIsAsciiSpace(bytes[a]) {
+		a += 1
+	}
+	for b > a && SseIsAsciiSpace(bytes[b - 1]) {
+		b -= 1
+	}
+	if a >= b { return .None }
 	var acc: I64 = 0
-	var i: I64 = 0
-	for i < s.Len() {
-		let b = s.ByteAt(i)
-		if b < b'0' || b > b'9' { return .None }
-		let d = (b - b'0') as I64
+	var i = a
+	for i < b {
+		let ch = bytes[i]
+		if ch < b'0' || ch > b'9' { return .None }
+		let d = (ch - b'0') as I64
 		if acc > (9223372036854775807 - d) / 10 { return .None }
 		acc = acc * 10 + d
 		i += 1
@@ -30,70 +41,76 @@ fun SseParseRetry(raw: String) -> ?I64 {
 	.Some(acc)
 }
 
-fun SseSplitLines(raw: String) -> List[String] {
-	let lines: List[String] = []
-	let n = raw.Len()
-	var start: I64 = 0
-	var i: I64 = 0
-	for i < n {
-		let b = raw.ByteAt(i)
-		if b == b'\r' {
-			lines.Push(raw.Slice(start, i))
-			if i + 1 < n && raw.ByteAt(i + 1) == b'\n' {
-				i += 2
-			} else {
-				i += 1
-			}
-			start = i
-		} else if b == b'\n' {
-			lines.Push(raw.Slice(start, i))
-			i += 1
-			start = i
-		} else {
-			i += 1
-		}
-	}
-	if start < n {
-		lines.Push(raw.Slice(start, n))
-	}
-	lines
-}
-
 /// Parses an SSE payload into events, enforcing `maxEventBytes` per event.
 ///
-/// Supports `event:`, `id:`, `data:` (multi-line joined with `\n`), `retry:`, and
-/// comment lines starting with `:`. Returns `.Err(.LimitExceeded)` if any event
-/// exceeds `maxEventBytes`, and `.Err(.InvalidConfig)` when `maxEventBytes <= 0`.
+/// Supports `event:`, `id:`, `data:` (multi-line joined with `\n`), `retry:`, comment
+/// lines starting with `:`, `\r\n`/`\n`/`\r` line endings, and an optional leading UTF-8
+/// BOM. Returns `.Err(.LimitExceeded)` if any event exceeds `maxEventBytes`, and
+/// `.Err(.InvalidConfig)` when `maxEventBytes <= 0`.
 pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.GroveError {
 	if maxEventBytes <= 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, "http.sse", "maxEventBytes must be > 0"))
 	}
 	let events: List[SseEvent] = []
-	let lines = SseSplitLines(raw)
+	let rawBytes = raw.Bytes()
+	let n = rawBytes.Len()
+	var pos: I64 = 0
+	if n >= 3 && rawBytes[0] == 0xEFu8 && rawBytes[1] == 0xBBu8 && rawBytes[2] == 0xBFu8 {
+		pos = 3
+	}
+
 	var eventName = ""
 	var eventId = ""
 	var retryMs: I64 = 0
-	var hasData = false
+	var dataLines: I64 = 0
+	var firstDataStart: I64 = 0
+	var firstDataEnd: I64 = 0
 	var dataBuf = StringBuilder.New()
 	var eventBytes: I64 = 0
 
-	var i: I64 = 0
-	for i < lines.Len() {
-		let line = lines[i]
-		i += 1
-		if line.Len() == 0 {
-			if hasData {
+	for pos < n {
+		let lineStart = pos
+		for pos < n {
+			let b = rawBytes[pos]
+			if b == b'\r' || b == b'\n' { break }
+			pos += 1
+		}
+		let lineEnd = pos
+		if pos < n {
+			if rawBytes[pos] == b'\r' {
+				pos += 1
+				if pos < n && rawBytes[pos] == b'\n' {
+					pos += 1
+				}
+			} else {
+				pos += 1
+			}
+		}
+
+		let lineLen = lineEnd - lineStart
+		if lineLen == 0 {
+			if dataLines > 0 {
+				let payload = if dataLines == 1 {
+					if firstDataEnd > firstDataStart {
+						raw.Slice(firstDataStart, firstDataEnd)
+					} else {
+						""
+					}
+				} else {
+					let built = dataBuf.Build()
+					dataBuf.Clear()
+					built
+				}
 				events.Push(SseEvent{
 					event: eventName
 					id: eventId
-					data: dataBuf.Build()
+					data: payload
 					retryMs: retryMs
 				})
 				eventName = ""
 				eventId = ""
 				retryMs = 0
-				hasData = false
-				dataBuf.Clear()
+				dataLines = 0
 				eventBytes = 0
 			} else {
 				eventName = ""
@@ -103,43 +120,72 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 			}
 			continue
 		}
-		if line.ByteAt(0) == b':' { continue }
-		eventBytes += line.Len() + 1
+		if rawBytes[lineStart] == b':' { continue }
+
+		eventBytes += lineLen + 1
 		if eventBytes > maxEventBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "http.sse", "SSE event exceeds maxEventBytes"))
 		}
-		let colon = line.IndexOf(":") ?? -1
-		var field = line
-		var value = ""
-		if colon >= 0 {
-			field = line.Slice(0, colon)
-			var valStart = colon + 1
-			if valStart < line.Len() && line.ByteAt(valStart) == b' ' {
-				valStart += 1
+
+		var colon: I64 = -1
+		var k = lineStart
+		for k < lineEnd {
+			if rawBytes[k] == b':' {
+				colon = k
+				break
 			}
-			value = line.Slice(valStart, line.Len())
+			k += 1
 		}
-		if field == "data" {
-			if hasData {
+		let fieldEnd = if colon >= 0 { colon } else { lineEnd }
+		let fieldLen = fieldEnd - lineStart
+		var valStart = if colon >= 0 { colon + 1 } else { lineEnd }
+		if colon >= 0 && valStart < lineEnd && rawBytes[valStart] == b' ' {
+			valStart += 1
+		}
+		let valEnd = lineEnd
+
+		if fieldLen == 4 && rawBytes[lineStart] == b'd' && rawBytes[lineStart + 1] == b'a' && rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'a' {
+			if dataLines == 0 {
+				firstDataStart = valStart
+				firstDataEnd = valEnd
+				dataLines = 1
+			} else {
+				if dataLines == 1 {
+					if firstDataEnd > firstDataStart {
+						dataBuf.AppendSlice(rawBytes[firstDataStart..firstDataEnd])
+					}
+					dataLines = 2
+				}
 				dataBuf.AppendByte(b'\n')
+				if valEnd > valStart {
+					dataBuf.AppendSlice(rawBytes[valStart..valEnd])
+				}
 			}
-			dataBuf.Append(value)
-			hasData = true
-		} else if field == "event" {
-			eventName = value
-		} else if field == "id" {
-			eventId = value
-		} else if field == "retry" {
-			if let .Some(ms) = SseParseRetry(value) {
+		} else if fieldLen == 5 && rawBytes[lineStart] == b'e' && rawBytes[lineStart + 1] == b'v' && rawBytes[lineStart + 2] == b'e' && rawBytes[lineStart + 3] == b'n' && rawBytes[lineStart + 4] == b't' {
+			eventName = if valEnd > valStart { raw.Slice(valStart, valEnd) } else { "" }
+		} else if fieldLen == 2 && rawBytes[lineStart] == b'i' && rawBytes[lineStart + 1] == b'd' {
+			eventId = if valEnd > valStart { raw.Slice(valStart, valEnd) } else { "" }
+		} else if fieldLen == 5 && rawBytes[lineStart] == b'r' && rawBytes[lineStart + 1] == b'e' && rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'r' && rawBytes[lineStart + 4] == b'y' {
+			if let .Some(ms) = SseParseRetrySlice(rawBytes, valStart, valEnd) {
 				retryMs = ms
 			}
 		}
 	}
-	if hasData {
+
+	if dataLines > 0 {
+		let payload = if dataLines == 1 {
+			if firstDataEnd > firstDataStart {
+				raw.Slice(firstDataStart, firstDataEnd)
+			} else {
+				""
+			}
+		} else {
+			dataBuf.Build()
+		}
 		events.Push(SseEvent{
 			event: eventName
 			id: eventId
-			data: dataBuf.Build()
+			data: payload
 			retryMs: retryMs
 		})
 	}

@@ -49,6 +49,16 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 - **基座加固**：`grove.archive` 内置纯 Lin ZIP EOCD/Central Directory/Local Header 读写（复用 `gzip` + `std.hash.Crc32` + `core.bits`），彻底移除 `lin-community/zip` 依赖；`PackDir` 通过 `fs.Lstat`/`fs.ReadLink` 对真实文件/目录符号链接与符号链接根目录返回 `.Unsupported`。`grove.config` JSON 切换严格 `std.json`。`grove.http` 严格 JSON 取代旧 YAML 桥接。
 - **性能基准锁**：9 个测试专用 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`、`log`、`http`、`web`）——见[性能基线](#性能基线)。
 
+## `0.3.2` 预览更新（`main` 开发中）
+
+- **严格类型化请求参数解析（`grove.web`）**：新增 `Context.ParamIntStrict`、`Context.QueryIntStrict`、`Context.QueryIntOr`、`Context.QueryBoolOr`，严格十进制 `I64` 与精确 `"true"`/`"1"`、`"false"`/`"0"` 解析，绝不静默 Trim 或在非法/溢出值时静默回退（统一返 `.Err(.InvalidInput)` → `400`）。
+- **弱 `ETag`/`304 Not Modified` 与单段字节 `Range`（`206`/`416`）（`grove.web`）**：新增 `ByteRangeResult` 与 `ParseSingleByteRange(header, totalLen)`，应用于 `Static`、`StaticSpa` 与 `SendFile`（所有 `fs.Lstat` 符号链接/路径穿越与大小上限检查均严格前置）。统一输出 `Accept-Ranges: bytes` 与确定性弱 `ETag`（`W/"<len>-<fnv64hex>"`）；支持 `If-None-Match`（单值、逗号多值、`*`）→ `304`、单段 `Range`（`bytes=start-end`、`bytes=start-`、`bytes=-suffix`）→ `206`、越界/空文件 → `416`，多段或畸形头按 RFC 9110 回退完整 `200 OK`。
+- **零胶水 SSE 追加（`grove.web`）**：新增 `AppendSseEvent(var sb, ev)`，使用 `AppendSlice`/`AppendI64` 直接写入调用方 `StringBuilder`（报错时原子不改动 `sb`），`FormatSseEvent` 与 `Context.SseResponse` 统一委托于此。
+- **定向内存分配与性能优化（零 `unsafe`）**：
+  - `grove.limits.ReadFileBounded`：按文件长度预分配并直读入 `out`（每次真实读取仍严格执行 `maxBytes` 防护），`BenchWebStaticFileServe` 分配从 `70.3 KB` → `6.0 KB`（下降 `11.7×`，提速 `2.2×`）。
+  - `grove.http.ParseSseStream`：改为 `raw.Bytes()` 单遍字节游标扫描（兼容 `\r\n`/`\n`/`\r` 与 UTF-8 BOM），`BenchFormatParseSse100` 从 `1.8 ms / 99.9 KB / 1,020 allocs` → `317.7 us / 25.8 KB / 111 allocs`（提速 `5.7×`，分配次数降 `9.2×`）。
+  - `grove.img.ImgDrawText`：单次调用栈内建局部 `Map[U32, CachedGlyph]` 字形栅格缓存（零全局可变状态、`--race` 安全），`BenchDrawTextTrueType512` 从 `13.5 ms` → `7.3 ms`（提速 `1.85×`，逐像素完全一致）。
+
 ```lin
 import grove.err
 import grove.log
@@ -142,7 +152,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let opts = gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
 	let client = try gh.Client.New(opts)
 	let resp = try client.Get("https://example.com/")
-	Println("status=" + I64ToString(resp.status) + " idle=" + I64ToString(client.IdleConnectionCount()))
+	Println("status=" + resp.status.ToString() + " idle=" + client.IdleConnectionCount().ToString())
 	client.CloseIdleConnections()
 	.Ok(0)
 }
@@ -189,7 +199,7 @@ pub fun Main() -> I64 {
 			return 1
 		}
 	}
-	Println("hello " + name + ", port=" + I64ToString(port))
+	Println("hello " + name + ", port=" + port.ToString())
 	0
 }
 ```
@@ -300,7 +310,7 @@ pub fun Main() -> I64 ! err.GroveError {
 	let listed = try archive.ListEntries(zipBytes, .Auto)
 	Println("entry=" + listed[0])
 	let out = try archive.UnpackBytes(zipBytes, .Auto, archive.ExtractOptions.Default())
-	Println("bytes=" + I64ToString(out[0].data.Len()))
+	Println("bytes=" + out[0].data.Len().ToString())
 	.Ok(0)
 }
 ```
@@ -325,7 +335,7 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|
 
 - **`grove.img` 文字范围。** `DrawAsciiText` 为单行 5×7 位图字形，仅覆盖可打印 ASCII `0x20..0x7E`（缩放钳制 `1..16`；其他字节按 `?` 渲染）。TrueType/OpenType 文字通过 `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` 提供，仅支持单行（不含字形整形、字距调整、连字、双向文本或自动换行），依赖 `lin-community/font >=0.1.1`；缺失字形安全推进不 panic。`Canvas.IntoImage` 会消费画布，需保留画布时请用 `ToImage` 拷贝。
 - **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
-- **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2、WebSocket 或 ACME；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）；`SendFile` 暂不支持 HTTP `Range` 断点续传。由于 Lin `0.20.2` 的 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
+- **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2、WebSocket 或 ACME；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）。`Static`、`StaticSpa` 与 `SendFile` 支持弱 `ETag`/`If-None-Match`（`304`）与单段 `Range`（`206`/`416`），多段 `multipart/byteranges` 按 RFC 9110 §14.2 回退完整 `200 OK`。由于 Lin `0.20.2` 的 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
 - **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。`RotatingFileWriter` 将可变状态装箱于 `^RotatingState` 并持 `Channel[Bool]` 写锁，按 `Sync()` → `Close()` → `fs.Rename` 轮转；注意 **C17（`#ISSUE-065`）**：Linux `0.20.2` 下 `std.fs.File.Sync()` 仅调用 `fflush`（零 FFI `fsync`），不保证掉电强持久化。不含采样或异步 sink。
 - **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签（`script`/`style`）、RCDATA `<title>`/`<textarea>`（实体解码、内部标记按文本处理、不生成子元素）、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
@@ -399,6 +409,15 @@ done
 | `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 条 SSE 格式化 + `http.ParseSseStream` 往返 |
 | `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | 加锁写入 + `Sync()` + 64 KiB C13 轮转 |
 | `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB 流式 SHA-256（O(1) 32 KiB 缓冲） |
+
+### `0.3.2` 人体工学与性能 Before vs After 实测对比（同机 Lin 0.20.2，`aarch64-macos`，`--samples 5 --time 200ms`）
+
+| 基准 | 模块 | Before（中位数 / B/op / allocs） | After（中位数 / B/op / allocs） | 变化说明 |
+| :--- | :--- | ---: | ---: | :--- |
+| `BenchWebStaticFileServe` | `web` | 187.1 us / 70.3 KB / 51 | **84.3 us / 6.0 KB / 43** | **提速 2.2×，B/op 降 11.7×**（`ReadFileBounded` 预分配直读 + 零拆分路径校验） |
+| `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **提速 5.7×，B/op 降 3.9×，allocs 降 9.2×**（`AppendSseEvent` + 单遍字节游标 `ParseSseStream`） |
+| `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **提速 1.85×（-46%），减少 78 次分配**（调用局部 `Map[U32, CachedGlyph]`，逐像素一致） |
+| `BenchWebRangeAndEtag304` | `web` | —（0.3.2 新增） | **271.2 us / 18.5 KB / 102** | 4 KiB 静态文件 `304 Not Modified` + `206 Partial Content` 往返 |
 
 零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。
 

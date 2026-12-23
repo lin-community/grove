@@ -247,3 +247,60 @@ fun TestReadFileBoundedLargeMultiChunk(t: ^testing.Test) {
 	t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
 	T_CleanupDir(t, dir)
 }
+
+@When(BuildTarget.HAS_FS)
+@Test
+fun TestReadFileBoundedExactBoundariesAndLargeCap(t: ^testing.Test) {
+	let dir = t.TempDir()
+	defer {
+		T_CleanupDir(t, dir)
+	}
+	let sizes: List[I64] = [0, 1, 512, 65_536]
+	var i: I64 = 0
+	for i < sizes.Len() {
+		let sz = sizes[i]
+		let data = T_MakeBytes(sz, i * 17 + 1)
+		let path = dir + "/f_" + sz.ToString() + ".bin"
+		match fs.WriteBytes(path, data.AsSlice()) {
+			.Ok(_) => {}
+			.Err(e) => {
+				t.Fail("WriteBytes failed for size " + sz.ToString() + ": " + e.ToString())
+				return
+			}
+		}
+		// Exact maxBytes == size succeeds.
+		let exact = match ReadFileBounded(path, sz) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("exact size " + sz.ToString() + " failed: " + e.ToString())
+				List[U8].New()
+			}
+		}
+		t.Equal(exact.Len(), sz)
+		t.Assert(T_BytesEqual(exact, data), "exact bytes match for size " + sz.ToString())
+
+		// Huge maxBytes cap (10 MiB) succeeds cleanly without over-reading.
+		let roomy = match ReadFileBounded(path, 10_485_760) {
+			.Ok(v) => v
+			.Err(e) => {
+				t.Fail("roomy cap for size " + sz.ToString() + " failed: " + e.ToString())
+				List[U8].New()
+			}
+		}
+		t.Equal(roomy.Len(), sz)
+		t.Assert(T_BytesEqual(roomy, data), "roomy bytes match for size " + sz.ToString())
+
+		// size == maxBytes + 1 triggers LimitExceeded.
+		if sz > 0 {
+			let over = match ReadFileBounded(path, sz - 1) {
+				.Ok(_) => {
+					t.Fail("expected LimitExceeded for size " + sz.ToString())
+					err.GroveError.New(.Internal, "test", "missing error")
+				}
+				.Err(e) => e
+			}
+			t.Equal(over.kind, err.GroveErrorKind.LimitExceeded)
+		}
+		i += 1
+	}
+}
