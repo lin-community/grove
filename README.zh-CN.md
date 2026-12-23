@@ -357,14 +357,14 @@ lin fmt --check .
 lin check --deny-warnings .
 lin check --bare --deny-warnings .
 for m in err limits http config cli img datetime html tmpl testing crypto archive log web; do
-  lin check --deny-warnings src/$m && lin test --no-cache src/$m || exit 1
+  lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
 done
-for m in http img crypto testing archive cli log web; do lin test --no-cache --race src/$m || exit 1; done
+for m in http img crypto testing archive cli log web; do lin test --no-cache --race -v src/$m || exit 1; done
 for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
-当前测试期望（Lin 0.20.2，2026-12-23）：14 模块共 **196 tests** — `err` 4、`limits` 6、`http` 24、`config` 15、`cli` 23、`img` 24、`datetime` 14、`html` 11、`tmpl` 17、`testing` 11、`crypto` 10、`archive` 13、`log` 6、`web` 18。竞态门禁覆盖 **8 模块**：`http` 24、`img` 24、`crypto` 10、`testing` 11、`archive` 13、`cli` 23、`log` 6、`web` 18。7 个示例（`01`–`07`）在 `--deny-warnings` 下通过类型检查。
+当前测试期望（Lin 0.20.2，2026-12-23）：14 模块共 **217 tests** — `err` 4、`limits` 7、`http` 27、`config` 16、`cli` 23、`img` 26、`datetime` 14、`html` 11、`tmpl` 17、`testing` 11、`crypto` 12、`archive` 13、`log` 8、`web` 28。竞态门禁覆盖 **8 模块（148 tests）**：`http` 27、`img` 26、`crypto` 12、`testing` 11、`archive` 13、`cli` 23、`log` 8、`web` 28。7 个示例（`01`–`07`）在 `--deny-warnings` 下通过类型检查。
 
 ## 性能基线
 

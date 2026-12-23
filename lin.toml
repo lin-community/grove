@@ -1,6 +1,6 @@
 [package]
 name = "grove"
-version = "0.3.1"
+version = "0.3.2"
 lin = ">=0.20.0"
 entry = "src"
 description = "Pure-Lin batteries-included standard extension kit: structured logging, web framework, HTTP/HTTPS client, unified config, CLI toolkit, image processing, datetime, HTML, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities."

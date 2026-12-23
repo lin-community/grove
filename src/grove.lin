@@ -16,8 +16,8 @@
 //! - `import grove.log`
 //! - `import grove.web`
 
-/// Package version aligned with `lin.toml` (`grove 0.3.1`).
-pub const VERSION: String = "0.3.1"
+/// Package version aligned with `lin.toml` (`grove 0.3.2`).
+pub const VERSION: String = "0.3.2"
 
 pub fun Version() -> String {
 	VERSION
