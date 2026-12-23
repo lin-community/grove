@@ -139,13 +139,13 @@ struct RotatingState {
 	file: fs.File
 	currentBytes: I64
 	closed: Bool
-	lock: RotatingLock
 }
 
 /// Byte-threshold rotating file writer with a bounded backup chain and a write lock.
 pub struct RotatingFileWriter {
 	opts: RotatingOptions
 	state: ^RotatingState
+	lock: RotatingLock
 }
 
 @When(BuildTarget.HAS_FS)
@@ -261,13 +261,8 @@ def RotatingFileWriter {
 			.Ok(f) => f
 			.Err(e) => return .Err(err.GroveError.New(.Io, "log.rotating_writer.new", e.ToString()))
 		}
-		let state = box RotatingState{
-			file: file
-			currentBytes: initialBytes
-			closed: false
-			lock: RotatingLock.New()
-		}
-		.Ok(RotatingFileWriter{ opts: opts; state: state })
+		let state = box RotatingState{ file: file; currentBytes: initialBytes; closed: false }
+		.Ok(RotatingFileWriter{ opts: opts; state: state; lock: RotatingLock.New() })
 	}
 }
 
@@ -276,9 +271,9 @@ def RotatingFileWriter: io.Writer {
 	@When(BuildTarget.HAS_FS)
 	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
 		let state = self.state
-		(*state).lock.Lock()
+		self.lock.Lock()
 		let result = RotatingWriteLocked(state, self.opts, data)
-		(*state).lock.Unlock()
+		self.lock.Unlock()
 		result
 	}
 }
@@ -288,7 +283,7 @@ def RotatingFileWriter: Close {
 	@When(BuildTarget.HAS_FS)
 	pub fun Close(var self) {
 		let state = self.state
-		(*state).lock.Lock()
+		self.lock.Lock()
 		if !(*state).closed {
 			var file = (*state).file
 			match file.Sync() {
@@ -299,6 +294,6 @@ def RotatingFileWriter: Close {
 			(*state).file = file
 			(*state).closed = true
 		}
-		(*state).lock.Unlock()
+		self.lock.Unlock()
 	}
 }
