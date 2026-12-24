@@ -28,8 +28,8 @@
 //! - `import grove.cron`
 //! - `import grove.schema`
 
-/// Package version aligned with `lin.toml` (`grove 0.6.0`).
-pub const VERSION: String = "0.6.0"
+/// Package version aligned with `lin.toml` (`grove 0.6.1`).
+pub const VERSION: String = "0.6.1"
 
 pub fun Version() -> String {
 	VERSION
