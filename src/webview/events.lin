@@ -7,6 +7,7 @@ import std.time
 pub struct WebViewEventFrame {
 	pub event: String
 	pub payloadJson: String
+	pub coalesced: Bool = false
 }
 
 struct WebViewSseSub {
@@ -65,13 +66,29 @@ fun WebViewPushCoalesced(sub: WebViewSseSub, event: String, payloadJson: String,
 		let prev = cur.queue[lastIdx]
 		let windowNs = cur.coalesceMs * 1_000_000
 		if prev.event == event && nowNs - cur.lastCoalesceNs < windowNs {
-			let mergedLen = prev.payloadJson.Len() + payloadJson.Len() + 1
-			if mergedLen <= maxPayloadBytes {
-				let sb = StringBuilder.WithCapacity(mergedLen)
-				sb.Append(prev.payloadJson)
-				sb.Append(payloadJson)
-				cur.queue[lastIdx] = WebViewEventFrame{ event: event; payloadJson: sb.Build() }
-				return cur
+			if !prev.coalesced {
+				let mergedLen = prev.payloadJson.Len() + payloadJson.Len() + 3
+				if mergedLen <= maxPayloadBytes {
+					let sb = StringBuilder.WithCapacity(mergedLen)
+					sb.Append("[")
+					sb.Append(prev.payloadJson)
+					sb.Append(",")
+					sb.Append(payloadJson)
+					sb.Append("]")
+					cur.queue[lastIdx] = WebViewEventFrame{ event: event; payloadJson: sb.Build(); coalesced: true }
+					return cur
+				}
+			} else if prev.payloadJson.EndsWith("]") {
+				let mergedLen = prev.payloadJson.Len() + payloadJson.Len() + 1
+				if mergedLen <= maxPayloadBytes {
+					let sb = StringBuilder.WithCapacity(mergedLen)
+					sb.Append(prev.payloadJson.Slice(0, prev.payloadJson.Len() - 1))
+					sb.Append(",")
+					sb.Append(payloadJson)
+					sb.Append("]")
+					cur.queue[lastIdx] = WebViewEventFrame{ event: event; payloadJson: sb.Build(); coalesced: true }
+					return cur
+				}
 			}
 		}
 	}

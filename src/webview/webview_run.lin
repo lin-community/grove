@@ -247,7 +247,7 @@ def WebViewApp {
 				selfApp.UnsubscribeEvents(subId)
 			}
 			var idleTicks: I64 = 0
-			for idleTicks < 200 {
+			for !(*selfApp.state).closing.Load() {
 				match selfApp.PollEvent(subId) {
 					.Some(ev) => {
 						idleTicks = 0
@@ -258,6 +258,13 @@ def WebViewApp {
 					}
 					.None => {
 						idleTicks += 1
+						if idleTicks >= 1500 {
+							idleTicks = 0
+							match w.WriteComment("keepalive") {
+								.Ok(_) => {}
+								.Err(_) => return .Ok(.())
+							}
+						}
 						time.SleepMillis(10)
 					}
 				}
@@ -290,8 +297,10 @@ def WebViewApp {
 			})
 		}
 
+		(*self.state).closing.Store(false)
 		let srv = try app.Start()
 		defer {
+			(*self.state).closing.Store(true)
 			driver.Close()
 			srv.Close()
 		}

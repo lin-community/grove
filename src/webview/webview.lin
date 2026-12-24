@@ -194,6 +194,7 @@ struct WebViewAppState {
 	canceledRequests: atomic.I64
 	activeReqCount: atomic.I64
 	canceledIdsCount: atomic.I64
+	closing: atomic.Bool
 }
 
 /// Pure-Lin WebView application container managing commands, capabilities, binary IPC,
@@ -254,6 +255,7 @@ def WebViewApp {
 				canceledRequests: atomic.I64.New(0)
 				activeReqCount: atomic.I64.New(0)
 				canceledIdsCount: atomic.I64.New(0)
+				closing: atomic.Bool.New(false)
 			}
 			lock: WebViewLock.New()
 		})

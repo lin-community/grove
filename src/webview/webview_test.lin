@@ -221,6 +221,7 @@ fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
 	let bridge = app2.BridgeScript()
 	t.Assert(bridge.Contains("window.__lin"))
 	t.Assert(bridge.Contains("if (window.__lin && window.__lin.__v === 2) return;"))
+	t.Assert(bridge.Contains("hasData && ev === eventName"))
 	t.Assert(bridge.Contains("invokeBinary"))
 	t.Assert(bridge.Contains("listen"))
 	t.Assert(bridge.Contains("cancel"))
@@ -540,4 +541,59 @@ fun TestWebViewRunWithHttpAdversarial(t: ^testing.Test) {
 		}
 	}
 	t.Assert(validLines >= 3)
+}
+
+@Test
+fun TestWebViewEventCoalescingProducesValidJsonArray(t: ^testing.Test) {
+	let app = match WebViewApp.New(WindowOptions{ title: "Coalesce" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let app2 = match app.WithLimits(WebViewLimits{
+		maxEventSubscribers: 4
+		maxEventQueuePerSub: 8
+		maxEventPayloadBytes: 256
+		eventCoalesceMs: 5000
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let sid = match app2.SubscribeEvents("") {
+		.Ok(id) => id
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	defer {
+		app2.UnsubscribeEvents(sid)
+	}
+	_ = app2.Emit("token", "{\"t\":\"a\"}")
+	_ = app2.Emit("token", "{\"t\":\"b\"}")
+	_ = app2.Emit("token", "{\"t\":\"c\"}")
+	match app2.PollEvent(sid) {
+		.Some(ev) => {
+			t.Equal(ev.event, "token")
+			t.Assert(ev.coalesced)
+			t.Equal(ev.payloadJson, "[{\"t\":\"a\"},{\"t\":\"b\"},{\"t\":\"c\"}]")
+			match json.JsonValue.Parse(ev.payloadJson) {
+				.Ok(val) => match val {
+					.Arr(arr) => t.Equal(arr.Len(), 3)
+					_ => t.Fail("coalesced frame must parse as JSON array")
+				}
+				.Err(e) => t.Fail("coalesced frame invalid JSON: " + e.ToString())
+			}
+		}
+		.None => t.Fail("expected coalesced event frame")
+	}
+	match app2.PollEvent(sid) {
+		.None => {}
+		.Some(_) => t.Fail("expected all 3 tokens merged into 1 frame")
+	}
 }
