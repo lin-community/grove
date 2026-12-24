@@ -1,6 +1,5 @@
 //! Lightweight declarative CLI argument parser with subcommands and automatic help.
 
-import ansi
 import grove.err
 import std.io
 import std.os

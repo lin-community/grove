@@ -12,7 +12,7 @@
       "nav.api": "API Docs",
       "nav.footer": "Footer",
       "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, command-line tools, and image pipelines with 27 pure Lin modules. Import only what you need.",
+      "hero.lead": "Build web services, command-line tools, and image pipelines with 28 pure Lin modules. Import only what you need.",
       "hero.ctaApi": "API reference",
       "hero.copy": "Copy install command",
       "fact.ffi": "Zero FFI",
@@ -84,7 +84,7 @@
       "nav.api": "API 文档",
       "nav.footer": "页脚",
       "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n27 个模块按需导入，独立于编译器发布。",
+      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n28 个模块按需导入，独立于编译器发布。",
       "hero.ctaApi": "查看 API 文档",
       "hero.copy": "复制安装命令",
       "fact.ffi": "零 FFI",
@@ -222,9 +222,9 @@
     {
       id: "datetime", cat: "cat.media",
       icon: "M7 2v4m10-4v4M3 10h18M5 4h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM8 14h2m4 0h2m-8 3h2",
-      en: "Parse and format dates, apply UTC offsets, and calculate time spans.",
-      zh: "解析和格式化日期，处理 UTC 偏移和时间间隔。",
-      kw: "date time utc rfc3339 calendar duration timestamp 日期 时间 时区 humanize rfc 3339 日历"
+      en: "Parse and format dates, apply UTC offsets, resolve embedded IANA timezones (tzdb) and DST rules.",
+      zh: "解析和格式化日期，支持 UTC 偏移、内嵌 IANA 时区（tzdb）与夏令时解析。",
+      kw: "date time utc rfc3339 calendar duration timestamp tzdb iana timezone dst 日期 时间 时区 夏令时 humanize rfc 3339 日历"
     },
     {
       id: "testing", cat: "cat.core",
@@ -337,6 +337,13 @@
       en: "Pure-Lin SM2/SM3/SM4 facade (OSCCA non-certified software disclaimer) with Zeroize.",
       zh: "纯 Lin 国密 SM2/SM3/SM4 薄门面（附 OSCCA 合规免责声明）与 Zeroize 擦除。",
       kw: "gm sm2 sm3 sm4 hmac gcm china crypto oscca 国密"
+    },
+    {
+      id: "kv", cat: "cat.sec",
+      icon: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6m-16 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
+      en: "Embedded CRC32C-verified append-only key/value store backed by lin-community/kv.",
+      zh: "基于 lin-community/kv 的嵌入式 CRC32C 追加写键值存储。",
+      kw: "kv store database storage embedded crc32c compact persistence 存储 键值 数据库"
     }
   ];
 

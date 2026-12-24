@@ -4,11 +4,11 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.4.2` — **27 modules / exact 20/20 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.4.2` — **28 modules / exact 19/19 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`, `kv`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`; `png`/`ansi`/`dotenv` inlined/removed; `tzdb` (embedded IANA timezones in `grove.datetime`) and `kv` (`grove.kv`) added. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Installation
 
-Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 20/20 direct dependencies; `crypto` & `tls` migrated to `std.crypto`/`std.tls`).
+Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 19/19 direct dependencies; `crypto`/`tls` migrated to `std.crypto`/`std.tls`; `png`/`ansi`/`dotenv` removed; `tzdb` and `kv` added).
 
 ```toml
 [dependencies]
@@ -28,7 +28,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.config` | Unified TOML / YAML / strict JSON / `.env` loader with dotted paths, merge, env overrides, and `*Strict` optional accessors |
 | `grove.cli` | Declarative CLI parser with subcommands/help, `NO_COLOR`-aware terminal UI (`Panel`, `KeyValue`, `Divider`), headless prompts, `App.RunArgs`/`RunArgsWith`/`RunArgsWithOut`/`Run` runner, and `Matches.Provided` |
 | `grove.img` | Unified RGBA8 `Image` + in-place zero-copy `Canvas`, PNG/JPEG/WebP codec, transforms, AA/rounded/gradient shapes, 5×7 `DrawAsciiText`, and smooth anti-aliased TrueType `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` |
-| `grove.datetime` | Proleptic Gregorian `Date`/`Time`/`Span`, fixed `Offset`, `DateTime` parse/format/arithmetic |
+| `grove.datetime` | Proleptic Gregorian `Date`/`Time`/`Span`, fixed `Offset`, `DateTime` parse/format/arithmetic, embedded IANA timezones & DST resolution (`tzdb`: `LoadZone`, `LoadSystemZone`, `ListZones`, `NowInZone`, `InZone`, `InZoneName`, `ResolveLocalInZone`, `FormatRelative`) |
 | `grove.html` | Tolerant HTML parser, arena DOM (`Document`, `Element`), CSS selector matching, entities, RCDATA `<title>`/`<textarea>` |
 | `grove.tmpl` | Template engine (`Template`, `Context`, `Value`) with auto-escape, loops, conditionals, filters, immutable `With*` builders, and `Value.From*` conversions |
 | `grove.testing` | Rich diagnostic assertions (`Eq`, `BytesEq`, `Ok`, `ErrKind`, …), `TempWorkspace`, golden `AssertSnapshot`, and `LoopbackServer` HTTP fixture |
@@ -49,6 +49,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.xml` | XXE-safe XML 1.0 parser/writer (`XmlLimits`, `Parse`, `ParseWith`, `ToXml`) |
 | `grove.xlsx` | Bounded OOXML `.xlsx` reader/writer (`XlsxLimits`, `Read`, `ReadWith`, `ReadFile`, `Write`) |
 | `grove.gm` | Thin pure-Lin SM2/SM3/SM4 facade (`Sm3Hash`, `Sm3Hmac`, `Sm4GcmEncrypt`/`Decrypt`, `Sm2KeyGen`/`Sign`/`Verify`, `Zeroize`; **OSCCA non-certified software disclaimer**) |
+| `grove.kv` | Embedded CRC32C-verified append-only key/value store facade (`Store`: `Open`, `OpenWith`, `Put`/`PutString`, `Get`/`GetString`, `Delete`, `Has`, `Keys`, `Len`, `Compact`, `Sync`, `Close`; `HAS_FS`) backed by `lin-community/kv` |
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 

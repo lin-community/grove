@@ -1,0 +1,145 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+import tzdb
+
+fun ZT_OkDateTime(t: ^testing.Test, r: DateTime ! err.GroveError, label: String) -> DateTime {
+	match r {
+		.Ok(dt) => dt
+		.Err(e) => {
+			t.Fail(label + ": unexpected error: " + e.ToString())
+			DateTime.FromUnixSeconds(0)
+		}
+	}
+}
+
+fun ZT_OkZone(t: ^testing.Test, name: String) -> tzdb.TimeZone {
+	match LoadZone(name) {
+		.Ok(tz) => tz
+		.Err(e) => {
+			t.Fail("LoadZone(" + name + ") failed: " + e.ToString())
+			tzdb.TimeZone.FixedOffset("UTC", "UTC", 0)
+		}
+	}
+}
+
+fun ZT_ExpectErr(t: ^testing.Test, r: DateTime ! err.GroveError, expected: err.GroveErrorKind, label: String) {
+	match r {
+		.Ok(_) => t.Fail(label + ": expected error")
+		.Err(e) => t.Equal(e.kind, expected, label)
+	}
+}
+
+fun ZT_ListContains(xs: List[String], target: String) -> Bool {
+	for x in xs {
+		if x == target { return true }
+	}
+	false
+}
+
+@Test
+fun TestDateTimeLoadZoneAndListZones(t: ^testing.Test) {
+	let zones = ListZones()
+	t.Assert(zones.Len() >= 100, "embedded catalog should contain 100+ zones")
+	t.Assert(ZT_ListContains(zones, "Asia/Shanghai"), "Asia/Shanghai in catalog")
+	t.Assert(ZT_ListContains(zones, "America/New_York"), "America/New_York in catalog")
+	t.Assert(ZT_ListContains(zones, "UTC"), "UTC in catalog")
+
+	let sh = ZT_OkZone(t, "Asia/Shanghai")
+	let utc = ZT_OkDateTime(t, DateTime.ParseRfc3339("2026-07-01T00:00:00Z"), "parse utc")
+	let inSh = utc.InZone(sh)
+	t.Equal(inSh.UnixSeconds(), utc.UnixSeconds(), "instant unchanged")
+	t.Equal(inSh.Offset().seconds, 8 * 3600 as I32, "Shanghai offset +08:00")
+	t.Equal(inSh.Hour(), 8, "Shanghai local hour")
+
+	let inShByName = ZT_OkDateTime(t, utc.InZoneName("Asia/Shanghai"), "InZoneName Shanghai")
+	t.Equal(inShByName.Offset().seconds, 8 * 3600 as I32)
+	t.Equal(inShByName.FormatRfc3339(), "2026-07-01T08:00:00+08:00")
+
+	let nowSh = ZT_OkDateTime(t, NowInZone("Asia/Shanghai"), "NowInZone Shanghai")
+	t.Equal(nowSh.Offset().seconds, 8 * 3600 as I32)
+
+	match LoadZone("Mars/Olympus_Mons") {
+		.Ok(_) => t.Fail("unknown zone must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound, "unknown zone maps to NotFound")
+	}
+	ZT_ExpectErr(t, utc.InZoneName("No/Such_Zone"), .NotFound, "InZoneName unknown zone")
+	ZT_ExpectErr(t, NowInZone("No/Such_Zone"), .NotFound, "NowInZone unknown zone")
+}
+
+@Test
+fun TestDateTimeNewYorkDstGapAndOverlap(t: ^testing.Test) {
+	let ny = ZT_OkZone(t, "America/New_York")
+
+	// Summer EDT (-04:00) vs winter EST (-05:00).
+	let winter = ZT_OkDateTime(t, DateTime.ParseRfc3339("2026-01-15T12:00:00Z"), "winter")
+	let summer = ZT_OkDateTime(t, DateTime.ParseRfc3339("2026-07-15T12:00:00Z"), "summer")
+	t.Equal(winter.InZone(ny).Offset().seconds, -5 * 3600 as I32, "NY winter EST")
+	t.Equal(summer.InZone(ny).Offset().seconds, -4 * 3600 as I32, "NY summer EDT")
+
+	// 2026-03-08 02:30 does not exist in America/New_York (spring-forward 02:00 -> 03:00).
+	let gapDate = match Date.New(2026, 3, 8) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("gap date: " + e.ToString())
+			return
+		}
+	}
+	let gapTime = match Time.New(2, 30, 0, 123_000_000) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("gap time: " + e.ToString())
+			return
+		}
+	}
+	ZT_ExpectErr(t, ResolveLocalInZone(ny, gapDate, gapTime, .Error), .InvalidInput, "gap Error policy")
+	let gapLater = ZT_OkDateTime(t, ResolveLocalInZone(ny, gapDate, gapTime, .Later), "gap Later")
+	t.Equal(gapLater.Nanosecond(), 123_000_000, "nanos preserved")
+	t.Equal(gapLater.Offset().seconds, -4 * 3600 as I32, "gap Later resolves to EDT")
+	let gapEarlier = ZT_OkDateTime(t, ResolveLocalInZone(ny, gapDate, gapTime, .Earlier), "gap Earlier")
+	t.Equal(gapEarlier.Nanosecond(), 123_000_000, "nanos preserved on Earlier")
+	t.Assert(gapEarlier.UnixSeconds() <= gapLater.UnixSeconds(), "Earlier <= Later on gap")
+
+	// 2026-11-01 01:30 occurs twice in America/New_York (fall-back 02:00 -> 01:00).
+	let ovDate = match Date.New(2026, 11, 1) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("overlap date: " + e.ToString())
+			return
+		}
+	}
+	let ovTime = match Time.New(1, 30, 0, 0) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("overlap time: " + e.ToString())
+			return
+		}
+	}
+	ZT_ExpectErr(t, ResolveLocalInZone(ny, ovDate, ovTime, .Error), .InvalidInput, "overlap Error policy")
+	let ovEarlier = ZT_OkDateTime(t, ResolveLocalInZone(ny, ovDate, ovTime, .Earlier), "overlap Earlier")
+	let ovLater = ZT_OkDateTime(t, ResolveLocalInZone(ny, ovDate, ovTime, .Later), "overlap Later")
+	t.Equal(ovEarlier.Offset().seconds, -4 * 3600 as I32, "overlap Earlier is EDT")
+	t.Equal(ovLater.Offset().seconds, -5 * 3600 as I32, "overlap Later is EST")
+	t.Equal(ovLater.UnixSeconds() - ovEarlier.UnixSeconds(), 3600, "overlap instants differ by 1 hour")
+
+	// Invalid Date/Time returns InvalidInput.
+	ZT_ExpectErr(t, ResolveLocalInZone(ny, Date{ year: 2026; month: 13; day: 1 }, ovTime, .Earlier), .InvalidInput, "invalid date")
+	ZT_ExpectErr(t, ResolveLocalInZone(ny, ovDate, Time{
+		hour: 25
+		minute: 0
+		second: 0
+		nanos: 0
+	}, .Earlier), .InvalidInput, "invalid time")
+}
+
+@Test
+fun TestDateTimeFormatRelativeEnAndZh(t: ^testing.Test) {
+	t.Assert(FormatRelative(0, false).Len() > 0, "en 0s non-empty")
+	t.Assert(FormatRelative(120, false).Contains("2"), "en future 120s")
+	t.Assert(FormatRelative(-120, false).Contains("2"), "en past -120s")
+	t.Assert(FormatRelative(0, true).Len() > 0, "zh 0s non-empty")
+	t.Assert(FormatRelative(3600, true).Contains("1"), "zh future 3600s")
+	t.Assert(FormatRelative(-3600, true).Contains("1"), "zh past -3600s")
+	t.Assert(FormatRelative(120, false) != FormatRelative(120, true), "en and zh differ")
+}

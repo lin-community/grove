@@ -1,0 +1,136 @@
+//! Thin pure-Lin facade for an embedded append-only key/value store backed by `lin-community/kv`.
+
+@file:When(BuildTarget.HAS_FS)
+
+import grove.err
+import kv as kvcore
+import std.strings
+
+/// Embedded CRC32C-verified key/value store wrapping `kvcore.Kv`.
+pub struct Store {
+	inner: kvcore.Kv
+}
+
+fun MapKvError(op: String, e: kvcore.KvError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.Kind() {
+		.InvalidKey => .InvalidInput
+		.KeyTooLarge => .LimitExceeded
+		.ValueTooLarge => .LimitExceeded
+		.Corrupt => .Parse
+		.Closed => .InvalidInput
+		.ReadOnly => .InvalidInput
+		.Io => .Io
+		.InvalidConfig => .InvalidConfig
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+def Store {
+	/// Opens (or creates) a writable store at `path` with default size limits.
+	pub fun Open(path: String) -> Store ! err.GroveError {
+		match kvcore.Open(path) {
+			.Ok(db) => .Ok(Store{ inner: db })
+			.Err(e) => .Err(MapKvError("kv.open", e))
+		}
+	}
+
+	/// Opens (or creates) a store at `path` with explicit `kvcore.KvOptions`.
+	pub fun OpenWith(path: String, opts: kvcore.KvOptions) -> Store ! err.GroveError {
+		match kvcore.OpenWith(path, opts) {
+			.Ok(db) => .Ok(Store{ inner: db })
+			.Err(e) => .Err(MapKvError("kv.open_with", e))
+		}
+	}
+
+	/// Inserts or overwrites `key` with raw `value` bytes.
+	pub fun Put(self, key: String, value: Slice[U8]) -> Unit ! err.GroveError {
+		match self.inner.Put(key, value) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(MapKvError("kv.put", e))
+		}
+	}
+
+	/// Inserts or overwrites `key` with the UTF-8 bytes of `value`.
+	pub fun PutString(self, key: String, value: String) -> Unit ! err.GroveError {
+		match self.inner.PutString(key, value) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(MapKvError("kv.put_string", e))
+		}
+	}
+
+	/// Reads the raw bytes stored for `key`, or `.None` when absent.
+	pub fun Get(self, key: String) -> ?List[U8] ! err.GroveError {
+		match self.inner.Get(key) {
+			.Ok(opt) => .Ok(opt)
+			.Err(e) => .Err(MapKvError("kv.get", e))
+		}
+	}
+
+	/// Reads the UTF-8 string stored for `key`, or `.None` when absent.
+	pub fun GetString(self, key: String) -> ?String ! err.GroveError {
+		let opt = try self.Get(key)
+		match opt {
+			.None => .Ok(.None)
+			.Some(bytes) => {
+				let s = String.FromBytes(bytes)
+				if !s.IsValidUtf8() {
+					return .Err(err.GroveError.New(.Parse, "kv.get_string", "stored value is not valid UTF-8"))
+				}
+				.Ok(.Some(s))
+			}
+		}
+	}
+
+	/// Deletes `key` by appending a tombstone record (idempotent if already absent).
+	pub fun Delete(self, key: String) -> Unit ! err.GroveError {
+		match self.inner.Delete(key) {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(MapKvError("kv.delete", e))
+		}
+	}
+
+	/// Returns `true` when `key` currently has a live value.
+	pub fun Has(self, key: String) -> Bool ! err.GroveError {
+		match self.inner.Has(key) {
+			.Ok(found) => .Ok(found)
+			.Err(e) => .Err(MapKvError("kv.has", e))
+		}
+	}
+
+	/// Returns a snapshot list of all live keys.
+	pub fun Keys(self) -> List[String] ! err.GroveError {
+		match self.inner.Keys() {
+			.Ok(ks) => .Ok(ks)
+			.Err(e) => .Err(MapKvError("kv.keys", e))
+		}
+	}
+
+	/// Returns the number of live keys currently indexed.
+	pub fun Len(self) -> I64 ! err.GroveError {
+		match self.inner.Count() {
+			.Ok(n) => .Ok(n)
+			.Err(e) => .Err(MapKvError("kv.len", e))
+		}
+	}
+
+	/// Compacts the data log so only live records remain on disk.
+	pub fun Compact(self) -> Unit ! err.GroveError {
+		match self.inner.Compact() {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(MapKvError("kv.compact", e))
+		}
+	}
+
+	/// Flushes buffered writes to the underlying storage handle.
+	pub fun Sync(self) -> Unit ! err.GroveError {
+		match self.inner.Sync() {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(MapKvError("kv.sync", e))
+		}
+	}
+
+	/// Closes the underlying store handle (idempotent).
+	pub fun Close(self) {
+		self.inner.Close()
+	}
+}

@@ -1,7 +1,5 @@
 //! Tree rendering (`NO_COLOR` compatible) and shell completion generation for `grove.cli`.
 
-import ansi
-
 /// A node in a rendered CLI tree.
 pub struct TreeNode {
 	pub label: String
@@ -26,7 +24,7 @@ struct CliTreeFrame {
 pub fun RenderTree(root: TreeNode) -> String {
 	let useColor = ColorEnabled()
 	let sb = StringBuilder.New()
-	let title = if useColor { ansi.Bold(root.label) } else { root.label }
+	let title = if useColor { AnsiBold(root.label) } else { root.label }
 	sb.Append(title)
 	sb.AppendByte(b'\n')
 	let stack: List[CliTreeFrame] = []
@@ -45,7 +43,7 @@ pub fun RenderTree(root: TreeNode) -> String {
 			.None => break
 		}
 		let connector = if frame.isLast { "└── " } else { "├── " }
-		let styledConn = if useColor { ansi.Dim(frame.prefix + connector) } else { frame.prefix + connector }
+		let styledConn = if useColor { AnsiDim(frame.prefix + connector) } else { frame.prefix + connector }
 		sb.Append(styledConn)
 		sb.Append(frame.node.label)
 		sb.AppendByte(b'\n')

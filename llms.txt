@@ -1,6 +1,6 @@
 # grove 0.4.2 — AI Reference (llms.txt)
 
-> Pure-Lin batteries-included standard extension kit (27 modules, 20 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
+> Pure-Lin batteries-included standard extension kit (28 modules, 19 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
 # Lin Programming Language — LLM Reference (lin 0.21.0)
 
@@ -18,7 +18,7 @@
 - **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
 
 ## Module `grove`
-Grove — Pure-Lin batteries-included high-level toolkit (27 modules).
+Grove — Pure-Lin batteries-included high-level toolkit (28 modules).
 - `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.4.2`).
 - `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.4.2`).
 
@@ -145,7 +145,7 @@ Config merging, env overlay, file loading, and typed accessors for `grove.config
 - `pub enum ConfigValue { Null Bool(Bool) Int(I64) Float(F64) Str(String) Arr(List[^ConfigValue]) Obj(Map[String,^ConfigValue]) }` — A dynamically typed configuration value tree node.
 
 ## Module `grove.cli`
-Lightweight declarative CLI argument parser with subcommands and automatic help.
+Internal zero-dependency ANSI terminal styling and stripping helpers for `grove.cli`.
 - `pub enum FlagKind { Bool Str Int Float }` — Value type parsed for a flag.
 - `pub struct FlagSpec { pub name: String pub short: String pub kind: FlagKind pub defaultVal: String pub required: Bool pub help: String }` — Declarative specification for a named flag (`--name` / `-short`).
 - `pub struct ArgSpec { pub name: String pub required: Bool pub defaultVal: String pub help: String }` — Declarative specification for a positional argument.
@@ -365,6 +365,14 @@ Howard Hinnant civil calendar algorithms and shared date/time primitives.
 - `pub fun DateTime.FormatHttpDate(self) -> String` — Formats the UTC instant as an RFC 9110 `IMF-fixdate` (e.g. `"Sun, 06 Nov 1994 08:49:37 GMT"`).
 - `pub fun DateTime.ParseHttpDate(s: String) -> Result[DateTime,err.GroveError]` — Strictly parses an RFC 9110 `IMF-fixdate` (`"Sun, 06 Nov 1994 08:49:37 GMT"`).
 - `pub fun FormatDurationHuman(ms: I64) -> String` — Formats a duration in milliseconds as a concise human-readable string
+- `pub fun LoadZone(name: String) -> Result[tzdb.TimeZone,err.GroveError]` — Loads an embedded IANA timezone by name (e.g. `"Asia/Shanghai"`, `"America/New_York"`).
+- `pub fun LoadSystemZone(name: String) -> Result[tzdb.TimeZone,err.GroveError]` [HAS_FS] — Loads an IANA timezone from the host system zoneinfo database (`/usr/share/zoneinfo`).
+- `pub fun ListZones() -> List[String]` — Returns a sorted list of all embedded IANA timezone names.
+- `pub fun NowInZone(name: String) -> Result[DateTime,err.GroveError]` — Captures the current instant displayed in the named embedded IANA timezone.
+- `pub fun FormatRelative(deltaSec: I64, zh: Bool) -> String` — Formats a relative delta in seconds (`> 0` future, `< 0` past) in English or Chinese.
+- `pub fun ResolveLocalInZone(tz: tzdb.TimeZone, d: Date, t: Time, policy: tzdb.DstPolicy) -> Result[DateTime,err.GroveError]` — Resolves a local wall-clock date/time in `tz`, handling DST gaps and overlaps per `policy`.
+- `pub fun DateTime.InZone(self, tz: tzdb.TimeZone) -> DateTime` — Returns the same instant displayed with the offset of `tz` at that instant.
+- `pub fun DateTime.InZoneName(self, name: String) -> Result[DateTime,err.GroveError]` — Returns the same instant displayed in the named embedded IANA timezone.
 
 ## Module `grove.html`
 Arena-backed tolerant HTML DOM and HTML entity helpers.
@@ -901,3 +909,20 @@ Thin pure-Lin facade for Chinese national cryptography algorithms (SM2 / SM3 / S
 - `pub fun Sm2KeyGen() -> Result[Sm2KeyPair,err.GroveError]` — Generates a fresh SM2 elliptic curve key pair (GM/T 0003-2012).
 - `pub fun Sm2Sign(privKey: Slice[U8], userId: Slice[U8], message: Slice[U8]) -> Result[List[U8],err.GroveError]` — Signs `message` with a 32-byte raw SM2 private key scalar and `userId`, returning a 64-byte raw `(r || s)` signature.
 - `pub fun Sm2Verify(pubKey: Slice[U8], userId: Slice[U8], message: Slice[U8], sig: Slice[U8]) -> Bool` — Verifies a raw 64-byte `(r || s)` or DER-encoded SM2 signature against `pubKey` and `userId`.
+
+## Module `grove.kv` [Requires: `HAS_FS`]
+Thin pure-Lin facade for an embedded append-only key/value store backed by `lin-community/kv`.
+- `pub struct Store { /* private fields */ }` — Embedded CRC32C-verified key/value store wrapping `kvcore.Kv`.
+- `pub fun Store.Open(path: String) -> Result[Store,err.GroveError]` — Opens (or creates) a writable store at `path` with default size limits.
+- `pub fun Store.OpenWith(path: String, opts: kvcore.KvOptions) -> Result[Store,err.GroveError]` — Opens (or creates) a store at `path` with explicit `kvcore.KvOptions`.
+- `pub fun Store.Put(self, key: String, value: Slice[U8]) -> Result[Unit,err.GroveError]` — Inserts or overwrites `key` with raw `value` bytes.
+- `pub fun Store.PutString(self, key: String, value: String) -> Result[Unit,err.GroveError]` — Inserts or overwrites `key` with the UTF-8 bytes of `value`.
+- `pub fun Store.Get(self, key: String) -> Result[Option[List[U8]],err.GroveError]` — Reads the raw bytes stored for `key`, or `.None` when absent.
+- `pub fun Store.GetString(self, key: String) -> Result[Option[String],err.GroveError]` — Reads the UTF-8 string stored for `key`, or `.None` when absent.
+- `pub fun Store.Delete(self, key: String) -> Result[Unit,err.GroveError]` — Deletes `key` by appending a tombstone record (idempotent if already absent).
+- `pub fun Store.Has(self, key: String) -> Result[Bool,err.GroveError]` — Returns `true` when `key` currently has a live value.
+- `pub fun Store.Keys(self) -> Result[List[String],err.GroveError]` — Returns a snapshot list of all live keys.
+- `pub fun Store.Len(self) -> Result[I64,err.GroveError]` — Returns the number of live keys currently indexed.
+- `pub fun Store.Compact(self) -> Result[Unit,err.GroveError]` — Compacts the data log so only live records remain on disk.
+- `pub fun Store.Sync(self) -> Result[Unit,err.GroveError]` — Flushes buffered writes to the underlying storage handle.
+- `pub fun Store.Close(self)` — Closes the underlying store handle (idempotent).

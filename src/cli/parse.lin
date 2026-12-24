@@ -1,6 +1,5 @@
 //! Argument parsing and command execution for `grove.cli`.
 
-import ansi
 import grove.err
 import std.io
 import std.os

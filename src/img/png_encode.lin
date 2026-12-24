@@ -9,7 +9,6 @@
 import grove.err
 import grove.limits
 import gzip
-import png
 
 const PNG_SIG_0: U8 = 0x89u8
 const PNG_SIG_1: U8 = 0x50u8
@@ -274,7 +273,7 @@ fun ImgEncodePngFast(img: Image) -> List[U8] ! err.GroveError {
 	PngWriteU32BE(ihdr, img.width as U32)
 	PngWriteU32BE(ihdr, img.height as U32)
 	ihdr.Push(8u8)
-	ihdr.Push(png.COLOR_RGBA)
+	ihdr.Push(PNG_COLOR_RGBA)
 	ihdr.Push(0u8)
 	ihdr.Push(0u8)
 	ihdr.Push(0u8)

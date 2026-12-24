@@ -4,11 +4,11 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.4.2` — **27 模块 / 精确 20/20 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.4.2` — **28 模块 / 精确 19/19 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`、`kv`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`；已移除/内联 `png`、`ansi`、`dotenv`；新增内嵌 IANA 时区 `tzdb`（`grove.datetime`）与嵌入式存储 `kv`（`grove.kv`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 安装
 
-需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 20/20 直接依赖；无外部 `crypto`/`tls` 依赖）。
+需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 19/19 直接依赖；无外部 `crypto`/`tls`/`png`/`ansi`/`dotenv` 依赖，新增 `tzdb` 与 `kv`）。
 
 ```toml
 [dependencies]
@@ -28,7 +28,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.config` | 统一 TOML / YAML / 严格 JSON / `.env` 配置加载，点分路径、合并、环境覆盖与 `*Strict` 可选取值 |
 | `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）、`NO_COLOR` 感知终端 UI（`Panel`、`KeyValue`、`Divider`）、无头交互提示、`App.RunArgs`/`RunArgsWith`/`RunArgsWithOut`/`Run` 运行器与 `Matches.Provided` |
 | `grove.img` | 统一 RGBA8 `Image` + 原地零拷贝 `Canvas`、PNG/JPEG/WebP 编解码、变换、抗锯齿/圆角/渐变图形、5×7 `DrawAsciiText` 与平滑抗锯齿 TrueType `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` |
-| `grove.datetime` | 前推格里高利 `Date`/`Time`/`Span`、固定 `Offset`、`DateTime` 解析/格式化/运算 |
+| `grove.datetime` | 前推格里高利 `Date`/`Time`/`Span`、固定 `Offset`、`DateTime` 解析/格式化/运算，以及内嵌 IANA 时区与夏令时解析（`tzdb`：`LoadZone`、`LoadSystemZone`、`ListZones`、`NowInZone`、`InZone`、`InZoneName`、`ResolveLocalInZone`、`FormatRelative`） |
 | `grove.html` | 容错 HTML 解析、arena DOM（`Document`、`Element`）、CSS 选择器匹配、实体处理与 `<title>`/`<textarea>` RCDATA |
 | `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件、过滤器、不可变 `With*` 构造器与 `Value.From*` 转换 |
 | `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot` 与 `LoopbackServer` HTTP 夹具 |
@@ -49,6 +49,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.xml` | 禁用 XXE 的 XML 1.0 解析/序列化（`XmlLimits`、`Parse`、`ParseWith`、`ToXml`） |
 | `grove.xlsx` | 有界 OOXML `.xlsx` 读写（`XlsxLimits`、`Read`、`ReadWith`、`ReadFile`、`Write`） |
 | `grove.gm` | 纯 Lin 国密 SM2/SM3/SM4 薄门面（`Sm3Hash`、`Sm3Hmac`、`Sm4GcmEncrypt`/`Decrypt`、`Sm2KeyGen`/`Sign`/`Verify`、`Zeroize`；附 **OSCCA 合规免责声明**） |
+| `grove.kv` | 基于 `lin-community/kv` 的嵌入式 CRC32C 追加写键值存储门面（`Store`：`Open`、`OpenWith`、`Put`/`PutString`、`Get`/`GetString`、`Delete`、`Has`、`Keys`、`Len`、`Compact`、`Sync`、`Close`；`HAS_FS`） |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 

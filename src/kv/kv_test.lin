@@ -1,0 +1,242 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+
+import grove.err
+import kv as kvcore
+import std.fs
+import std.testing
+
+fun KT_Open(t: ^testing.Test, path: String) -> Store {
+	match Store.Open(path) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("Store.Open failed: " + e.ToString())
+			panic "unreachable"
+		}
+	}
+}
+
+fun KT_ExpectErr[T](t: ^testing.Test, r: T ! err.GroveError, kind: err.GroveErrorKind, label: String) {
+	match r {
+		.Ok(_) => t.Fail(label + ": expected error")
+		.Err(e) => t.Equal(e.kind, kind, label)
+	}
+}
+
+fun KT_ListContains(xs: List[String], target: String) -> Bool {
+	for x in xs {
+		if x == target { return true }
+	}
+	false
+}
+
+@Test
+fun TestKvBasicCrudAndReopenPersistence(t: ^testing.Test) {
+	let dir = t.TempDir()
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+	}
+	let path = dir + "/app.kv"
+	let store = KT_Open(t, path)
+
+	let raw: List[U8] = [1u8, 2u8, 3u8, 255u8]
+	match store.Put("bin", raw.AsSlice()) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Put failed: " + e.ToString())
+	}
+	match store.PutString("greeting", "你好 grove") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("PutString failed: " + e.ToString())
+	}
+	match store.PutString("temp", "gone") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("PutString temp failed: " + e.ToString())
+	}
+	match store.Delete("temp") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Delete failed: " + e.ToString())
+	}
+	match store.Sync() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Sync failed: " + e.ToString())
+	}
+
+	match store.Len() {
+		.Ok(n) => t.Equal(n, 2, "live key count")
+		.Err(e) => t.Fail("Len failed: " + e.ToString())
+	}
+	match store.Has("greeting") {
+		.Ok(v) => t.Assert(v, "has greeting")
+		.Err(e) => t.Fail("Has failed: " + e.ToString())
+	}
+	match store.Has("temp") {
+		.Ok(v) => t.Assert(!v, "deleted temp absent")
+		.Err(e) => t.Fail("Has temp failed: " + e.ToString())
+	}
+	match store.Keys() {
+		.Ok(ks) => {
+			t.Equal(ks.Len(), 2, "keys len")
+			t.Assert(KT_ListContains(ks, "bin") && KT_ListContains(ks, "greeting"), "keys contents")
+		}
+		.Err(e) => t.Fail("Keys failed: " + e.ToString())
+	}
+	match store.Get("bin") {
+		.Ok(.Some(bs)) => {
+			t.Equal(bs.Len(), 4)
+			t.Equal(bs[0], 1u8)
+			t.Equal(bs[3], 255u8)
+		}
+		_ => t.Fail("Get(bin) mismatch")
+	}
+	match store.GetString("greeting") {
+		.Ok(.Some(s)) => t.Equal(s, "你好 grove")
+		_ => t.Fail("GetString(greeting) mismatch")
+	}
+	match store.GetString("missing") {
+		.Ok(.None) => .()
+		_ => t.Fail("GetString(missing) expected None")
+	}
+
+	match store.Compact() {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Compact failed: " + e.ToString())
+	}
+	store.Close()
+
+	// Reopen and verify persistence across close + compact.
+	let reopened = KT_Open(t, path)
+	defer reopened.Close()
+	match reopened.Len() {
+		.Ok(n) => t.Equal(n, 2, "reopened count")
+		.Err(e) => t.Fail("reopened Len failed: " + e.ToString())
+	}
+	match reopened.GetString("greeting") {
+		.Ok(.Some(s)) => t.Equal(s, "你好 grove")
+		_ => t.Fail("reopened GetString failed")
+	}
+}
+
+@Test
+fun TestKvErrorMappingAndCorruptFile(t: ^testing.Test) {
+	let dir = t.TempDir()
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+	}
+
+	let corruptPath = dir + "/corrupt.kv"
+	let garbage: List[U8] = [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8, 0x09u8, 0x0Au8, 0x0Bu8, 0x0Cu8]
+	match fs.WriteBytes(corruptPath, garbage.AsSlice()) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("write corrupt fixture failed: " + e.ToString())
+	}
+	KT_ExpectErr(t, Store.Open(corruptPath), .Parse, "corrupt file maps to Parse")
+
+	let path = dir + "/opts.kv"
+	KT_ExpectErr(t, Store.OpenWith(path, kvcore.KvOptions{ maxKeyBytes: 0; maxValueBytes: 100; readOnly: false }), .InvalidConfig, "invalid options")
+
+	let smallOpts = kvcore.KvOptions{ maxKeyBytes: 4; maxValueBytes: 4; readOnly: false }
+	let small = match Store.OpenWith(path, smallOpts) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("OpenWith smallOpts failed: " + e.ToString())
+			return
+		}
+	}
+	KT_ExpectErr(t, small.PutString("", "v"), .InvalidInput, "empty key")
+	KT_ExpectErr(t, small.PutString("toolong", "v"), .LimitExceeded, "key too large")
+	KT_ExpectErr(t, small.PutString("k", "12345"), .LimitExceeded, "value too large")
+	match small.PutString("ok", "val") {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("small PutString failed: " + e.ToString())
+	}
+	small.Close()
+	KT_ExpectErr(t, small.GetString("ok"), .InvalidInput, "closed store returns InvalidInput")
+
+	let ro = match Store.OpenWith(path, kvcore.KvOptions.ReadOnly()) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("OpenWith ReadOnly failed: " + e.ToString())
+			return
+		}
+	}
+	defer ro.Close()
+	KT_ExpectErr(t, ro.PutString("x", "y"), .InvalidInput, "readOnly store rejects Put")
+	match ro.GetString("ok") {
+		.Ok(.Some(s)) => t.Equal(s, "val")
+		_ => t.Fail("readOnly GetString failed")
+	}
+
+	// Non-UTF-8 bytes returned as Parse from GetString.
+	let binPath = dir + "/bin.kv"
+	let binStore = KT_Open(t, binPath)
+	defer binStore.Close()
+	let badUtf8: List[U8] = [0xFFu8, 0xFEu8]
+	match binStore.Put("bad", badUtf8.AsSlice()) {
+		.Ok(_) => .()
+		.Err(e) => t.Fail("Put bad utf8 failed: " + e.ToString())
+	}
+	KT_ExpectErr(t, binStore.GetString("bad"), .Parse, "invalid UTF-8 GetString")
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestKvConcurrentAccessSafety(t: ^testing.Test) {
+	let dir = t.TempDir()
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => .()
+			.Err(_) => .()
+		}
+	}
+	let store = KT_Open(t, dir + "/concurrent.kv")
+	defer store.Close()
+
+	let workers = 4
+	let perWorker = 25
+	let tasks: List[Task[I64]] = []
+	var w: I64 = 0
+	for w < workers {
+		let id = w
+		let tk = spawn {
+			var errs: I64 = 0
+			var i: I64 = 0
+			for i < perWorker {
+				let k = "w" + id.ToString() + "_" + i.ToString()
+				let v = "val_" + id.ToString() + "_" + i.ToString()
+				match store.PutString(k, v) {
+					.Ok(_) => .()
+					.Err(_) => {
+						errs += 1
+					}
+				}
+				match store.GetString(k) {
+					.Ok(.Some(got)) => if got != v {
+						errs += 1
+					}
+					_ => {
+						errs += 1
+					}
+				}
+				i += 1
+			}
+			errs
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+
+	var totalErrs: I64 = 0
+	for tk in tasks {
+		totalErrs += tk.Join()
+	}
+	t.Equal(totalErrs, 0, "zero errors under concurrent access")
+	match store.Len() {
+		.Ok(n) => t.Equal(n, workers * perWorker, "all concurrent writes indexed")
+		.Err(e) => t.Fail("Len failed: " + e.ToString())
+	}
+}

@@ -4,7 +4,6 @@ import grove.err
 import grove.limits
 import toml
 import yaml
-import dotenv
 import std.fs
 import std.json
 import std.os

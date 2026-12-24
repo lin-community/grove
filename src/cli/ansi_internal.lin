@@ -1,0 +1,54 @@
+//! Internal zero-dependency ANSI terminal styling and stripping helpers for `grove.cli`.
+
+fun AnsiCsi(code: String) -> String {
+	"\x1B[" + code + "m"
+}
+
+/// Wraps `text` with an ANSI SGR sequence `code` and resets with `0`.
+fun AnsiStyle(code: String, text: String) -> String {
+	AnsiCsi(code) + text + AnsiCsi("0")
+}
+
+fun AnsiBold(text: String) -> String {
+	AnsiStyle("1", text)
+}
+
+fun AnsiDim(text: String) -> String {
+	AnsiStyle("2", text)
+}
+
+fun AnsiRed(text: String) -> String {
+	AnsiStyle("31", text)
+}
+
+fun AnsiGreen(text: String) -> String {
+	AnsiStyle("32", text)
+}
+
+fun AnsiYellow(text: String) -> String {
+	AnsiStyle("33", text)
+}
+
+fun AnsiCyan(text: String) -> String {
+	AnsiStyle("36", text)
+}
+
+/// Strips ANSI CSI escape sequences (`ESC [ ... final_byte`) from `s`.
+fun AnsiStrip(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		if s.ByteAt(i) == 27 as U8 && i + 1 < s.Len() && s.ByteAt(i + 1) == b'[' {
+			i += 2
+			for i < s.Len() {
+				let b = s.ByteAt(i)
+				i += 1
+				if b >= 0x40 as U8 && b <= 0x7E as U8 { break }
+			}
+		} else {
+			sb.Append(s.Slice(i, i + 1))
+			i += 1
+		}
+	}
+	sb.Build()
+}

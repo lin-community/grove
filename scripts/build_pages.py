@@ -41,6 +41,7 @@ MODULES = [
     "xml",
     "xlsx",
     "gm",
+    "kv",
 ]
 
 HOME_URL = "https://lin-community.github.io/grove/"
@@ -332,7 +333,7 @@ def main() -> int:
 
     print(
         f"Built Grove {version} Pages site in {site_dir.name}/: "
-        f"{len(MODULES)}/27 modules, {api_html_count} api/*.html files, "
+        f"{len(MODULES)}/{len(MODULES)} modules, {api_html_count} api/*.html files, "
         f"{total_html} total HTML files, {links_checked} links verified — ALL GATES PASSED."
     )
     return 0

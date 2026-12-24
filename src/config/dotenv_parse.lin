@@ -1,0 +1,452 @@
+//! Pure-Lin, zero-dependency `.env` parser for `grove.config`.
+//!
+//! Supports `export ` prefixes, single/double quotes and double-quote escapes
+//! (`\n`, `\r`, `\t`, `\"`, `\\`, `\$`), multi-line quotes, inline `#` comments,
+//! CRLF line endings, and bounded `${VAR}` / `${VAR:-default}` / `$VAR` expansion
+//! against keys defined within the same `.env` document (no implicit `std.os` reads).
+
+const DOTENV_MAX_EXPAND_DEPTH: I64 = 16
+const DOTENV_MAX_EXPANDED_VALUE_BYTES: I64 = 1_048_576
+const DOTENV_MAX_TOTAL_EXPANDED_BYTES: I64 = 8_388_608
+const DOTENV_BYTE_LF: U8 = 10
+const DOTENV_BYTE_CR: U8 = 13
+
+enum DotenvQuoteKind {
+	Unquoted
+	SingleQuoted
+	DoubleQuoted
+}
+
+struct DotenvRawEntry {
+	key: String
+	raw: String
+	kind: DotenvQuoteKind
+}
+
+struct DotenvScanResult {
+	assignments: List[DotenvRawEntry]
+	entries: Map[String, DotenvRawEntry]
+}
+
+struct DotenvBudget {
+	totalBytes: I64
+	exceeded: Bool
+}
+
+def DotenvBudget {
+	fun Charge(var self, n: I64) -> Bool {
+		if self.exceeded || n < 0 { return false }
+		if self.totalBytes > DOTENV_MAX_TOTAL_EXPANDED_BYTES - n {
+			self.exceeded = true
+			return false
+		}
+		self.totalBytes += n
+		true
+	}
+
+	fun MarkExceeded(var self) {
+		self.exceeded = true
+	}
+}
+
+fun DotenvIsSpaceByte(b: U8) -> Bool {
+	b == b' ' || b == b'\t' || b == DOTENV_BYTE_CR
+}
+
+fun DotenvIsVarStart(b: U8) -> Bool {
+	b >= b'A' && b <= b'Z' || b >= b'a' && b <= b'z' || b == b'_'
+}
+
+fun DotenvIsVarCont(b: U8) -> Bool {
+	DotenvIsVarStart(b) || b >= b'0' && b <= b'9'
+}
+
+fun DotenvTrimWs(s: String) -> String {
+	var start: I64 = 0
+	var end = s.Len()
+	for start < end && DotenvIsSpaceByte(s.ByteAt(start)) {
+		start += 1
+	}
+	for end > start && DotenvIsSpaceByte(s.ByteAt(end - 1)) {
+		end -= 1
+	}
+	s.Slice(start, end)
+}
+
+fun DotenvSkipWs(src: String, startPos: I64) -> I64 {
+	var p = startPos
+	let n = src.Len()
+	for p < n && DotenvIsSpaceByte(src.ByteAt(p)) {
+		p += 1
+	}
+	p
+}
+
+fun DotenvSkipLine(src: String, startPos: I64) -> I64 {
+	var p = startPos
+	let n = src.Len()
+	for p < n && src.ByteAt(p) != DOTENV_BYTE_LF {
+		p += 1
+	}
+	if p < n && src.ByteAt(p) == DOTENV_BYTE_LF {
+		p += 1
+	}
+	p
+}
+
+fun DotenvHasExport(src: String, pos: I64) -> Bool {
+	if pos + 7 > src.Len() { return false }
+	if src.Slice(pos, pos + 6) != "export" { return false }
+	let next = src.ByteAt(pos + 6)
+	next == b' ' || next == b'\t'
+}
+
+fun DotenvStripInlineComment(raw: String) -> String {
+	var i: I64 = 0
+	let n = raw.Len()
+	for i < n {
+		if raw.ByteAt(i) == b'#' && i > 0 && DotenvIsSpaceByte(raw.ByteAt(i - 1)) {
+			return DotenvTrimWs(raw.Slice(0, i))
+		}
+		i += 1
+	}
+	DotenvTrimWs(raw)
+}
+
+fun DotenvScan(src: String) -> DotenvScanResult {
+	let assignments: List[DotenvRawEntry] = []
+	let entries: Map[String, DotenvRawEntry] = [:]
+	let n = src.Len()
+	var pos: I64 = 0
+
+	if n >= 3 && src.ByteAt(0) == 0xEF as U8 && src.ByteAt(1) == 0xBB as U8 && src.ByteAt(2) == 0xBF as U8 {
+		pos = 3
+	}
+
+	for pos < n {
+		pos = DotenvSkipWs(src, pos)
+		if pos >= n { break }
+		let ch = src.ByteAt(pos)
+		if ch == DOTENV_BYTE_LF {
+			pos += 1
+			continue
+		}
+		if ch == b'#' {
+			pos = DotenvSkipLine(src, pos)
+			continue
+		}
+		if DotenvHasExport(src, pos) {
+			pos = DotenvSkipWs(src, pos + 7)
+		}
+
+		let keyStart = pos
+		var eqPos: I64 = -1
+		for pos < n {
+			let b = src.ByteAt(pos)
+			if b == b'=' {
+				eqPos = pos
+				break
+			}
+			if b == DOTENV_BYTE_LF { break }
+			pos += 1
+		}
+		if eqPos < 0 {
+			pos = DotenvSkipLine(src, pos)
+			continue
+		}
+		let key = DotenvTrimWs(src.Slice(keyStart, eqPos))
+		if key.Len() == 0 {
+			pos = DotenvSkipLine(src, eqPos + 1)
+			continue
+		}
+
+		pos = DotenvSkipWs(src, eqPos + 1)
+		if pos >= n || src.ByteAt(pos) == DOTENV_BYTE_LF {
+			let entry = DotenvRawEntry{ key: key; raw: ""; kind: .Unquoted }
+			assignments.Push(entry)
+			entries.Set(key, entry)
+			if pos < n {
+				pos += 1
+			}
+			continue
+		}
+
+		let first = src.ByteAt(pos)
+		if first == b'"' {
+			let valStart = pos + 1
+			var i = valStart
+			var closed = false
+			for i < n {
+				let b = src.ByteAt(i)
+				if b == b'\\' && i + 1 < n {
+					i += 2
+					continue
+				}
+				if b == b'"' {
+					closed = true
+					break
+				}
+				i += 1
+			}
+			let rawVal = src.Slice(valStart, i)
+			pos = if closed { DotenvSkipLine(src, i + 1) } else { n }
+			let entry = DotenvRawEntry{ key: key; raw: rawVal; kind: .DoubleQuoted }
+			assignments.Push(entry)
+			entries.Set(key, entry)
+		} else if first == b'\'' {
+			let valStart = pos + 1
+			var i = valStart
+			var closed = false
+			for i < n {
+				if src.ByteAt(i) == b'\'' {
+					closed = true
+					break
+				}
+				i += 1
+			}
+			let rawVal = src.Slice(valStart, i)
+			pos = if closed { DotenvSkipLine(src, i + 1) } else { n }
+			let entry = DotenvRawEntry{ key: key; raw: rawVal; kind: .SingleQuoted }
+			assignments.Push(entry)
+			entries.Set(key, entry)
+		} else {
+			let valStart = pos
+			var i = pos
+			for i < n && src.ByteAt(i) != DOTENV_BYTE_LF {
+				i += 1
+			}
+			let rawVal = DotenvStripInlineComment(src.Slice(valStart, i))
+			pos = if i < n { i + 1 } else { n }
+			let entry = DotenvRawEntry{ key: key; raw: rawVal; kind: .Unquoted }
+			assignments.Push(entry)
+			entries.Set(key, entry)
+		}
+	}
+
+	DotenvScanResult{ assignments: assignments; entries: entries }
+}
+
+fun DotenvFindCloseBrace(s: String, startIdx: I64, unescapeDouble: Bool) -> I64 {
+	var i = startIdx
+	let n = s.Len()
+	var nest: I64 = 0
+	for i < n {
+		let b = s.ByteAt(i)
+		if unescapeDouble && b == b'\\' && i + 1 < n {
+			i += 2
+			continue
+		}
+		if b == b'$' && i + 1 < n && s.ByteAt(i + 1) == b'{' {
+			nest += 1
+			i += 2
+			continue
+		}
+		if b == b'}' {
+			if nest == 0 { return i }
+			nest -= 1
+		}
+		i += 1
+	}
+	-1
+}
+
+fun DotenvFindDefaultSep(inner: String, unescapeDouble: Bool) -> I64 {
+	var i: I64 = 0
+	let n = inner.Len()
+	var nest: I64 = 0
+	for i < n {
+		let b = inner.ByteAt(i)
+		if unescapeDouble && b == b'\\' && i + 1 < n {
+			i += 2
+			continue
+		}
+		if b == b'$' && i + 1 < n && inner.ByteAt(i + 1) == b'{' {
+			nest += 1
+			i += 2
+			continue
+		}
+		if b == b'}' && nest > 0 {
+			nest -= 1
+			i += 1
+			continue
+		}
+		if nest == 0 && b == b':' && i + 1 < n && inner.ByteAt(i + 1) == b'-' {
+			return i
+		}
+		i += 1
+	}
+	-1
+}
+
+fun DotenvTryAppend(sb: StringBuilder, budget: ^DotenvBudget, valueBytes: I64, text: String) -> I64 {
+	if budget.exceeded { return -1 }
+	let extra = text.Len()
+	if valueBytes > DOTENV_MAX_EXPANDED_VALUE_BYTES - extra {
+		budget.MarkExceeded()
+		return -1
+	}
+	if !budget.Charge(extra) { return -1 }
+	sb.Append(text)
+	valueBytes + extra
+}
+
+fun DotenvTryAppendByte(sb: StringBuilder, budget: ^DotenvBudget, valueBytes: I64, b: U8) -> I64 {
+	if budget.exceeded { return -1 }
+	if valueBytes >= DOTENV_MAX_EXPANDED_VALUE_BYTES {
+		budget.MarkExceeded()
+		return -1
+	}
+	if !budget.Charge(1) { return -1 }
+	sb.AppendByte(b)
+	valueBytes + 1
+}
+
+fun DotenvLookupAndResolve(varName: String, entries: Map[String, DotenvRawEntry], resolved: Map[String, String], visiting: Set[String], depth: I64, budget: ^DotenvBudget) -> String {
+	if resolved.Has(varName) { return resolved.GetOr(varName, "") }
+	if visiting.Has(varName) || depth >= DOTENV_MAX_EXPAND_DEPTH { return "" }
+	if let .Some(entry) = entries.Get(varName) {
+		visiting.Add(varName)
+		let val = DotenvResolveEntry(entry, entries, resolved, visiting, depth + 1, budget)
+		_ = visiting.Delete(varName)
+		resolved.Set(varName, val)
+		return val
+	}
+	""
+}
+
+fun DotenvExpand(raw: String, unescapeDouble: Bool, entries: Map[String, DotenvRawEntry], resolved: Map[String, String], visiting: Set[String], depth: I64, budget: ^DotenvBudget) -> String {
+	let sb = StringBuilder.New()
+	if budget.exceeded { return "" }
+	let n = raw.Len()
+	var chunkStart: I64 = 0
+	var valueBytes: I64 = 0
+	var i: I64 = 0
+
+	for i < n {
+		let b = raw.ByteAt(i)
+		if unescapeDouble && b == b'\\' && i + 1 < n {
+			if i > chunkStart {
+				let added = DotenvTryAppend(sb, budget, valueBytes, raw.Slice(chunkStart, i))
+				if added < 0 { return sb.Build() }
+				valueBytes = added
+			}
+			let nxt = raw.ByteAt(i + 1)
+			if nxt == b'n' || nxt == b'r' || nxt == b't' || nxt == b'"' || nxt == b'\\' || nxt == b'$' {
+				let outByte: U8 = if nxt == b'n' {
+					DOTENV_BYTE_LF
+				} else if nxt == b'r' {
+					DOTENV_BYTE_CR
+				} else if nxt == b't' {
+					b'\t'
+				} else if nxt == b'"' {
+					b'"'
+				} else if nxt == b'\\' {
+					b'\\'
+				} else {
+					b'$'
+				}
+				let added = DotenvTryAppendByte(sb, budget, valueBytes, outByte)
+				if added < 0 { return sb.Build() }
+				valueBytes = added
+			} else {
+				let added = DotenvTryAppend(sb, budget, valueBytes, raw.Slice(i, i + 2))
+				if added < 0 { return sb.Build() }
+				valueBytes = added
+			}
+			i += 2
+			chunkStart = i
+			continue
+		}
+
+		if b == b'$' && i + 1 < n {
+			let nxt = raw.ByteAt(i + 1)
+			if nxt == b'{' {
+				let closeIdx = DotenvFindCloseBrace(raw, i + 2, unescapeDouble)
+				if closeIdx > i + 2 {
+					if i > chunkStart {
+						let added = DotenvTryAppend(sb, budget, valueBytes, raw.Slice(chunkStart, i))
+						if added < 0 { return sb.Build() }
+						valueBytes = added
+					}
+					let inner = raw.Slice(i + 2, closeIdx)
+					let sepIdx = DotenvFindDefaultSep(inner, unescapeDouble)
+					let varName = if sepIdx >= 0 { inner.Slice(0, sepIdx) } else { inner }
+					let defaultVal = if sepIdx >= 0 { inner.Slice(sepIdx + 2, inner.Len()) } else { "" }
+					let expanded = DotenvLookupAndResolve(varName, entries, resolved, visiting, depth, budget)
+					if sepIdx >= 0 && expanded.Len() == 0 {
+						let replacement = if depth + 1 >= DOTENV_MAX_EXPAND_DEPTH { defaultVal } else { DotenvExpand(defaultVal, unescapeDouble, entries, resolved, visiting, depth + 1, budget) }
+						let added = DotenvTryAppend(sb, budget, valueBytes, replacement)
+						if added < 0 { return sb.Build() }
+						valueBytes = added
+					} else {
+						let added = DotenvTryAppend(sb, budget, valueBytes, expanded)
+						if added < 0 { return sb.Build() }
+						valueBytes = added
+					}
+					i = closeIdx + 1
+					chunkStart = i
+					continue
+				}
+			} else if DotenvIsVarStart(nxt) {
+				if i > chunkStart {
+					let added = DotenvTryAppend(sb, budget, valueBytes, raw.Slice(chunkStart, i))
+					if added < 0 { return sb.Build() }
+					valueBytes = added
+				}
+				var end = i + 2
+				for end < n && DotenvIsVarCont(raw.ByteAt(end)) {
+					end += 1
+				}
+				let varName = raw.Slice(i + 1, end)
+				let expanded = DotenvLookupAndResolve(varName, entries, resolved, visiting, depth, budget)
+				let added = DotenvTryAppend(sb, budget, valueBytes, expanded)
+				if added < 0 { return sb.Build() }
+				valueBytes = added
+				i = end
+				chunkStart = i
+				continue
+			}
+		}
+
+		i += 1
+	}
+
+	if chunkStart < n {
+		_ = DotenvTryAppend(sb, budget, valueBytes, raw.Slice(chunkStart, n))
+	}
+	sb.Build()
+}
+
+fun DotenvResolveEntry(entry: DotenvRawEntry, entries: Map[String, DotenvRawEntry], resolved: Map[String, String], visiting: Set[String], depth: I64, budget: ^DotenvBudget) -> String {
+	match entry.kind {
+		.SingleQuoted => {
+			if budget.exceeded { return "" }
+			if entry.raw.Len() > DOTENV_MAX_EXPANDED_VALUE_BYTES {
+				budget.MarkExceeded()
+				return entry.raw.Slice(0, DOTENV_MAX_EXPANDED_VALUE_BYTES)
+			}
+			if !budget.Charge(entry.raw.Len()) { return "" }
+			entry.raw
+		}
+		.DoubleQuoted => DotenvExpand(entry.raw, true, entries, resolved, visiting, depth, budget)
+		.Unquoted => DotenvExpand(entry.raw, false, entries, resolved, visiting, depth, budget)
+	}
+}
+
+/// Parses `.env` formatted text into a `Map[String, String]` without reading process env.
+fun DotenvParse(src: String) -> Map[String, String] {
+	let scanned = DotenvScan(src)
+	let resolved: Map[String, String] = [:]
+	let visiting: Set[String] = []
+	let budget: ^DotenvBudget = box DotenvBudget{ totalBytes: 0; exceeded: false }
+
+	for entry in scanned.assignments {
+		let key = entry.key
+		visiting.Add(key)
+		let val = DotenvResolveEntry(entry, scanned.entries, resolved, visiting, 0, budget)
+		_ = visiting.Delete(key)
+		resolved.Set(key, val)
+	}
+
+	resolved
+}

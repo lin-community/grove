@@ -1,6 +1,5 @@
 //! Plain and ANSI-styled help rendering for `grove.cli`.
 
-import ansi
 import grove.err
 import std.io
 import std.os
@@ -67,7 +66,7 @@ fun CliAppendUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bo
 
 fun CliStyle(code: String, text: String) -> String {
 	if ColorEnabled() {
-		ansi.Style(code, text)
+		AnsiStyle(code, text)
 	} else {
 		text
 	}

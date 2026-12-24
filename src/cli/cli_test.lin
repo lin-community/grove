@@ -1,6 +1,5 @@
 @file:When(BuildTarget.IS_TEST)
 
-import ansi
 import grove.err
 import grove.limits
 import std.io
@@ -540,14 +539,14 @@ fun TestCliRenderTableAndStyledMessages(t: ^testing.Test) {
 	let fail = Error("失败")
 	let info = Info("信息")
 	t.Assert(success.Contains("\x1B["))
-	t.Equal(ansi.Strip(success), "✔ 完成")
-	t.Equal(ansi.Strip(warn), "⚠ 注意")
-	t.Equal(ansi.Strip(fail), "✘ 失败")
-	t.Equal(ansi.Strip(info), "ℹ 信息")
+	t.Equal(AnsiStrip(success), "✔ 完成")
+	t.Equal(AnsiStrip(warn), "⚠ 注意")
+	t.Equal(AnsiStrip(fail), "✘ 失败")
+	t.Equal(AnsiStrip(info), "ℹ 信息")
 	t.Assert(Muted("muted").Contains("\x1B["))
 	t.Assert(Bold("bold").Contains("\x1B["))
-	t.Equal(ansi.Strip(Muted("muted")), "muted")
-	t.Equal(ansi.Strip(Bold("bold")), "bold")
+	t.Equal(AnsiStrip(Muted("muted")), "muted")
+	t.Equal(AnsiStrip(Bold("bold")), "bold")
 
 	let headers: List[String] = ["名称", "说明", "值"]
 	let rows: List[List[String]] = [["苹果", "红色水果", "1"], ["香蕉", "黄色水果", "22"], ["中文宽字符测试", "mix 中英 text", "333"]]
@@ -994,10 +993,10 @@ fun TestCliColorEnabledAndNoColorDegrade(t: ^testing.Test) {
 	t.Assert(Info("ok").Contains("\x1B["))
 	t.Assert(Muted("ok").Contains("\x1B["))
 	t.Assert(Bold("ok").Contains("\x1B["))
-	t.Equal(ansi.Strip(Success("ok")), "✔ ok")
-	t.Equal(ansi.Strip(Warn("ok")), "⚠ ok")
-	t.Equal(ansi.Strip(Error("ok")), "✘ ok")
-	t.Equal(ansi.Strip(Info("ok")), "ℹ ok")
+	t.Equal(AnsiStrip(Success("ok")), "✔ ok")
+	t.Equal(AnsiStrip(Warn("ok")), "⚠ ok")
+	t.Equal(AnsiStrip(Error("ok")), "✘ ok")
+	t.Equal(AnsiStrip(Info("ok")), "ℹ ok")
 
 	let coloredPanel = PanelWith("Title", "body", PanelOptions{ color: true })
 	t.Assert(coloredPanel.Contains("\x1B["))
@@ -1070,7 +1069,7 @@ fun TestCliPanelCjkAnsiAndAutoWidthCap(t: ^testing.Test) {
 	t.Equal(table.DisplayWidth(lines[3]), 12)
 	t.Assert(p.Contains("中文宽字"))
 
-	let coloredBody = ansi.Green("ok") + " 中"
+	let coloredBody = AnsiGreen("ok") + " 中"
 	let p2 = PanelWith("", coloredBody, PanelOptions{ color: false })
 	let l2 = p2.Split("\n")
 	t.Equal(table.DisplayWidth(l2[0]), 9)
@@ -1174,7 +1173,7 @@ fun TestCliStyledHelpTextColorAndCompatibility(t: ^testing.Test) {
 	let plain = app.HelpText()
 	let styled = app.StyledHelpText()
 	t.Assert(styled.Contains("\x1B["))
-	t.Equal(ansi.Strip(styled), plain)
+	t.Equal(AnsiStrip(styled), plain)
 	t.Assert(styled.Contains("Usage:"))
 	t.Assert(styled.Contains("Commands:"))
 	t.Assert(styled.Contains("Arguments:"))
@@ -1204,7 +1203,7 @@ fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
 	var wParse = CliTestWriter.New()
 	let cParse = app.RunArgsWith(["--unknown"], var wParse, CliRunPortCodeHandler)
 	t.Equal(cParse, 2)
-	let parseOut = ansi.Strip(wParse.Output())
+	let parseOut = AnsiStrip(wParse.Output())
 	t.Assert(parseOut.Contains("unknown flag: --unknown"))
 	t.Assert(parseOut.Contains("✘ "))
 	t.Assert(parseOut.EndsWith("\n"))
@@ -1212,14 +1211,14 @@ fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
 	var wHelp = CliTestWriter.New()
 	let cHelp = app.RunArgsWith(["--help"], var wHelp, CliRunPortCodeHandler)
 	t.Equal(cHelp, 0)
-	t.Equal(ansi.Strip(wHelp.Output()), app.HelpText())
+	t.Equal(AnsiStrip(wHelp.Output()), app.HelpText())
 
 	var wSubHelp = CliTestWriter.New()
 	let cSubHelp = app.RunArgsWith(["build", "--help"], var wSubHelp, CliRunPortCodeHandler)
 	t.Equal(cSubHelp, 0)
 	let subPlain = CliOkStr(t, app.SubcommandHelpText("build"), "sub help")
-	t.Equal(ansi.Strip(wSubHelp.Output()), subPlain)
-	t.Assert(ansi.Strip(wSubHelp.Output()).Contains("tool build"))
+	t.Equal(AnsiStrip(wSubHelp.Output()), subPlain)
+	t.Assert(AnsiStrip(wSubHelp.Output()).Contains("tool build"))
 
 	var wVer = CliTestWriter.New()
 	let cVer = app.RunArgsWith(["--version"], var wVer, CliRunPortCodeHandler)
@@ -1234,7 +1233,7 @@ fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
 	var wErr = CliTestWriter.New()
 	let cErr = app.RunArgsWith([], var wErr, CliRunErrHandler)
 	t.Equal(cErr, 1)
-	let errOut = ansi.Strip(wErr.Output())
+	let errOut = AnsiStrip(wErr.Output())
 	t.Assert(errOut.Contains("boom"))
 	t.Assert(errOut.Contains("✘ "))
 	t.Assert(errOut.EndsWith("\n"))
@@ -1309,17 +1308,17 @@ fun TestCliRunArgsWithOutWriterSharing(t: ^testing.Test) {
 	var wParse = CliTestWriter.New()
 	let cParse = app.RunArgsWithOut(["--unknown"], var wParse, CliOutPortHandler)
 	t.Equal(cParse, 2)
-	t.Assert(ansi.Strip(wParse.Output()).Contains("unknown flag: --unknown"))
+	t.Assert(AnsiStrip(wParse.Output()).Contains("unknown flag: --unknown"))
 
 	var wHelp = CliTestWriter.New()
 	let cHelp = app.RunArgsWithOut(["--help"], var wHelp, CliOutPortHandler)
 	t.Equal(cHelp, 0)
-	t.Equal(ansi.Strip(wHelp.Output()), app.HelpText())
+	t.Equal(AnsiStrip(wHelp.Output()), app.HelpText())
 
 	var wErr = CliTestWriter.New()
 	let cErr = app.RunArgsWithOut(["--port", "7"], var wErr, CliOutErrHandler2)
 	t.Equal(cErr, 1)
-	let errOut = ansi.Strip(wErr.Output())
+	let errOut = AnsiStrip(wErr.Output())
 	t.Assert(errOut.Contains("boom out"))
 	t.Assert(errOut.Contains("✘ "))
 }

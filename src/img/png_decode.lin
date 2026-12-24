@@ -3,7 +3,6 @@
 import grove.err
 import grove.limits
 import gzip
-import png
 
 fun PngUnfilterInto(raw: List[U8], dst: List[U8], width: I64, height: I64, bpp: I64) -> Unit ! err.GroveError {
 	let rowBytes = width * bpp
@@ -137,13 +136,13 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 	if bitDepth != 8u8 {
 		return .Err(err.GroveError.New(.Unsupported, "img.decode", "png: only 8-bit depth is supported"))
 	}
-	let bpp: I64 = if colorType == png.COLOR_GRAY || colorType == png.COLOR_PALETTE {
+	let bpp: I64 = if colorType == PNG_COLOR_GRAY || colorType == PNG_COLOR_PALETTE {
 		1
-	} else if colorType == png.COLOR_GRAY_ALPHA {
+	} else if colorType == PNG_COLOR_GRAY_ALPHA {
 		2
-	} else if colorType == png.COLOR_RGB {
+	} else if colorType == PNG_COLOR_RGB {
 		3
-	} else if colorType == png.COLOR_RGBA {
+	} else if colorType == PNG_COLOR_RGBA {
 		4
 	} else {
 		0
@@ -212,7 +211,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 			if seenIdat {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: PLTE chunk must appear before IDAT"))
 			}
-			if colorType == png.COLOR_GRAY || colorType == png.COLOR_GRAY_ALPHA {
+			if colorType == PNG_COLOR_GRAY || colorType == PNG_COLOR_GRAY_ALPHA {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: PLTE chunk forbidden for grayscale PNG"))
 			}
 			if chunkLen == 0 || chunkLen % 3 != 0 || chunkLen > 768 {
@@ -227,19 +226,19 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 			if seenIdat {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: tRNS chunk must appear before IDAT"))
 			}
-			if colorType == png.COLOR_GRAY_ALPHA || colorType == png.COLOR_RGBA {
+			if colorType == PNG_COLOR_GRAY_ALPHA || colorType == PNG_COLOR_RGBA {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: tRNS chunk forbidden for alpha color types"))
 			}
-			if colorType == png.COLOR_PALETTE {
+			if colorType == PNG_COLOR_PALETTE {
 				if !seenPlte {
 					return .Err(err.GroveError.New(.Parse, "img.decode", "png: tRNS chunk must appear after PLTE"))
 				}
 				if chunkLen > palette.Len() / 3 {
 					return .Err(err.GroveError.New(.Parse, "img.decode", "png: tRNS chunk exceeds palette entry count"))
 				}
-			} else if colorType == png.COLOR_GRAY && chunkLen != 2 {
+			} else if colorType == PNG_COLOR_GRAY && chunkLen != 2 {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: invalid tRNS length for grayscale PNG"))
-			} else if colorType == png.COLOR_RGB && chunkLen != 6 {
+			} else if colorType == PNG_COLOR_RGB && chunkLen != 6 {
 				return .Err(err.GroveError.New(.Parse, "img.decode", "png: invalid tRNS length for RGB PNG"))
 			}
 			trns.AppendSlice(data[dataStart..payloadEnd])
@@ -274,7 +273,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 	if !seenIdat {
 		return .Err(err.GroveError.New(.Parse, "img.decode", "png: missing IDAT chunk"))
 	}
-	if colorType == png.COLOR_PALETTE && !seenPlte {
+	if colorType == PNG_COLOR_PALETTE && !seenPlte {
 		return .Err(err.GroveError.New(.Parse, "img.decode", "png: missing PLTE chunk for palette PNG"))
 	}
 
@@ -290,7 +289,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 	}
 
 	let pixelCount = width * height
-	if colorType == png.COLOR_RGBA {
+	if colorType == PNG_COLOR_RGBA {
 		let rgba = List[U8].WithCapacity(pixelCount * 4)
 		try PngUnfilterInto(rawScanlines, rgba, width, height, 4)
 		return .Ok(Image{ width: width; height: height; pixels: rgba })
@@ -301,7 +300,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 	let rgba = List[U8].WithCapacity(pixelCount * 4)
 	let palCount = palette.Len() / 3
 	var p: I64 = 0
-	if colorType == png.COLOR_RGB {
+	if colorType == PNG_COLOR_RGB {
 		for p < pixelCount {
 			let off = p * 3
 			let r = src[off]
@@ -317,7 +316,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 			rgba.Push(a)
 			p += 1
 		}
-	} else if colorType == png.COLOR_GRAY {
+	} else if colorType == PNG_COLOR_GRAY {
 		for p < pixelCount {
 			let v = src[p]
 			var a = 255u8
@@ -330,7 +329,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 			rgba.Push(a)
 			p += 1
 		}
-	} else if colorType == png.COLOR_GRAY_ALPHA {
+	} else if colorType == PNG_COLOR_GRAY_ALPHA {
 		for p < pixelCount {
 			let off = p * 2
 			let v = src[off]
@@ -341,7 +340,7 @@ fun ImgDecodePngFast(data: List[U8], lim: limits.Limits) -> Image ! err.GroveErr
 			rgba.Push(a)
 			p += 1
 		}
-	} else if colorType == png.COLOR_PALETTE {
+	} else if colorType == PNG_COLOR_PALETTE {
 		for p < pixelCount {
 			let idx = src[p] as I64
 			if idx >= palCount {

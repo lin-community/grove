@@ -1,6 +1,5 @@
-//! Terminal UI convenience helpers wrapping `ansi`, `table`, `progress`, and headless prompts.
+//! Terminal UI convenience helpers wrapping `table`, `progress`, built-in ANSI styling, and headless prompts.
 
-import ansi
 import grove.err
 import grove.limits
 import progress
@@ -29,7 +28,7 @@ pub fun ColorEnabled() -> Bool {
 /// Formats `msg` as a green success line.
 pub fun Success(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Green("✔ " + msg)
+		AnsiGreen("✔ " + msg)
 	} else {
 		"✔ " + msg
 	}
@@ -38,7 +37,7 @@ pub fun Success(msg: String) -> String {
 /// Formats `msg` as a yellow warning line.
 pub fun Warn(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Yellow("⚠ " + msg)
+		AnsiYellow("⚠ " + msg)
 	} else {
 		"⚠ " + msg
 	}
@@ -47,7 +46,7 @@ pub fun Warn(msg: String) -> String {
 /// Formats `msg` as a red error line.
 pub fun Error(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Red("✘ " + msg)
+		AnsiRed("✘ " + msg)
 	} else {
 		"✘ " + msg
 	}
@@ -56,7 +55,7 @@ pub fun Error(msg: String) -> String {
 /// Formats `msg` as a cyan informational line.
 pub fun Info(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Cyan("ℹ " + msg)
+		AnsiCyan("ℹ " + msg)
 	} else {
 		"ℹ " + msg
 	}
@@ -65,7 +64,7 @@ pub fun Info(msg: String) -> String {
 /// Formats `msg` in dim/muted style.
 pub fun Muted(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Dim(msg)
+		AnsiDim(msg)
 	} else {
 		msg
 	}
@@ -74,7 +73,7 @@ pub fun Muted(msg: String) -> String {
 /// Formats `msg` in bold.
 pub fun Bold(msg: String) -> String {
 	if ColorEnabled() {
-		ansi.Bold(msg)
+		AnsiBold(msg)
 	} else {
 		msg
 	}
@@ -167,13 +166,13 @@ pub fun PanelWith(title: String, body: String, opts: PanelOptions) -> String {
 		top = "╭" + "─".Repeat(width - 2) + "╮"
 	}
 	if useColor {
-		sb.Append(ansi.Cyan(top))
+		sb.Append(AnsiCyan(top))
 	} else {
 		sb.Append(top)
 	}
 	sb.Append("\n")
 
-	let bar = if useColor { ansi.Cyan("│") } else { "│" }
+	let bar = if useColor { AnsiCyan("│") } else { "│" }
 	let leftPad = " ".Repeat(pad)
 	i = 0
 	for i < lines.Len() {
@@ -191,7 +190,7 @@ pub fun PanelWith(title: String, body: String, opts: PanelOptions) -> String {
 	sb.Append("\n")
 	let bottom = "╰" + "─".Repeat(width - 2) + "╯"
 	if useColor {
-		sb.Append(ansi.Cyan(bottom))
+		sb.Append(AnsiCyan(bottom))
 	} else {
 		sb.Append(bottom)
 	}

@@ -1,0 +1,88 @@
+//! IANA timezone lookups, DST resolution, and relative formatting backed by `lin-community/tzdb`.
+
+import grove.err
+import tzdb
+
+fun MapTzError(op: String, e: tzdb.TzError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.UnknownZone => .NotFound
+		.InvalidTzif => .InvalidInput
+		.InvalidPosix => .InvalidInput
+		.AmbiguousTime => .InvalidInput
+		.NonExistentTime => .InvalidInput
+		.Overflow => .InvalidInput
+		.LimitExceeded => .LimitExceeded
+		.Io => .Io
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Loads an embedded IANA timezone by name (e.g. `"Asia/Shanghai"`, `"America/New_York"`).
+pub fun LoadZone(name: String) -> tzdb.TimeZone ! err.GroveError {
+	match tzdb.Load(name) {
+		.Ok(tz) => .Ok(tz)
+		.Err(e) => .Err(MapTzError("datetime.load_zone", e))
+	}
+}
+
+/// Loads an IANA timezone from the host system zoneinfo database (`/usr/share/zoneinfo`).
+@When(BuildTarget.HAS_FS)
+pub fun LoadSystemZone(name: String) -> tzdb.TimeZone ! err.GroveError {
+	match tzdb.LoadSystemZone(name) {
+		.Ok(tz) => .Ok(tz)
+		.Err(e) => .Err(MapTzError("datetime.load_system_zone", e))
+	}
+}
+
+/// Returns a sorted list of all embedded IANA timezone names.
+pub fun ListZones() -> List[String] {
+	tzdb.ListEmbeddedZones()
+}
+
+/// Captures the current instant displayed in the named embedded IANA timezone.
+pub fun NowInZone(name: String) -> DateTime ! err.GroveError {
+	let tz = try LoadZone(name)
+	.Ok(DateTime.NowUtc().InZone(tz))
+}
+
+/// Formats a relative delta in seconds (`> 0` future, `< 0` past) in English or Chinese.
+pub fun FormatRelative(deltaSec: I64, zh: Bool) -> String {
+	tzdb.FormatRelative(deltaSec, zh)
+}
+
+/// Resolves a local wall-clock date/time in `tz`, handling DST gaps and overlaps per `policy`.
+pub fun ResolveLocalInZone(tz: tzdb.TimeZone, d: Date, t: Time, policy: tzdb.DstPolicy) -> DateTime ! err.GroveError {
+	if !d.IsValid() {
+		return .Err(DateTimeInvalidError("datetime.resolve_local", "invalid calendar date " + DateText(d.year, d.month, d.day)))
+	}
+	if !t.IsValid() {
+		return .Err(DateTimeInvalidError("datetime.resolve_local", "invalid time of day " + TimeText(t.hour, t.minute, t.second, t.nanos)))
+	}
+	let zdt = match tz.ResolveLocal(d.year, d.month, d.day, t.hour, t.minute, t.second, policy) {
+		.Ok(v) => v
+		.Err(e) => return .Err(MapTzError("datetime.resolve_local", e))
+	}
+	.Ok(DateTime{
+		unixSec: zdt.unixSec
+		nanos: t.nanos
+		offsetSec: ClampOffsetSecs(zdt.offsetSec as I64)
+	})
+}
+
+def DateTime {
+	/// Returns the same instant displayed with the offset of `tz` at that instant.
+	pub fun InZone(self, tz: tzdb.TimeZone) -> DateTime {
+		let zdt = tz.FromUnix(self.unixSec, self.nanos)
+		DateTime{
+			unixSec: self.unixSec
+			nanos: self.nanos
+			offsetSec: ClampOffsetSecs(zdt.offsetSec as I64)
+		}
+	}
+
+	/// Returns the same instant displayed in the named embedded IANA timezone.
+	pub fun InZoneName(self, name: String) -> DateTime ! err.GroveError {
+		let tz = try LoadZone(name)
+		.Ok(self.InZone(tz))
+	}
+}
