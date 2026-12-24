@@ -1,0 +1,110 @@
+//! Thin pure-Lin JSON Schema Draft 2020-12 facade backed by `lin-community/json-schema`.
+//!
+//! Maps `json_schema.SchemaError` into `grove.err.GroveError`. Remote `$ref` fetching is
+//! disabled (SSRF-safe); non-local references must be explicitly registered in `SchemaRegistry`.
+
+import grove.err
+import json_schema as jscore
+import std.json
+
+/// Re-exported immutable compiled JSON Schema arena.
+pub type CompiledSchema = jscore.CompiledSchema
+
+/// Re-exported explicit local `$ref` schema registry.
+pub type SchemaRegistry = jscore.SchemaRegistry
+
+/// Re-exported resource budgets for schema compilation and validation.
+pub type SchemaLimits = jscore.SchemaLimits
+
+/// Re-exported validation execution options (`failFast`, `assertFormat`, `limits`).
+pub type ValidateOptions = jscore.ValidateOptions
+
+/// Re-exported validation outcome carrying `valid` and structured `errors`.
+pub type ValidationResult = jscore.ValidationResult
+
+/// Re-exported single validation failure diagnostic.
+pub type ValidationError = jscore.ValidationError
+
+fun MapSchemaError(op: String, e: jscore.SchemaError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidJson => .Parse
+		.InvalidSchema => .InvalidInput
+		.UnresolvedRef => .NotFound
+		.CycleDetected => .InvalidInput
+		.InvalidRegex => .InvalidInput
+		.LimitExceeded => .LimitExceeded
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Compiles a JSON Schema document string with default resource limits.
+pub fun Compile(schemaJson: String) -> CompiledSchema ! err.GroveError {
+	match jscore.Compile(schemaJson) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapSchemaError("schema.compile", e))
+	}
+}
+
+/// Compiles a JSON Schema document string with custom resource limits.
+pub fun CompileWithLimits(schemaJson: String, limits: SchemaLimits) -> CompiledSchema ! err.GroveError {
+	match jscore.CompileWithLimits(schemaJson, limits) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapSchemaError("schema.compile_with_limits", e))
+	}
+}
+
+/// Compiles a JSON Schema document string with an explicit local `$ref` registry.
+pub fun CompileWithRegistry(schemaJson: String, registry: SchemaRegistry) -> CompiledSchema ! err.GroveError {
+	match jscore.CompileWithRegistry(schemaJson, registry) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapSchemaError("schema.compile_with_registry", e))
+	}
+}
+
+/// Validates a parsed `std.json.JsonValue` against a compiled schema using default options.
+pub fun Validate(compiled: CompiledSchema, value: json.JsonValue) -> ValidationResult ! err.GroveError {
+	match jscore.Validate(compiled, value) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapSchemaError("schema.validate", e))
+	}
+}
+
+/// Validates a parsed `std.json.JsonValue` against a compiled schema with explicit options.
+pub fun ValidateWith(compiled: CompiledSchema, value: json.JsonValue, opts: ValidateOptions) -> ValidationResult ! err.GroveError {
+	match jscore.ValidateWith(compiled, value, opts) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapSchemaError("schema.validate_with", e))
+	}
+}
+
+/// Parses a strict JSON instance string (duplicate keys rejected) and validates it.
+pub fun ValidateJson(compiled: CompiledSchema, jsonText: String) -> ValidationResult ! err.GroveError {
+	match jscore.ValidateJson(compiled, jsonText) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapSchemaError("schema.validate_json", e))
+	}
+}
+
+/// Parses a strict JSON instance string and validates it with explicit options.
+pub fun ValidateJsonWith(compiled: CompiledSchema, jsonText: String, opts: ValidateOptions) -> ValidationResult ! err.GroveError {
+	match jscore.ValidateJsonWith(compiled, jsonText, opts) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapSchemaError("schema.validate_json_with", e))
+	}
+}
+
+/// One-line convenience: compiles `schemaJson` and validates `jsonText`.
+pub fun ValidateText(schemaJson: String, jsonText: String) -> ValidationResult ! err.GroveError {
+	match jscore.ValidateText(schemaJson, jsonText) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapSchemaError("schema.validate_text", e))
+	}
+}
+
+/// Resolves an RFC 6901 JSON Pointer against a parsed JSON value.
+pub fun ResolvePointer(root: json.JsonValue, pointer: String) -> json.JsonValue ! err.GroveError {
+	match jscore.ResolvePointer(root, pointer) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapSchemaError("schema.resolve_pointer", e))
+	}
+}

@@ -1,0 +1,117 @@
+@file:When(BuildTarget.IS_TEST)
+
+import cron as croncore
+import grove.err
+import std.testing
+
+@Test
+fun TestCronParseNextAndErrorMapping(t: ^testing.Test) {
+	// 2026-01-01T00:00:00Z = 1767225600
+	let base: I64 = 1767225600
+
+	// 5-field expression: every 15 minutes.
+	match Parse("*/15 * * * *") {
+		.Ok(s) => {
+			t.Assert(!s.HasSeconds(), "5-field hasSeconds should be false")
+			t.Equal(s.OffsetSec(), 0, "default UTC offset")
+			t.Assert(s.MatchesAt(base), "00:00 matches */15")
+			t.Assert(!s.MatchesAt(base + 60), "00:01 does not match */15")
+		}
+		.Err(e) => t.Fail("Parse 5-field failed: " + e.ToString())
+	}
+
+	// 6-field expression with seconds: every 30 seconds.
+	match ParseWithOffset("*/30 * * * * *", 28800) {
+		.Ok(s) => {
+			t.Assert(s.HasSeconds(), "6-field hasSeconds should be true")
+			t.Equal(s.OffsetSec(), 28800, "UTC+8 offset")
+			t.Assert(s.MatchesAt(base), "00:00:00 matches */30")
+			t.Assert(s.MatchesAt(base + 30), "00:00:30 matches */30")
+			t.Assert(!s.MatchesAt(base + 15), "00:00:15 does not match */30")
+		}
+		.Err(e) => t.Fail("ParseWithOffset 6-field failed: " + e.ToString())
+	}
+
+	// NextAfter & NextN precision.
+	match NextAfter("*/15 * * * *", base) {
+		.Ok(ts) => t.Equal(ts, base + 900, "next quarter hour")
+		.Err(e) => t.Fail("NextAfter failed: " + e.ToString())
+	}
+	match NextN("0 * * * *", base, 3) {
+		.Ok(xs) => {
+			t.Equal(xs.Len(), 3, "NextN length")
+			t.Equal(xs[0], base + 3600, "NextN[0]")
+			t.Equal(xs[1], base + 7200, "NextN[1]")
+			t.Equal(xs[2], base + 10800, "NextN[2]")
+		}
+		.Err(e) => t.Fail("NextN failed: " + e.ToString())
+	}
+
+	t.Assert(MatchesAt("0 0 * * *", base), "MatchesAt midnight")
+	t.Assert(!MatchesAt("not-a-cron", base), "MatchesAt invalid returns false")
+
+	// Error mapping checks.
+	match Parse("invalid") {
+		.Ok(_) => t.Fail("malformed expression must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "syntax maps to Parse")
+	}
+	match Parse("61 * * * *") {
+		.Ok(_) => t.Fail("minute 61 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "out of range maps to InvalidInput")
+	}
+	match NextAfter("0 0 30 2 *", base) {
+		.Ok(_) => t.Fail("Feb 30 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "unreachable maps to Parse")
+	}
+	match NextN("0 * * * *", base, -1) {
+		.Ok(_) => t.Fail("negative count must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "negative count maps to InvalidInput")
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestCronSchedulerWhitelistConcurrency(t: ^testing.Test) {
+	let hits = Mutex[I64].New(0)
+	let handlers: Map[String, JobFn] = [:]
+	handlers.Set("ping", () => {
+		_ = hits.With((v) => {
+			*v = *v + 1
+			*v
+		})
+	})
+	let sched = NewScheduler(handlers, SchedulerOptions{ pollMs: 10 })
+	defer sched.Stop()
+
+	match sched.Schedule("job-a", "*/5 * * * *", "missing-handler") {
+		.Ok(_) => t.Fail("unregistered handler must fail")
+		.Err(e) => t.Equal(e.kind, croncore.CronErrorKind.UnknownJob, "unknown handler")
+	}
+	match sched.Schedule("job-a", "*/5 * * * *", "ping") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("Schedule failed: " + e.ToString())
+	}
+	match sched.Schedule("job-a", "*/5 * * * *", "ping") {
+		.Ok(_) => t.Fail("duplicate job must fail")
+		.Err(e) => t.Equal(e.kind, croncore.CronErrorKind.DuplicateJob, "duplicate job")
+	}
+	// Concurrent Stats reads while triggering RunNow.
+	let tasks: List[Task[Bool]] = []
+	var i: I64 = 0
+	for i < 4 {
+		let tk = spawn {
+			var j: I64 = 0
+			for j < 20 {
+				_ = sched.Stats("job-a")
+				_ = sched.IsStopped()
+				j += 1
+			}
+			true
+		}
+		tasks.Push(tk)
+		i += 1
+	}
+	for tk in tasks {
+		t.Assert(tk.Join())
+	}
+}

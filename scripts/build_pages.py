@@ -19,7 +19,6 @@ MODULES = [
     "http",
     "config",
     "cli",
-    "img",
     "datetime",
     "html",
     "tmpl",
@@ -38,10 +37,9 @@ MODULES = [
     "ws",
     "tls",
     "decimal",
-    "xml",
-    "xlsx",
-    "gm",
     "kv",
+    "cron",
+    "schema",
 ]
 
 HOME_URL = "https://lin-community.github.io/grove/"

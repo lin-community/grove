@@ -5,9 +5,18 @@ version = 1
 name = "bytes"
 git = "https://github.com/lin-community/bytes.git"
 requested = "version:>=0.3.4"
-rev = "933779acb38cec2268790c3c31e9d1fd613d7ac6"
+rev = "ec2f298f5dd3c3a1d7bbaee1ad3c9f3586ab3d82"
 pkg = "lin-community/bytes"
-version = "0.3.4"
+version = "0.3.5"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "cron"
+git = "https://github.com/lin-community/cron.git"
+requested = "version:>=0.1.1"
+rev = "91c041f0aed27e966d98d4c7f5edda0976113a6a"
+pkg = "lin-community/cron"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -20,24 +29,6 @@ version = "0.2.0"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "font"
-git = "https://github.com/lin-community/font.git"
-requested = "version:>=0.1.5"
-rev = "48b12a0fab81c300bd38f0687b466face7dd8e3b"
-pkg = "lin-community/font"
-version = "0.1.5"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "gm"
-git = "https://github.com/lin-community/gm.git"
-requested = "version:>=0.2.1"
-rev = "45536bc4d124db2f49d003203cca3f54899cb1eb"
-pkg = "lin-community/gm"
-version = "0.2.1"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
 requested = "version:>=0.2.6"
@@ -47,30 +38,30 @@ version = "0.2.6"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "image"
-git = "https://github.com/lin-community/image.git"
-requested = "version:>=0.2.0"
-rev = "dcae9a3411b7a7ffc0ca7fbdccd3f16e5ba76431"
-pkg = "lin-community/image"
-version = "0.2.0"
+name = "json_schema"
+git = "https://github.com/lin-community/json-schema.git"
+requested = "version:>=0.1.1"
+rev = "abbe193364082c30da157269788cbeed65da3af2"
+pkg = "lin-community/json-schema"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "kv"
 git = "https://github.com/lin-community/kv.git"
 requested = "version:>=0.2.1"
-rev = "9ec0f5cb39036cbac1a3ab014ef7151e8bacefd9"
+rev = "5bba239c7182d0a6765165242dbeca335bb95bcc"
 pkg = "lin-community/kv"
-version = "0.2.1"
+version = "0.2.2"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "progress"
 git = "https://github.com/lin-community/progress.git"
 requested = "version:>=0.1.6"
-rev = "ec589e24ba289988254e12b4d63377cd82d5c6d7"
+rev = "49bec76c4b79c24340c5d7a9d4191b2cec60e6a9"
 pkg = "lin-community/progress"
-version = "0.1.6"
+version = "0.1.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -86,18 +77,18 @@ registry = "https://linlang-dev.github.io/packages"
 name = "router"
 git = "https://github.com/lin-community/router.git"
 requested = "version:>=0.1.9"
-rev = "00782c60f4fe46ceafc962fa840ec861414af1b1"
+rev = "64781d261a9b3b257c15f71e7af764a1dd71f853"
 pkg = "lin-community/router"
-version = "0.1.9"
+version = "0.1.10"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "table"
 git = "https://github.com/lin-community/table.git"
 requested = "version:>=0.1.5"
-rev = "3411ef4fdb1e880091d05ad750495096ba00fbf6"
+rev = "7ee3cc93982e5c0f39f00c45ef3ba1c2ef09268c"
 pkg = "lin-community/table"
-version = "0.1.5"
+version = "0.1.6"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -131,36 +122,18 @@ registry = "https://linlang-dev.github.io/packages"
 name = "url"
 git = "https://github.com/lin-community/url.git"
 requested = "version:>=0.1.6"
-rev = "3ab4f7a925d33326ca4f193a1583662246b7fed4"
+rev = "50e16807cd760e1565f8e62dd1900e1bec1dfe09"
 pkg = "lin-community/url"
-version = "0.1.6"
+version = "0.1.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
 name = "ws"
 git = "https://github.com/lin-community/ws.git"
-requested = "version:>=0.4.1"
-rev = "fcbb0325b33446a160c6d32601a8dbb03fe5b740"
+requested = "version:>=0.4.3"
+rev = "16f9d7f99fbe510223c6dee44ae00d2dbd7da2c4"
 pkg = "lin-community/ws"
-version = "0.4.1"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "xlsx"
-git = "https://github.com/lin-community/xlsx.git"
-requested = "version:>=0.1.1"
-rev = "9938d959a6bef6ac15847a18cfca60c042bc3655"
-pkg = "lin-community/xlsx"
-version = "0.1.1"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "xml"
-git = "https://github.com/lin-community/xml.git"
-requested = "version:>=0.1.2"
-rev = "a5bd171c2237ccefdadbf4434e648c8bb93637e1"
-pkg = "lin-community/xml"
-version = "0.1.2"
+version = "0.4.3"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

@@ -1,0 +1,79 @@
+//! Thin pure-Lin cron expression and scheduler facade backed by `lin-community/cron`.
+//!
+//! Maps `cron.CronError` into `grove.err.GroveError` while keeping the explicit
+//! handler whitelist scheduler model (no dynamic eval or string reflection).
+
+import cron as croncore
+import grove.err
+
+/// Re-exported immutable parsed cron schedule.
+pub type CronSchedule = croncore.CronSchedule
+
+/// Re-exported overlap control policy for scheduled tasks.
+pub type OverlapPolicy = croncore.OverlapPolicy
+
+/// Re-exported coroutine cron scheduler backed by an explicit handler whitelist.
+pub type Scheduler = croncore.Scheduler
+
+/// Re-exported configuration for [`Scheduler`].
+pub type SchedulerOptions = croncore.SchedulerOptions
+
+/// Re-exported execution counter snapshot for a scheduled task.
+pub type TaskStats = croncore.TaskStats
+
+/// Re-exported handler function type stored in the explicit whitelist.
+pub type JobFn = croncore.JobFn
+
+fun MapCronError(op: String, e: croncore.CronError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.Syntax => .Parse
+		.OutOfRange => .InvalidInput
+		.Unreachable => .Parse
+		.DuplicateJob => .InvalidInput
+		.UnknownJob => .InvalidInput
+		.Closed => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Parses a 5-field or 6-field cron expression in UTC (`offsetSec = 0`).
+pub fun Parse(expr: String) -> CronSchedule ! err.GroveError {
+	match croncore.Cron.Parse(expr) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapCronError("cron.parse", e))
+	}
+}
+
+/// Parses a 5-field or 6-field cron expression with a fixed UTC offset in seconds.
+pub fun ParseWithOffset(expr: String, offsetSec: I64) -> CronSchedule ! err.GroveError {
+	match croncore.Cron.ParseWithOffset(expr, offsetSec) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapCronError("cron.parse_with_offset", e))
+	}
+}
+
+/// Parses `expr` (UTC) and returns the first matching UTC instant strictly after `unixSec`.
+pub fun NextAfter(expr: String, unixSec: I64) -> I64 ! err.GroveError {
+	match croncore.Cron.NextAfter(expr, unixSec) {
+		.Ok(ts) => .Ok(ts)
+		.Err(e) => .Err(MapCronError("cron.next_after", e))
+	}
+}
+
+/// Parses `expr` (UTC) and returns the next `count` strictly increasing UTC instants after `unixSec`.
+pub fun NextN(expr: String, unixSec: I64, count: I64) -> List[I64] ! err.GroveError {
+	match croncore.Cron.NextN(expr, unixSec, count) {
+		.Ok(xs) => .Ok(xs)
+		.Err(e) => .Err(MapCronError("cron.next_n", e))
+	}
+}
+
+/// Parses `expr` (UTC) and reports whether `unixSec` matches; parse errors return `false`.
+pub fun MatchesAt(expr: String, unixSec: I64) -> Bool {
+	croncore.Cron.MatchesAt(expr, unixSec)
+}
+
+/// Creates a scheduler with the OS wall clock and an explicit handler whitelist map.
+pub fun NewScheduler(handlers: Map[String, JobFn], opts: SchedulerOptions) -> Scheduler {
+	croncore.NewScheduler(handlers, opts)
+}

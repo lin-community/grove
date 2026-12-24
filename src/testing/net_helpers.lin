@@ -1,0 +1,82 @@
+//! Zero-dependency network integration helpers for `grove.testing`.
+
+@file:When(BuildTarget.HAS_NET)
+
+import grove.err
+import std.net
+import std.time
+
+fun ParseHostIp(host: String, op: String) -> net.IpAddr ! err.GroveError {
+	if host.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, op, "host must not be empty"))
+	}
+	match net.IpAddr.Parse(host) {
+		.Some(ip) => .Ok(ip)
+		.None => .Err(err.GroveError.New(.InvalidInput, op, "invalid IP host: " + host))
+	}
+}
+
+/// Binds `host:0`, reads the OS-assigned ephemeral TCP port, closes the listener,
+/// and returns the port number. Rejects empty or non-IP `host` values with `.InvalidInput`.
+pub fun FindFreePort(host: String) -> I64 ! err.GroveError {
+	let ip = try ParseHostIp(host, "testing.find_free_port")
+	let addr = net.SocketAddr.New(ip, 0u16)
+	var listener = match net.TcpListener.Listen(addr) {
+		.Ok(l) => l
+		.Err(e) => return .Err(err.GroveError.New(.Network, "testing.find_free_port", e.ToString()))
+	}
+	let port = match listener.LocalAddr() {
+		.Ok(local) => local.port as I64
+		.Err(e) => {
+			listener.Close()
+			return .Err(err.GroveError.New(.Network, "testing.find_free_port", e.ToString()))
+		}
+	}
+	listener.Close()
+	if port <= 0 || port > 65535 {
+		return .Err(err.GroveError.New(.Network, "testing.find_free_port", "OS returned invalid port"))
+	}
+	.Ok(port)
+}
+
+/// Polls TCP connections to `host:port` until one succeeds or `timeoutMs` elapses.
+///
+/// Rejects invalid `host`, `port` outside `1..65535`, or negative `timeoutMs` with
+/// `.InvalidInput`. Returns `.Timeout` if the port does not become ready in time.
+pub fun WaitPortReady(host: String, port: I64, timeoutMs: I64) -> Unit ! err.GroveError {
+	let ip = try ParseHostIp(host, "testing.wait_port_ready")
+	if port < 1 || port > 65535 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.wait_port_ready", "port must be in 1..65535"))
+	}
+	if timeoutMs < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "testing.wait_port_ready", "timeoutMs must be >= 0"))
+	}
+	let addr = net.SocketAddr.New(ip, port as U16)
+	let start = time.Instant.Now()
+	for {
+		let elapsed = time.Instant.Now().DurationSince(start).AsMillis()
+		let remaining = timeoutMs - elapsed
+		let probeMs = if remaining <= 0 {
+			10
+		} else if remaining < 50 {
+			remaining
+		} else {
+			50
+		}
+		match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(probeMs) }) {
+			.Ok(s0) => {
+				var s = s0
+				s.Close()
+				return .Ok(.())
+			}
+			.Err(_) => {
+				let after = time.Instant.Now().DurationSince(start).AsMillis()
+				if after >= timeoutMs {
+					return .Err(err.GroveError.New(.Timeout, "testing.wait_port_ready", "timed out waiting for " + host + ":" + port.ToString()))
+				}
+				time.SleepMillis(10)
+			}
+		}
+	}
+	.Err(err.GroveError.New(.Timeout, "testing.wait_port_ready", "timed out waiting for " + host + ":" + port.ToString()))
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate grove/llms.txt across the root module and all 28 submodules using `lin doc --format llms`."""
+"""Generate grove/llms.txt across the root module and all 26 submodules using `lin doc --format llms`."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ MODULES = [
     "http",
     "config",
     "cli",
-    "img",
     "datetime",
     "html",
     "tmpl",
@@ -36,10 +35,9 @@ MODULES = [
     "ws",
     "tls",
     "decimal",
-    "xml",
-    "xlsx",
-    "gm",
     "kv",
+    "cron",
+    "schema",
 ]
 
 
@@ -109,9 +107,16 @@ def main() -> int:
         sections.append(f"# grove {version} — AI Reference (llms.txt)")
         sections.append("")
         sections.append(
-            f"> Pure-Lin batteries-included standard extension kit ({len(MODULES)} modules, 19 direct deps, zero FFI). "
+            f"> Pure-Lin batteries-included standard extension kit ({len(MODULES)} modules, 16 direct deps, zero FFI). "
             "Generated from source by `lin doc --format llms`."
         )
+        sections.append("")
+        sections.append("## Migration (0.4.x -> 0.5.0)")
+        sections.append("")
+        sections.append("- `grove.img` -> `lin-community/image` + `lin-community/draw2d`")
+        sections.append("- `grove.xlsx` -> `lin-community/xlsx`")
+        sections.append("- `grove.xml` -> `lin-community/xml`")
+        sections.append("- `grove.gm` -> `lin-community/gm`")
         sections.append("")
         sections.append(header)
         root_mod = extract_module_section(root_text, "src", "grove")

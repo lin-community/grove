@@ -1,0 +1,277 @@
+//! Zero-dependency resilience primitives for `grove.task`:
+//! token-bucket [`RateLimiter`] and three-state [`CircuitBreaker`].
+//!
+//! All user callbacks execute strictly outside internal locks (P8).
+
+import grove.err
+import std.time
+
+struct RateLimiterState {
+	ratePerSec: F64
+	burst: F64
+	tokens: F64
+	lastRefillNs: I64
+}
+
+/// Thread-safe token-bucket rate limiter backed by monotonic `time.NowNanos()`.
+///
+/// Use [`AllowAt`] for deterministic unit tests without sleeping.
+pub struct RateLimiter {
+	state: ^RateLimiterState
+	lock: TaskLock
+}
+
+fun RateRefillLocked(st: ^RateLimiterState, nowNs: I64) {
+	if nowNs > (*st).lastRefillNs {
+		let elapsedNs = nowNs - (*st).lastRefillNs
+		let added = elapsedNs as F64 / 1_000_000_000.0 * (*st).ratePerSec
+		var next = (*st).tokens + added
+		if !TaskIsFinite(next) || next > (*st).burst {
+			next = (*st).burst
+		}
+		(*st).tokens = next
+		(*st).lastRefillNs = nowNs
+	}
+}
+
+def RateLimiter {
+	/// Creates a token-bucket limiter allowing `ratePerSec` (`> 0`, finite) tokens/s
+	/// with an initial and maximum capacity of `burst` (`> 0`) tokens.
+	pub fun New(ratePerSec: F64, burst: I64) -> RateLimiter ! err.GroveError {
+		if !TaskIsFinite(ratePerSec) || ratePerSec <= 0.0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.rate_limiter", "ratePerSec must be finite and > 0"))
+		}
+		if burst <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.rate_limiter", "burst must be > 0"))
+		}
+		let burstF = burst as F64
+		.Ok(RateLimiter{
+			state: box RateLimiterState{
+				ratePerSec: ratePerSec
+				burst: burstF
+				tokens: burstF
+				lastRefillNs: time.NowNanos()
+			}
+			lock: TaskLock.New()
+		})
+	}
+
+	/// Creates a token-bucket limiter seeded at `startNs` for deterministic tests.
+	pub fun NewAt(ratePerSec: F64, burst: I64, startNs: I64) -> RateLimiter ! err.GroveError {
+		if !TaskIsFinite(ratePerSec) || ratePerSec <= 0.0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.rate_limiter", "ratePerSec must be finite and > 0"))
+		}
+		if burst <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.rate_limiter", "burst must be > 0"))
+		}
+		let burstF = burst as F64
+		.Ok(RateLimiter{
+			state: box RateLimiterState{
+				ratePerSec: ratePerSec
+				burst: burstF
+				tokens: burstF
+				lastRefillNs: startNs
+			}
+			lock: TaskLock.New()
+		})
+	}
+
+	/// Attempts to consume `tokens` at explicit monotonic timestamp `nowNs`.
+	pub fun AllowNAt(self, tokens: I64, nowNs: I64) -> Bool {
+		if tokens <= 0 { return false }
+		let need = tokens as F64
+		self.lock.Lock()
+		let st = self.state
+		RateRefillLocked(st, nowNs)
+		var ok = false
+		if (*st).tokens >= need {
+			(*st).tokens = (*st).tokens - need
+			ok = true
+		}
+		self.lock.Unlock()
+		ok
+	}
+
+	/// Attempts to consume 1 token at explicit monotonic timestamp `nowNs`.
+	pub fun AllowAt(self, nowNs: I64) -> Bool {
+		self.AllowNAt(1, nowNs)
+	}
+
+	/// Attempts to consume `tokens` at the current monotonic timestamp.
+	pub fun AllowN(self, tokens: I64) -> Bool {
+		self.AllowNAt(tokens, time.NowNanos())
+	}
+
+	/// Attempts to consume 1 token at the current monotonic timestamp.
+	pub fun Allow(self) -> Bool {
+		self.AllowNAt(1, time.NowNanos())
+	}
+}
+
+/// Lifecycle state of a [`CircuitBreaker`].
+pub enum BreakerState {
+	Closed
+	Open
+	HalfOpen
+}
+
+def BreakerState: Eq {
+	pub fun Eq(self, other: BreakerState) -> Bool {
+		match self {
+			.Closed => {
+				match other {
+					.Closed => true
+					_ => false
+				}
+			}
+			.Open => {
+				match other {
+					.Open => true
+					_ => false
+				}
+			}
+			.HalfOpen => {
+				match other {
+					.HalfOpen => true
+					_ => false
+				}
+			}
+		}
+	}
+}
+
+struct CircuitBreakerState {
+	failureThreshold: I64
+	openDurationNs: I64
+	state: BreakerState
+	consecutiveFailures: I64
+	openedAtNs: I64
+	halfOpenInFlight: Bool
+}
+
+/// Three-state thread-safe circuit breaker (`Closed` / `Open` / `HalfOpen`).
+///
+/// [`Call`] always invokes user callbacks strictly outside the internal lock (P8).
+pub struct CircuitBreaker {
+	state: ^CircuitBreakerState
+	lock: TaskLock
+}
+
+fun BreakerRefreshLocked(st: ^CircuitBreakerState, nowNs: I64) {
+	if (*st).state == .Open && nowNs - (*st).openedAtNs >= (*st).openDurationNs {
+		(*st).state = .HalfOpen
+		(*st).halfOpenInFlight = false
+	}
+}
+
+def CircuitBreaker {
+	/// Creates a circuit breaker that trips after `failureThreshold` (`>= 1`) consecutive
+	/// failures and stays open for `openDurationMs` (`>= 1`) milliseconds before probing.
+	pub fun New(failureThreshold: I64, openDurationMs: I64) -> CircuitBreaker ! err.GroveError {
+		if failureThreshold < 1 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.circuit_breaker", "failureThreshold must be >= 1"))
+		}
+		if openDurationMs < 1 {
+			return .Err(err.GroveError.New(.InvalidConfig, "task.circuit_breaker", "openDurationMs must be >= 1"))
+		}
+		.Ok(CircuitBreaker{
+			state: box CircuitBreakerState{
+				failureThreshold: failureThreshold
+				openDurationNs: TaskMsToNanosSaturated(openDurationMs)
+				state: .Closed
+				consecutiveFailures: 0
+				openedAtNs: 0
+				halfOpenInFlight: false
+			}
+			lock: TaskLock.New()
+		})
+	}
+
+	/// Returns the current breaker state (advancing `Open -> HalfOpen` when elapsed).
+	pub fun State(self) -> BreakerState {
+		let nowNs = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		BreakerRefreshLocked(st, nowNs)
+		let cur = (*st).state
+		self.lock.Unlock()
+		cur
+	}
+
+	/// Returns `true` if a call is currently permitted (acquires the single half-open probe slot).
+	pub fun Allow(self) -> Bool {
+		let nowNs = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		BreakerRefreshLocked(st, nowNs)
+		let allowed = match (*st).state {
+			.Closed => true
+			.Open => false
+			.HalfOpen => {
+				if (*st).halfOpenInFlight {
+					false
+				} else {
+					(*st).halfOpenInFlight = true
+					true
+				}
+			}
+		}
+		self.lock.Unlock()
+		allowed
+	}
+
+	/// Records a successful execution (resets failure count and closes a half-open breaker).
+	pub fun RecordSuccess(self) {
+		self.lock.Lock()
+		let st = self.state
+		(*st).consecutiveFailures = 0
+		(*st).halfOpenInFlight = false
+		(*st).state = .Closed
+		self.lock.Unlock()
+	}
+
+	/// Records a failed execution (trips `Closed -> Open` at threshold; re-opens from `HalfOpen`).
+	pub fun RecordFailure(self) {
+		let nowNs = time.NowNanos()
+		self.lock.Lock()
+		let st = self.state
+		(*st).halfOpenInFlight = false
+		match (*st).state {
+			.HalfOpen => {
+				(*st).state = .Open
+				(*st).openedAtNs = nowNs
+			}
+			.Open => {
+				(*st).openedAtNs = nowNs
+			}
+			.Closed => {
+				let n = (*st).consecutiveFailures + 1
+				(*st).consecutiveFailures = n
+				if n >= (*st).failureThreshold {
+					(*st).state = .Open
+					(*st).openedAtNs = nowNs
+				}
+			}
+		}
+		self.lock.Unlock()
+	}
+
+	/// Runs `f` guarded by this breaker, failing fast with `.LimitExceeded` while open.
+	///
+	/// The callback `f` executes strictly outside the internal lock (P8).
+	pub fun Call[T](self, f: () -> T ! err.GroveError) -> T ! err.GroveError {
+		if !self.Allow() {
+			return .Err(err.GroveError.New(.LimitExceeded, "task.circuit_breaker", "circuit breaker is open"))
+		}
+		match f() {
+			.Ok(v) => {
+				self.RecordSuccess()
+				.Ok(v)
+			}
+			.Err(e) => {
+				self.RecordFailure()
+				.Err(e)
+			}
+		}
+	}
+}

@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli img datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal xml xlsx gm kv; do
+          for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
             echo "==> src/$m"
             lin check --deny-warnings "src/$m"
             tmp=$(mktemp)
@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in http img crypto testing archive cli log web id task webview ws tls gm xml xlsx kv; do
+          for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do
             echo "==> race src/$m"
             lin test --no-cache --race -v "src/$m"
           done

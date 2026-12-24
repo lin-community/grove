@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Grove __GROVE_VERSION__ · Community extensions for Lin</title>
-  <meta name="description" content="28 pure Lin modules for building web services, desktop shells, command-line tools, WebSockets, TLS policies, XML/XLSX, Decimal, Regex, GM crypto, and embedded KV storage. Explore Grove's API reference, code examples and benchmarks.">
+  <meta name="description" content="26 pure Lin modules for building web services, desktop shells, command-line tools, WebSockets, TLS policies, cron scheduling, JSON Schema validation, Decimal, Regex, and embedded KV storage. Explore Grove's API reference, code examples and benchmarks.">
   <link rel="icon" type="image/svg+xml" href="assets/grove.svg">
   <link rel="preload" href="assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
   <script>
@@ -76,7 +76,7 @@
           <span class="version">__GROVE_VERSION__</span>
         </div>
         <p class="tagline" data-i18n="hero.title">Community extensions for Lin</p>
-        <p class="hero-lead" data-i18n="hero.lead">Build web services, desktop shells, CLI tools, KV storage, and image pipelines with 28 pure Lin modules. Import only what you need.</p>
+        <p class="hero-lead" data-i18n="hero.lead">Build web services, desktop shells, CLI tools, cron jobs, JSON Schema checks, and KV storage with 26 pure Lin modules. Import only what you need.</p>
         <div class="hero-actions">
           <a class="btn primary" href="./api/"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg><span data-i18n="hero.ctaApi">API reference</span></a>
           <button class="install" type="button" data-copy="lin add lin-community/grove" aria-label="Copy install command" data-label="hero.copy" aria-describedby="installCmd">
@@ -94,7 +94,7 @@
     <section id="modules" class="section" aria-labelledby="moduleTitle">
       <div class="container">
         <div class="module-head">
-          <h2 id="moduleTitle"><span data-i18n="modules.title">Modules</span> <span class="count" id="moduleCount" aria-live="polite" aria-atomic="true">28</span></h2>
+          <h2 id="moduleTitle"><span data-i18n="modules.title">Modules</span> <span class="count" id="moduleCount" aria-live="polite" aria-atomic="true">26</span></h2>
           <div class="category-picker">
             <select id="categorySelect" data-label="modules.filter" aria-controls="modulesGrid"></select>
             <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
@@ -139,9 +139,9 @@
         <p class="section-sub" data-i18n="bench.sub">Measured with Lin 0.21.0 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.</p>
         <div class="metrics">
           <div>
-            <code>grove.img</code>
-            <strong>256.6×</strong>
-            <span data-i18n="bench.kpi1">Faster 512 × 512 linear gradient fill (71.45 µs, SIMD)</span>
+            <code>grove.crypto</code>
+            <strong>34.4×</strong>
+            <span data-i18n="bench.kpi1">Faster 1 MB SHA-256 hashing (4.74 ms, 210.9 MB/s)</span>
           </div>
           <div>
             <code>grove.log</code>
@@ -155,7 +155,7 @@
           </div>
         </div>
         <details class="bench-detail">
-          <summary><span data-i18n="bench.details">All 21 benchmark results</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+          <summary><span data-i18n="bench.details">All 16 benchmark results</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
           <div class="table-wrap" role="region" aria-labelledby="benchTitle" tabindex="0">
             <table class="bench-table">
               <thead>
@@ -169,46 +169,6 @@
                 </tr>
               </thead>
               <tbody id="benchBody">
-                <tr>
-                  <td><code>BenchFillLinearGradient512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">71.45 µs</td>
-                  <td class="num">2.0 KB</td>
-                  <td class="num">1.98</td>
-                  <td data-i18n="bench.n17">256.56× speedup · 13996.8 MB/s linear gradient</td>
-                </tr>
-                <tr>
-                  <td><code>BenchPngRoundTrip256</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">12.15 ms</td>
-                  <td class="num good">2.30 MB</td>
-                  <td class="num good">146</td>
-                  <td data-i18n="bench.n18">15.82× speedup · 91× fewer allocs (20.6 MB/s)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchDrawAsciiText512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">72.24 µs</td>
-                  <td class="num good">0 B</td>
-                  <td class="num good">0</td>
-                  <td data-i18n="bench.n11">33.36× speedup · two 5×7 ASCII bitmap lines</td>
-                </tr>
-                <tr>
-                  <td><code>BenchCanvas200Shapes512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">2.33 ms</td>
-                  <td class="num good">0 B</td>
-                  <td class="num good">0</td>
-                  <td data-i18n="bench.n10">5.19× speedup · in-place Canvas batch drawing</td>
-                </tr>
-                <tr>
-                  <td><code>BenchDrawTextTrueType512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">2.17 ms</td>
-                  <td class="num">173.5 KB</td>
-                  <td class="num">950.58</td>
-                  <td data-i18n="bench.n16">3.62× speedup · smooth-AA TrueType, glyph cache</td>
-                </tr>
                 <tr>
                   <td><code>BenchSha256File1MB</code></td>
                   <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
@@ -356,7 +316,7 @@
             <div class="art-preview" aria-hidden="true"></div>
             <div>
               <h3 data-i18n="art.title">Drawing Grove</h3>
-              <p data-i18n="art.desc">Explore the Lin code that paints this page’s day and night scenes with grove.img.</p>
+              <p data-i18n="art.desc">Explore the archived Lin artwork source (now built with lin-community/image and lin-community/draw2d).</p>
               <a class="text-link" href="assets/landscape.lin" download="landscape.lin"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>landscape.lin</a>
             </div>
           </article>

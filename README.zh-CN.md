@@ -4,15 +4,26 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.4.3` — **28 模块 / 精确 19/19 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`、`kv`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`；已移除/内联 `png`、`ansi`、`dotenv`；新增内嵌 IANA 时区 `tzdb`（`grove.datetime`）与嵌入式存储 `kv`（`grove.kv`）；`grove.desktop` 已正名为 `grove.webview`（V2：前置鉴权 SSE、二进制 IPC、内嵌资源、HITL 审批、请求取消、原子指标）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.5.0` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）回归独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`（`lin-community/cron`）与 `grove.schema`（`lin-community/json-schema`），零依赖新增 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`），并合入 `grove.ws` 超时/请求头修复与预编码广播 API。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+
+## 迁移对照表（`0.4.x` → `0.5.0`）
+
+为保持核心精简（`28/19 → 26/16`），以下 4 个垂直模块已移出 `grove`，其独立纯 Lin 仓库继续维护不受影响：
+
+| 移除模块 | 移除依赖 | 下游替代方案 |
+| :--- | :--- | :--- |
+| `grove.img` | `image`、`font` | `lin-community/image` + `lin-community/draw2d`（含 `@NoGC` SDF `*AA` 抗锯齿与 5×7 点阵字） |
+| `grove.xlsx` | `xlsx` | `lin-community/xlsx` |
+| `grove.xml` | `xml` | `lin-community/xml` |
+| `grove.gm` | `gm` | `lin-community/gm`（SM2/SM3/SM4） |
 
 ## 安装
 
-需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 19/19 直接依赖；无外部 `crypto`/`tls`/`png`/`ansi`/`dotenv` 依赖，新增 `tzdb` 与 `kv`）。
+需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 16/16 直接依赖）。
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.4.2"
+"lin-community/grove" = ">=0.5.0"
 ```
 
 ## 模块
@@ -27,11 +38,10 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.http` | 纯 Lin HTTP/1.1 + TLS 1.3 客户端（`Client`、`RequestBuilder`、`Response`、`Headers`）、Keep-Alive 连接池（`PoolOptions`、`ClientOptions.pool`）、严格 `std.json` 解码（无 YAML）、IPv6/零拷贝传输及一行式 `GetText`/`GetJson`/`PostJsonDecode` 辅助 |
 | `grove.config` | 统一 TOML / YAML / 严格 JSON / `.env` 配置加载，点分路径、合并、环境覆盖与 `*Strict` 可选取值 |
 | `grove.cli` | 声明式 CLI 解析（子命令/自动帮助）、`NO_COLOR` 感知终端 UI（`Panel`、`KeyValue`、`Divider`）、无头交互提示、`App.RunArgs`/`RunArgsWith`/`RunArgsWithOut`/`Run` 运行器与 `Matches.Provided` |
-| `grove.img` | 统一 RGBA8 `Image` + 原地零拷贝 `Canvas`、PNG/JPEG/WebP 编解码、变换、抗锯齿/圆角/渐变图形、5×7 `DrawAsciiText` 与平滑抗锯齿 TrueType `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` |
 | `grove.datetime` | 前推格里高利 `Date`/`Time`/`Span`、固定 `Offset`、`DateTime` 解析/格式化/运算，以及内嵌 IANA 时区与夏令时解析（`tzdb`：`LoadZone`、`LoadSystemZone`、`ListZones`、`NowInZone`、`InZone`、`InZoneName`、`ResolveLocalInZone`、`FormatRelative`） |
 | `grove.html` | 容错 HTML 解析、arena DOM（`Document`、`Element`）、CSS 选择器匹配、实体处理与 `<title>`/`<textarea>` RCDATA |
 | `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件、过滤器、不可变 `With*` 构造器与 `Value.From*` 转换 |
-| `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot` 与 `LoopbackServer` HTTP 夹具 |
+| `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot`、`LoopbackServer` HTTP 夹具及 `HAS_NET` 助手（`FindFreePort`、`WaitPortReady`） |
 | `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2、Ed25519 签名与严格 hex 助手（`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`） |
 | `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收 |
 | `grove.log` | 零外部依赖结构化日志：`Logger`/`Level`/`Field`/`LogOptions`，Pretty 终端输出（紧凑时间戳、固定 5 字符语义徽章、柔和 `key=value`、`NO_COLOR` 对齐）与严格 NDJSON，不可变 `With`，8 协程安全 |
@@ -39,17 +49,16 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.fs` | 纯 Sans-IO DP `GlobMatch`（无 ReDoS）+ `HAS_FS` `WriteAtomic`/`WriteTextAtomic`（C13）、防符号链接环 `WalkDir`/`CopyDir` 与幂等 `TempDir` |
 | `grove.id` | OS CSPRNG 单调 `UuidV7`、`UuidV4`、`Ulid`、拒绝采样无偏 `NanoId`/`NanoIdWithAlphabet`、`SecureToken` 与 `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | 纯 Sans-IO 严格 RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
-| `grove.task` | 固定 worker 池 `MapConcurrent`、无锁退避 `Retry`、单调时钟 `TtlCache[V]`（LRU + 过期）与计数 `Semaphore` |
+| `grove.task` | 固定 worker 池 `MapConcurrent`、无锁退避 `Retry`、单调时钟 `TtlCache[V]`（LRU + 过期）、令牌桶 `RateLimiter`、三态熔断器 `CircuitBreaker` 与计数 `Semaphore` |
 | `grove.webview` | 100% 纯 Lin WebView 宿主核心（由 `grove.desktop` 正名）：零信任 `Capability`、256-bit `LaunchToken`、环回 Host/Origin 校验、前置鉴权 SSE 事件流、零 Base64 二进制 IPC、内嵌资源（`Range 206`/`ETag 304`）、`ApprovalHook`、`CancelCommand`、原子 `Metrics()`、`WebViewDriver` + `WindowController`、`WebViewApp`、`MockWebViewDriver` |
 | `grove.validate` | 纯 Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换与 `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | 有界线性时间 Thompson NFA 正则（`RegexLimits`、`Preset`、`CompiledRegex`、`MatchPreset`） |
-| `grove.ws` | Fail-Closed RFC 6455 WebSocket（`WsLimits`、`DialOptions`、`UpgradeOptions`、`WsConn`、`Dial`、`AcceptHijacked`、`grove.web.App.Ws`），底层直走 `std.tls` |
+| `grove.ws` | Fail-Closed RFC 6455 WebSocket（`WsLimits` 分离 `readTimeoutMs`/`writeTimeoutMs`、`DialOptions` 统一透传 `headers`、`PreEncodeServerText`/`Binary`、`SendBinarySlice`、`SendPreEncoded*`、`SendPong`、`Set*TimeoutMs`、`Shutdown`、`Raw`），底层直走 `std.tls` |
 | `grove.tls` | TLS 策略、mTLS（`std.crypto.PrivateKey.ParsePem`）、`CertBundle`、`CertProvider`/`TlsTransport` trait、P8 锁外 `HotReloadCertStore`、`SessionTicketCache`、`VerifyPeerPinning`、仅环回 `GenerateLocalDevCert` |
 | `grove.decimal` | 任意精度 `Decimal`/`BigInt` 类型别名、`ParseDecimal`、`ParseBigInt`、`RoundHalfEven`、`FormatMoney` |
-| `grove.xml` | 禁用 XXE 的 XML 1.0 解析/序列化（`XmlLimits`、`Parse`、`ParseWith`、`ToXml`） |
-| `grove.xlsx` | 有界 OOXML `.xlsx` 读写（`XlsxLimits`、`Read`、`ReadWith`、`ReadFile`、`Write`） |
-| `grove.gm` | 纯 Lin 国密 SM2/SM3/SM4 薄门面（`Sm3Hash`、`Sm3Hmac`、`Sm4GcmEncrypt`/`Decrypt`、`Sm2KeyGen`/`Sign`/`Verify`、`Zeroize`；附 **OSCCA 合规免责声明**） |
 | `grove.kv` | 基于 `lin-community/kv` 的嵌入式 CRC32C 追加写键值存储门面（`Store`：`Open`、`OpenWith`、`Put`/`PutString`、`Get`/`GetString`、`Delete`、`Has`、`Keys`、`Len`、`Compact`、`Sync`、`Close`；`HAS_FS`） |
+| `grove.cron` | 纯 Lin Cron 表达式解析、确定性下一次触发计算与显式处理器白名单 `Scheduler`（`Parse`、`ParseWithOffset`、`NextAfter`、`NextN`、`MatchesAt`、`NewScheduler`），基于 `lin-community/cron` |
+| `grove.schema` | 纯 Lin JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 指针解析（`Compile`、`Validate`、`ValidateJson`、`ValidateText`、`ResolvePointer`），基于 `lin-community/json-schema` |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
@@ -335,7 +344,6 @@ pub fun Main() -> I64 ! err.GroveError {
 - `examples/01_http_json.lin` — `gh.GetJson` / `GetText` / `PostJsonDecode` 一行式调用
 - `examples/02_config_env.lin` — 可选 TOML 配置 + `APP_*` 环境变量覆盖
 - `examples/03_cli_tool.lin` — `App.RunArgs` 运行器配合 `Panel` / `KeyValue` 摘要
-- `examples/04_image_shapes.lin` — `Canvas` 渐变、圆角矩形、抗锯齿线/圆、`IntoImage` 与保存 PNG
 - `examples/05_html_tmpl_datetime.lin` — HTML 解析、不可变 `Context.WithStr` 链与日期时间格式化
 - `examples/06_log.lin` — 结构化 `grove.log` Pretty/NDJSON 输出与派生字段
 - `examples/07_web.lin` — `grove.web` 路由、中间件、零端口 `Dispatch` 与优雅 `Close`
@@ -343,7 +351,7 @@ pub fun Main() -> I64 ! err.GroveError {
 面向 AI 编程请见 [`llms.txt`](llms.txt)（经源码核对的精简 API 签名与可跑食谱）。按模块导出完整文档：
 
 ```bash
-lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive|log|web
+lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html|tmpl|testing|crypto|archive|log|web|fs|id|csv|task|webview|validate|regex|ws|tls|decimal|kv|cron|schema
 ```
 
 ## 已知限制
@@ -371,10 +379,10 @@ lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
 lin check --bare --deny-warnings .
-for m in err limits http config cli img datetime html tmpl testing crypto archive log web; do
+for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
   lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
 done
-for m in http img crypto testing archive cli log web; do lin test --no-cache --race -v src/$m || exit 1; done
+for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
 for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```

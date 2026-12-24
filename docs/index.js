@@ -12,7 +12,7 @@
       "nav.api": "API Docs",
       "nav.footer": "Footer",
       "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, desktop shells, CLI tools, KV storage, and image pipelines with 28 pure Lin modules. Import only what you need.",
+      "hero.lead": "Build web services, desktop shells, CLI tools, cron jobs, JSON Schema checks, and KV storage with 26 pure Lin modules. Import only what you need.",
       "hero.ctaApi": "API reference",
       "hero.copy": "Copy install command",
       "fact.ffi": "Zero FFI",
@@ -32,10 +32,10 @@
       "recipes.sub": "Try these examples in a Lin project with Grove installed.",
       "bench.title": "Benchmarks",
       "bench.sub": "Measured with Lin 0.21.0 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.",
-      "bench.kpi1": "Faster 512 × 512 linear gradient fill (71.45 µs, SIMD)",
+      "bench.kpi1": "Faster 1 MB SHA-256 hashing (4.74 ms, 210.9 MB/s)",
       "bench.kpi2": "Skip a disabled log level with zero allocations",
       "bench.kpi3": "Faster loopback TLS 1.3 requests with keep-alive reuse",
-      "bench.details": "All 21 benchmark results",
+      "bench.details": "All 16 benchmark results",
       "bench.colName": "Benchmark",
       "bench.colMod": "Module",
       "bench.colMedian": "Median",
@@ -64,7 +64,7 @@
       "bench.footnote": "Run on any module with src/<mod>. Compare allocations first, as timings vary with system load.",
       "resources.title": "Resources",
       "art.title": "Drawing Grove",
-      "art.desc": "Explore the Lin code that paints this page’s day and night scenes with grove.img.",
+      "art.desc": "Explore the archived Lin artwork source (now built with lin-community/image and lin-community/draw2d).",
       "ai.desc": "Give your coding assistant a reference for Grove’s types, signatures, and examples.",
       "ai.open": "Open file",
       "ai.copy": "Copy URL",
@@ -89,7 +89,7 @@
       "nav.api": "API 文档",
       "nav.footer": "页脚",
       "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、桌面壳、CLI、KV 存储与图像流水线。\n28 个模块按需导入，独立于编译器发布。",
+      "hero.lead": "用纯 Lin 构建 Web 服务、桌面壳、CLI、定时任务、JSON Schema 校验与 KV 存储。\n26 个模块按需导入，独立于编译器发布。",
       "hero.ctaApi": "查看 API 文档",
       "hero.copy": "复制安装命令",
       "fact.ffi": "零 FFI",
@@ -109,10 +109,10 @@
       "recipes.sub": "在已安装 Grove 的 Lin 项目中运行以下示例。",
       "bench.title": "性能测试",
       "bench.sub": "在 macOS ARM64（Apple M6）上使用 Lin 0.21.0（grove __GROVE_VERSION__）测试，每项采样 5 次，每次 200 毫秒。",
-      "bench.kpi1": "512 × 512 线性渐变填充提速幅度（71.45 µs，SIMD）",
+      "bench.kpi1": "1 MB SHA-256 哈希提速幅度（4.74 ms，210.9 MB/s）",
       "bench.kpi2": "跳过未启用级别的日志，零内存分配",
       "bench.kpi3": "本机回环 TLS 1.3 请求复用连接的提速幅度",
-      "bench.details": "查看全部 21 项测试结果",
+      "bench.details": "查看全部 16 项测试结果",
       "bench.colName": "基准项",
       "bench.colMod": "模块",
       "bench.colMedian": "中位耗时",
@@ -141,7 +141,7 @@
       "bench.footnote": "可通过 src/<mod> 单独运行任意模块基准。耗时会随系统负载变化，比较不同版本时可优先看分配次数。",
       "resources.title": "相关资源",
       "art.title": "绘制 Grove 林景",
-      "art.desc": "下载本页插画的 Lin 源码，看看如何用 grove.img 绘制昼夜两种林景。",
+      "art.desc": "下载本页归档插画源码（图像能力已迁至独立的 lin-community/image 与 lin-community/draw2d）。",
       "ai.desc": "把 Grove 的类型、函数签名和代码示例提供给编程助手。",
       "ai.open": "打开文件",
       "ai.copy": "复制链接",
@@ -193,13 +193,6 @@
       en: "Parse flags and subcommands, then display prompts, tables, and progress bars.",
       zh: "解析命令行参数，显示交互提示、表格和进度条。",
       kw: "terminal args flags subcommand table progress prompt 命令行 终端 表格 no_color ui matches.provided 参数 子命令 进度条"
-    },
-    {
-      id: "img", cat: "cat.media",
-      icon: "M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 3 3 5-6 5 6M10 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z",
-      en: "Draw on a canvas, render text, and convert PNG, JPEG, or WebP images.",
-      zh: "绘制图文，转换 PNG、JPEG 和 WebP 图像。",
-      kw: "image png jpeg webp canvas draw truetype font text graphics 图形 文字 图像 画布 字体 绘图 rgba8 zero-copy ascii gradient bitmap anti-aliasing 零拷贝 渐变 编解码 抗锯齿"
     },
     {
       id: "crypto", cat: "cat.sec",
@@ -274,9 +267,9 @@
     {
       id: "task", cat: "cat.app",
       icon: "M12 2v4m0 12v4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M2 12h4m12 0h4M4.9 19.1l2.8-2.8m8.6-8.6 2.8-2.8",
-      en: "Bounded MapConcurrent pool, backoff Retry, monotonic TTL/LRU cache, and Semaphore.",
-      zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存与信号量。",
-      kw: "task concurrent map retry backoff ttl cache lru semaphore 并发 重试 缓存 信号量"
+      en: "Bounded MapConcurrent pool, backoff Retry, monotonic TTL/LRU cache, RateLimiter, CircuitBreaker, and Semaphore.",
+      zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存、令牌桶限流、三态熔断器与信号量。",
+      kw: "task concurrent map retry backoff ttl cache lru semaphore ratelimiter circuitbreaker 并发 重试 缓存 信号量 限流 熔断"
     },
     {
       id: "csv", cat: "cat.media",
@@ -328,32 +321,25 @@
       kw: "decimal bigint money round halfeven finance 精度 货币 舍入"
     },
     {
-      id: "xml", cat: "cat.media",
-      icon: "M8 4 3 12l5 8m8-16 5 8-5 8",
-      en: "Safe XML 1.0 arena DOM parser and writer with XXE disabled and depth/node budgets.",
-      zh: "禁用 XXE 的安全 XML 1.0 解析与序列化，内置深度/字节/节点预算上限。",
-      kw: "xml dom xxe safe parse serialize 解析 序列化"
-    },
-    {
-      id: "xlsx", cat: "cat.media",
-      icon: "M4 4h16v16H4V4Zm0 5h16M4 14h16M9 4v16",
-      en: "Bounded OOXML .xlsx spreadsheet reader and writer reusing gzip and xml.",
-      zh: "有界安全的 OOXML .xlsx 表格读写，复用 gzip 与 xml（零新传递依赖）。",
-      kw: "xlsx excel spreadsheet ooxml zip bomb read write 表格"
-    },
-    {
-      id: "gm", cat: "cat.sec",
-      icon: "M12 3l8 4v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4Z",
-      en: "Pure-Lin SM2/SM3/SM4 facade (OSCCA non-certified software disclaimer) with Zeroize.",
-      zh: "纯 Lin 国密 SM2/SM3/SM4 薄门面（附 OSCCA 合规免责声明）与 Zeroize 擦除。",
-      kw: "gm sm2 sm3 sm4 hmac gcm china crypto oscca 国密"
-    },
-    {
       id: "kv", cat: "cat.sec",
       icon: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6m-16 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
       en: "Embedded CRC32C-verified append-only key/value store backed by lin-community/kv.",
       zh: "基于 lin-community/kv 的嵌入式 CRC32C 追加写键值存储。",
       kw: "kv store database storage embedded crc32c compact persistence 存储 键值 数据库"
+    },
+    {
+      id: "cron", cat: "cat.app",
+      icon: "M12 6v6l4 2m6-2a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
+      en: "Parse 5/6-field cron expressions, compute next runs, and schedule tasks with an explicit handler whitelist.",
+      zh: "解析 5/6 段 Cron 表达式、计算下一次触发时间，并基于显式白名单调度定时任务。",
+      kw: "cron schedule timer job interval nextafter scheduler 定时 调度 任务"
+    },
+    {
+      id: "schema", cat: "cat.core",
+      icon: "M9 3h6l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 10 2 2 4-4",
+      en: "JSON Schema Draft 2020-12 compiler, strict validator, and RFC 6901 JSON Pointer resolver.",
+      zh: "JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 JSON Pointer 解析。",
+      kw: "json schema validate draft 2020-12 pointer mcp tool 校验 约束"
     }
   ];
 
@@ -472,30 +458,28 @@ pub fun Main() -> I64 {
 }`
     },
     {
-      id: "img",
-      mod: "grove.img",
-      labelEn: "Image processing",
-      labelZh: "图像处理",
-      descEn: "Draw a gradient badge and save it as a PNG.",
-      descZh: "绘制渐变徽章并保存为 PNG 图片。",
-      code: `import grove.err
-import grove.img
+      id: "cron",
+      mod: "grove.cron",
+      labelEn: "Cron schedule",
+      labelZh: "定时调度",
+      descEn: "Parse a 5-field cron expression and compute the next 3 UTC run timestamps.",
+      descZh: "解析 5 段 Cron 表达式并计算接下来 3 个 UTC 触发时间。",
+      code: `import grove.cron
+import grove.err
 
-fun Draw() -> Unit ! err.GroveError {
-\tvar c = try img.Canvas.New(320, 180, img.Color.Rgb(15, 23, 42))
-\tc.FillLinearGradient(0, 0, 320, 180, img.Color.Rgb(14, 165, 233), img.Color.Rgb(6, 182, 212), true)
-\tc.FillRoundedRect(20, 20, 280, 140, 16, img.Color.Rgba(15, 23, 42, 220))
-\tc.DrawLineAA(36.0, 136.0, 284.0, 44.0, img.Color.Rgba(56, 189, 248, 230))
-\tc.DrawCircleAA(244.0, 90.0, 28.0, img.Color.Rgba(34, 211, 238, 220))
-\tc.DrawAsciiText(40, 72, "GROVE", 3, img.Color.White())
-\tlet out = try c.IntoImage()
-\ttry out.Save("badge.png")
-\tPrintln("saved " + out.Width().ToString() + "x" + out.Height().ToString())
+fun PlanRuns() -> Unit ! err.GroveError {
+\tlet base: I64 = 1767225600
+\tlet next = try cron.NextN("*/15 * * * *", base, 3)
+\tfor ts in next {
+\t\tPrintln("run_at=" + ts.ToString())
+\t}
+\tlet matched = cron.MatchesAt("0 0 * * *", base)
+\tPrintln("midnight=" + matched.ToString())
 \t.Ok(.())
 }
 
 pub fun Main() -> I64 {
-\tmatch Draw() {
+\tmatch PlanRuns() {
 \t\t.Ok(_) => 0
 \t\t.Err(e) => { Println(e.ToString()); 1 }
 \t}
@@ -571,75 +555,50 @@ pub fun Main() -> I64 {
 }`
     },
     {
-      id: "xlsx_decimal",
-      mod: "grove.xlsx",
-      labelEn: "Excel & Decimal",
-      labelZh: "Excel 与金融",
-      descEn: "grove.xlsx + grove.decimal: format banker's-rounded currency and round-trip an .xlsx workbook.",
-      descZh: "grove.xlsx + grove.decimal：银行家舍入格式化金额并往返读写 .xlsx 工作簿。",
-      code: `import grove.decimal
-import grove.err
-import grove.xlsx
-import xlsx as xlsxcore
+      id: "schema",
+      mod: "grove.schema",
+      labelEn: "JSON Schema",
+      labelZh: "JSON 校验",
+      descEn: "Compile a Draft 2020-12 schema and validate a strict JSON payload.",
+      descZh: "编译 Draft 2020-12 Schema 并严格校验 JSON 输入。",
+      code: `import grove.err
+import grove.schema
 
-fun BuildInvoice() -> Unit ! err.GroveError {
-\tlet raw = try decimal.ParseDecimal("1234.565")
-\tlet rounded = try decimal.RoundHalfEven(raw, 2)
-\tlet label = try decimal.FormatMoney(rounded, "$", 2)
-
-\tvar wb = xlsxcore.Workbook.New()
-\tlet sIdx = match wb.AddSheet("Invoices") {
-\t\t.Ok(i) => i
-\t\t.Err(e) => return .Err(err.GroveError.New(.Parse, "xlsx.sheet", e.ToString()))
-\t}
-\t_ = wb.SetCell(sIdx, 1, 1, .Str("Total"))
-\t_ = wb.SetCell(sIdx, 1, 2, .Str(label))
-
-\tlet bytes = try xlsx.Write(wb)
-\tlet parsed = try xlsx.Read(bytes)
-\tmatch parsed.GetCell(0, 1, 2) {
-\t\t.Ok(v) => Println(v.ToString())
-\t\t.Err(e) => return .Err(err.GroveError.New(.Parse, "xlsx.read", e.ToString()))
-\t}
+fun CheckPayload() -> Unit ! err.GroveError {
+\tlet spec = "{\\"type\\":\\"object\\",\\"required\\":[\\"name\\"],\\"properties\\":{\\"name\\":{\\"type\\":\\"string\\",\\"minLength\\":2}}}"
+\tlet compiled = try schema.Compile(spec)
+\tlet res = try schema.ValidateJson(compiled, "{\\"name\\":\\"grove\\"}")
+\tPrintln("valid=" + res.IsValid().ToString() + " errors=" + res.ErrorCount().ToString())
 \t.Ok(.())
 }
 
 pub fun Main() -> I64 {
-\tmatch BuildInvoice() {
+\tmatch CheckPayload() {
 \t\t.Ok(_) => 0
 \t\t.Err(e) => { Println(e.ToString()); 1 }
 \t}
 }`
     },
     {
-      id: "gm",
-      mod: "grove.gm",
-      labelEn: "GM crypto",
-      labelZh: "国密加解密",
-      descEn: "SM3 digest, SM4-GCM AEAD, and SM2 sign/verify (non-certified pure-software implementation).",
-      descZh: "SM3 摘要、SM4-GCM 加解密与 SM2 签名验签（非商密认证纯软件实现）。",
+      id: "ws",
+      mod: "grove.ws",
+      labelEn: "WebSocket",
+      labelZh: "WebSocket",
+      descEn: "Pre-encode a server broadcast frame once and send custom headers with DialOptions.",
+      descZh: "一次预编码服务端广播帧，并通过 DialOptions 携带自定义请求头。",
       code: `import grove.err
-import grove.gm
+import grove.ws
 
-fun DemoGm() -> Unit ! err.GroveError {
-\tlet digest = gm.Sm3Hash(b"grove")
-\tlet key: List[U8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8]
-\tlet nonce: List[U8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8]
-\tlet ct = try gm.Sm4GcmEncrypt(key.AsSlice(), nonce.AsSlice(), b"aad", b"secret")
-\tlet pt = try gm.Sm4GcmDecrypt(key.AsSlice(), nonce.AsSlice(), b"aad", ct.AsSlice())
-
-\tvar kp = try gm.Sm2KeyGen()
-\tdefer kp.Zeroize()
-\tlet sk = kp.privateKey.ToBytes()
-\tlet pk = kp.publicKey.ToBytes()
-\tlet sig = try gm.Sm2Sign(sk.AsSlice(), b"", digest.AsSlice())
-\tlet ok = gm.Sm2Verify(pk.AsSlice(), b"", digest.AsSlice(), sig.AsSlice())
-\tPrintln(String.FromBytes(pt.AsSlice()) + " verified=" + ok.ToString())
+fun PrepareBroadcast() -> Unit ! err.GroveError {
+\tlet frame = try ws.PreEncodeServerText("{\\"event\\":\\"tick\\"}")
+\tlet limits = ws.WsLimits{ maxMessageBytes: 65536; readTimeoutMs: 0; writeTimeoutMs: 0 }
+\ttry limits.Validate()
+\tPrintln("frame_bytes=" + frame.Len().ToString())
 \t.Ok(.())
 }
 
 pub fun Main() -> I64 {
-\tmatch DemoGm() {
+\tmatch PrepareBroadcast() {
 \t\t.Ok(_) => 0
 \t\t.Err(e) => { Println(e.ToString()); 1 }
 \t}
@@ -662,7 +621,7 @@ fun CheckSchedule() -> Unit ! err.GroveError {
 \tlet ny = shanghai.InZone(nyZone)
 \tlet validEmail = try regex.MatchPreset(.Email, "ops@grove.dev")
 \tlet re = try regex.CompiledRegex.Compile("v[0-9]+\\\\.[0-9]+\\\\.[0-9]+")
-\tlet hasVer = try re.IsMatch("release v0.4.2")
+\tlet hasVer = try re.IsMatch("release v0.5.0")
 \tPrintln(shanghai.FormatRfc3339() + " | " + ny.FormatRfc3339())
 \tPrintln("email=" + validEmail.ToString() + " ver=" + hasVer.ToString())
 \t.Ok(.())

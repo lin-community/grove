@@ -1,0 +1,68 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import grove.err
+import std.net
+import std.testing
+
+@Test
+fun TestFindFreePortAndWaitPortReady(t: ^testing.Test) {
+	// Invalid host and port validation.
+	match FindFreePort("") {
+		.Ok(_) => t.Fail("empty host must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match FindFreePort("not-an-ip") {
+		.Ok(_) => t.Fail("invalid host must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match WaitPortReady("127.0.0.1", 0, 50) {
+		.Ok(_) => t.Fail("port 0 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match WaitPortReady("127.0.0.1", 70000, 50) {
+		.Ok(_) => t.Fail("port 70000 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match WaitPortReady("127.0.0.1", 80, -1) {
+		.Ok(_) => t.Fail("negative timeout must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+
+	// FindFreePort returns a valid ephemeral port.
+	let freePort = match FindFreePort("127.0.0.1") {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("FindFreePort failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(freePort >= 1 && freePort <= 65535, "port in range")
+
+	// Unlistened port times out cleanly with .Timeout.
+	match WaitPortReady("127.0.0.1", freePort, 30) {
+		.Ok(_) => t.Fail("unlistened port should time out")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Timeout)
+	}
+
+	// Real loopback TcpListener becomes ready immediately.
+	let ip = match net.IpAddr.Parse("127.0.0.1") {
+		.Some(v) => v
+		.None => {
+			t.Fail("IpAddr.Parse failed")
+			return
+		}
+	}
+	var listener = match net.TcpListener.Listen(net.SocketAddr.New(ip, 0u16)) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("TcpListener.Listen failed: " + e.ToString())
+			return
+		}
+	}
+	defer listener.Close()
+	let livePort = listener.Port() as I64
+	match WaitPortReady("127.0.0.1", livePort, 500) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("WaitPortReady on live listener failed: " + e.ToString())
+	}
+}

@@ -3,7 +3,10 @@
 import grove.err
 import grove.tls
 import std.http
+import std.net
 import std.testing
+import std.time
+import ws as wscore
 
 fun T_UpgradeReq(origin: String, subproto: String) -> http.Request {
 	let hs: Map[String, String] = [:]
@@ -89,10 +92,209 @@ fun TestDialValidationAndStrictTlsPolicy(t: ^testing.Test) {
 		.Ok(_) => t.Fail("strict TLS policy must reject insecureSkipVerify")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
 	}
-	// Invalid limits rejected.
+	// Invalid limits rejected (including negative read/write timeouts).
 	let badLimits = DialOptions{ limits: WsLimits{ maxFrameBytes: 0 } }
 	match Dial("ws://127.0.0.1:9999/ws", badLimits) {
 		.Ok(_) => t.Fail("zero maxFrameBytes must be rejected")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
 	}
+	let negRead = WsLimits{ readTimeoutMs: -1 }
+	match negRead.Validate() {
+		.Ok(_) => t.Fail("negative readTimeoutMs must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	let negWrite = WsLimits{ writeTimeoutMs: -1 }
+	match negWrite.Validate() {
+		.Ok(_) => t.Fail("negative writeTimeoutMs must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+}
+
+@Test
+fun TestPreEncodeServerFrames(t: ^testing.Test) {
+	let textFrame = match PreEncodeServerText("hello") {
+		.Ok(f) => f
+		.Err(e) => {
+			t.Fail("PreEncodeServerText failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(textFrame.Len() == 7, "FIN+text hdr (2) + 5 bytes")
+	t.Equal(textFrame[0], 0x81u8, "FIN + Text opcode")
+	t.Equal(textFrame[1], 0x05u8, "unmasked len 5")
+
+	let binPayload: List[U8] = [1u8, 2u8, 3u8]
+	let binFrame = match PreEncodeServerBinary(binPayload.AsSlice()) {
+		.Ok(f) => f
+		.Err(e) => {
+			t.Fail("PreEncodeServerBinary failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(binFrame.Len() == 5, "FIN+bin hdr (2) + 3 bytes")
+	t.Equal(binFrame[0], 0x82u8, "FIN + Binary opcode")
+	t.Equal(binFrame[1], 0x03u8, "unmasked len 3")
+
+	match wscore.DecodeFrame(textFrame, false, 1024) {
+		.Ok(.Some(pair)) => {
+			t.Equal(String.FromBytes(pair.0.payload.AsSlice()), "hello")
+		}
+		_ => t.Fail("failed to decode pre-encoded text frame")
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestAcceptHijackedLongLivedAndDialHeadersWithTlsPolicy(t: ^testing.Test) {
+	let addr = net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)
+	var srv = match http.Server.Bind(addr, http.ServerOptions{}) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("Bind failed: " + e.ToString())
+			return
+		}
+	}
+	let port = srv.LocalAddr().port as I64
+	let seenHdr = Mutex[String].New("")
+	let srvErr = Mutex[String].New("")
+	let srvTask = spawn {
+		_ = srv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => {
+			if let .Some(v) = HeaderGetCI(req.headers, "X-Grove-Token") {
+				_ = seenHdr.With((s) => {
+					*s = v
+					*s
+				})
+			}
+			let hijacked = match rw.Hijack() {
+				.Ok(p) => p
+				.Err(e) => {
+					_ = srvErr.With((s) => {
+						*s = "hijack: " + e.ToString()
+						*s
+					})
+					return
+				}
+			}
+			let upOpts = UpgradeOptions{
+				allowMissingOrigin: true
+				limits: WsLimits{
+					maxMessageBytes: 16
+					handshakeTimeoutMs: 50
+					readTimeoutMs: 0
+					writeTimeoutMs: 0
+				}
+			}
+			var ws = match AcceptHijacked(hijacked.0, req, hijacked.1, upOpts) {
+				.Ok(c) => c
+				.Err(e) => {
+					_ = srvErr.With((s) => {
+						*s = "accept: " + e.ToString()
+						*s
+					})
+					return
+				}
+			}
+			defer ws.Shutdown()
+			// Must survive idle gap > handshakeTimeoutMs (50ms) and receive client text.
+			match ws.Recv() {
+				.Ok(.Text(msg)) => {
+					// Pre-encoded batch send & limit check.
+					let f1 = match PreEncodeServerText("ack:" + msg) {
+						.Ok(b) => b
+						.Err(_) => return
+					}
+					let batch: List[List[U8]] = [f1]
+					match ws.SendPreEncodedBatch(batch.AsSlice()) {
+						.Ok(_) => {}
+						.Err(e) => {
+							_ = srvErr.With((s) => {
+								*s = "batch: " + e.ToString()
+								*s
+							})
+						}
+					}
+					// Oversized SendBinarySlice must return .LimitExceeded.
+					let big = "01234567890123456789"
+					match ws.SendBinarySlice(big.Bytes()) {
+						.Ok(_) => {
+							_ = srvErr.With((s) => {
+								*s = "expected LimitExceeded"
+								*s
+							})
+						}
+						.Err(e) => {
+							if e.kind != err.GroveErrorKind.LimitExceeded {
+								_ = srvErr.With((s) => {
+									*s = "wrong kind: " + e.KindName()
+									*s
+								})
+							}
+						}
+					}
+					_ = ws.Close(1000, "done")
+				}
+				.Ok(_) => {
+					_ = srvErr.With((s) => {
+						*s = "unexpected event"
+						*s
+					})
+				}
+				.Err(e) => {
+					_ = srvErr.With((s) => {
+						*s = "recv: " + e.ToString()
+						*s
+					})
+				}
+			}
+		})
+		true
+	}
+
+	let hs: Map[String, String] = [:]
+	hs.Set("X-Grove-Token", "hdr-preserved")
+	let dialOpts = DialOptions{
+		headers: hs
+		tlsPolicy: .Some(tls.TlsPolicy{ strict: true })
+		limits: WsLimits{ handshakeTimeoutMs: 500; readTimeoutMs: 0; writeTimeoutMs: 0 }
+	}
+	var client = match Dial("ws://127.0.0.1:" + port.ToString() + "/ws", dialOpts) {
+		.Ok(c) => c
+		.Err(e) => {
+			srv.Close()
+			_ = srvTask.Join()
+			t.Fail("Dial failed: " + e.ToString())
+			return
+		}
+	}
+	defer client.Shutdown()
+
+	// Sleep 150ms > server's handshakeTimeoutMs (50ms) to confirm timeout is NOT pinned.
+	time.SleepMillis(150)
+	match client.SendText("ping") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("client SendText after idle failed: " + e.ToString())
+	}
+	match client.Recv() {
+		.Ok(.Text(reply)) => t.Equal(reply, "ack:ping", "echoed batch reply")
+		.Ok(_) => t.Fail("expected ack:ping text frame")
+		.Err(e) => t.Fail("client Recv failed: " + e.ToString())
+	}
+	// SendPong > 125 bytes rejected.
+	let longPong = List[U8].WithCapacity(126)
+	var pi: I64 = 0
+	for pi < 126 {
+		longPong.Push(0u8)
+		pi += 1
+	}
+	match client.SendPong(longPong) {
+		.Ok(_) => t.Fail("pong > 125 bytes must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	_ = client.Close(1000, "bye")
+	srv.Close()
+	_ = srvTask.Join()
+
+	t.Equal(seenHdr.Get(), "hdr-preserved", "Dial must preserve headers even when tlsPolicy is set")
+	let serr = srvErr.Get()
+	t.Equal(serr, "", "server error: " + serr)
 }

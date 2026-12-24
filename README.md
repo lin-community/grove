@@ -4,15 +4,26 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.4.3` — **28 modules / exact 19/19 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`, `kv`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`; `png`/`ansi`/`dotenv` inlined/removed; `tzdb` (embedded IANA timezones in `grove.datetime`) and `kv` (`grove.kv`) added; `grove.desktop` renamed to `grove.webview` (V2: guarded SSE, binary IPC, embedded assets, HITL approval, cancellation, atomic metrics). All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.5.0` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. In `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron` (`lin-community/cron`) and `grove.schema` (`lin-community/json-schema`), zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), zero-dep `FindFreePort`/`WaitPortReady` (`grove.testing`), and `grove.ws` timeout/header fixes + pre-encoded broadcast APIs were added. All non-test source files are semantically modularized at `<= 600` lines.
+
+## Migration (`0.4.x` → `0.5.0`)
+
+Four vertical modules were extracted so `grove` stays lean (`28/19 → 26/16`). Their standalone pure-Lin repositories continue to be maintained independently:
+
+| Removed module | Removed dep(s) | Direct replacement |
+| :--- | :--- | :--- |
+| `grove.img` | `image`, `font` | `lin-community/image` + `lin-community/draw2d` (includes `@NoGC` SDF `*AA` & 5×7 bitmap text) |
+| `grove.xlsx` | `xlsx` | `lin-community/xlsx` |
+| `grove.xml` | `xml` | `lin-community/xml` |
+| `grove.gm` | `gm` | `lin-community/gm` (SM2/SM3/SM4) |
 
 ## Installation
 
-Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 19/19 direct dependencies; `crypto`/`tls` migrated to `std.crypto`/`std.tls`; `png`/`ansi`/`dotenv` removed; `tzdb` and `kv` added).
+Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 16/16 direct dependencies).
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.4.2"
+"lin-community/grove" = ">=0.5.0"
 ```
 
 ## Modules
@@ -27,11 +38,10 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.http` | Pure-Lin HTTP/1.1 + TLS 1.3 client (`Client`, `RequestBuilder`, `Response`, `Headers`), Keep-Alive pool (`PoolOptions`, `ClientOptions.pool`), strict `std.json` decoding (no YAML), IPv6/zero-copy transport, one-line `GetText`/`GetJson`/`PostJsonDecode` helpers |
 | `grove.config` | Unified TOML / YAML / strict JSON / `.env` loader with dotted paths, merge, env overrides, and `*Strict` optional accessors |
 | `grove.cli` | Declarative CLI parser with subcommands/help, `NO_COLOR`-aware terminal UI (`Panel`, `KeyValue`, `Divider`), headless prompts, `App.RunArgs`/`RunArgsWith`/`RunArgsWithOut`/`Run` runner, and `Matches.Provided` |
-| `grove.img` | Unified RGBA8 `Image` + in-place zero-copy `Canvas`, PNG/JPEG/WebP codec, transforms, AA/rounded/gradient shapes, 5×7 `DrawAsciiText`, and smooth anti-aliased TrueType `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` |
 | `grove.datetime` | Proleptic Gregorian `Date`/`Time`/`Span`, fixed `Offset`, `DateTime` parse/format/arithmetic, embedded IANA timezones & DST resolution (`tzdb`: `LoadZone`, `LoadSystemZone`, `ListZones`, `NowInZone`, `InZone`, `InZoneName`, `ResolveLocalInZone`, `FormatRelative`) |
 | `grove.html` | Tolerant HTML parser, arena DOM (`Document`, `Element`), CSS selector matching, entities, RCDATA `<title>`/`<textarea>` |
 | `grove.tmpl` | Template engine (`Template`, `Context`, `Value`) with auto-escape, loops, conditionals, filters, immutable `With*` builders, and `Value.From*` conversions |
-| `grove.testing` | Rich diagnostic assertions (`Eq`, `BytesEq`, `Ok`, `ErrKind`, …), `TempWorkspace`, golden `AssertSnapshot`, and `LoopbackServer` HTTP fixture |
+| `grove.testing` | Rich diagnostic assertions (`Eq`, `BytesEq`, `Ok`, `ErrKind`, …), `TempWorkspace`, golden `AssertSnapshot`, `LoopbackServer` HTTP fixture, and `HAS_NET` helpers (`FindFreePort`, `WaitPortReady`) |
 | `grove.crypto` | Hashes, HMAC, OS CSPRNG, XChaCha20-Poly1305/AES-256-GCM AEAD, HKDF/PBKDF2, Ed25519 signatures, and strict hex helpers (`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`) |
 | `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets; built-in pure-Lin ZIP codec and real `fs.Lstat` symlink rejection |
 | `grove.log` | Zero-external-dependency structured logger: `Logger`/`Level`/`Field`/`LogOptions`, Pretty terminal output (compact timestamp, fixed 5-char semantic badges, soft `key=value`, `NO_COLOR` aligned) and strict NDJSON, immutable `With`, 8-coroutine safe |
@@ -39,17 +49,16 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.fs` | Pure Sans-IO DP `GlobMatch` (zero ReDoS) + `HAS_FS` `WriteAtomic`/`WriteTextAtomic` (C13), symlink-safe `WalkDir`/`CopyDir`, and idempotent `TempDir` |
 | `grove.id` | OS CSPRNG monotonic `UuidV7`, `UuidV4`, `Ulid`, unbiased rejection-sampled `NanoId`/`NanoIdWithAlphabet`, `SecureToken`, `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | Pure Sans-IO strict RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
-| `grove.task` | Fixed worker pool `MapConcurrent`, lock-free backoff `Retry`, monotonic `TtlCache[V]` (LRU + expiry), and counting `Semaphore` |
+| `grove.task` | Fixed worker pool `MapConcurrent`, lock-free backoff `Retry`, monotonic `TtlCache[V]` (LRU + expiry), token-bucket `RateLimiter`, three-state `CircuitBreaker`, and counting `Semaphore` |
 | `grove.webview` | 100% pure-Lin WebView shell core (renamed from `grove.desktop`): fail-closed `Capability`, 256-bit `LaunchToken`, loopback Host/Origin checks, `SseGuarded` event bus, zero-Base64 binary IPC, embedded assets (`Range 206`/`ETag 304`), `ApprovalHook`, `CancelCommand`, atomic `Metrics()`, `WebViewDriver` + `WindowController`, `WebViewApp`, `MockWebViewDriver` |
 | `grove.validate` | Pure Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`, Windows-safe `SanitizeFilename`, `Slugify`, case converters, `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | Bounded linear-time Thompson NFA regex (`RegexLimits`, `Preset`, `CompiledRegex`, `MatchPreset`) |
-| `grove.ws` | Fail-closed RFC 6455 WebSocket (`WsLimits`, `DialOptions`, `UpgradeOptions`, `WsConn`, `Dial`, `AcceptHijacked`, `grove.web.App.Ws`) over `std.tls` |
+| `grove.ws` | Fail-closed RFC 6455 WebSocket (`WsLimits` with separate `readTimeoutMs`/`writeTimeoutMs`, `DialOptions` forwarding `headers` with `tlsPolicy`, `PreEncodeServerText`/`Binary`, `SendBinarySlice`, `SendPreEncoded*`, `SendPong`, `Set*TimeoutMs`, `Shutdown`, `Raw`) over `std.tls` |
 | `grove.tls` | TLS policy, mTLS (`std.crypto.PrivateKey.ParsePem`), `CertBundle`, `CertProvider`/`TlsTransport` traits, P8 lock-free `HotReloadCertStore`, `SessionTicketCache`, `VerifyPeerPinning`, loopback-only `GenerateLocalDevCert` |
 | `grove.decimal` | Arbitrary-precision `Decimal`/`BigInt` aliases, `ParseDecimal`, `ParseBigInt`, `RoundHalfEven`, `FormatMoney` |
-| `grove.xml` | XXE-safe XML 1.0 parser/writer (`XmlLimits`, `Parse`, `ParseWith`, `ToXml`) |
-| `grove.xlsx` | Bounded OOXML `.xlsx` reader/writer (`XlsxLimits`, `Read`, `ReadWith`, `ReadFile`, `Write`) |
-| `grove.gm` | Thin pure-Lin SM2/SM3/SM4 facade (`Sm3Hash`, `Sm3Hmac`, `Sm4GcmEncrypt`/`Decrypt`, `Sm2KeyGen`/`Sign`/`Verify`, `Zeroize`; **OSCCA non-certified software disclaimer**) |
 | `grove.kv` | Embedded CRC32C-verified append-only key/value store facade (`Store`: `Open`, `OpenWith`, `Put`/`PutString`, `Get`/`GetString`, `Delete`, `Has`, `Keys`, `Len`, `Compact`, `Sync`, `Close`; `HAS_FS`) backed by `lin-community/kv` |
+| `grove.cron` | Thin pure-Lin cron expression parser, deterministic next-run evaluator, and explicit-whitelist `Scheduler` (`Parse`, `ParseWithOffset`, `NextAfter`, `NextN`, `MatchesAt`, `NewScheduler`) backed by `lin-community/cron` |
+| `grove.schema` | Thin pure-Lin JSON Schema Draft 2020-12 compiler, strict validator, and RFC 6901 pointer resolver (`Compile`, `Validate`, `ValidateJson`, `ValidateText`, `ResolvePointer`) backed by `lin-community/json-schema` |
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
@@ -335,7 +344,6 @@ More complete, per-module examples live in [`examples/`](examples/):
 - `examples/01_http_json.lin` — `gh.GetJson` / `GetText` / `PostJsonDecode` one-liners
 - `examples/02_config_env.lin` — optional TOML config + `APP_*` environment overrides
 - `examples/03_cli_tool.lin` — `App.RunArgs` runner with `Panel` / `KeyValue` summary
-- `examples/04_image_shapes.lin` — `Canvas` gradient, rounded rect, AA line/circle, `IntoImage`, save PNG
 - `examples/05_html_tmpl_datetime.lin` — HTML parsing, immutable `Context.WithStr` chain, datetime formatting
 - `examples/06_log.lin` — structured `grove.log` Pretty/NDJSON output with derived fields
 - `examples/07_web.lin` — `grove.web` routes, middleware, zero-port `Dispatch`, and graceful `Close`
@@ -343,7 +351,7 @@ More complete, per-module examples live in [`examples/`](examples/):
 For AI-assisted coding, see [`llms.txt`](llms.txt) (compact verified API signatures and recipes). Export full generated docs per module:
 
 ```bash
-lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|img|datetime|html|tmpl|testing|crypto|archive|log|web
+lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html|tmpl|testing|crypto|archive|log|web|fs|id|csv|task|webview|validate|regex|ws|tls|decimal|kv|cron|schema
 ```
 
 ## Known Limitations
@@ -371,10 +379,10 @@ lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
 lin check --bare --deny-warnings .
-for m in err limits http config cli img datetime html tmpl testing crypto archive log web; do
+for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
   lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
 done
-for m in http img crypto testing archive cli log web; do lin test --no-cache --race -v src/$m || exit 1; done
+for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
 for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```

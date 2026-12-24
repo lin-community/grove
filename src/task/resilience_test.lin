@@ -1,0 +1,162 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+import std.time
+
+@Test
+fun TestRateLimiterDeterministicAndInvalidParams(t: ^testing.Test) {
+	let nan = 0.0 / 0.0
+	let inf = 1.0 / 0.0
+	match RateLimiter.New(0.0, 1) {
+		.Ok(_) => t.Fail("zero rate must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match RateLimiter.New(nan, 1) {
+		.Ok(_) => t.Fail("NaN rate must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match RateLimiter.New(inf, 1) {
+		.Ok(_) => t.Fail("Inf rate must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match RateLimiter.New(10.0, 0) {
+		.Ok(_) => t.Fail("zero burst must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+
+	// 2 tokens/sec, burst 3, seeded at t=1_000_000_000 ns.
+	let t0: I64 = 1_000_000_000
+	let lim = match RateLimiter.NewAt(2.0, 3, t0) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail("RateLimiter.NewAt failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(lim.AllowAt(t0), "token 1")
+	t.Assert(lim.AllowAt(t0), "token 2")
+	t.Assert(lim.AllowAt(t0), "token 3")
+	t.Assert(!lim.AllowAt(t0), "burst exhausted")
+	t.Assert(!lim.AllowNAt(0, t0), "zero tokens rejected")
+	t.Assert(!lim.AllowNAt(-1, t0), "negative tokens rejected")
+
+	// After 500 ms at 2 tokens/s, exactly 1 token is refilled.
+	t.Assert(lim.AllowAt(t0 + 500_000_000), "refilled 1 token at +500ms")
+	t.Assert(!lim.AllowAt(t0 + 500_000_000), "no second token yet")
+
+	// After 10 seconds, bucket clamps at burst=3 (does not accumulate unboundedly).
+	t.Assert(lim.AllowNAt(3, t0 + 10_500_000_000), "clamped burst allows 3")
+	t.Assert(!lim.AllowAt(t0 + 10_500_000_000), "cannot exceed burst")
+}
+
+@Test
+fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
+	match CircuitBreaker.New(0, 50) {
+		.Ok(_) => t.Fail("zero threshold must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+	match CircuitBreaker.New(2, 0) {
+		.Ok(_) => t.Fail("zero duration must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+
+	let cb = match CircuitBreaker.New(2, 40) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("CircuitBreaker.New failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(cb.State(), BreakerState.Closed, "starts Closed")
+
+	// Single failure keeps Closed.
+	match cb.Call(() => {
+		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "fail 1"))
+		r
+	}) {
+		.Ok(_) => t.Fail("expected failure 1")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Network)
+	}
+	t.Equal(cb.State(), BreakerState.Closed, "still Closed after 1 failure")
+
+	// Second failure trips to Open.
+	match cb.Call(() => {
+		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "fail 2"))
+		r
+	}) {
+		.Ok(_) => t.Fail("expected failure 2")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Network)
+	}
+	t.Equal(cb.State(), BreakerState.Open, "trips Open after threshold")
+
+	// Fast-fail while Open returns .LimitExceeded.
+	let called = box false
+	match cb.Call(() => {
+		*called = true
+		.Ok(1)
+	}) {
+		.Ok(_) => t.Fail("open breaker must reject")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "fast-fail kind")
+	}
+	t.Assert(!*called, "callback must not run when Open")
+
+	// Wait past openDurationMs -> HalfOpen -> probe succeeds -> Closed.
+	time.SleepMillis(55)
+	t.Equal(cb.State(), BreakerState.HalfOpen, "transitions to HalfOpen")
+
+	// Callback executes outside lock (P8): safely inspects breaker.State().
+	match cb.Call(() => {
+		_ = cb.State()
+		.Ok(99)
+	}) {
+		.Ok(v) => t.Equal(v, 99)
+		.Err(e) => t.Fail("HalfOpen probe should succeed: " + e.ToString())
+	}
+	t.Equal(cb.State(), BreakerState.Closed, "returns Closed after HalfOpen success")
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestResilienceConcurrentRace(t: ^testing.Test) {
+	let lim = match RateLimiter.New(1000.0, 100) {
+		.Ok(l) => l
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let cb = match CircuitBreaker.New(5, 20) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let tk = spawn {
+			var i: I64 = 0
+			for i < 100 {
+				_ = lim.Allow()
+				_ = cb.Call(() => {
+					if (i + wid) % 13 == 0 {
+						.Err(err.GroveError.New(.Network, "race", "err"))
+					} else {
+						.Ok(i)
+					}
+				})
+				_ = cb.State()
+				i += 1
+			}
+			true
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	for tk in tasks {
+		t.Assert(tk.Join())
+	}
+}

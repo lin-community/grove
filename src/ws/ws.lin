@@ -15,15 +15,18 @@ pub struct WsLimits {
 	pub maxFrameBytes: I64 = 1_048_576
 	pub maxMessageBytes: I64 = 4_194_304
 	pub handshakeTimeoutMs: I64 = 10_000
+	pub readTimeoutMs: I64 = 0
+	pub writeTimeoutMs: I64 = 0
 }
 
 def WsLimits {
-	/// Returns default safe WebSocket limits (`1 MiB` frame, `4 MiB` message, `10 s` handshake).
+	/// Returns default safe WebSocket limits (`1 MiB` frame, `4 MiB` message, `10 s` handshake,
+	/// no default long-lived read/write timeout).
 	pub fun Default() -> WsLimits {
 		WsLimits{}
 	}
 
-	/// Validates that all limits are positive.
+	/// Validates frame/message/handshake limits (`> 0`) and read/write timeouts (`>= 0`).
 	pub fun Validate(self) -> Unit ! err.GroveError {
 		if self.maxFrameBytes <= 0 {
 			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "maxFrameBytes must be > 0"))
@@ -33,6 +36,12 @@ def WsLimits {
 		}
 		if self.handshakeTimeoutMs <= 0 {
 			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "handshakeTimeoutMs must be > 0"))
+		}
+		if self.readTimeoutMs < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "readTimeoutMs must be >= 0"))
+		}
+		if self.writeTimeoutMs < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "writeTimeoutMs must be >= 0"))
 		}
 		.Ok(.())
 	}
@@ -182,15 +191,43 @@ pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> Strin
 	.Ok(negotiated)
 }
 
+/// Pre-encodes an unmasked server-to-client UTF-8 text frame for zero-copy broadcast.
+pub fun PreEncodeServerText(text: String) -> List[U8] ! err.GroveError {
+	if !text.IsValidUtf8() {
+		return .Err(err.GroveError.New(.InvalidInput, "ws.pre_encode_text", "text must be valid UTF-8"))
+	}
+	let out: List[U8] = List[U8].WithCapacity(text.Len() + 10)
+	match wscore.EncodeServerFrameInto(out, .Text, text.Bytes()) {
+		.Ok(_) => .Ok(out)
+		.Err(msg) => .Err(MapWsError("ws.pre_encode_text", msg))
+	}
+}
+
+/// Pre-encodes an unmasked server-to-client binary frame for zero-copy broadcast.
+pub fun PreEncodeServerBinary(payload: Slice[U8]) -> List[U8] ! err.GroveError {
+	let out: List[U8] = List[U8].WithCapacity(payload.Len() + 10)
+	match wscore.EncodeServerFrameInto(out, .Binary, payload) {
+		.Ok(_) => .Ok(out)
+		.Err(msg) => .Err(MapWsError("ws.pre_encode_binary", msg))
+	}
+}
+
 /// Completes a Fail-Closed RFC 6455 upgrade on a `std.http.Conn` returned by `ResponseWriter.Hijack()`.
+///
+/// After the upgrade handshake completes, only `limits.readTimeoutMs` and `limits.writeTimeoutMs`
+/// are applied when `> 0`; `handshakeTimeoutMs` is never pinned onto the live connection.
 pub fun AcceptHijacked(conn: http.Conn, req: http.Request, leftover: List[U8], opts: UpgradeOptions) -> WsConn ! err.GroveError {
 	let subproto = try ValidateUpgradeRequest(req, opts)
 	match wscore.AcceptHijackedWithProtocol(conn, req, leftover, subproto) {
 		.Ok(c0) => {
 			var c = c0
 			c.maxFrameBytes = opts.limits.maxFrameBytes
-			c.SetReadTimeoutMs(opts.limits.handshakeTimeoutMs)
-			c.SetWriteTimeoutMs(opts.limits.handshakeTimeoutMs)
+			if opts.limits.readTimeoutMs > 0 {
+				c.SetReadTimeoutMs(opts.limits.readTimeoutMs)
+			}
+			if opts.limits.writeTimeoutMs > 0 {
+				c.SetWriteTimeoutMs(opts.limits.writeTimeoutMs)
+			}
 			.Ok(WsConn{ inner: c; limits: opts.limits })
 		}
 		.Err(msg) => .Err(MapWsError("ws.accept", msg))
@@ -198,6 +235,8 @@ pub fun AcceptHijacked(conn: http.Conn, req: http.Request, leftover: List[U8], o
 }
 
 /// Dials a `ws://` or `wss://` endpoint (`wss://` delegates directly to `std.tls`).
+///
+/// Always forwards `opts.headers` via `wscore.ConnectOptions`, even when `opts.tlsPolicy` is set.
 pub fun Dial(url: String, opts: DialOptions) -> WsConn ! err.GroveError {
 	try opts.limits.Validate()
 	if url.Len() == 0 || HasCrlfOrNul(url) {
@@ -219,22 +258,28 @@ pub fun Dial(url: String, opts: DialOptions) -> WsConn ! err.GroveError {
 		rootCaPem = policy.customRootCasPem
 		insecureSkip = policy.insecureSkipVerify
 	}
-	let res = if opts.headers.Len() > 0 && opts.tlsPolicy == .None {
-		wscore.ConnectWithHeaders(url, subproto, opts.headers)
-	} else {
-		let cOpts = wscore.ConnectOptions{
-			subprotocol: subproto
-			rootCaPem: rootCaPem
-			insecureSkipVerify: insecureSkip
-			readTimeoutMs: opts.limits.handshakeTimeoutMs
-			writeTimeoutMs: opts.limits.handshakeTimeoutMs
-		}
-		wscore.ConnectWithOptions(url, cOpts)
+	let cOpts = wscore.ConnectOptions{
+		subprotocol: subproto
+		rootCaPem: rootCaPem
+		insecureSkipVerify: insecureSkip
+		readTimeoutMs: opts.limits.handshakeTimeoutMs
+		writeTimeoutMs: opts.limits.handshakeTimeoutMs
+		headers: opts.headers
 	}
-	match res {
+	match wscore.ConnectWithOptions(url, cOpts) {
 		.Ok(c0) => {
 			var c = c0
 			c.maxFrameBytes = opts.limits.maxFrameBytes
+			if opts.limits.readTimeoutMs > 0 {
+				c.SetReadTimeoutMs(opts.limits.readTimeoutMs)
+			} else {
+				c.SetReadTimeoutMs(0)
+			}
+			if opts.limits.writeTimeoutMs > 0 {
+				c.SetWriteTimeoutMs(opts.limits.writeTimeoutMs)
+			} else {
+				c.SetWriteTimeoutMs(0)
+			}
 			.Ok(WsConn{ inner: c; limits: opts.limits })
 		}
 		.Err(msg) => .Err(MapWsError("ws.dial", msg))
@@ -253,14 +298,35 @@ def WsConn {
 		}
 	}
 
-	/// Sends a binary message, rejecting payloads larger than `limits.maxMessageBytes`.
-	pub fun SendBinary(var self, data: List[U8]) -> Unit ! err.GroveError {
-		if data.Len() > self.limits.maxMessageBytes {
+	/// Sends a binary slice without copying, rejecting payloads larger than `limits.maxMessageBytes`.
+	pub fun SendBinarySlice(var self, payload: Slice[U8]) -> Unit ! err.GroveError {
+		if payload.Len() > self.limits.maxMessageBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "ws.send_binary", "message exceeds maxMessageBytes limit"))
 		}
-		match self.inner.SendBinary(data) {
+		match self.inner.SendBinarySlice(payload) {
 			.Ok(_) => .Ok(.())
 			.Err(msg) => .Err(MapWsError("ws.send_binary", msg))
+		}
+	}
+
+	/// Sends a binary message, rejecting payloads larger than `limits.maxMessageBytes`.
+	pub fun SendBinary(var self, data: List[U8]) -> Unit ! err.GroveError {
+		self.SendBinarySlice(data.AsSlice())
+	}
+
+	/// Writes a pre-encoded unmasked server frame directly to the connection.
+	pub fun SendPreEncoded(var self, rawFrame: Slice[U8]) -> Unit ! err.GroveError {
+		match self.inner.SendPreEncoded(rawFrame) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.send_pre_encoded", msg))
+		}
+	}
+
+	/// Coalesces and writes multiple pre-encoded unmasked server frames in one batch.
+	pub fun SendPreEncodedBatch(var self, frames: Slice[List[U8]]) -> Unit ! err.GroveError {
+		match self.inner.SendPreEncodedBatch(frames) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.send_pre_encoded_batch", msg))
 		}
 	}
 
@@ -281,6 +347,37 @@ def WsConn {
 			.Ok(_) => .Ok(.())
 			.Err(msg) => .Err(MapWsError("ws.ping", msg))
 		}
+	}
+
+	/// Sends a Pong control frame (RFC 6455 limits control payloads to 125 bytes).
+	pub fun SendPong(var self, payload: List[U8]) -> Unit ! err.GroveError {
+		if payload.Len() > 125 {
+			return .Err(err.GroveError.New(.LimitExceeded, "ws.pong", "pong payload exceeds 125-byte RFC 6455 limit"))
+		}
+		match self.inner.SendPong(payload) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.pong", msg))
+		}
+	}
+
+	/// Updates the socket read timeout in milliseconds (`0` disables).
+	pub fun SetReadTimeoutMs(var self, ms: I64) {
+		self.inner.SetReadTimeoutMs(ms)
+	}
+
+	/// Updates the socket write timeout in milliseconds (`0` disables).
+	pub fun SetWriteTimeoutMs(var self, ms: I64) {
+		self.inner.SetWriteTimeoutMs(ms)
+	}
+
+	/// Immediately closes the underlying transport without sending a close frame.
+	pub fun Shutdown(var self) {
+		self.inner.Shutdown()
+	}
+
+	/// Returns the underlying `ws.Conn` handle.
+	pub fun Raw(self) -> wscore.Conn {
+		self.inner
 	}
 
 	/// Sends a graceful Close frame and shuts down the underlying transport.
