@@ -60,14 +60,14 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.cron` | 纯 Lin Cron 表达式解析、确定性下一次触发计算与显式处理器白名单 `Scheduler`（`Parse`、`ParseWithOffset`、`NextAfter`、`NextN`、`MatchesAt`、`NewScheduler`），基于 `lin-community/cron` |
 | `grove.schema` | 纯 Lin JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 指针解析（`Compile`、`Validate`、`ValidateJson`、`ValidateText`、`ResolvePointer`），基于 `lin-community/json-schema` |
 
-部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
+部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.kv` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
 ## 0.3.0 新增亮点
 
 - **结构化日志（`grove.log`）**：零外部依赖 `Logger`，包含 `Level`（`Trace`/`Debug`/`Info`/`Warn`/`Error`，支持 `Parse`/`Name`/`Rank`）、可变参 `...Field` 构造器（`Str`/`Int`/`Float`/`Bool`/`Err`）、`LogOptions`（`Default`/`Json`、`color`、`utc`/`offsetSec`、`maxRecordBytes` 默认 64 KiB）、不可变 `With`/`WithFields`/`WithLevel`、`LogFields` 与门控全局入口。Pretty 输出包含暗灰紧凑 `HH:MM:SS.mmm` 时间戳、固定 5 字节语义徽章（`TRACE` 灰 / `DEBUG` 青 / `INFO` 绿 / `WARN` 黄 / `ERROR` 红加粗）、转义单行正文与柔和色 `key=value`；`NO_COLOR=1` 或 `color=false` 降级纯文本且列对齐一致。JSON 模式输出严格单行 NDJSON：键去重（后值覆盖、顶层保留键 `time`/`level`/`msg` 迁至 `field.*`）、`NaN`/`±Inf` → `null`、控制字符转义、UTF-8 安全 `maxRecordBytes` 截断，并在锁内整行写出，8 协程并发零交错。
 - **Web 框架（`grove.web`）**：基于纯 Lin `router` 与官方 `std.http.Server` 句柄。`App`/`Group` 路由注册（`GET`/`POST`/`PUT`/`PATCH`/`DELETE`）、中间件链、`Context`（`Method`/`Path`/`Param`/`Query`/`Header`/`BodyJson`/`SetHeader`/`Text`/`Html`/`Json`/`JsonRaw`/`Bytes`/`Redirect`/`NoContent`）、零端口 `App.Dispatch(TestRequest)` 以及真实 `Start()`/`Serve()` 与 `RunningServer.Close()`（<500 ms、幂等）。内置 `RequestIdMiddleware`、`AccessLogMiddleware(logger)`、`SecurityHeadersMiddleware`、严格 `CorsMiddleware`（通配 `*` 绝不叠加 `Allow-Credentials`）、`BodyLimitMiddleware` 与 `RecoveryMiddleware`。默认 `exposeInternalErrors=false`、10 MiB 请求体上限（超限 `413`）；静态目录经 `fs.Lstat`/`fs.ReadLink` 拒绝穿越/编码穿越/NUL/反斜杠/盘符冒号/符号链接且不列举目录。
 - **HTTP Keep-Alive 连接池 + Lin 0.20 传输（`grove.http`）**：`PoolOptions`（`enabled`、`maxIdlePerHost`、`maxIdleTotal`、`idleTimeoutMs`）、`ClientOptions.pool`、`Client.CloseIdleConnections()`、`Client.IdleConnectionCount()`。池键严格隔离 scheme/host/port/TLS 校验策略/自定义 CA 哈希/超时；仅复用帧边界已知的 HTTP/1.1 连接（`Connection: close`、无 keep-alive 的 HTTP/1.0 与 close-delimited 绝不归还）；陈旧连接仅对 `GET`/`HEAD`/`OPTIONS` 透明重试 1 次，`POST`/`PUT`/`PATCH`/`DELETE` 绝不重放。严格 `std.json.JsonValue.Parse` 拒收重复键、尾逗号、原始控制字节与尾部垃圾，`src/http` 彻底移除 `import yaml`。传输层使用 `net.Resolve` + `TcpStream.ConnectWith`、`io.WriteAll`、零拷贝 `tcp.Read` 与方括号 IPv6（`[::1]`）。
-- **图像文字渲染（`grove.img`）**：内置零依赖 5×7 ASCII 位图字形，覆盖可打印 `0x20..0x7E`（`MeasureAsciiText`、`Canvas.DrawAsciiText`、`Image.DrawAsciiText`；整数倍缩放钳制 `1..16`、SrcOver、越界裁剪、非 ASCII → `?`）。通过 `lin-community/font >=0.1.1` 支持 TrueType/OpenType：`LoadFont`（受 limits 限制，`HAS_FS`）、`LoadFontBytes`、`MeasureText`、`Canvas.DrawText`、`Image.DrawText`，采用平滑逐像素 Alpha 覆盖抗锯齿（SrcOver），左上角布局盒与 `MeasureText` 精确一致以支持居中/右对齐，结构化错误与安全裁剪。图形/Canvas 热路径保持 `0 B/op`、`0 allocs/op`。
+- **0.5.0 已移出模块**：`grove.img`、`grove.xlsx`、`grove.xml` 与 `grove.gm` 已迁回各自独立包（`lin-community/image` + `lin-community/draw2d`、`xlsx`、`xml`、`gm`），使 Grove 保持精简的 26 模块 / 16 直接依赖。详见顶部迁移表。
 - **Dogfood 精修**：`cli.App.RunArgsWithOut`（将 writer 直接交给 handler）与 `Matches.Provided`；`config.IntStrict`/`FloatStrict`/`BoolStrict`（缺失 → `.Ok(.None)`，非法/空白 → `.Err(.InvalidConfig)`）；`html` `<title>`/`<textarea>` RCDATA（实体解码、内部标记按文本处理）；`crypto.HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`/`SigningKey.PublicKeyHex`；`archive.ArchiveFormat.Name`/`ParseFormat`/`ParseArchiveFormat`；`testing.LoopbackServer`（`Start`/`BaseUrl`/`Port`/`RequestCount`/`Close`）；`tmpl.Value.FromStrMap`/`FromMap`/`FromList`。
 - **基座加固**：`grove.archive` 内置纯 Lin ZIP EOCD/Central Directory/Local Header 读写（复用 `gzip` + `std.hash.Crc32` + `core.bits`），彻底移除 `lin-community/zip` 依赖；`PackDir` 通过 `fs.Lstat`/`fs.ReadLink` 对真实文件/目录符号链接与符号链接根目录返回 `.Unsupported`。`grove.config` JSON 切换严格 `std.json`。`grove.http` 严格 JSON 取代旧 YAML 桥接。
 - **性能基准锁**：9 个测试专用 `@Bench` 套件（`img`、`html`、`tmpl`、`crypto`、`archive`、`cli`、`log`、`http`、`web`）——见[性能基线](#性能基线)。
@@ -81,7 +81,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
   - `grove.crypto`：`HashPassword`/`VerifyPassword`（PBKDF2-HMAC-SHA256 `>=10k`）、`Base64*` 薄包装、严格算法锁定 `JwtSignHs256`/`JwtVerifyHs256`/`JwtSignEdDsa`/`JwtVerifyEdDsa`。
   - `grove.datetime`：RFC 9110 `DateTime.FormatHttpDate`/`ParseHttpDate`、`FormatDurationHuman`。
   - `grove.cli`：`TreeNode`/`RenderTree`（兼容 `NO_COLOR`）、`CompletionShell`/`GenerateCompletion`。
-- **0.3.2 既有亮点**：严格 `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`、弱 `ETag`/`304`、单段 `Range` `206`/`416`、零胶水 `AppendSseEvent`、预分配 `ReadFileBounded`、字节游标 `ParseSseStream` 与局部字形栅格缓存。
+- **0.3.2 既有亮点**：严格 `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`、弱 `ETag`/`304`、单段 `Range` `206`/`416`、零胶水 `AppendSseEvent`、预分配 `ReadFileBounded` 与字节游标 `ParseSseStream`。
 
 ```lin
 import grove.err
@@ -98,18 +98,15 @@ pub fun Main() -> I64 ! err.GroveError {
 ```
 
 ```lin
+import grove.cron
 import grove.err
-import grove.img
+import grove.schema
 
 pub fun Main() -> I64 ! err.GroveError {
-	var c = try img.Canvas.New(256, 160, img.Color.Black())
-	c.FillLinearGradient(0, 0, 256, 160, img.Color.Rgb(30, 50, 120), img.Color.Rgb(220, 120, 40), true)
-	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
-	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgb(255, 190, 60))
-	c.DrawAsciiText(40, 64, "GROVE 0.2", 2, img.Color.White())
-	let out = try c.IntoImage()
-	try out.Save("canvas.png")
-	Println("saved canvas.png")
+	let nextRun = try cron.NextAfter("*/15 * * * *", 1_700_000_000)
+	let compiled = try schema.Compile("{\"type\":\"object\",\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"}}}")
+	let res = try schema.ValidateJson(compiled, "{\"name\":\"grove\"}")
+	Println("next=" + nextRun.ToString() + " valid=" + res.valid.ToString())
 	.Ok(0)
 }
 ```
@@ -228,24 +225,25 @@ pub fun Main() -> I64 {
 }
 ```
 
-### 图像 + 日期时间 + HTML + 模板
+### Cron + Schema + 日期时间 + HTML + 模板
 
 ```lin
+import grove.cron
 import grove.datetime
 import grove.html
-import grove.img
+import grove.schema
 import grove.tmpl
 
 pub fun Main() -> I64 {
-	let im = match img.Image.New(64, 64, img.Color.White()) {
-		.Ok(v) => v.FillRect(8, 8, 48, 48, img.Color.Red()).DrawCircle(32, 32, 20, img.Color.Blue()).DrawAsciiText(10, 24, "G", 3, img.Color.White())
+	let nextTs = match cron.NextAfter("0 9 * * *", 1_700_000_000) {
+		.Ok(ts) => ts
 		.Err(e) => {
 			Println(e.ToString())
 			return 1
 		}
 	}
-	match im.Save("out.png") {
-		.Ok(_) => .()
+	match schema.ValidateText("{\"type\":\"object\",\"required\":[\"ok\"]}", "{\"ok\":true}") {
+		.Ok(res) => Println("schema valid=" + res.valid.ToString() + " next=" + nextTs.ToString())
 		.Err(e) => Println(e.ToString())
 	}
 	let doc = match html.Parse("<title>Grove</title><ul><li class=\"item\">A</li></ul>") {
@@ -356,7 +354,6 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 
 ## 已知限制
 
-- **`grove.img` 文字范围。** `DrawAsciiText` 为单行 5×7 位图字形，仅覆盖可打印 ASCII `0x20..0x7E`（缩放钳制 `1..16`；其他字节按 `?` 渲染）。TrueType/OpenType 文字通过 `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` 提供，仅支持单行（不含字形整形、字距调整、连字、双向文本或自动换行），依赖 `lin-community/font >=0.1.1`；缺失字形安全推进不 panic。`Canvas.IntoImage` 会消费画布，需保留画布时请用 `ToImage` 拷贝。
 - **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
 - **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2、WebSocket 或 ACME；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）。`Static`、`StaticSpa` 与 `SendFile` 支持弱 `ETag`/`If-None-Match`（`304`）与单段 `Range`（`206`/`416`），多段 `multipart/byteranges` 按 RFC 9110 §14.2 回退完整 `200 OK`。由于 Lin `0.20.2` 的 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
 - **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。`RotatingFileWriter` 将可变状态装箱于 `^RotatingState` 并持 `Channel[Bool]` 写锁，按 `Sync()` → `Close()` → `fs.Rename` 轮转；注意 **C17（`#ISSUE-065`）**：Linux `0.20.2` 下 `std.fs.File.Sync()` 仅调用 `fflush`（零 FFI `fsync`），不保证掉电强持久化。不含采样或异步 sink。
@@ -364,7 +361,6 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
 - **`grove.config.WithEnv` 只覆盖已存在的叶路径。** Lin `0.20.x` 的 `std.os` 仍无 `Environ()` 枚举；文件中不存在的键请用 `WithEnvKeys` 或 `WithEnvMap` 注入。`IntStrict`/`FloatStrict`/`BoolStrict` 区分缺失（`.Ok(.None)`）与非法（`.Err(.InvalidConfig)`，含空白）。`LoadFiles` 使用默认上限。JSON 配置使用严格 `std.json`。
 - **`grove.tmpl` 保持精简。** 支持 `{{ expr }}`、`{% if/elif/else/endif %}`、`{% for x in arr %}`（可带 `else`）、`{# 注释 #}`、`-` 空白裁剪、过滤器（`upper`、`lower`、`trim`、`length`、`default`、`join`、`replace`、`escape`、`safe`）以及 `loop.index/index0/first/last/length`；不支持模板继承/include/宏或映射遍历。
-- **`grove.img` 解码限制。** PNG 在解码前预校验 IHDR 尺寸与解压后 IDAT 扫描行上限；JPEG/WebP 在解码前预解析帧头并校验尺寸；编码输入大小始终受 `lim.maxBytes` 限制。（`png 0.1.1` 没有 `DecodeWithLimit`，Grove 通过 `gzip.ZlibDecompressWithLimit` 预检 IDAT。）
 - **`grove.archive` 内置 ZIP 与符号链接。** Grove 自行读写 ZIP EOCD、central directory 与 local header（无 `zip` 依赖），使用受限 `gzip.DeflateDecompressWithLimit` 解压并校验 CRC/尺寸，同时校验 LFH/CD 一致性与预算。解压始终拒绝符号链接条目，`allowSymlinks=true` 返回 `.Unsupported`。`PackDir` 现通过 `fs.Lstat`/`fs.ReadLink` 对真实文件符号链接、目录符号链接与符号链接源根目录返回 `.Unsupported`。registry 下限为 `tar >=0.1.8`、`gzip >=0.2.3`。
 - **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 基元类型未实现 `ToString` trait，见 `LIN_ISSUES.md#ISSUE-042`）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。`LoopbackServer` 受 `HAS_NET && HAS_THREADS` 门控，在 `127.0.0.1:0` 上服务 `MockRequest`/`MockResponse`。
 - **`grove.crypto` 范围。** 仅支持 Ed25519 签名；AEAD 要求 32 字节密钥并自动使用全新随机 nonce（XChaCha20-Poly1305 为 24 字节，AES-256-GCM 为 12 字节）。解密失败统一返回模糊 `.InvalidInput`；PBKDF2 拒绝低于 10,000 次迭代。`HexDecode` 严格校验（偶数长度、仅十六进制字符、不裁剪空白）。

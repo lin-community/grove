@@ -160,3 +160,46 @@ fun TestResilienceConcurrentRace(t: ^testing.Test) {
 		t.Assert(tk.Join())
 	}
 }
+
+@Test
+fun TestCircuitBreakerHalfOpenPanicResets(t: ^testing.Test) {
+	let cb = match CircuitBreaker.New(1, 30) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	// Trip Closed -> Open.
+	match cb.Call(() => {
+		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "trip"))
+		r
+	}) {
+		.Ok(_) => t.Fail("expected trip error")
+		.Err(_) => {}
+	}
+	t.Equal(cb.State(), BreakerState.Open, "opened after 1 failure")
+
+	// Wait until HalfOpen and trigger a panic inside the probe callback.
+	time.SleepMillis(45)
+	t.Equal(cb.State(), BreakerState.HalfOpen, "entered HalfOpen")
+	let panicked = match recover { cb.Call(() => {
+		panic "half-open probe boom"
+		let r: I64 ! err.GroveError = .Ok(1)
+		r
+	}) } {
+		.Ok(_) => false
+		.Err(_) => true
+	}
+	t.Assert(panicked, "probe panic should be caught by recover")
+	t.Equal(cb.State(), BreakerState.Open, "panic must re-open breaker instead of sticking HalfOpen")
+
+	// After another cooldown, a fresh probe must be allowed and close the breaker.
+	time.SleepMillis(45)
+	t.Equal(cb.State(), BreakerState.HalfOpen, "cooldown reaches HalfOpen again")
+	match cb.Call(() => { .Ok(7) }) {
+		.Ok(v) => t.Equal(v, 7)
+		.Err(e) => t.Fail("fresh probe should succeed after panic reset: " + e.ToString())
+	}
+	t.Equal(cb.State(), BreakerState.Closed, "breaker recovered to Closed")
+}

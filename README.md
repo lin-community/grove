@@ -60,14 +60,14 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.cron` | Thin pure-Lin cron expression parser, deterministic next-run evaluator, and explicit-whitelist `Scheduler` (`Parse`, `ParseWithOffset`, `NextAfter`, `NextN`, `MatchesAt`, `NewScheduler`) backed by `lin-community/cron` |
 | `grove.schema` | Thin pure-Lin JSON Schema Draft 2020-12 compiler, strict validator, and RFC 6901 pointer resolver (`Compile`, `Validate`, `ValidateJson`, `ValidateText`, `ResolvePointer`) backed by `lin-community/json-schema` |
 
-Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
+Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.kv`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
 ## What's New in 0.3.0
 
 - **Structured logging (`grove.log`)**: zero-external-dependency `Logger` with `Level` (`Trace`/`Debug`/`Info`/`Warn`/`Error`, `Parse`/`Name`/`Rank`), variadic `...Field` helpers (`Str`/`Int`/`Float`/`Bool`/`Err`), `LogOptions` (`Default`/`Json`, `color`, `utc`/`offsetSec`, `maxRecordBytes` default 64 KiB), immutable `With`/`WithFields`/`WithLevel`, `LogFields`, and gated global shortcuts. Pretty output renders a dark-gray compact `HH:MM:SS.mmm` timestamp, a fixed 5-byte semantic badge (`TRACE` gray / `DEBUG` cyan / `INFO` green / `WARN` yellow / `ERROR` bold red), escaped single-line message, and soft-colored `key=value` fields; `NO_COLOR=1` or `color=false` degrades to plain text with identical column alignment. JSON mode emits strict single-line NDJSON: key dedup (last value wins, reserved `time`/`level`/`msg` moved under `field.*`), `NaN`/`±Inf` → `null`, control-byte escaping, UTF-8-safe `maxRecordBytes` truncation, and whole-record writes under a lock so concurrent coroutines never interleave.
 - **Web framework (`grove.web`)**: built on pure-Lin `router` and the official `std.http.Server` handle. `App`/`Group` route registration (`GET`/`POST`/`PUT`/`PATCH`/`DELETE`), middleware chains, `Context` (`Method`/`Path`/`Param`/`Query`/`Header`/`BodyJson`/`SetHeader`/`Text`/`Html`/`Json`/`JsonRaw`/`Bytes`/`Redirect`/`NoContent`), zero-port `App.Dispatch(TestRequest)`, and real `Start()`/`Serve()` with `RunningServer.Close()` (<500 ms, idempotent). Built-in `RequestIdMiddleware`, `AccessLogMiddleware(logger)`, `SecurityHeadersMiddleware`, strict `CorsMiddleware` (wildcard `*` never combined with `Allow-Credentials`), `BodyLimitMiddleware`, and `RecoveryMiddleware`. Defaults: `exposeInternalErrors=false`, 10 MiB body cap → `413`, static directory serving via `fs.Lstat`/`fs.ReadLink` rejecting traversal/encoded traversal/NUL/backslash/drive colons/symlinks and never listing directories.
 - **HTTP Keep-Alive pool + Lin 0.20 transport (`grove.http`)**: `PoolOptions` (`enabled`, `maxIdlePerHost`, `maxIdleTotal`, `idleTimeoutMs`), `ClientOptions.pool`, `Client.CloseIdleConnections()`, `Client.IdleConnectionCount()`. Pool keys isolate scheme/host/port/TLS verification/custom CA hash/socket timeouts; only known-framing HTTP/1.1 connections are reused (`Connection: close`, HTTP/1.0 without keep-alive, and close-delimited bodies are never pooled); stale-connection retry is limited to one transparent attempt for `GET`/`HEAD`/`OPTIONS`, and `POST`/`PUT`/`PATCH`/`DELETE` are never replayed. Strict `std.json.JsonValue.Parse` rejects duplicate keys, trailing commas, raw control bytes, and trailing garbage — `import yaml` is gone from `src/http`. Transport uses `net.Resolve` + `TcpStream.ConnectWith`, `io.WriteAll`, zero-copy `tcp.Read`, and bracketed IPv6 (`[::1]`).
-- **Image text rendering (`grove.img`)**: zero-dependency 5×7 ASCII bitmap font covering printable `0x20..0x7E` (`MeasureAsciiText`, `Canvas.DrawAsciiText`, `Image.DrawAsciiText`; integer scale clamped `1..16`, SrcOver, clip-safe, non-ASCII → `?`). TrueType/OpenType via `lin-community/font >=0.1.1`: `LoadFont` (bounded by limits, `HAS_FS`), `LoadFontBytes`, `MeasureText`, `Canvas.DrawText`, `Image.DrawText` using smooth per-pixel alpha-coverage anti-aliasing (SrcOver), top-left layout box matching `MeasureText` for exact centering/right alignment, structured errors, and safe clipping. Shape/Canvas hot paths stay at `0 B/op` and `0 allocs/op`.
+- **Removed in 0.5.0**: `grove.img`, `grove.xlsx`, `grove.xml`, and `grove.gm` moved out to their standalone packages (`lin-community/image` + `lin-community/draw2d`, `xlsx`, `xml`, `gm`) to keep Grove lean at 26 modules / 16 direct deps. See the migration table at the top of this README.
 - **Dogfood refinements**: `cli.App.RunArgsWithOut` (writer handed to handler) and `Matches.Provided`; `config.IntStrict`/`FloatStrict`/`BoolStrict` (missing → `.Ok(.None)`, invalid/whitespace → `.Err(.InvalidConfig)`); `html` RCDATA parsing for `<title>`/`<textarea>` (entities decoded, markup kept as text); `crypto.HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`/`SigningKey.PublicKeyHex`; `archive.ArchiveFormat.Name`/`ParseFormat`/`ParseArchiveFormat`; `testing.LoopbackServer` (`Start`/`BaseUrl`/`Port`/`RequestCount`/`Close`); `tmpl.Value.FromStrMap`/`FromMap`/`FromList`.
 - **Base hardening**: `grove.archive` embeds a pure-Lin ZIP EOCD/Central-Directory/Local-Header codec (using `gzip` + `std.hash.Crc32` + `core.bits`) and removes the `lin-community/zip` dependency; `PackDir` uses `fs.Lstat`/`fs.ReadLink` to reject real file/directory symlinks and symlinked roots with `.Unsupported`. `grove.config` JSON uses strict `std.json`. `grove.http` strict JSON replaces the old YAML bridge.
 - **Benchmark lock**: nine test-only `@Bench` suites (`img`, `html`, `tmpl`, `crypto`, `archive`, `cli`, `log`, `http`, `web`) — see [Performance Baselines](#performance-baselines).
@@ -81,7 +81,7 @@ Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` requir
   - `grove.crypto`: `HashPassword`/`VerifyPassword` (PBKDF2-HMAC-SHA256 `>=10k` iters), `Base64*` thin wrappers, algorithm-locked `JwtSignHs256`/`JwtVerifyHs256`/`JwtSignEdDsa`/`JwtVerifyEdDsa`.
   - `grove.datetime`: RFC 9110 `DateTime.FormatHttpDate`/`ParseHttpDate`, `FormatDurationHuman`.
   - `grove.cli`: `TreeNode`/`RenderTree` (`NO_COLOR` aware), `CompletionShell`/`GenerateCompletion`.
-- **Previously in 0.3.2**: strict `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`, weak `ETag`/`304`, single-byte `Range` `206`/`416`, zero-glue `AppendSseEvent`, pre-allocated `ReadFileBounded`, byte-cursor `ParseSseStream`, and call-local glyph raster cache in `grove.img`.
+- **Previously in 0.3.2**: strict `ParamIntStrict`/`QueryIntStrict`/`QueryIntOr`/`QueryBoolOr`, weak `ETag`/`304`, single-byte `Range` `206`/`416`, zero-glue `AppendSseEvent`, pre-allocated `ReadFileBounded`, and byte-cursor `ParseSseStream`.
 
 ```lin
 import grove.err
@@ -98,18 +98,15 @@ pub fun Main() -> I64 ! err.GroveError {
 ```
 
 ```lin
+import grove.cron
 import grove.err
-import grove.img
+import grove.schema
 
 pub fun Main() -> I64 ! err.GroveError {
-	var c = try img.Canvas.New(256, 160, img.Color.Black())
-	c.FillLinearGradient(0, 0, 256, 160, img.Color.Rgb(30, 50, 120), img.Color.Rgb(220, 120, 40), true)
-	c.FillRoundedRect(24, 24, 208, 112, 20, img.Color.Rgba(20, 24, 32, 210))
-	c.DrawLineAA(32.0, 128.0, 224.0, 32.0, img.Color.Rgb(255, 190, 60))
-	c.DrawAsciiText(40, 64, "GROVE 0.2", 2, img.Color.White())
-	let out = try c.IntoImage()
-	try out.Save("canvas.png")
-	Println("saved canvas.png")
+	let nextRun = try cron.NextAfter("*/15 * * * *", 1_700_000_000)
+	let compiled = try schema.Compile("{\"type\":\"object\",\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"}}}")
+	let res = try schema.ValidateJson(compiled, "{\"name\":\"grove\"}")
+	Println("next=" + nextRun.ToString() + " valid=" + res.valid.ToString())
 	.Ok(0)
 }
 ```
@@ -228,24 +225,25 @@ pub fun Main() -> I64 {
 }
 ```
 
-### Image + Datetime + HTML + Template
+### Cron + Schema + Datetime + HTML + Template
 
 ```lin
+import grove.cron
 import grove.datetime
 import grove.html
-import grove.img
+import grove.schema
 import grove.tmpl
 
 pub fun Main() -> I64 {
-	let im = match img.Image.New(64, 64, img.Color.White()) {
-		.Ok(v) => v.FillRect(8, 8, 48, 48, img.Color.Red()).DrawCircle(32, 32, 20, img.Color.Blue()).DrawAsciiText(10, 24, "G", 3, img.Color.White())
+	let nextTs = match cron.NextAfter("0 9 * * *", 1_700_000_000) {
+		.Ok(ts) => ts
 		.Err(e) => {
 			Println(e.ToString())
 			return 1
 		}
 	}
-	match im.Save("out.png") {
-		.Ok(_) => .()
+	match schema.ValidateText("{\"type\":\"object\",\"required\":[\"ok\"]}", "{\"ok\":true}") {
+		.Ok(res) => Println("schema valid=" + res.valid.ToString() + " next=" + nextTs.ToString())
 		.Err(e) => Println(e.ToString())
 	}
 	let doc = match html.Parse("<title>Grove</title><ul><li class=\"item\">A</li></ul>") {
@@ -356,7 +354,6 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 
 ## Known Limitations
 
-- **`grove.img` text scope.** `DrawAsciiText` is a single-line 5×7 bitmap font covering printable ASCII `0x20..0x7E` (scale clamped `1..16`; other bytes render as `?`). TrueType/OpenType text via `LoadFont`/`LoadFontBytes`/`MeasureText`/`DrawText` is single-line only (no shaping, kerning, ligatures, bidi, or wrapping) and relies on `lin-community/font >=0.1.1`; missing glyphs advance without panicking. `Canvas.IntoImage` consumes the canvas; use `ToImage` for a non-consuming copy.
 - **HTTP/1.1 scope only.** No HTTP/2, HTTP/3, proxy support, chunked request uploads, or persistent/on-disk cookies. Cookies are opt-in in-memory (`ClientOptions.enableCookies`). Redirects are capped by `maxRedirects`; cross-origin redirects drop `Authorization` and `Cookie`. The Keep-Alive pool reuses only known-framing HTTP/1.1 responses, never `close-delimited` or `Connection: close` connections, and never replays non-idempotent methods. JSON decoding is strict `std.json` (duplicate keys, trailing commas, raw control bytes, and trailing garbage rejected); `grove.http` has no YAML dependency.
 - **`grove.web` scope.** No ORM, session store, OpenAPI generation, HTTP/2, WebSocket, or ACME; responses are fully buffered in memory and capped by `maxBodyBytes` (default 10 MiB → `413`). `SseResponse` emits batch SSE frames (for long-lived streaming, use `std.http.OpenStream` / `TlsStream` + `io.BufReader`). `Static`, `StaticSpa`, and `SendFile` support weak `ETag`/`If-None-Match` (`304`) and single-byte `Range` (`206`/`416`), while multi-range `multipart/byteranges` falls back to `200 OK` per RFC 9110 §14.2. Because `std.http.Response.headers` in Lin `0.20.2` is a single-valued `Map[String, String]` (and rejects CR/LF), the real `std.http.Server` wire path emits only the last `Set-Cookie` header when `SetCookie` is called multiple times (never comma-joined or CRLF-smuggled); `App.Dispatch` preserves every `Set-Cookie` value in `TestResponse.cookies`. Static serving and `StaticSpa` never list directories and reject traversal, encoded traversal, backslashes, NUL/control bytes, drive colons, and symbolic links (including symlinked roots). CORS rejects `allowCredentials=true` combined with `"*"`. Internal errors and panics are hidden unless `exposeInternalErrors=true`. `RunningServer.Close()` closes the official `std.http.Server` handle and joins the accept loop.
 - **`grove.log` scope.** Zero external dependencies; `Pretty` and strict single-line `Json` (NDJSON) only. `Field` is a flat key/value record (raw JSON scalars for `Int`/`Float`/`Bool`), not nested structured values. `maxRecordBytes` (default 64 KiB, must be `> 0`) truncates on a UTF-8 boundary with `...(truncated)`; write failures are ignored because the logging API is non-fallible. Global helpers are gated by `HAS_PROCESS && HAS_THREADS`; use `Logger.NewWithWriter` on restricted targets. `RotatingFileWriter` boxes mutable state in `^RotatingState` with a `Channel[Bool]` write lock and calls `Sync()` → `Close()` → `fs.Rename` on rotation; note **C17 (`#ISSUE-065`)**: on Linux `0.20.2`, `std.fs.File.Sync()` only calls `fflush` (no FFI `fsync`), so power-loss durability is not guaranteed on Linux. No sampling or async sink.
@@ -364,7 +361,6 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 - **`grove.datetime` uses fixed offsets only.** Supported range is `0001-01-01` through `9999-12-31`; there is no IANA timezone database or DST handling. `Offset` is a fixed `-86400..+86400` seconds value.
 - **`grove.config.WithEnv` only overrides existing leaf paths.** Lin `0.20.x` `std.os` still has no `Environ()` enumeration; use `WithEnvKeys` or `WithEnvMap` to inject keys absent from the file. `IntStrict`/`FloatStrict`/`BoolStrict` distinguish missing (`.Ok(.None)`) from invalid (`.Err(.InvalidConfig)`), including whitespace. `LoadFiles` uses default limits. JSON config uses strict `std.json`.
 - **`grove.tmpl` is intentionally small.** Supports `{{ expr }}`, `{% if/elif/else/endif %}`, `{% for x in arr %}` (with optional `else`), `{# comments #}`, `-` whitespace trim, filters (`upper`, `lower`, `trim`, `length`, `default`, `join`, `replace`, `escape`, `safe`), and `loop.index/index0/first/last/length`. It has no template inheritance/include/macros or map iteration.
-- **`grove.img` decode limits.** PNG IHDR dimensions and the decompressed IDAT scanline cap are pre-validated before decoding; JPEG/WebP frame dimensions are parsed from headers and validated before decoding. Encoded input size is always capped by `lim.maxBytes`. (`png 0.1.1` has no `DecodeWithLimit`, so Grove pre-checks IDAT via `gzip.ZlibDecompressWithLimit`.)
 - **`grove.archive` built-in ZIP and symlinks.** Grove reads/writes ZIP EOCD, central directory, and local headers itself (no `zip` dependency), inflating deflate with bounded `gzip.DeflateDecompressWithLimit` plus CRC/size checks and enforcing LFH/CD consistency and budgets. Extraction always rejects symlink entries and rejects `allowSymlinks=true` with `.Unsupported`. `PackDir` now uses `fs.Lstat`/`fs.ReadLink` to reject real file symlinks, directory symlinks, and symlinked source roots with `.Unsupported`. `tar >=0.1.8` and `gzip >=0.2.3` are the registry floors.
 - **`grove.testing` diagnostics.** `Eq` requires `T: Eq` (Lin primitives lack `ToString` trait impls, see `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` with a custom formatter for structs, while primitive values are formatted via dynamic downcasts. `LoopbackServer` is gated by `HAS_NET && HAS_THREADS` and serves `MockRequest`/`MockResponse` over `127.0.0.1:0`.
 - **`grove.crypto` scope.** Ed25519 only; AEAD requires 32-byte keys and uses fresh random nonces (24-byte for XChaCha20-Poly1305, 12-byte for AES-256-GCM). Decryption failures intentionally return a uniform `.InvalidInput` message; PBKDF2 rejects fewer than 10,000 iterations. `HexDecode` is strict (even length, hex digits only, no whitespace trimming).

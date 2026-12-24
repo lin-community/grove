@@ -258,17 +258,27 @@ def CircuitBreaker {
 
 	/// Runs `f` guarded by this breaker, failing fast with `.LimitExceeded` while open.
 	///
-	/// The callback `f` executes strictly outside the internal lock (P8).
+	/// The callback `f` executes strictly outside the internal lock (P8). If `f` panics
+	/// before returning (for example during a `HalfOpen` probe), `defer` calls
+	/// `RecordFailure()` so `halfOpenInFlight` never remains stuck.
 	pub fun Call[T](self, f: () -> T ! err.GroveError) -> T ! err.GroveError {
 		if !self.Allow() {
 			return .Err(err.GroveError.New(.LimitExceeded, "task.circuit_breaker", "circuit breaker is open"))
 		}
+		var settled = false
+		defer {
+			if !settled {
+				self.RecordFailure()
+			}
+		}
 		match f() {
 			.Ok(v) => {
+				settled = true
 				self.RecordSuccess()
 				.Ok(v)
 			}
 			.Err(e) => {
+				settled = true
 				self.RecordFailure()
 				.Err(e)
 			}
