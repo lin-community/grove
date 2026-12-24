@@ -279,7 +279,7 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 			let location = locOpt ?? ""
 			let ref = match url.Parse(location) {
 				.Ok(u) => u
-				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location header: " + e))
+				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location header: " + e.ToString()))
 			}
 			let nextUrl = currentUrl.Resolve(ref)
 			if nextUrl.scheme != "http" && nextUrl.scheme != "https" {

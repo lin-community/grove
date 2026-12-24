@@ -114,18 +114,17 @@ fun ValidateSubprotocols(list: List[String], op: String) -> Unit ! err.GroveErro
 	.Ok(.())
 }
 
-fun MapWsError(op: String, msg: String) -> err.GroveError {
-	let lower = AsciiLowerWs(msg)
-	if lower.Contains("exceed") || lower.Contains("too large") || lower.Contains("too big") || lower.Contains("limit") {
-		return err.GroveError.New(.LimitExceeded, op, msg)
+fun MapWsError(op: String, e: wscore.WsError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidInput => .InvalidInput
+		.Protocol => .Http
+		.LimitExceeded => .LimitExceeded
+		.Timeout => .Timeout
+		.Closed => .Network
+		.Tls => .Tls
+		.Io => .Io
 	}
-	if lower.Contains("timeout") || lower.Contains("timed out") {
-		return err.GroveError.New(.Timeout, op, msg)
-	}
-	if lower.Contains("tls") || lower.Contains("cert") || lower.Contains("x509") {
-		return err.GroveError.New(.Tls, op, msg)
-	}
-	err.GroveError.New(.Http, op, msg)
+	err.GroveError.New(kind, op, e.message)
 }
 
 /// Validates an incoming HTTP upgrade request against `opts` (Fail-Closed).
@@ -199,7 +198,7 @@ pub fun PreEncodeServerText(text: String) -> List[U8] ! err.GroveError {
 	let out: List[U8] = List[U8].WithCapacity(text.Len() + 10)
 	match wscore.EncodeServerFrameInto(out, .Text, text.Bytes()) {
 		.Ok(_) => .Ok(out)
-		.Err(msg) => .Err(MapWsError("ws.pre_encode_text", msg))
+		.Err(e) => .Err(MapWsError("ws.pre_encode_text", e))
 	}
 }
 
@@ -208,7 +207,7 @@ pub fun PreEncodeServerBinary(payload: Slice[U8]) -> List[U8] ! err.GroveError {
 	let out: List[U8] = List[U8].WithCapacity(payload.Len() + 10)
 	match wscore.EncodeServerFrameInto(out, .Binary, payload) {
 		.Ok(_) => .Ok(out)
-		.Err(msg) => .Err(MapWsError("ws.pre_encode_binary", msg))
+		.Err(e) => .Err(MapWsError("ws.pre_encode_binary", e))
 	}
 }
 
@@ -230,7 +229,7 @@ pub fun AcceptHijacked(conn: http.Conn, req: http.Request, leftover: List[U8], o
 			}
 			.Ok(WsConn{ inner: c; limits: opts.limits })
 		}
-		.Err(msg) => .Err(MapWsError("ws.accept", msg))
+		.Err(e) => .Err(MapWsError("ws.accept", e))
 	}
 }
 
@@ -282,7 +281,7 @@ pub fun Dial(url: String, opts: DialOptions) -> WsConn ! err.GroveError {
 			}
 			.Ok(WsConn{ inner: c; limits: opts.limits })
 		}
-		.Err(msg) => .Err(MapWsError("ws.dial", msg))
+		.Err(e) => .Err(MapWsError("ws.dial", e))
 	}
 }
 
@@ -294,7 +293,7 @@ def WsConn {
 		}
 		match self.inner.SendText(text) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.send_text", msg))
+			.Err(e) => .Err(MapWsError("ws.send_text", e))
 		}
 	}
 
@@ -305,7 +304,7 @@ def WsConn {
 		}
 		match self.inner.SendBinarySlice(payload) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.send_binary", msg))
+			.Err(e) => .Err(MapWsError("ws.send_binary", e))
 		}
 	}
 
@@ -318,7 +317,7 @@ def WsConn {
 	pub fun SendPreEncoded(var self, rawFrame: Slice[U8]) -> Unit ! err.GroveError {
 		match self.inner.SendPreEncoded(rawFrame) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.send_pre_encoded", msg))
+			.Err(e) => .Err(MapWsError("ws.send_pre_encoded", e))
 		}
 	}
 
@@ -326,7 +325,7 @@ def WsConn {
 	pub fun SendPreEncodedBatch(var self, frames: Slice[List[U8]]) -> Unit ! err.GroveError {
 		match self.inner.SendPreEncodedBatch(frames) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.send_pre_encoded_batch", msg))
+			.Err(e) => .Err(MapWsError("ws.send_pre_encoded_batch", e))
 		}
 	}
 
@@ -334,7 +333,7 @@ def WsConn {
 	pub fun Recv(var self) -> wscore.Event ! err.GroveError {
 		match self.inner.ReadEvent() {
 			.Ok(ev) => .Ok(ev)
-			.Err(msg) => .Err(MapWsError("ws.recv", msg))
+			.Err(e) => .Err(MapWsError("ws.recv", e))
 		}
 	}
 
@@ -345,7 +344,7 @@ def WsConn {
 		}
 		match self.inner.SendPing(payload) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.ping", msg))
+			.Err(e) => .Err(MapWsError("ws.ping", e))
 		}
 	}
 
@@ -356,7 +355,7 @@ def WsConn {
 		}
 		match self.inner.SendPong(payload) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.pong", msg))
+			.Err(e) => .Err(MapWsError("ws.pong", e))
 		}
 	}
 
@@ -384,7 +383,7 @@ def WsConn {
 	pub fun Close(var self, code: I64, reason: String) -> Unit ! err.GroveError {
 		match self.inner.Close(code, reason) {
 			.Ok(_) => .Ok(.())
-			.Err(msg) => .Err(MapWsError("ws.close", msg))
+			.Err(e) => .Err(MapWsError("ws.close", e))
 		}
 	}
 

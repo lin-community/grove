@@ -177,26 +177,24 @@ fun ValidateOptions(opts: ExtractOptions) -> Unit ! err.GroveError {
 	.Ok(.())
 }
 
-fun IsLimitMessage(msg: String) -> Bool {
-	let low = AsciiLower(msg)
-	low.Contains("exceeds configured limit") || low.Contains("limit cannot be negative")
+fun MapGzipError(op: String, e: gzip.GzipError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.Io => .Io
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.message)
 }
 
-fun MapGzipError(op: String, msg: String) -> err.GroveError {
-	if IsLimitMessage(msg) { return err.GroveError.New(.LimitExceeded, op, msg) }
-	let low = AsciiLower(msg)
-	if low.Contains("unsupported") {
-		return err.GroveError.New(.Unsupported, op, msg)
+fun MapTarError(op: String, e: tar.TarError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidInput => .InvalidInput
+		.UnsafePath => .InvalidInput
+		.LimitExceeded => .LimitExceeded
+		.Io => .Io
+		_ => .Parse
 	}
-	err.GroveError.New(.Parse, op, msg)
-}
-
-fun MapTarError(op: String, msg: String) -> err.GroveError {
-	let low = AsciiLower(msg)
-	if low.Contains("unsupported") {
-		return err.GroveError.New(.Unsupported, op, msg)
-	}
-	err.GroveError.New(.Parse, op, msg)
+	err.GroveError.New(kind, op, e.message)
 }
 
 /// Validates and normalizes a relative archive path using `/` separators.
@@ -358,7 +356,7 @@ pub fun GzipBytes(data: List[U8]) -> List[U8] {
 fun GunzipInternal(data: List[U8], maxBytes: I64, op: String) -> List[U8] ! err.GroveError {
 	match gzip.GzipDecompressWithLimit(data, maxBytes) {
 		.Ok(bytes) => .Ok(bytes)
-		.Err(msg) => .Err(MapGzipError(op, msg))
+		.Err(e) => .Err(MapGzipError(op, e))
 	}
 }
 

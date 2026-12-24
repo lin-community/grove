@@ -11,6 +11,7 @@ import std.encoding
 import std.hash
 import std.json
 import std.net
+import std.rand
 import std.strings
 import std.time
 import std.tls as stdtls
@@ -109,7 +110,7 @@ fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
 	if opts.baseUrl.Len() > 0 {
 		let base = match url.Parse(opts.baseUrl) {
 			.Ok(u) => u
-			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "invalid baseUrl: " + e))
+			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "invalid baseUrl: " + e.ToString()))
 		}
 		if base.scheme != "http" && base.scheme != "https" {
 			return .Err(err.GroveError.New(.InvalidConfig, "http.client.new", "baseUrl must use http or https"))
@@ -266,7 +267,11 @@ fun IsSafeMultipartField(s: String) -> Bool {
 
 fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) ! String {
 	if parts.Len() == 0 { return .Err("multipart requires at least one part") }
-	var boundary = "----GroveBoundary" + time.NowNanos().ToString()
+	let rawBoundary = match rand.RandomBytes(16) {
+		.Ok(b) => b
+		.Err(e) => return .Err("failed to generate multipart boundary: " + e.ToString())
+	}
+	var boundary = "----GroveBoundary" + encoding.HexEncode(rawBoundary.AsSlice())
 	var boundaryBytes = byteutil.FromStringBytes(boundary)
 	for p in parts {
 		if !IsSafeMultipartField(p.name) || p.name.Len() == 0 {

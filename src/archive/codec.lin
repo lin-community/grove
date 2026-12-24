@@ -20,7 +20,7 @@ fun NormalizeMode(mode: I64, fallback: I64) -> I64 {
 fun DecodeTarEntries(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> List[ArchiveEntry] ! err.GroveError {
 	let decoded = match tar.Decode(archiveBytes) {
 		.Ok(entries) => entries
-		.Err(msg) => return .Err(MapTarError(op, msg))
+		.Err(e) => return .Err(MapTarError(op, e))
 	}
 	if decoded.Len() > opts.maxEntries {
 		return .Err(err.GroveError.New(.LimitExceeded, op, "archive entry count exceeds maxEntries limit of " + opts.maxEntries.ToString()))
@@ -66,7 +66,7 @@ fun DecodeTarEntries(archiveBytes: List[U8], opts: ExtractOptions, op: String) -
 fun ResolveGzEntryPath(archiveBytes: List[U8], fallback: String, op: String) -> String ! err.GroveError {
 	let meta = match gzip.GzipReadHeader(archiveBytes) {
 		.Ok(m) => m
-		.Err(msg) => return .Err(MapGzipError(op, msg))
+		.Err(e) => return .Err(MapGzipError(op, e))
 	}
 	if meta.filename.Len() > 0 { return ValidateRelPath(meta.filename, false) }
 	let fb = if fallback.Len() > 0 { fallback } else { "data" }
@@ -209,7 +209,7 @@ fun PackTar(entries: List[ArchiveEntry], cleanPaths: List[String], op: String) -
 	}
 	match tar.Encode(tarEntries) {
 		.Ok(bytes) => .Ok(bytes)
-		.Err(msg) => .Err(MapTarError(op, msg))
+		.Err(e) => .Err(MapTarError(op, e))
 	}
 }
 

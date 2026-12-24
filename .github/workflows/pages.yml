@@ -43,7 +43,7 @@ jobs:
       - name: Regenerate llms.txt
         run: |
           python3 scripts/build_llms.py
-          ! grep -E '/Users/|/home/' llms.txt
+          ! grep -E '[/]Users[/]|[/]home[/]' llms.txt
 
       - name: Build and verify Pages site
         run: python3 scripts/build_pages.py

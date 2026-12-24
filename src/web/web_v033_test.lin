@@ -107,7 +107,7 @@ fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
 	t.Equal(gzResp.Header("ETag") ?? "", "W/\"abc123\"")
 	match gzip.GzipDecompressWithLimit(gzResp.body, 4096) {
 		.Ok(dec) => t.Equal(String.FromBytes(dec.AsSlice()), "hello grove gzip compression ".Repeat(10))
-		.Err(e) => t.Fail("gzip decompress failed: " + e)
+		.Err(e) => t.Fail("gzip decompress failed: " + e.ToString())
 	}
 	let imgResp = gzApp.Dispatch(TestRequest{ method: "GET"; path: "/img"; headers: gzHdrs })
 	t.Equal(imgResp.Header("Content-Encoding") ?? "", "")

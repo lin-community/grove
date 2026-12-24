@@ -418,11 +418,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 					.Ok(dec) => {
 						finalBody = dec
 					}
-					.Err(msg) => {
-						if byteutil.AsciiLower(msg).Contains("exceed") {
+					.Err(e) => {
+						if e.kind == .LimitExceeded {
 							return .Err(err.GroveError.New(.LimitExceeded, "http.decompress", "decompressed response exceeds maxResponseBytes limit"))
 						}
-						return .Err(err.GroveError.New(.Http, "http.decompress", msg))
+						return .Err(err.GroveError.New(.Http, "http.decompress", e.ToString()))
 					}
 				}
 			}

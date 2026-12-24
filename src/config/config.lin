@@ -427,7 +427,12 @@ fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigVal
 fun ParseTomlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
 	let parsed = match toml.Parse(src) {
 		.Ok(v) => v
-		.Err(msg) => return .Err(ParseError(msg))
+		.Err(e) => {
+			if e.kind == .LimitExceeded {
+				return .Err(err.GroveError.New(.LimitExceeded, "config.parse", e.message))
+			}
+			return .Err(ParseError(e.ToString()))
+		}
 	}
 	TomlToConfigValue(parsed, 0, lim.maxDepth)
 }
@@ -435,7 +440,7 @@ fun ParseTomlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveE
 fun ParseYamlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
 	let parsed = match yaml.Parse(src) {
 		.Ok(v) => v
-		.Err(msg) => return .Err(ParseError(msg))
+		.Err(e) => return .Err(ParseError(e.ToString()))
 	}
 	YamlToConfigValue(parsed, 0, lim.maxDepth)
 }

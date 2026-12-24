@@ -138,7 +138,7 @@ def RequestBuilder {
 fun ParseOrResolveUrl(opts: ClientOptions, rawUrl: String) -> url.Url ! err.GroveError {
 	let parsed = match url.Parse(rawUrl) {
 		.Ok(u) => u
-		.Err(e) => return .Err(err.GroveError.New(.InvalidInput, "http.url", "invalid URL: " + e))
+		.Err(e) => return .Err(err.GroveError.New(.InvalidInput, "http.url", "invalid URL: " + e.ToString()))
 	}
 	var u = parsed
 	if u.scheme.Len() == 0 {
@@ -147,7 +147,7 @@ fun ParseOrResolveUrl(opts: ClientOptions, rawUrl: String) -> url.Url ! err.Grov
 		}
 		let base = match url.Parse(opts.baseUrl) {
 			.Ok(b) => b
-			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.url", "invalid baseUrl: " + e))
+			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.url", "invalid baseUrl: " + e.ToString()))
 		}
 		if base.scheme != "http" && base.scheme != "https" {
 			return .Err(err.GroveError.New(.InvalidConfig, "http.url", "baseUrl must use http or https"))

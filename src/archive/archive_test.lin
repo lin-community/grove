@@ -293,8 +293,8 @@ fun T_PatchZipSymlink(archiveBytes: List[U8], name: String) -> List[U8] {
 fun T_TarEncode(t: ^testing.Test, entries: List[tar.Entry]) -> List[U8] {
 	match tar.Encode(entries) {
 		.Ok(bytes) => bytes
-		.Err(msg) => {
-			t.Fail("tar.Encode failed: " + msg)
+		.Err(e) => {
+			t.Fail("tar.Encode failed: " + e.ToString())
 			let empty: List[U8] = []
 			empty
 		}

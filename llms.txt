@@ -1,4 +1,4 @@
-# grove 0.5.2 — AI Reference (llms.txt)
+# grove 0.6.0 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (26 modules, 16 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -26,8 +26,8 @@
 
 ## Module `grove`
 Grove — Pure-Lin batteries-included high-level toolkit (26 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.5.2`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.5.2`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.6.0`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.6.0`).
 
 ## Module `grove.err`
 Unified error model for all Grove modules.
@@ -763,7 +763,7 @@ Embedded single-file frontend asset table with mount-time MIME/ETag precomputati
 - `pub struct RunningWebView { /* private fields */ }` — Non-blocking launch handle returned by `WebViewApp.StartWith`.
 - `pub fun RunningWebView.Port(self) -> I64` — Returns the ephemeral loopback TCP port bound by the embedded server.
 - `pub fun RunningWebView.BaseUrl(self) -> String` — Returns the loopback base URL (for example `"http://127.0.0.1:54321"`).
-- `pub fun RunningWebView.Close(self)` — Signals SSE shutdown, closes the WebView driver, and gracefully stops the HTTP server (idempotent and thread-safe).
+- `pub fun RunningWebView.Close(self)` — Signals SSE shutdown, closes the WebView driver, and gracefully stops the HTTP server.
 - `pub fun WebViewApp.StartWith(self, driver: dyn WebViewDriver) -> Result[RunningWebView,err.GroveError]` — Starts the loopback IPC/SSE/asset server and opens `driver` without blocking teardown.
 - `pub fun WebViewApp.RunWith(self, driver: dyn WebViewDriver) -> Result[Unit,err.GroveError]` — Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
 

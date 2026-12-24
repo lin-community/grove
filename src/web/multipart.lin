@@ -491,7 +491,7 @@ def Context {
 		}
 		let values = match url.ParseForm(self.body) {
 			.Ok(v) => v
-			.Err(msg) => return .Err(MpError(.Parse, "web.form", "invalid form body: " + msg))
+			.Err(e) => return .Err(MpError(.Parse, "web.form", "invalid form body: " + e.ToString()))
 		}
 		let out: Map[String, List[String]] = [:]
 		let keys = values.Keys()

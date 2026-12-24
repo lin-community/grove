@@ -448,6 +448,7 @@ def Logger {
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 let LOG_DEFAULT_LOCK: Mutex[Bool] = Mutex[Bool].New(false)
 
+// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
 unsafe var LOG_DEFAULT: ?Logger = .None
 
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)

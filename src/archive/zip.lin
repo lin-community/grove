@@ -237,7 +237,7 @@ fun ReadZipEntryBounded(archiveBytes: List[U8], entry: ZipCdEntry, maxBytes: I64
 			.Ok(bytes) => {
 				payload = bytes
 			}
-			.Err(msg) => return .Err(MapGzipError(op, msg))
+			.Err(e) => return .Err(MapGzipError(op, e))
 		}
 	} else {
 		return .Err(err.GroveError.New(.Unsupported, op, "zip unsupported compression method: " + ZipMethodName(entry.method)))

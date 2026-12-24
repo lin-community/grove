@@ -45,7 +45,7 @@ fun ParseProxyUrl(raw: String) -> ProxySpec ! err.GroveError {
 	}
 	let u = match url.Parse(trimmed) {
 		.Ok(parsed) => parsed
-		.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "invalid proxyUrl: " + e))
+		.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.proxy", "invalid proxyUrl: " + e.ToString()))
 	}
 	let scheme = byteutil.AsciiLower(u.scheme)
 	if scheme != "http" {

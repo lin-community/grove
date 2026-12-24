@@ -177,7 +177,7 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 			}
 			let ref = match url.Parse(locOpt ?? "") {
 				.Ok(u) => u
-				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location: " + e))
+				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location: " + e.ToString()))
 			}
 			let nextUrl = currentUrl.Resolve(ref)
 			if nextUrl.scheme != "http" && nextUrl.scheme != "https" || nextUrl.host.Len() == 0 {
