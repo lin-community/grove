@@ -99,7 +99,7 @@ fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
 		.Ok(_) => t.Fail("open breaker must reject")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded, "fast-fail kind")
 	}
-	t.Assert(!*called, "callback must not run when Open")
+	t.Assert(!(*called), "callback must not run when Open")
 
 	// Wait past openDurationMs -> HalfOpen -> probe succeeds -> Closed.
 	time.SleepMillis(55)
