@@ -878,7 +878,10 @@ pub fun Main() -> I64 {
       tab.tabIndex = i === index ? 0 : -1;
       tab.setAttribute("aria-selected", String(i === index));
     });
-    if (focus) tabs[index].focus();
+    if (focus) {
+      tabs[index].focus();
+      tabs[index].scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     document.getElementById("recipePanel").setAttribute("aria-labelledby", tabs[index].id);
     recipeModBadge.textContent = recipe.mod;
     recipeApiLink.href = `./api/${recipe.mod}.html`;
@@ -897,12 +900,9 @@ pub fun Main() -> I64 {
   });
   recipeTabs.addEventListener("keydown", event => {
     const n = RECIPES.length;
-    const cols = matchMedia("(max-width: 768px)").matches ? 2 : 5;
     const target = {
       ArrowLeft: (activeRecipe + n - 1) % n,
       ArrowRight: (activeRecipe + 1) % n,
-      ArrowUp: (activeRecipe + n - cols) % n,
-      ArrowDown: (activeRecipe + cols) % n,
       Home: 0,
       End: n - 1
     }[event.key];
