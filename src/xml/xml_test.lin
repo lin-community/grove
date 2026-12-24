@@ -1,0 +1,55 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+
+@Test
+fun TestXmlRoundtripAndLimits(t: ^testing.Test) {
+	let src = "<root attr=\"v\"><item>hello &amp; world</item></root>"
+	let doc = match Parse(src) {
+		.Ok(d) => d
+		.Err(e) => {
+			t.Fail("Parse failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(doc.NodeCount() >= 3, "parsed nodes")
+	match ToXml(doc) {
+		.Ok(out) => {
+			t.Assert(out.Contains("<root attr=\"v\">"))
+			t.Assert(out.Contains("hello &amp; world"))
+		}
+		.Err(e) => t.Fail("ToXml failed: " + e.ToString())
+	}
+
+	// XXE / external entity expansion must be rejected.
+	let xxe = "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><foo>&xxe;</foo>"
+	match Parse(xxe) {
+		.Ok(_) => t.Fail("XXE payload must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+
+	// Depth limit+1 must return .LimitExceeded.
+	let deepLimits = XmlLimits{
+		maxDepth: 2
+		maxBytes: 1024
+		maxNodes: 100
+		maxAttributes: 10
+	}
+	match ParseWith("<a><b><c/></b></a>", deepLimits) {
+		.Ok(_) => t.Fail("depth limit+1 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+
+	// Node count limit must return .LimitExceeded.
+	let nodeLimits = XmlLimits{
+		maxDepth: 16
+		maxBytes: 1024
+		maxNodes: 2
+		maxAttributes: 10
+	}
+	match ParseWith("<a><b>1</b><c>2</c></a>", nodeLimits) {
+		.Ok(_) => t.Fail("node limit must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+}

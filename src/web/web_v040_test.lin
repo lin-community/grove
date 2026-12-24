@@ -1,0 +1,44 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import grove.tls as gtls
+import grove.ws as gws
+import std.http
+import std.testing
+
+@Test
+fun TestWebWsSseAndTlsConfigRegistration(t: ^testing.Test) {
+	var app = App.New()
+	let wsOpts = gws.UpgradeOptions{ allowedOrigins: ["https://app.example.com"]; subprotocols: ["echo"] }
+	app.Ws("/ws", wsOpts, (_ctx: ^Context, _conn: gws.WsConn) => { .Ok(.()) })
+	app.Sse("/events", (_ctx: ^Context, w: ^http.SseWriter) => {
+		_ = w.WriteData("ping")
+		.Ok(.())
+	})
+	let bundle = match gtls.GenerateLocalDevCert(["localhost", "127.0.0.1"], 3) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("GenerateLocalDevCert failed: " + e.ToString())
+			return
+		}
+	}
+	let tlsCfg = match bundle.ToServerConfig(["http/1.1"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ToServerConfig failed: " + e.ToString())
+			return
+		}
+	}
+	app.WithTls(tlsCfg)
+	t.Equal(app.wsRoutes.Len(), 1)
+	t.Equal(app.sseRoutes.Len(), 1)
+	t.Assert(app.tlsConfig != .None, "tlsConfig registered")
+
+	// Normal HTTP routes continue to work via in-memory Dispatch.
+	app.Get("/health", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+	let resp = app.Dispatch(TestRequest{ method: "GET"; path: "/health" })
+	t.Equal(resp.status, 200)
+	t.Equal(resp.Text(), "ok")
+}

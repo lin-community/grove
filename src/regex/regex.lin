@@ -1,0 +1,125 @@
+//! Bounded, linear-time regular expressions for Grove backed by `lin-community/regex`.
+//!
+//! Uses a Thompson NFA / PikeVM engine guaranteed free of catastrophic backtracking.
+
+import grove.err
+import regex as regcore
+
+/// Resource budgets enforced before pattern compilation and input matching.
+pub struct RegexLimits {
+	pub maxPatternBytes: I64 = 4096
+	pub maxInputBytes: I64 = 1_048_576
+}
+
+def RegexLimits {
+	/// Returns default regex limits (`4 KiB` pattern, `1 MiB` input).
+	pub fun Default() -> RegexLimits {
+		RegexLimits{}
+	}
+
+	/// Validates that configured limits are strictly positive.
+	pub fun Validate(self) -> Unit ! err.GroveError {
+		if self.maxPatternBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "regex.limits", "maxPatternBytes must be > 0"))
+		}
+		if self.maxInputBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "regex.limits", "maxInputBytes must be > 0"))
+		}
+		.Ok(.())
+	}
+}
+
+/// Built-in linear-time validation presets.
+pub enum Preset {
+	Email
+	Url
+	Uuid
+	SemVer
+	Ipv4
+}
+
+fun PresetPattern(preset: Preset) -> String {
+	match preset {
+		.Email => "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
+		.Url => "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/.*)?$"
+		.Uuid => "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+		.SemVer => "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+		.Ipv4 => "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$"
+	}
+}
+
+/// Compiled linear-time regular expression with enforced input-size budget.
+pub struct CompiledRegex {
+	inner: regcore.Regex
+	limits: RegexLimits
+}
+
+def CompiledRegex {
+	/// Compiles `pattern` using default `RegexLimits`.
+	pub fun Compile(pattern: String) -> CompiledRegex ! err.GroveError {
+		CompiledRegex.CompileWith(pattern, RegexLimits.Default())
+	}
+
+	/// Compiles `pattern` after enforcing `limits`.
+	pub fun CompileWith(pattern: String, limits: RegexLimits) -> CompiledRegex ! err.GroveError {
+		try limits.Validate()
+		if pattern.Len() > limits.maxPatternBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.compile", "pattern exceeds maxPatternBytes limit"))
+		}
+		match regcore.Compile(pattern) {
+			.Ok(re) => .Ok(CompiledRegex{ inner: re; limits: limits })
+			.Err(e) => .Err(err.GroveError.New(.Parse, "regex.compile", e.ToString()))
+		}
+	}
+
+	/// Returns `true` when `input` matches anywhere against the compiled pattern.
+	pub fun IsMatch(self, input: String) -> Bool ! err.GroveError {
+		if input.Len() > self.limits.maxInputBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.is_match", "input exceeds maxInputBytes limit"))
+		}
+		.Ok(self.inner.IsMatch(input))
+	}
+
+	/// Returns the first match in `input`, or `.None` when absent.
+	pub fun Find(self, input: String) -> ?regcore.Match ! err.GroveError {
+		if input.Len() > self.limits.maxInputBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.find", "input exceeds maxInputBytes limit"))
+		}
+		.Ok(self.inner.Find(input))
+	}
+
+	/// Returns all non-overlapping matches in `input`.
+	pub fun FindAll(self, input: String) -> List[regcore.Match] ! err.GroveError {
+		if input.Len() > self.limits.maxInputBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.find_all", "input exceeds maxInputBytes limit"))
+		}
+		.Ok(self.inner.FindAll(input))
+	}
+
+	/// Replaces every non-overlapping match in `input` with `replacement`.
+	pub fun ReplaceAll(self, input: String, replacement: String) -> String ! err.GroveError {
+		if input.Len() > self.limits.maxInputBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.replace_all", "input exceeds maxInputBytes limit"))
+		}
+		.Ok(self.inner.ReplaceAll(input, replacement))
+	}
+
+	/// Splits `input` around matches of the compiled pattern.
+	pub fun Split(self, input: String) -> List[String] ! err.GroveError {
+		if input.Len() > self.limits.maxInputBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "regex.split", "input exceeds maxInputBytes limit"))
+		}
+		.Ok(self.inner.Split(input))
+	}
+
+	/// Returns the original pattern string.
+	pub fun Pattern(self) -> String {
+		self.inner.Pattern()
+	}
+}
+
+/// Checks whether `input` matches a built-in linear-time validation `preset`.
+pub fun MatchPreset(preset: Preset, input: String) -> Bool ! err.GroveError {
+	let re = try CompiledRegex.Compile(PresetPattern(preset))
+	re.IsMatch(input)
+}

@@ -1,0 +1,85 @@
+//! Safe XML 1.0 parsing and serialization backed by `lin-community/xml`.
+//!
+//! External DTD/ENTITY expansion is unconditionally disabled (XXE-safe).
+
+import grove.err
+import xml as xmlcore
+
+/// Resource limits enforced while parsing XML documents.
+pub struct XmlLimits {
+	pub maxDepth: I64 = 128
+	pub maxBytes: I64 = 16_777_216
+	pub maxNodes: I64 = 200_000
+	pub maxAttributes: I64 = 256
+}
+
+def XmlLimits {
+	/// Returns default safe XML limits.
+	pub fun Default() -> XmlLimits {
+		XmlLimits{}
+	}
+
+	/// Validates that all limits are positive.
+	pub fun Validate(self) -> Unit ! err.GroveError {
+		if self.maxDepth <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xml.limits", "maxDepth must be > 0"))
+		}
+		if self.maxBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xml.limits", "maxBytes must be > 0"))
+		}
+		if self.maxNodes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xml.limits", "maxNodes must be > 0"))
+		}
+		if self.maxAttributes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xml.limits", "maxAttributes must be > 0"))
+		}
+		.Ok(.())
+	}
+}
+
+fun MapXmlError(op: String, e: xmlcore.XmlError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.InvalidLimits => .InvalidConfig
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Parses `input` into a flat-arena `xmlcore.XmlDoc` using default `XmlLimits`.
+///
+/// External entities and DTD expansions are disabled to prevent XXE/billion-laughs attacks.
+pub fun Parse(input: String) -> xmlcore.XmlDoc ! err.GroveError {
+	ParseWith(input, XmlLimits.Default())
+}
+
+/// Parses `input` into a flat-arena `xmlcore.XmlDoc` enforcing `limits`.
+///
+/// External entities and DTD expansions are disabled to prevent XXE/billion-laughs attacks.
+pub fun ParseWith(input: String, limits: XmlLimits) -> xmlcore.XmlDoc ! err.GroveError {
+	try limits.Validate()
+	if input.Len() > limits.maxBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "xml.parse", "input exceeds maxBytes limit"))
+	}
+	let coreLimits = xmlcore.XmlLimits{
+		maxDepth: limits.maxDepth
+		maxAttributes: limits.maxAttributes
+		maxBytes: limits.maxBytes
+	}
+	let doc = match xmlcore.ParseWith(input, coreLimits) {
+		.Ok(d) => d
+		.Err(e) => return .Err(MapXmlError("xml.parse", e))
+	}
+	if doc.NodeCount() > limits.maxNodes {
+		return .Err(err.GroveError.New(.LimitExceeded, "xml.parse", "document exceeds maxNodes limit"))
+	}
+	.Ok(doc)
+}
+
+/// Serializes `doc` back to strict, properly escaped XML 1.0 text.
+pub fun ToXml(doc: xmlcore.XmlDoc) -> String ! err.GroveError {
+	match xmlcore.ToXml(doc) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapXmlError("xml.to_xml", e))
+	}
+}

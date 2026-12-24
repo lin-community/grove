@@ -12,7 +12,7 @@
       "nav.api": "API Docs",
       "nav.footer": "Footer",
       "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, command-line tools, and image pipelines with 20 pure Lin modules. Import only what you need.",
+      "hero.lead": "Build web services, command-line tools, and image pipelines with 27 pure Lin modules. Import only what you need.",
       "hero.ctaApi": "API reference",
       "hero.copy": "Copy install command",
       "fact.ffi": "Zero FFI",
@@ -84,7 +84,7 @@
       "nav.api": "API 文档",
       "nav.footer": "页脚",
       "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n20 个模块按需导入，独立于编译器发布。",
+      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n27 个模块按需导入，独立于编译器发布。",
       "hero.ctaApi": "查看 API 文档",
       "hero.copy": "复制安装命令",
       "fact.ffi": "零 FFI",
@@ -288,6 +288,55 @@
       en: "Monotonic CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and secure tokens.",
       zh: "基于 OS CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。",
       kw: "id uuid uuidv7 uuidv4 ulid nanoid token csprng monotonic 唯一标识 令牌"
+    },
+    {
+      id: "regex", cat: "cat.media",
+      icon: "M4 7h4m4 0h8M4 12h8m4 0h4M4 17h12",
+      en: "Linear-time Thompson NFA regular expressions with safe budgets and validation presets.",
+      zh: "基于 Thompson NFA 的线性时间正则表达式，内置预算上限与常用校验预设。",
+      kw: "regex regexp nfa pattern match preset email url uuid semver ipv4 正则 匹配"
+    },
+    {
+      id: "ws", cat: "cat.web",
+      icon: "M7 8l-4 4 4 4m10-8 4 4-4 4M14 4l-4 16",
+      en: "Fail-closed RFC 6455 WebSocket client and Hijack upgrade support over std.tls.",
+      zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端与基于 Hijack 的服务端升级。",
+      kw: "ws wss websocket hijack upgrade origin frame ping pong 长连接"
+    },
+    {
+      id: "tls", cat: "cat.sec",
+      icon: "M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-2 10 2 2 4-4",
+      en: "TLS policy, mTLS options, SPKI pinning, hot-reload cert store, ticket cache, and loopback dev certs.",
+      zh: "TLS 策略、mTLS 选项、SPKI 指纹固定、热重载证书库、会话票据缓存与本地回环开发证书。",
+      kw: "tls mtls pinning spki x509 cert hotreload certprovider tlstransport 证书"
+    },
+    {
+      id: "decimal", cat: "cat.core",
+      icon: "M12 2v20m-5-5h10M7 7h10M9 12h6",
+      en: "Financial arbitrary-precision Decimal/BigInt, banker's rounding, and money formatting.",
+      zh: "金融级任意精度 Decimal/BigInt、银行家舍入与货币格式化。",
+      kw: "decimal bigint money round halfeven finance 精度 货币 舍入"
+    },
+    {
+      id: "xml", cat: "cat.media",
+      icon: "M8 4 3 12l5 8m8-16 5 8-5 8",
+      en: "Safe XML 1.0 arena DOM parser and writer with XXE disabled and depth/node budgets.",
+      zh: "禁用 XXE 的安全 XML 1.0 解析与序列化，内置深度/字节/节点预算上限。",
+      kw: "xml dom xxe safe parse serialize 解析 序列化"
+    },
+    {
+      id: "xlsx", cat: "cat.media",
+      icon: "M4 4h16v16H4V4Zm0 5h16M4 14h16M9 4v16",
+      en: "Bounded OOXML .xlsx spreadsheet reader and writer reusing gzip and xml.",
+      zh: "有界安全的 OOXML .xlsx 表格读写，复用 gzip 与 xml（零新传递依赖）。",
+      kw: "xlsx excel spreadsheet ooxml zip bomb read write 表格"
+    },
+    {
+      id: "gm", cat: "cat.sec",
+      icon: "M12 3l8 4v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V7l8-4Z",
+      en: "Pure-Lin SM2/SM3/SM4 facade (OSCCA non-certified software disclaimer) with Zeroize.",
+      zh: "纯 Lin 国密 SM2/SM3/SM4 薄门面（附 OSCCA 合规免责声明）与 Zeroize 擦除。",
+      kw: "gm sm2 sm3 sm4 hmac gcm china crypto oscca 国密"
     }
   ];
 

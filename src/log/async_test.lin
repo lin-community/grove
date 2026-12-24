@@ -1,0 +1,64 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.io
+import std.testing
+
+struct CaptureSink {
+	out: ^List[U8]
+}
+
+def CaptureSink: io.Writer {
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		(*self.out).AppendSlice(data)
+		.Ok(data.Len())
+	}
+}
+
+@Test
+fun TestAsyncRingWriterDropAndFlush(t: ^testing.Test) {
+	let emptyBuf: List[U8] = []
+	let sinkBuf = box emptyBuf
+	let sink = CaptureSink{ out: sinkBuf }
+	var rw = match AsyncRingWriter.New(sink, AsyncRingOptions{ capacity: 2; flushIntervalMs: 10 }) {
+		.Ok(w) => w
+		.Err(e) => {
+			t.Fail("AsyncRingWriter.New failed: " + e.ToString())
+			return
+		}
+	}
+	_ = rw.Write(b"one\n")
+	_ = rw.Write(b"two\n")
+	_ = rw.Write(b"three\n")
+	t.Equal(rw.DroppedCount(), 1)
+	rw.Flush()
+	t.Equal(String.FromBytes((*sinkBuf).AsSlice()), "one\ntwo\n")
+	rw.Close()
+	_ = rw.Write(b"after-close\n")
+	t.Equal(rw.DroppedCount(), 2)
+
+	match AsyncRingWriter.New(sink, AsyncRingOptions{ capacity: 0 }) {
+		.Ok(_) => t.Fail("capacity 0 must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+}
+
+@Test
+fun TestTraceFieldsStrictAscii(t: ^testing.Test) {
+	match TraceFields("4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7") {
+		.Ok(fs) => {
+			t.Equal(fs.Len(), 2)
+			t.Equal(fs[0].key, "trace_id")
+			t.Equal(fs[1].key, "span_id")
+		}
+		.Err(e) => t.Fail("valid TraceFields failed: " + e.ToString())
+	}
+	match TraceFields("bad\ntrace", "00f0") {
+		.Ok(_) => t.Fail("CRLF traceId must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match TraceFields("abc123", "") {
+		.Ok(_) => t.Fail("empty spanId must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+}

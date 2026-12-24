@@ -13,19 +13,19 @@ registry = "https://linlang-dev.github.io/packages"
 [[package]]
 name = "bytes"
 git = "https://github.com/lin-community/bytes.git"
-requested = "version:>=0.3.2"
-rev = "3363d3bf695433a7012b65a64b62cd4d7b365d46"
+requested = "version:>=0.3.3"
+rev = "9c6b24914fc0c3520b07215a9b9ac2ec4ced075b"
 pkg = "lin-community/bytes"
-version = "0.3.2"
+version = "0.3.3"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "crypto"
-git = "https://github.com/lin-community/crypto.git"
-requested = "version:>=0.1.7"
-rev = "5f1a6a02b6092bf16b6902f4acfa83a2fd2bad81"
-pkg = "lin-community/crypto"
-version = "0.1.8"
+name = "decimal"
+git = "https://github.com/lin-community/decimal.git"
+requested = "version:>=0.2.0"
+rev = "840e8620760288dfcc365675f69b61a3be9cf70a"
+pkg = "lin-community/decimal"
+version = "0.2.0"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -47,30 +47,30 @@ version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
+name = "gm"
+git = "https://github.com/lin-community/gm.git"
+requested = "version:>=0.2.0"
+rev = "a84d7b6a50de09fee5c9ca074e792910fca88aa3"
+pkg = "lin-community/gm"
+version = "0.2.0"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
-requested = "version:>=0.2.3"
+requested = "version:>=0.2.4"
 rev = "c016928e7ee37bf350569f92a4c02deaa8ae0642"
 pkg = "lin-community/gzip"
 version = "0.2.4"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "hmac"
-git = "https://github.com/lin-community/hmac.git"
-requested = "version:^0.1.4"
-rev = "cfeeb47dd500e1c1915c25a9e3cb5f30d166cca5"
-pkg = "lin-community/hmac"
-version = "0.1.5"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
 name = "image"
 git = "https://github.com/lin-community/image.git"
-requested = "version:>=0.1.2"
-rev = "eecbbe3767696d20f6df4936a27a5e2d6e788ec5"
+requested = "version:>=0.2.0"
+rev = "dcae9a3411b7a7ffc0ca7fbdccd3f16e5ba76431"
 pkg = "lin-community/image"
-version = "0.1.3"
+version = "0.2.0"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -79,15 +79,6 @@ git = "https://github.com/lin-community/png.git"
 requested = "version:>=0.1.1"
 rev = "95219eb8515c3eb441a55fd5cada7cca20ac9085"
 pkg = "lin-community/png"
-version = "0.1.1"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "pqc"
-git = "https://github.com/lin-community/pqc.git"
-requested = "version:^0.1.1"
-rev = "8440f6ce2d775d2725aae8590311d59e6c9c1f35"
-pkg = "lin-community/pqc"
 version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
@@ -101,12 +92,21 @@ version = "0.1.5"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
+name = "regex"
+git = "https://github.com/lin-community/regex.git"
+requested = "version:>=0.1.1"
+rev = "4b830ad00d0a04015ab16fda53874477dc34599c"
+pkg = "lin-community/regex"
+version = "0.1.1"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
 name = "router"
 git = "https://github.com/lin-community/router.git"
-requested = "version:>=0.1.8"
-rev = "c1b54cb9990bf7bd8e69b7d90bf6b96cbf928aeb"
+requested = "version:>=0.1.9"
+rev = "00782c60f4fe46ceafc962fa840ec861414af1b1"
 pkg = "lin-community/router"
-version = "0.1.8"
+version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -128,15 +128,6 @@ version = "0.1.9"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "tls"
-git = "https://github.com/lin-community/tls.git"
-requested = "version:>=0.2.1"
-rev = "b99d06140bb0c7c33221fdb80a41b2a2c96f2e6f"
-pkg = "lin-community/tls"
-version = "0.2.1"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
 name = "toml"
 git = "https://github.com/lin-community/toml.git"
 requested = "version:>=0.1.5"
@@ -152,6 +143,33 @@ requested = "version:>=0.1.5"
 rev = "9ddf104f06f2da00a5cd184548fbcd7feacc7291"
 pkg = "lin-community/url"
 version = "0.1.5"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "ws"
+git = "https://github.com/lin-community/ws.git"
+requested = "version:>=0.4.0"
+rev = "d497e612bb892aedff31123dede922ef2e698944"
+pkg = "lin-community/ws"
+version = "0.4.0"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "xlsx"
+git = "https://github.com/lin-community/xlsx.git"
+requested = "version:>=0.1.0"
+rev = "e8a0ee89b4e16b158dd1c4d3d10003ba722c1f6d"
+pkg = "lin-community/xlsx"
+version = "0.1.0"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "xml"
+git = "https://github.com/lin-community/xml.git"
+requested = "version:>=0.1.1"
+rev = "003d15543a6de7532fffeab3caafa60a1ac37736"
+pkg = "lin-community/xml"
+version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

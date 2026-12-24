@@ -4,15 +4,15 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.3.3` — **20 modules permanently frozen** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Direct dependencies stay at **16 (+0)**.
+> Status: `0.4.0` — **27 modules / exact 20/20 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`.
 
 ## Installation
 
-Requires Lin `>=0.20.0`; validated with official Lin `0.20.2`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (16 direct dependencies, 18 lock packages including transitive `hmac`/`pqc`; no `lin-community/zip` dependency).
+Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 20/20 direct dependencies; `crypto` & `tls` migrated to `std.crypto`/`std.tls`).
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.3.3"
+"lin-community/grove" = ">=0.4.0"
 ```
 
 ## Modules
@@ -42,6 +42,13 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.task` | Fixed worker pool `MapConcurrent`, lock-free backoff `Retry`, monotonic `TtlCache[V]` (LRU + expiry), and counting `Semaphore` |
 | `grove.desktop` | 100% pure-Lin desktop shell core: fail-closed `Capability`, 256-bit `LaunchToken`, loopback Host/Origin checks, `WebViewDriver` trait, `DesktopApp`, `MockWebViewDriver` |
 | `grove.validate` | Pure Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`, Windows-safe `SanitizeFilename`, `Slugify`, case converters, `MaskEmail`/`MaskPhone`/`MaskSecret` |
+| `grove.regex` | Bounded linear-time Thompson NFA regex (`RegexLimits`, `Preset`, `CompiledRegex`, `MatchPreset`) |
+| `grove.ws` | Fail-closed RFC 6455 WebSocket (`WsLimits`, `DialOptions`, `UpgradeOptions`, `WsConn`, `Dial`, `AcceptHijacked`, `grove.web.App.Ws`) over `std.tls` |
+| `grove.tls` | TLS policy, mTLS (`std.crypto.PrivateKey.ParsePem`), `CertBundle`, `CertProvider`/`TlsTransport` traits, P8 lock-free `HotReloadCertStore`, `SessionTicketCache`, `VerifyPeerPinning`, loopback-only `GenerateLocalDevCert` |
+| `grove.decimal` | Arbitrary-precision `Decimal`/`BigInt` aliases, `ParseDecimal`, `ParseBigInt`, `RoundHalfEven`, `FormatMoney` |
+| `grove.xml` | XXE-safe XML 1.0 parser/writer (`XmlLimits`, `Parse`, `ParseWith`, `ToXml`) |
+| `grove.xlsx` | Bounded OOXML `.xlsx` reader/writer (`XlsxLimits`, `Read`, `ReadWith`, `ReadFile`, `Write`) |
+| `grove.gm` | Thin pure-Lin SM2/SM3/SM4 facade (`Sm3Hash`, `Sm3Hmac`, `Sm4GcmEncrypt`/`Decrypt`, `Sm2KeyGen`/`Sign`/`Verify`, `Zeroize`; **OSCCA non-certified software disclaimer**) |
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.img` `Open`/`Save`/`LoadFont`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 

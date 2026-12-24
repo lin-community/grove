@@ -1,0 +1,90 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+
+@Test
+fun TestDecimalParseRoundHalfEvenAndFormatMoney(t: ^testing.Test) {
+	let a = match ParseDecimal("0.1") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ParseDecimal 0.1 failed: " + e.ToString())
+			return
+		}
+	}
+	let b = match ParseDecimal("0.2") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ParseDecimal 0.2 failed: " + e.ToString())
+			return
+		}
+	}
+	let sum = match a.Add(b) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("Add failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(sum.ToString(), "0.3")
+
+	// Banker's rounding (HalfEven): 2.5 -> 2, 3.5 -> 4, -2.5 -> -2, -3.5 -> -4.
+	let d25 = match ParseDecimal("2.5") {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	let d35 = match ParseDecimal("3.5") {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	let r25 = match RoundHalfEven(d25, 0) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("RoundHalfEven failed: " + e.ToString())
+			return
+		}
+	}
+	let r35 = match RoundHalfEven(d35, 0) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("RoundHalfEven failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(r25.ToString(), "2")
+	t.Equal(r35.ToString(), "4")
+
+	let bigMoney = match ParseDecimal("-1234567.895") {
+		.Ok(v) => v
+		.Err(_) => return
+	}
+	t.Equal(FormatMoney(bigMoney, "$", 2), .Ok("-$1,234,567.90"))
+	t.Equal(FormatMoney(sum, "¥", 2), .Ok("¥0.30"))
+
+	// BigInt parse & invalid syntax.
+	let bi = match ParseBigInt("123456789012345678901234567890") {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("ParseBigInt failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(bi.ToString(), "123456789012345678901234567890")
+
+	match ParseDecimal("12.34.56") {
+		.Ok(_) => t.Fail("malformed decimal must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	match ParseBigInt("not-a-number") {
+		.Ok(_) => t.Fail("malformed bigint must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+	match RoundHalfEven(d25, -1) {
+		.Ok(_) => t.Fail("negative scale must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match FormatMoney(d25, "$", 99) {
+		.Ok(_) => t.Fail("oversized money scale must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+}

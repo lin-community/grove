@@ -1,0 +1,176 @@
+//! Thin pure-Lin facade for Chinese national cryptography algorithms (SM2 / SM3 / SM4)
+//! backed by `lin-community/gm` (0 dependencies, zero `asn1`).
+//!
+//! > **OSCCA / Commercial Cryptography Compliance Disclaimer**:
+//! > This module wraps a pure-Lin software implementation for interoperability, testing,
+//! > and application-layer use. It has **not** undergone OSCCA (State Cryptography
+//! > Administration / 国家密码管理局) commercial cryptography module certification (商密认证).
+//! > Do not represent it as certified hardware/software cryptography for regulated
+//! > deployments without independent formal audit and certification.
+//!
+//! For GM/T 0024 dual-certificate TLCP transport, keep `lin-community/tlcp` standalone
+//! and plug it in through `grove.tls`'s `CertProvider` / `TlsTransport` traits.
+
+import gm as gmcore
+import grove.err
+import std.crypto as stdcrypto
+
+/// Generated SM2 key pair containing both private and public keys.
+pub struct Sm2KeyPair {
+	pub privateKey: gmcore.Sm2PrivateKey
+	pub publicKey: gmcore.Sm2PublicKey
+}
+
+def Sm2KeyPair {
+	/// Best-effort zeroization of the SM2 private key material.
+	pub fun Zeroize(var self) {
+		self.privateKey.Zeroize()
+	}
+}
+
+fun CopySliceToList(s: Slice[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(s.Len())
+	if s.Len() > 0 {
+		out.AppendSlice(s)
+	}
+	out
+}
+
+fun ListToArray32(bs: List[U8]) -> Array[U8, 32] {
+	var out: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 && i < bs.Len() {
+		out[i] = bs[i]
+		i += 1
+	}
+	out
+}
+
+/// Computes the 32-byte SM3 digest of `data` (GM/T 0004-2012).
+pub fun Sm3Hash(data: Slice[U8]) -> Array[U8, 32] {
+	let list = CopySliceToList(data)
+	let digest = gmcore.Sm3Sum(list)
+	ListToArray32(digest)
+}
+
+/// Computes the 32-byte HMAC-SM3 authentication code of `data` under `key`.
+pub fun Sm3Hmac(key: Slice[U8], data: Slice[U8]) -> Array[U8, 32] {
+	let keyList = CopySliceToList(key)
+	defer {
+		stdcrypto.Zeroize(keyList.AsSlice())
+	}
+	let dataList = CopySliceToList(data)
+	let tag = gmcore.HmacSm3(keyList, dataList)
+	ListToArray32(tag)
+}
+
+/// Encrypts `plaintext` using SM4-GCM (16-byte key, 12-byte nonce, 16-byte tag).
+///
+/// Returns `ciphertext || tag`. Sensitive key copies are zeroized before return.
+pub fun Sm4GcmEncrypt(key: Slice[U8], nonce: Slice[U8], aad: Slice[U8], plaintext: Slice[U8]) -> List[U8] ! err.GroveError {
+	if key.Len() != 16 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.sm4_gcm_encrypt", "SM4 key must be 16 bytes"))
+	}
+	if nonce.Len() != 12 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.sm4_gcm_encrypt", "SM4-GCM nonce must be 12 bytes"))
+	}
+	let keyList = CopySliceToList(key)
+	defer {
+		stdcrypto.Zeroize(keyList.AsSlice())
+	}
+	let nonceList = CopySliceToList(nonce)
+	let aadList = CopySliceToList(aad)
+	let ptList = CopySliceToList(plaintext)
+	match gmcore.Sm4GcmSeal(keyList, nonceList, ptList, aadList) {
+		.Ok(ct) => .Ok(ct)
+		.Err(msg) => .Err(err.GroveError.New(.Parse, "gm.sm4_gcm_encrypt", msg))
+	}
+}
+
+/// Authenticates and decrypts `ciphertextAndTag` using SM4-GCM (16-byte key, 12-byte nonce).
+///
+/// Returns `.Err(.Tls)` on authentication/tag mismatch or `.Err(.InvalidInput)` on bad key/nonce length.
+pub fun Sm4GcmDecrypt(key: Slice[U8], nonce: Slice[U8], aad: Slice[U8], ciphertextAndTag: Slice[U8]) -> List[U8] ! err.GroveError {
+	if key.Len() != 16 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.sm4_gcm_decrypt", "SM4 key must be 16 bytes"))
+	}
+	if nonce.Len() != 12 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.sm4_gcm_decrypt", "SM4-GCM nonce must be 12 bytes"))
+	}
+	if ciphertextAndTag.Len() < 16 {
+		return .Err(err.GroveError.New(.Tls, "gm.sm4_gcm_decrypt", "ciphertext shorter than 16-byte GCM tag"))
+	}
+	let keyList = CopySliceToList(key)
+	defer {
+		stdcrypto.Zeroize(keyList.AsSlice())
+	}
+	let nonceList = CopySliceToList(nonce)
+	let aadList = CopySliceToList(aad)
+	let ctList = CopySliceToList(ciphertextAndTag)
+	match gmcore.Sm4GcmOpen(keyList, nonceList, ctList, aadList) {
+		.Ok(pt) => .Ok(pt)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "gm.sm4_gcm_decrypt", msg))
+	}
+}
+
+/// Generates a fresh SM2 elliptic curve key pair (GM/T 0003-2012).
+pub fun Sm2KeyGen() -> Sm2KeyPair ! err.GroveError {
+	let privKey = match gmcore.Sm2PrivateKey.GenerateKey() {
+		.Ok(k) => k
+		.Err(msg) => return .Err(err.GroveError.New(.Internal, "gm.sm2_keygen", msg))
+	}
+	let pubKey = privKey.PublicKey()
+	.Ok(Sm2KeyPair{ privateKey: privKey; publicKey: pubKey })
+}
+
+/// Signs `message` with a 32-byte raw SM2 private key scalar and `userId`, returning a 64-byte raw `(r || s)` signature.
+///
+/// Empty `userId` uses the GM/T 0009 default `"1234567812345678"`.
+pub fun Sm2Sign(privKey: Slice[U8], userId: Slice[U8], message: Slice[U8]) -> List[U8] ! err.GroveError {
+	if privKey.Len() != 32 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.sm2_sign", "SM2 private key must be 32 bytes"))
+	}
+	let privBytes = CopySliceToList(privKey)
+	defer {
+		stdcrypto.Zeroize(privBytes.AsSlice())
+	}
+	var sk = match gmcore.Sm2PrivateKey.FromBytes(privBytes) {
+		.Ok(k) => k
+		.Err(msg) => return .Err(err.GroveError.New(.Parse, "gm.sm2_sign", msg))
+	}
+	defer {
+		sk.Zeroize()
+	}
+	let uid = if userId.Len() == 0 { gmcore.Sm2DefaultUserId() } else { CopySliceToList(userId) }
+	let msgList = CopySliceToList(message)
+	match gmcore.Sm2Sign(sk, uid, msgList) {
+		.Ok(sig) => .Ok(sig.ToRawBytes())
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "gm.sm2_sign", msg))
+	}
+}
+
+/// Verifies a raw 64-byte `(r || s)` or DER-encoded SM2 signature against `pubKey` and `userId`.
+///
+/// Returns `false` for any malformed key, signature, or failed verification.
+pub fun Sm2Verify(pubKey: Slice[U8], userId: Slice[U8], message: Slice[U8], sig: Slice[U8]) -> Bool {
+	let pkBytes = CopySliceToList(pubKey)
+	let pk = match gmcore.Sm2PublicKey.FromBytes(pkBytes) {
+		.Ok(k) => k
+		.Err(_) => return false
+	}
+	let sigBytes = CopySliceToList(sig)
+	let parsedSig = if sigBytes.Len() == 64 {
+		match gmcore.Sm2Signature.FromRawBytes(sigBytes) {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+	} else {
+		match gmcore.Sm2Signature.FromDerBytes(sigBytes) {
+			.Ok(s) => s
+			.Err(_) => return false
+		}
+	}
+	let uid = if userId.Len() == 0 { gmcore.Sm2DefaultUserId() } else { CopySliceToList(userId) }
+	let msgList = CopySliceToList(message)
+	gmcore.Sm2Verify(pk, uid, msgList, parsedSig)
+}

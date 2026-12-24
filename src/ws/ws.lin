@@ -1,0 +1,303 @@
+//! Safe, bounded single-connection WebSocket facade backed by `lin-community/ws` (`std.tls`).
+//!
+//! Rooms, PubSub, and long-polling fallbacks remain in `engine-io` / `socket-io`.
+
+@file:When(BuildTarget.HAS_NET)
+
+import grove.err
+import grove.tls
+import std.http
+import std.strings
+import ws as wscore
+
+/// Resource limits enforced on WebSocket frames, messages, and handshakes.
+pub struct WsLimits {
+	pub maxFrameBytes: I64 = 1_048_576
+	pub maxMessageBytes: I64 = 4_194_304
+	pub handshakeTimeoutMs: I64 = 10_000
+}
+
+def WsLimits {
+	/// Returns default safe WebSocket limits (`1 MiB` frame, `4 MiB` message, `10 s` handshake).
+	pub fun Default() -> WsLimits {
+		WsLimits{}
+	}
+
+	/// Validates that all limits are positive.
+	pub fun Validate(self) -> Unit ! err.GroveError {
+		if self.maxFrameBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "maxFrameBytes must be > 0"))
+		}
+		if self.maxMessageBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "maxMessageBytes must be > 0"))
+		}
+		if self.handshakeTimeoutMs <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ws.limits", "handshakeTimeoutMs must be > 0"))
+		}
+		.Ok(.())
+	}
+}
+
+/// Client dialing options for `grove.ws.Dial`.
+pub struct DialOptions {
+	pub subprotocols: List[String] = []
+	pub headers: Map[String, String] = [:]
+	pub tlsPolicy: ?tls.TlsPolicy = .None
+	pub limits: WsLimits = WsLimits{}
+}
+
+/// Server-side WebSocket upgrade policy (Fail-Closed by default).
+///
+/// Empty `allowedOrigins` rejects all browser upgrades with `.Http`.
+/// CR/LF/NUL bytes in `Origin` or `Sec-WebSocket-Protocol` are rejected immediately.
+pub struct UpgradeOptions {
+	pub allowedOrigins: List[String] = []
+	pub allowMissingOrigin: Bool = false
+	pub subprotocols: List[String] = []
+	pub limits: WsLimits = WsLimits{}
+}
+
+/// A live single-connection WebSocket handle (client or server).
+pub struct WsConn {
+	inner: wscore.Conn
+	limits: WsLimits
+}
+
+fun HasCrlfOrNul(s: String) -> Bool {
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b == b'\r' || b == b'\n' || b == 0u8 { return true }
+		i += 1
+	}
+	false
+}
+
+fun AsciiLowerWs(s: String) -> String {
+	let sb = StringBuilder.WithCapacity(s.Len())
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
+	let target = AsciiLowerWs(name)
+	for k, v in headers {
+		if AsciiLowerWs(k) == target { return .Some(v) }
+	}
+	.None
+}
+
+fun ValidateSubprotocols(list: List[String], op: String) -> Unit ! err.GroveError {
+	for p in list {
+		if p.Len() == 0 || HasCrlfOrNul(p) {
+			return .Err(err.GroveError.New(.InvalidInput, op, "invalid subprotocol (empty or CR/LF/NUL)"))
+		}
+	}
+	.Ok(.())
+}
+
+fun MapWsError(op: String, msg: String) -> err.GroveError {
+	let lower = AsciiLowerWs(msg)
+	if lower.Contains("exceed") || lower.Contains("too large") || lower.Contains("too big") || lower.Contains("limit") {
+		return err.GroveError.New(.LimitExceeded, op, msg)
+	}
+	if lower.Contains("timeout") || lower.Contains("timed out") {
+		return err.GroveError.New(.Timeout, op, msg)
+	}
+	if lower.Contains("tls") || lower.Contains("cert") || lower.Contains("x509") {
+		return err.GroveError.New(.Tls, op, msg)
+	}
+	err.GroveError.New(.Http, op, msg)
+}
+
+/// Validates an incoming HTTP upgrade request against `opts` (Fail-Closed).
+///
+/// Returns the negotiated subprotocol (or `""` when none), `.Err(.Http)` on
+/// missing/disallowed `Origin`, or `.Err(.InvalidInput)` on CR/LF/NUL injection.
+pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> String ! err.GroveError {
+	try opts.limits.Validate()
+	try ValidateSubprotocols(opts.subprotocols, "ws.upgrade")
+	if opts.allowedOrigins.Len() == 0 && !opts.allowMissingOrigin {
+		return .Err(err.GroveError.New(.Http, "ws.upgrade", "no allowedOrigins configured (fail-closed)"))
+	}
+	for k, v in req.headers {
+		if HasCrlfOrNul(k) || HasCrlfOrNul(v) {
+			return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in upgrade header"))
+		}
+	}
+	match HeaderGetCI(req.headers, "Origin") {
+		.None => {
+			if !opts.allowMissingOrigin {
+				return .Err(err.GroveError.New(.Http, "ws.upgrade", "missing Origin header rejected"))
+			}
+		}
+		.Some(origin) => {
+			if opts.allowedOrigins.Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "ws.upgrade", "Origin not allowed (empty allowlist)"))
+			}
+			let norm = AsciiLowerWs(origin.Trim())
+			var ok = false
+			for allowed in opts.allowedOrigins {
+				if HasCrlfOrNul(allowed) {
+					return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in allowedOrigins"))
+				}
+				if norm == AsciiLowerWs(allowed.Trim()) {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				return .Err(err.GroveError.New(.Http, "ws.upgrade", "disallowed Origin: " + origin))
+			}
+		}
+	}
+	var negotiated = ""
+	match HeaderGetCI(req.headers, "Sec-WebSocket-Protocol") {
+		.Some(clientProtoHdr) => {
+			if HasCrlfOrNul(clientProtoHdr) {
+				return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in Sec-WebSocket-Protocol"))
+			}
+			let clientProtos = clientProtoHdr.Split(",")
+			for srvProto in opts.subprotocols {
+				for cp in clientProtos {
+					if cp.Trim() == srvProto {
+						negotiated = srvProto
+						break
+					}
+				}
+				if negotiated.Len() > 0 { break }
+			}
+		}
+		.None => {}
+	}
+	.Ok(negotiated)
+}
+
+/// Completes a Fail-Closed RFC 6455 upgrade on a `std.http.Conn` returned by `ResponseWriter.Hijack()`.
+pub fun AcceptHijacked(conn: http.Conn, req: http.Request, leftover: List[U8], opts: UpgradeOptions) -> WsConn ! err.GroveError {
+	let subproto = try ValidateUpgradeRequest(req, opts)
+	match wscore.AcceptHijackedWithProtocol(conn, req, leftover, subproto) {
+		.Ok(c0) => {
+			var c = c0
+			c.maxFrameBytes = opts.limits.maxFrameBytes
+			c.SetReadTimeoutMs(opts.limits.handshakeTimeoutMs)
+			c.SetWriteTimeoutMs(opts.limits.handshakeTimeoutMs)
+			.Ok(WsConn{ inner: c; limits: opts.limits })
+		}
+		.Err(msg) => .Err(MapWsError("ws.accept", msg))
+	}
+}
+
+/// Dials a `ws://` or `wss://` endpoint (`wss://` delegates directly to `std.tls`).
+pub fun Dial(url: String, opts: DialOptions) -> WsConn ! err.GroveError {
+	try opts.limits.Validate()
+	if url.Len() == 0 || HasCrlfOrNul(url) {
+		return .Err(err.GroveError.New(.InvalidInput, "ws.dial", "invalid WebSocket URL"))
+	}
+	try ValidateSubprotocols(opts.subprotocols, "ws.dial")
+	for k, v in opts.headers {
+		if HasCrlfOrNul(k) || HasCrlfOrNul(v) {
+			return .Err(err.GroveError.New(.InvalidInput, "ws.dial", "CRLF/NUL rejected in dial header"))
+		}
+	}
+	let subproto = if opts.subprotocols.Len() > 0 { opts.subprotocols[0] } else { "" }
+	var rootCaPem = ""
+	var insecureSkip = false
+	if let .Some(policy) = opts.tlsPolicy {
+		if policy.strict && policy.insecureSkipVerify {
+			return .Err(err.GroveError.New(.Tls, "ws.dial", "strict TLS policy forbids insecureSkipVerify"))
+		}
+		rootCaPem = policy.customRootCasPem
+		insecureSkip = policy.insecureSkipVerify
+	}
+	let res = if opts.headers.Len() > 0 && opts.tlsPolicy == .None {
+		wscore.ConnectWithHeaders(url, subproto, opts.headers)
+	} else {
+		let cOpts = wscore.ConnectOptions{
+			subprotocol: subproto
+			rootCaPem: rootCaPem
+			insecureSkipVerify: insecureSkip
+			readTimeoutMs: opts.limits.handshakeTimeoutMs
+			writeTimeoutMs: opts.limits.handshakeTimeoutMs
+		}
+		wscore.ConnectWithOptions(url, cOpts)
+	}
+	match res {
+		.Ok(c0) => {
+			var c = c0
+			c.maxFrameBytes = opts.limits.maxFrameBytes
+			.Ok(WsConn{ inner: c; limits: opts.limits })
+		}
+		.Err(msg) => .Err(MapWsError("ws.dial", msg))
+	}
+}
+
+def WsConn {
+	/// Sends a UTF-8 text message, rejecting payloads larger than `limits.maxMessageBytes`.
+	pub fun SendText(var self, text: String) -> Unit ! err.GroveError {
+		if text.Len() > self.limits.maxMessageBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "ws.send_text", "message exceeds maxMessageBytes limit"))
+		}
+		match self.inner.SendText(text) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.send_text", msg))
+		}
+	}
+
+	/// Sends a binary message, rejecting payloads larger than `limits.maxMessageBytes`.
+	pub fun SendBinary(var self, data: List[U8]) -> Unit ! err.GroveError {
+		if data.Len() > self.limits.maxMessageBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "ws.send_binary", "message exceeds maxMessageBytes limit"))
+		}
+		match self.inner.SendBinary(data) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.send_binary", msg))
+		}
+	}
+
+	/// Receives the next assembled WebSocket event (text, binary, ping, pong, or close).
+	pub fun Recv(var self) -> wscore.Event ! err.GroveError {
+		match self.inner.ReadEvent() {
+			.Ok(ev) => .Ok(ev)
+			.Err(msg) => .Err(MapWsError("ws.recv", msg))
+		}
+	}
+
+	/// Sends a Ping control frame (RFC 6455 limits control payloads to 125 bytes).
+	pub fun Ping(var self, payload: List[U8]) -> Unit ! err.GroveError {
+		if payload.Len() > 125 {
+			return .Err(err.GroveError.New(.LimitExceeded, "ws.ping", "ping payload exceeds 125-byte RFC 6455 limit"))
+		}
+		match self.inner.SendPing(payload) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.ping", msg))
+		}
+	}
+
+	/// Sends a graceful Close frame and shuts down the underlying transport.
+	pub fun Close(var self, code: I64, reason: String) -> Unit ! err.GroveError {
+		match self.inner.Close(code, reason) {
+			.Ok(_) => .Ok(.())
+			.Err(msg) => .Err(MapWsError("ws.close", msg))
+		}
+	}
+
+	/// Returns the negotiated HTTP upgrade headers.
+	pub fun Headers(self) -> Map[String, String] {
+		self.inner.Headers()
+	}
+
+	/// Returns whether this connection has been closed.
+	pub fun IsClosed(self) -> Bool {
+		self.inner.IsClosed()
+	}
+}

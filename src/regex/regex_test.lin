@@ -1,0 +1,84 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+
+@Test
+fun TestCompiledRegexOpsAndLimits(t: ^testing.Test) {
+	let re = match CompiledRegex.Compile("[a-z]+-[0-9]+") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("Compile failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(re.IsMatch("item-42"), .Ok(true))
+	t.Equal(re.IsMatch("no match"), .Ok(false))
+	match re.Find("abc item-42 def") {
+		.Ok(.Some(m)) => t.Equal(m.text, "item-42")
+		_ => t.Fail("expected Find match")
+	}
+	match re.FindAll("a-1 b-22 c-333") {
+		.Ok(ms) => t.Equal(ms.Len(), 3)
+		.Err(e) => t.Fail("FindAll failed: " + e.ToString())
+	}
+	t.Equal(re.ReplaceAll("a-1 and b-2", "X"), .Ok("X and X"))
+	match re.Split("one,a-1,two,b-2,three") {
+		.Ok(parts) => t.Equal(parts.Len(), 3)
+		.Err(e) => t.Fail("Split failed: " + e.ToString())
+	}
+
+	// Syntax error maps to .Parse.
+	match CompiledRegex.Compile("[unclosed") {
+		.Ok(_) => t.Fail("invalid pattern must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
+	}
+
+	// Budget enforcement maps to .LimitExceeded.
+	let tight = RegexLimits{ maxPatternBytes: 4; maxInputBytes: 8 }
+	match CompiledRegex.CompileWith("[a-z]+", tight) {
+		.Ok(_) => t.Fail("oversized pattern must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	let small = match CompiledRegex.CompileWith("a+", tight) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("unexpected compile err: " + e.ToString())
+			return
+		}
+	}
+	match small.IsMatch("aaaaaaaaa") {
+		.Ok(_) => t.Fail("oversized input must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+}
+
+@Test
+fun TestMatchPresetsAndLinearTimeBacktracking(t: ^testing.Test) {
+	t.Equal(MatchPreset(.Email, "alice@example.com"), .Ok(true))
+	t.Equal(MatchPreset(.Email, "not-an-email"), .Ok(false))
+	t.Equal(MatchPreset(.Url, "https://example.com:8443/path"), .Ok(true))
+	t.Equal(MatchPreset(.Url, "ftp://example.com"), .Ok(false))
+	t.Equal(MatchPreset(.Uuid, "550e8400-e29b-41d4-a716-446655440000"), .Ok(true))
+	t.Equal(MatchPreset(.Uuid, "550e8400-invalid"), .Ok(false))
+	t.Equal(MatchPreset(.SemVer, "0.4.0-rc.1+build.42"), .Ok(true))
+	t.Equal(MatchPreset(.SemVer, "01.2.3"), .Ok(false))
+	t.Equal(MatchPreset(.Ipv4, "192.168.1.1"), .Ok(true))
+	t.Equal(MatchPreset(.Ipv4, "999.168.1.1"), .Ok(false))
+
+	// Pathological backtracking input must finish instantaneously under Thompson NFA.
+	let evil = match CompiledRegex.Compile("(a+)+b") {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("evil compile failed: " + e.ToString())
+			return
+		}
+	}
+	let sb = StringBuilder.WithCapacity(64)
+	var i: I64 = 0
+	for i < 40 {
+		sb.AppendByte(b'a')
+		i += 1
+	}
+	t.Equal(evil.IsMatch(sb.Build()), .Ok(false))
+}

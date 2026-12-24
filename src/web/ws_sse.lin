@@ -1,0 +1,131 @@
+//! Native WebSocket (`ResponseWriter.Hijack`) and streaming SSE (`ResponseWriter.BeginSse`)
+//! route integration for `grove.web` (`Lin 0.21.0`).
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import grove.err
+import grove.ws as gws
+import router
+import std.http
+import std.tls as stdtls
+
+/// Handler signature for streaming Server-Sent Events routes (`App.Sse`).
+pub type SseStreamHandler = (^Context, ^http.SseWriter) -> Unit ! err.GroveError
+
+/// Handler signature for upgraded WebSocket routes (`App.Ws`).
+pub type WsHandler = (^Context, gws.WsConn) -> Unit ! err.GroveError
+
+struct WsRoute {
+	pattern: String
+	opts: gws.UpgradeOptions
+	handler: WsHandler
+}
+
+struct SseRoute {
+	pattern: String
+	handler: SseStreamHandler
+}
+
+fun MatchWsRoute(routes: List[WsRoute], path: String) -> ?WsRoute {
+	let clean = router.CleanPath(path)
+	for rt in routes {
+		if router.CleanPath(rt.pattern) == clean { return .Some(rt) }
+	}
+	.None
+}
+
+fun MatchSseRoute(routes: List[SseRoute], path: String) -> ?SseRoute {
+	let clean = router.CleanPath(path)
+	for rt in routes {
+		if router.CleanPath(rt.pattern) == clean { return .Some(rt) }
+	}
+	.None
+}
+
+fun BuildContextFromHttpReq(req: http.Request, maxBodyBytes: I64) -> ^Context {
+	var rawPath = req.path
+	var rawQuery = ""
+	if let .Some(q) = req.path.IndexOf("?") {
+		rawPath = req.path.Slice(0, q)
+		rawQuery = req.path.Slice(q + 1, req.path.Len())
+	}
+	let emptyParams: Map[String, String] = [:]
+	NewWebContext(WebAsciiUpper(req.method), router.CleanPath(rawPath), rawQuery, emptyParams, req.headers, req.body, maxBodyBytes)
+}
+
+fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List[SseRoute], opts: ServerOptions, req: http.Request, rw: ^http.ResponseWriter) {
+	var pathOnly = req.path
+	if let .Some(q) = req.path.IndexOf("?") {
+		pathOnly = req.path.Slice(0, q)
+	}
+	let method = WebAsciiUpper(req.method)
+	if method == "GET" {
+		if let .Some(wsRt) = MatchWsRoute(wsRoutes, pathOnly) {
+			// Fail-Closed validation BEFORE hijacking the socket.
+			match gws.ValidateUpgradeRequest(req, wsRt.opts) {
+				.Ok(_) => {}
+				.Err(e) => {
+					let status = if e.kind == .InvalidInput { 400 } else { 403 }
+					let resp = http.Response.New(status, WebStatusText(status), WebJsonErrorBody(e.message))
+					_ = rw.WriteResponse(resp)
+					return
+				}
+			}
+			let hijacked = match rw.Hijack() {
+				.Ok(pair) => pair
+				.Err(e) => {
+					let resp = http.Response.New(500, "Internal Server Error", WebJsonErrorBody(e.ToString()))
+					_ = rw.WriteResponse(resp)
+					return
+				}
+			}
+			let wsConn = match gws.AcceptHijacked(hijacked.0, req, hijacked.1, wsRt.opts) {
+				.Ok(c) => c
+				.Err(_) => {
+					var raw = hijacked.0
+					raw.Close()
+					return
+				}
+			}
+			let ctx = BuildContextFromHttpReq(req, opts.maxBodyBytes)
+			let h = wsRt.handler
+			_ = recover { h(ctx, wsConn) }
+			return
+		}
+		if let .Some(sseRt) = MatchSseRoute(sseRoutes, pathOnly) {
+			let sseWriter = match rw.BeginSse() {
+				.Ok(w) => w
+				.Err(e) => {
+					let resp = http.Response.New(500, "Internal Server Error", WebJsonErrorBody(e.ToString()))
+					_ = rw.WriteResponse(resp)
+					return
+				}
+			}
+			let ctx = BuildContextFromHttpReq(req, opts.maxBodyBytes)
+			let boxWriter = box sseWriter
+			let h = sseRt.handler
+			_ = recover { h(ctx, boxWriter) }
+			boxWriter.Close()
+			return
+		}
+	}
+	let resp = r.Dispatch(req)
+	_ = rw.WriteResponse(resp)
+}
+
+def App {
+	/// Configures native TLS 1.3 (`std.http.ServerOptions.tlsConfig`) for `Start()` and `Serve()`.
+	pub fun WithTls(var self, cfg: stdtls.TlsServerConfig) {
+		self.tlsConfig = .Some(cfg)
+	}
+
+	/// Registers a Fail-Closed WebSocket endpoint upgraded via `std.http.ResponseWriter.Hijack()`.
+	pub fun Ws(var self, path: String, opts: gws.UpgradeOptions, handler: WsHandler) {
+		self.wsRoutes.Push(WsRoute{ pattern: path; opts: opts; handler: handler })
+	}
+
+	/// Registers a true streaming Server-Sent Events endpoint via `std.http.ResponseWriter.BeginSse()`.
+	pub fun Sse(var self, path: String, handler: SseStreamHandler) {
+		self.sseRoutes.Push(SseRoute{ pattern: path; handler: handler })
+	}
+}

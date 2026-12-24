@@ -1,14 +1,15 @@
-//! High-level security primitives for Grove.
+//! High-level security primitives for Grove backed by `std.crypto`.
 //!
 //! Provides one-line hashes, HMAC-SHA256 with constant-time verification, OS
 //! CSPRNG keys and random bytes, authenticated encryption with random nonces
 //! (XChaCha20-Poly1305 and AES-256-GCM), HKDF/PBKDF2 key derivation, and Ed25519
-//! signatures. Keys are validated strictly, and decryption failures always return
-//! a uniform vague `InvalidInput` error so callers never leak tag/padding detail.
+//! signatures with strict small-order point rejection. Keys are validated strictly,
+//! and decryption failures always return a uniform vague `InvalidInput` error so
+//! callers never leak tag/padding detail.
 
 import bytes as byteutil
-import crypto
 import grove.err
+import std.crypto as stdcrypto
 import std.encoding
 import std.fs
 import std.hash
@@ -21,6 +22,11 @@ const MAX_RANDOM_BYTES: I64 = 1_048_576
 const HKDF_SHA256_MAX_LENGTH: I64 = 8160
 const PBKDF2_MAX_LENGTH: I64 = 1_048_576
 const PBKDF2_MIN_ITERATIONS: I64 = 10_000
+const XCHACHA_NONCE_SIZE: I64 = 24
+const AES_GCM_NONCE_SIZE: I64 = 12
+const AEAD_TAG_SIZE: I64 = 16
+
+const HEX_LOWER: String = "0123456789abcdef"
 
 fun InvalidInput(op: String, message: String) -> err.GroveError {
 	err.GroveError.New(.InvalidInput, op, message)
@@ -30,12 +36,43 @@ fun DecryptionFailed(op: String) -> err.GroveError {
 	err.GroveError.New(.InvalidInput, op, "decryption failed")
 }
 
-fun EncryptFailure(op: String, cause: String) -> err.GroveError {
-	if cause.Contains("OS CSPRNG") {
-		err.GroveError.New(.Internal, op, "OS CSPRNG failed")
-	} else {
-		err.GroveError.New(.InvalidInput, op, cause)
+fun BytesToHexLower(data: Slice[U8]) -> String {
+	if data.Len() == 0 { return "" }
+	let sb = StringBuilder.WithCapacity(data.Len() * 2)
+	var i: I64 = 0
+	for i < data.Len() {
+		let b = data[i] as I64
+		sb.AppendByte(HEX_LOWER.ByteAt(b >> 4 & 0x0f))
+		sb.AppendByte(HEX_LOWER.ByteAt(b & 0x0f))
+		i += 1
 	}
+	sb.Build()
+}
+
+fun HexNibble(b: U8) -> I64 {
+	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
+	if b >= b'a' && b <= b'f' { return 10 + (b - b'a') as I64 }
+	if b >= b'A' && b <= b'F' { return 10 + (b - b'A') as I64 }
+	-1
+}
+
+fun HexToBytesStrict(hex: String) -> List[U8] ! String {
+	let n = hex.Len()
+	if n == 0 {
+		let empty: List[U8] = []
+		return .Ok(empty)
+	}
+	if n & 1 != 0 { return .Err("hex string must have even length") }
+	let out = List[U8].WithCapacity(n / 2)
+	var i: I64 = 0
+	for i < n {
+		let hi = HexNibble(hex.ByteAt(i))
+		let lo = HexNibble(hex.ByteAt(i + 1))
+		if hi < 0 || lo < 0 { return .Err("invalid hex character") }
+		out.Push((hi << 4 | lo) as U8)
+		i += 2
+	}
+	.Ok(out)
 }
 
 fun RandomBytesWithOp(op: String, n: I64) -> List[U8] ! err.GroveError {
@@ -48,11 +85,96 @@ fun RandomBytesWithOp(op: String, n: I64) -> List[U8] ! err.GroveError {
 	}
 }
 
+fun ReadU32LEFromSlice(data: Slice[U8], off: I64) -> U32 {
+	data[off] as U32 | data[off + 1] as U32 << 8u32 | data[off + 2] as U32 << 16u32 | data[off + 3] as U32 << 24u32
+}
+
+fun WriteU32LEInto(var dst: Array[U8, 32], off: I64, v: U32) {
+	dst[off] = (v & 0xffu32) as U8
+	dst[off + 1] = (v >> 8u32 & 0xffu32) as U8
+	dst[off + 2] = (v >> 16u32 & 0xffu32) as U8
+	dst[off + 3] = (v >> 24u32 & 0xffu32) as U8
+}
+
+fun Rotl32(x: U32, k: U32) -> U32 {
+	x << k | x >> 32u32 - k
+}
+
+fun ChaChaQuarterRound(var s: Array[U32, 16], a: I64, b: I64, c: I64, d: I64) {
+	s[a] = s[a] + s[b]
+	s[d] = Rotl32(s[d] ^ s[a], 16u32)
+	s[c] = s[c] + s[d]
+	s[b] = Rotl32(s[b] ^ s[c], 12u32)
+	s[a] = s[a] + s[b]
+	s[d] = Rotl32(s[d] ^ s[a], 8u32)
+	s[c] = s[c] + s[d]
+	s[b] = Rotl32(s[b] ^ s[c], 7u32)
+}
+
+/// Derives a 32-byte subkey using HChaCha20 (draft-irtf-cfrg-xchacha).
+fun HChaCha20(key32: Slice[U8], nonce16: Slice[U8]) -> Array[U8, 32] {
+	var s: Array[U32, 16] = [0x61707865u32, 0x3320646eu32, 0x79622d32u32, 0x6b206574u32, ReadU32LEFromSlice(key32, 0), ReadU32LEFromSlice(key32, 4), ReadU32LEFromSlice(key32, 8), ReadU32LEFromSlice(key32, 12), ReadU32LEFromSlice(key32, 16), ReadU32LEFromSlice(key32, 20), ReadU32LEFromSlice(key32, 24), ReadU32LEFromSlice(key32, 28), ReadU32LEFromSlice(nonce16, 0), ReadU32LEFromSlice(nonce16, 4), ReadU32LEFromSlice(nonce16, 8), ReadU32LEFromSlice(nonce16, 12)]
+	var r: I64 = 0
+	for r < 10 {
+		ChaChaQuarterRound(var s, 0, 4, 8, 12)
+		ChaChaQuarterRound(var s, 1, 5, 9, 13)
+		ChaChaQuarterRound(var s, 2, 6, 10, 14)
+		ChaChaQuarterRound(var s, 3, 7, 11, 15)
+		ChaChaQuarterRound(var s, 0, 5, 10, 15)
+		ChaChaQuarterRound(var s, 1, 6, 11, 12)
+		ChaChaQuarterRound(var s, 2, 7, 8, 13)
+		ChaChaQuarterRound(var s, 3, 4, 9, 14)
+		r += 1
+	}
+	var out: Array[U8, 32] = Array.Zero()
+	WriteU32LEInto(var out, 0, s[0])
+	WriteU32LEInto(var out, 4, s[1])
+	WriteU32LEInto(var out, 8, s[2])
+	WriteU32LEInto(var out, 12, s[3])
+	WriteU32LEInto(var out, 16, s[12])
+	WriteU32LEInto(var out, 20, s[13])
+	WriteU32LEInto(var out, 24, s[14])
+	WriteU32LEInto(var out, 28, s[15])
+	out
+}
+
+/// Checks if a 32-byte compressed Ed25519 point equals any of the 8 canonical small-order points
+/// (order 1, 2, 4, 8). Used to harden `std.crypto.Ed25519Verify` against torsion/small-order keys.
+fun IsEd25519SmallOrderPoint(pt: Slice[U8]) -> Bool {
+	if pt.Len() != 32 { return true }
+	// 0: (0, 1) -> 01 00...00
+	let p0: Array[U8, 32] = [0x01u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8]
+	// 1: (0, -1) -> ec ff...ff 7f
+	let p1: Array[U8, 32] = [0xecu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0xffu8, 0x7fu8]
+	// 2: (sqrt(-1), 0) -> 00 00...00
+	let p2: Array[U8, 32] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8]
+	// 3: (-sqrt(-1), 0) -> 00 00...00 80
+	let p3: Array[U8, 32] = [0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8, 0x80u8]
+	// 4: order-8 y = c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a
+	let p4: Array[U8, 32] = [0xc7u8, 0x17u8, 0x6au8, 0x70u8, 0x3du8, 0x4du8, 0xd8u8, 0x4fu8, 0xbau8, 0x3cu8, 0x0bu8, 0x76u8, 0x0du8, 0x10u8, 0x67u8, 0x0fu8, 0x2au8, 0x20u8, 0x53u8, 0xfau8, 0x2cu8, 0x39u8, 0xccu8, 0xc6u8, 0x4eu8, 0xc7u8, 0xfdu8, 0x77u8, 0x92u8, 0xacu8, 0x03u8, 0x7au8]
+	// 5: order-8 with sign bit set
+	let p5: Array[U8, 32] = [0xc7u8, 0x17u8, 0x6au8, 0x70u8, 0x3du8, 0x4du8, 0xd8u8, 0x4fu8, 0xbau8, 0x3cu8, 0x0bu8, 0x76u8, 0x0du8, 0x10u8, 0x67u8, 0x0fu8, 0x2au8, 0x20u8, 0x53u8, 0xfau8, 0x2cu8, 0x39u8, 0xccu8, 0xc6u8, 0x4eu8, 0xc7u8, 0xfdu8, 0x77u8, 0x92u8, 0xacu8, 0x03u8, 0xfau8]
+	// 6: order-8 y = 26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05
+	let p6: Array[U8, 32] = [0x26u8, 0xe8u8, 0x95u8, 0x8fu8, 0xc2u8, 0xb2u8, 0x27u8, 0xb0u8, 0x45u8, 0xc3u8, 0xf4u8, 0x89u8, 0xf2u8, 0xefu8, 0x98u8, 0xf0u8, 0xd5u8, 0xdfu8, 0xacu8, 0x05u8, 0xd3u8, 0xc6u8, 0x33u8, 0x39u8, 0xb1u8, 0x38u8, 0x02u8, 0x88u8, 0x6du8, 0x53u8, 0xfcu8, 0x05u8]
+	// 7: order-8 with sign bit set
+	let p7: Array[U8, 32] = [0x26u8, 0xe8u8, 0x95u8, 0x8fu8, 0xc2u8, 0xb2u8, 0x27u8, 0xb0u8, 0x45u8, 0xc3u8, 0xf4u8, 0x89u8, 0xf2u8, 0xefu8, 0x98u8, 0xf0u8, 0xd5u8, 0xdfu8, 0xacu8, 0x05u8, 0xd3u8, 0xc6u8, 0x33u8, 0x39u8, 0xb1u8, 0x38u8, 0x02u8, 0x88u8, 0x6du8, 0x53u8, 0xfcu8, 0x85u8]
+	let m0 = stdcrypto.ConstantTimeEq(pt, p0.AsSlice())
+	let m1 = stdcrypto.ConstantTimeEq(pt, p1.AsSlice())
+	let m2 = stdcrypto.ConstantTimeEq(pt, p2.AsSlice())
+	let m3 = stdcrypto.ConstantTimeEq(pt, p3.AsSlice())
+	let m4 = stdcrypto.ConstantTimeEq(pt, p4.AsSlice())
+	let m5 = stdcrypto.ConstantTimeEq(pt, p5.AsSlice())
+	let m6 = stdcrypto.ConstantTimeEq(pt, p6.AsSlice())
+	let m7 = stdcrypto.ConstantTimeEq(pt, p7.AsSlice())
+	m0 || m1 || m2 || m3 || m4 || m5 || m6 || m7
+}
+
 // --- 1. Hashes ---
 
 /// Returns the lowercase hexadecimal SHA-256 digest of `data`.
 pub fun Sha256Hex(data: List[U8]) -> String {
-	crypto.Sha256Hex(data)
+	let d = stdcrypto.Sha256(data.AsSlice())
+	BytesToHexLower(d.AsSlice())
 }
 
 /// Computes the SHA-256 digest of the file at `path` using a 32 KiB streaming buffer.
@@ -99,29 +221,34 @@ pub fun Sha256File(path: String) -> Array[U8, 32] ! err.GroveError {
 
 /// Returns the lowercase hexadecimal SHA-256 digest of UTF-8 `text`.
 pub fun Sha256Text(text: String) -> String {
-	crypto.Sha256Hex(byteutil.FromStringBytes(text))
+	let d = stdcrypto.Sha256(text.Bytes())
+	BytesToHexLower(d.AsSlice())
 }
 
 /// Returns the lowercase hexadecimal SHA-512 digest of `data`.
 pub fun Sha512Hex(data: List[U8]) -> String {
-	crypto.Sha512Hex(data)
+	let d = stdcrypto.Sha512(data.AsSlice())
+	BytesToHexLower(d.AsSlice())
 }
 
 /// Returns the lowercase hexadecimal SHA-512 digest of UTF-8 `text`.
 pub fun Sha512Text(text: String) -> String {
-	crypto.Sha512Hex(byteutil.FromStringBytes(text))
+	let d = stdcrypto.Sha512(text.Bytes())
+	BytesToHexLower(d.AsSlice())
 }
 
 // --- 2. HMAC-SHA256 ---
 
 /// Computes the lowercase hexadecimal HMAC-SHA256 of `data` with `key`.
 pub fun HmacSha256Hex(key: List[U8], data: List[U8]) -> String {
-	crypto.BytesToHex(crypto.HmacSha256(key, data))
+	let mac = stdcrypto.HmacSha256(key.AsSlice(), data.AsSlice())
+	BytesToHexLower(mac.AsSlice())
 }
 
 /// Computes the lowercase hexadecimal HMAC-SHA256 of UTF-8 `text` with UTF-8 `key`.
 pub fun HmacSha256Text(key: String, text: String) -> String {
-	HmacSha256Hex(byteutil.FromStringBytes(key), byteutil.FromStringBytes(text))
+	let mac = stdcrypto.HmacSha256(key.Bytes(), text.Bytes())
+	BytesToHexLower(mac.AsSlice())
 }
 
 /// Verifies a hexadecimal HMAC-SHA256 tag in constant time.
@@ -129,12 +256,12 @@ pub fun HmacSha256Text(key: String, text: String) -> String {
 /// `expectedHex` is strictly hex-decoded first (upper or lower case accepted);
 /// malformed or odd-length hex returns `false` without comparing.
 pub fun VerifyHmacSha256Hex(key: List[U8], data: List[U8], expectedHex: String) -> Bool {
-	let expected = match crypto.HexToBytes(expectedHex) {
+	let expected = match HexToBytesStrict(expectedHex) {
 		.Ok(bs) => bs
 		.Err(_) => return false
 	}
-	let actual = crypto.HmacSha256(key, data)
-	crypto.ConstantTimeEqual(actual, expected)
+	let actual = stdcrypto.HmacSha256(key.AsSlice(), data.AsSlice())
+	stdcrypto.ConstantTimeEq(actual.AsSlice(), expected.AsSlice())
 }
 
 /// Compares two byte sequences in constant time with respect to their contents.
@@ -169,13 +296,9 @@ pub fun ConstantTimeEqual[T](a: T, b: T) -> Bool where T: ReadSeq[U8] {
 	diff == 0u8
 }
 
-/// Overwrites every byte of `buf` with `0` in place (best-effort secret wiping).
+/// Overwrites every byte of `buf` with `0` in place using `std.crypto.Zeroize`.
 pub fun ZeroizeBytes(var buf: List[U8]) {
-	var i: I64 = 0
-	for i < buf.Len() {
-		buf.Set(i, 0u8)
-		i += 1
-	}
+	stdcrypto.Zeroize(buf.AsSlice())
 }
 
 // --- 3. Randomness and symmetric authenticated encryption ---
@@ -193,7 +316,7 @@ pub fun RandomBytes(n: I64) -> List[U8] ! err.GroveError {
 /// Returns `nBytes * 2` lowercase hexadecimal characters from the OS CSPRNG.
 pub fun RandomHex(nBytes: I64) -> String ! err.GroveError {
 	let bs = try RandomBytesWithOp("crypto.random_hex", nBytes)
-	.Ok(crypto.BytesToHex(bs))
+	.Ok(BytesToHexLower(bs.AsSlice()))
 }
 
 /// Encrypts `plaintext` with XChaCha20-Poly1305 using a fresh random 24-byte nonce.
@@ -203,10 +326,32 @@ pub fun Encrypt(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8]
 	if key32.Len() != KEY_SIZE {
 		return .Err(InvalidInput("crypto.encrypt", "key must be 32 bytes"))
 	}
-	match crypto.XChaCha20Poly1305SealRandom(key32, plaintext, aad) {
-		.Ok(ct) => .Ok(ct)
-		.Err(cause) => .Err(EncryptFailure("crypto.encrypt", cause))
+	let nonce = try RandomBytesWithOp("crypto.encrypt", XCHACHA_NONCE_SIZE)
+	var subkey = HChaCha20(key32.AsSlice(), nonce.AsSlice()[0..16])
+	defer {
+		stdcrypto.Zeroize(subkey.AsSlice())
 	}
+	var shortNonce: Array[U8, 12] = Array.Zero()
+	var i: I64 = 0
+	for i < 8 {
+		shortNonce[4 + i] = nonce[16 + i]
+		i += 1
+	}
+	var cipher = match stdcrypto.ChaCha20Poly1305.New(subkey.AsSlice()) {
+		.Ok(c) => c
+		.Err(e) => return .Err(InvalidInput("crypto.encrypt", e.message))
+	}
+	defer {
+		cipher.Zeroize()
+	}
+	let ctAndTag = match cipher.Seal(shortNonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice()) {
+		.Ok(ct) => ct
+		.Err(e) => return .Err(InvalidInput("crypto.encrypt", e.message))
+	}
+	let out = List[U8].WithCapacity(XCHACHA_NONCE_SIZE + ctAndTag.Len())
+	out.AppendAll(nonce)
+	out.AppendAll(ctAndTag)
+	.Ok(out)
 }
 
 /// Decrypts an XChaCha20-Poly1305 payload produced by `Encrypt`.
@@ -217,7 +362,28 @@ pub fun Decrypt(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> List[U8
 	if key32.Len() != KEY_SIZE {
 		return .Err(InvalidInput("crypto.decrypt", "key must be 32 bytes"))
 	}
-	match crypto.XChaCha20Poly1305OpenRandom(key32, ciphertext, aad) {
+	if ciphertext.Len() < XCHACHA_NONCE_SIZE + AEAD_TAG_SIZE {
+		return .Err(DecryptionFailed("crypto.decrypt"))
+	}
+	let raw = ciphertext.AsSlice()
+	var subkey = HChaCha20(key32.AsSlice(), raw[0..16])
+	defer {
+		stdcrypto.Zeroize(subkey.AsSlice())
+	}
+	var shortNonce: Array[U8, 12] = Array.Zero()
+	var i: I64 = 0
+	for i < 8 {
+		shortNonce[4 + i] = raw[16 + i]
+		i += 1
+	}
+	var cipher = match stdcrypto.ChaCha20Poly1305.New(subkey.AsSlice()) {
+		.Ok(c) => c
+		.Err(_) => return .Err(DecryptionFailed("crypto.decrypt"))
+	}
+	defer {
+		cipher.Zeroize()
+	}
+	match cipher.Open(shortNonce.AsSlice(), raw[XCHACHA_NONCE_SIZE..raw.Len()], aad.AsSlice()) {
 		.Ok(pt) => .Ok(pt)
 		.Err(_) => .Err(DecryptionFailed("crypto.decrypt"))
 	}
@@ -230,10 +396,7 @@ pub fun EncryptText(key32: List[U8], text: String) -> String ! err.GroveError {
 	}
 	let plaintext = byteutil.FromStringBytes(text)
 	let empty: List[U8] = []
-	let ciphertext = match Encrypt(key32, plaintext, empty) {
-		.Ok(ct) => ct
-		.Err(e) => return .Err(e)
-	}
+	let ciphertext = try Encrypt(key32, plaintext, empty)
 	.Ok(encoding.Base64UrlEncode(ciphertext.AsSlice()))
 }
 
@@ -265,10 +428,22 @@ pub fun EncryptAesGcm(key32: List[U8], plaintext: List[U8], aad: List[U8]) -> Li
 	if key32.Len() != KEY_SIZE {
 		return .Err(InvalidInput("crypto.encrypt_aes_gcm", "key must be 32 bytes"))
 	}
-	match crypto.AesGcmSealRandom(key32, plaintext, aad) {
-		.Ok(ct) => .Ok(ct)
-		.Err(cause) => .Err(EncryptFailure("crypto.encrypt_aes_gcm", cause))
+	let nonce = try RandomBytesWithOp("crypto.encrypt_aes_gcm", AES_GCM_NONCE_SIZE)
+	var cipher = match stdcrypto.AesGcm.New256(key32.AsSlice()) {
+		.Ok(c) => c
+		.Err(e) => return .Err(InvalidInput("crypto.encrypt_aes_gcm", e.message))
 	}
+	defer {
+		cipher.Zeroize()
+	}
+	let ctAndTag = match cipher.Seal(nonce.AsSlice(), plaintext.AsSlice(), aad.AsSlice()) {
+		.Ok(ct) => ct
+		.Err(e) => return .Err(InvalidInput("crypto.encrypt_aes_gcm", e.message))
+	}
+	let out = List[U8].WithCapacity(AES_GCM_NONCE_SIZE + ctAndTag.Len())
+	out.AppendAll(nonce)
+	out.AppendAll(ctAndTag)
+	.Ok(out)
 }
 
 /// Decrypts an AES-256-GCM payload produced by `EncryptAesGcm`.
@@ -276,7 +451,18 @@ pub fun DecryptAesGcm(key32: List[U8], ciphertext: List[U8], aad: List[U8]) -> L
 	if key32.Len() != KEY_SIZE {
 		return .Err(InvalidInput("crypto.decrypt_aes_gcm", "key must be 32 bytes"))
 	}
-	match crypto.AesGcmOpenRandom(key32, ciphertext, aad) {
+	if ciphertext.Len() < AES_GCM_NONCE_SIZE + AEAD_TAG_SIZE {
+		return .Err(DecryptionFailed("crypto.decrypt_aes_gcm"))
+	}
+	var cipher = match stdcrypto.AesGcm.New256(key32.AsSlice()) {
+		.Ok(c) => c
+		.Err(_) => return .Err(DecryptionFailed("crypto.decrypt_aes_gcm"))
+	}
+	defer {
+		cipher.Zeroize()
+	}
+	let raw = ciphertext.AsSlice()
+	match cipher.Open(raw[0..AES_GCM_NONCE_SIZE], raw[AES_GCM_NONCE_SIZE..raw.Len()], aad.AsSlice()) {
 		.Ok(pt) => .Ok(pt)
 		.Err(_) => .Err(DecryptionFailed("crypto.decrypt_aes_gcm"))
 	}
@@ -289,8 +475,11 @@ pub fun DeriveKeyHkdf(ikm: List[U8], salt: List[U8], info: String, length: I64) 
 	if length <= 0 || length > HKDF_SHA256_MAX_LENGTH {
 		return .Err(InvalidInput("crypto.derive_key_hkdf", "length must be in 1..8160"))
 	}
-	let infoBytes = byteutil.FromStringBytes(info)
-	match crypto.HkdfSha256(ikm, salt, infoBytes, length) {
+	var prk = stdcrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
+	defer {
+		stdcrypto.Zeroize(prk.AsSlice())
+	}
+	match stdcrypto.HkdfExpandSha256(prk.AsSlice(), info.Bytes(), length) {
 		.Ok(okm) => .Ok(okm)
 		.Err(_) => .Err(InvalidInput("crypto.derive_key_hkdf", "key derivation failed"))
 	}
@@ -306,11 +495,40 @@ pub fun DeriveKeyPbkdf2(password: String, salt: List[U8], iterations: I64, lengt
 	if length <= 0 || length > PBKDF2_MAX_LENGTH {
 		return .Err(InvalidInput("crypto.derive_key_pbkdf2", "length must be in 1..1048576"))
 	}
-	let passwordBytes = byteutil.FromStringBytes(password)
-	match crypto.Pbkdf2HmacSha256(passwordBytes, salt, iterations, length) {
-		.Ok(okm) => .Ok(okm)
-		.Err(_) => .Err(InvalidInput("crypto.derive_key_pbkdf2", "key derivation failed"))
+	let pw = password.Bytes()
+	let saltSlice = salt.AsSlice()
+	let hLen: I64 = 32
+	let blocks = (length + hLen - 1) / hLen
+	let out = List[U8].WithCapacity(length)
+	let saltBlock = List[U8].WithCapacity(saltSlice.Len() + 4)
+	var b: I64 = 1
+	for b <= blocks {
+		saltBlock.Clear()
+		saltBlock.AppendSlice(saltSlice)
+		saltBlock.Push((b >> 24 & 0xff) as U8)
+		saltBlock.Push((b >> 16 & 0xff) as U8)
+		saltBlock.Push((b >> 8 & 0xff) as U8)
+		saltBlock.Push((b & 0xff) as U8)
+		var u = stdcrypto.HmacSha256(pw, saltBlock.AsSlice())
+		var t = u
+		var iter: I64 = 1
+		for iter < iterations {
+			u = stdcrypto.HmacSha256(pw, u.AsSlice())
+			var j: I64 = 0
+			for j < hLen {
+				t[j] = t[j] ^ u[j]
+				j += 1
+			}
+			iter += 1
+		}
+		let remain = length - out.Len()
+		let take = if remain < hLen { remain } else { hLen }
+		out.AppendSlice(t.AsSlice()[0..take])
+		stdcrypto.Zeroize(u.AsSlice())
+		stdcrypto.Zeroize(t.AsSlice())
+		b += 1
 	}
+	.Ok(out)
 }
 
 // --- 5. Ed25519 signatures ---
@@ -323,14 +541,18 @@ pub struct SigningKey {
 
 /// Generates a fresh Ed25519 signing key from the OS CSPRNG.
 pub fun GenerateSigningKey() -> SigningKey ! err.GroveError {
-	let kp = match crypto.Ed25519GenerateKey() {
-		.Ok(k) => k
-		.Err(_) => return .Err(err.GroveError.New(.Internal, "crypto.generate_signing_key", "OS CSPRNG failed"))
+	let seedList = try RandomBytesWithOp("crypto.generate_signing_key", ED25519_SEED_SIZE)
+	var seedArr: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		seedArr[i] = seedList[i]
+		i += 1
 	}
-	let seed = kp.Seed()
-	let publicKey = kp.PublicKey()
-	kp.Zeroize()
-	.Ok(SigningKey{ seed: seed; publicKey: publicKey })
+	let pubArr = stdcrypto.Ed25519PublicKey(seedArr)
+	stdcrypto.Zeroize(seedArr.AsSlice())
+	let publicKey = List[U8].WithCapacity(32)
+	publicKey.AppendSlice(pubArr.AsSlice())
+	.Ok(SigningKey{ seed: seedList; publicKey: publicKey })
 }
 
 /// Signs `message` with a 32-byte Ed25519 `seed`, returning a 64-byte signature.
@@ -338,24 +560,49 @@ pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError {
 	if seed.Len() != ED25519_SEED_SIZE {
 		return .Err(InvalidInput("crypto.sign", "seed must be 32 bytes"))
 	}
-	match crypto.Ed25519Sign(seed, message) {
-		.Ok(sig) => .Ok(sig)
-		.Err(_) => .Err(InvalidInput("crypto.sign", "signing failed"))
+	var seedArr: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		seedArr[i] = seed[i]
+		i += 1
 	}
+	let sigArr = stdcrypto.Ed25519Sign(seedArr, message.AsSlice())
+	stdcrypto.Zeroize(seedArr.AsSlice())
+	let out = List[U8].WithCapacity(64)
+	out.AppendSlice(sigArr.AsSlice())
+	.Ok(out)
 }
 
 /// Verifies a 64-byte Ed25519 `signature` under `publicKey` and `message`.
 ///
-/// Returns `false` for any malformed key/signature length or invalid signature.
+/// Rejects malformed key/signature lengths, small-order public keys or `R` points,
+/// and invalid signatures.
 pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool {
-	crypto.Ed25519Verify(publicKey, message, signature)
+	if publicKey.Len() != 32 || signature.Len() != 64 { return false }
+	let pkSlice = publicKey.AsSlice()
+	let sigSlice = signature.AsSlice()
+	if IsEd25519SmallOrderPoint(pkSlice) { return false }
+	if IsEd25519SmallOrderPoint(sigSlice[0..32]) { return false }
+	var pkArr: Array[U8, 32] = Array.Zero()
+	var i: I64 = 0
+	for i < 32 {
+		pkArr[i] = pkSlice[i]
+		i += 1
+	}
+	var sigArr: Array[U8, 64] = Array.Zero()
+	i = 0
+	for i < 64 {
+		sigArr[i] = sigSlice[i]
+		i += 1
+	}
+	stdcrypto.Ed25519Verify(pkArr, message.AsSlice(), sigArr)
 }
 
 // --- 6. Hex convenience helpers ---
 
 /// Encodes `data` as a lowercase hexadecimal string (zero-copy direct table encoder).
 pub fun HexEncode(data: List[U8]) -> String {
-	crypto.BytesToHex(data)
+	BytesToHexLower(data.AsSlice())
 }
 
 /// Strictly decodes an even-length hexadecimal string into raw bytes.
@@ -363,7 +610,7 @@ pub fun HexEncode(data: List[U8]) -> String {
 /// Accepts upper or lower case hex digits; odd lengths, whitespace, and any
 /// non-hex character return `.InvalidInput` (never silently trimmed).
 pub fun HexDecode(hex: String) -> List[U8] ! err.GroveError {
-	match crypto.HexToBytes(hex) {
+	match HexToBytesStrict(hex) {
 		.Ok(bs) => .Ok(bs)
 		.Err(cause) => .Err(InvalidInput("crypto.hex_decode", cause))
 	}
@@ -372,18 +619,18 @@ pub fun HexDecode(hex: String) -> List[U8] ! err.GroveError {
 /// Signs `message` with a 32-byte Ed25519 `seed` and returns the 128-char lowercase hex signature.
 pub fun SignHex(seed: List[U8], message: List[U8]) -> String ! err.GroveError {
 	let sig = try Sign(seed, message)
-	.Ok(crypto.BytesToHex(sig))
+	.Ok(BytesToHexLower(sig.AsSlice()))
 }
 
 /// Verifies a lowercase/uppercase hex Ed25519 public key (64 chars) and signature (128 chars).
 ///
 /// Any malformed hex, wrong key/signature length, or invalid signature returns `false`.
 pub fun VerifyHex(publicKeyHex: String, message: List[U8], signatureHex: String) -> Bool {
-	let publicKey = match crypto.HexToBytes(publicKeyHex) {
+	let publicKey = match HexToBytesStrict(publicKeyHex) {
 		.Ok(bs) => bs
 		.Err(_) => return false
 	}
-	let signature = match crypto.HexToBytes(signatureHex) {
+	let signature = match HexToBytesStrict(signatureHex) {
 		.Ok(bs) => bs
 		.Err(_) => return false
 	}
@@ -394,6 +641,6 @@ pub fun VerifyHex(publicKeyHex: String, message: List[U8], signatureHex: String)
 def SigningKey {
 	/// Returns this signing key's 32-byte Ed25519 public key as 64 lowercase hex characters.
 	pub fun PublicKeyHex(self) -> String {
-		crypto.BytesToHex(self.publicKey)
+		BytesToHexLower(self.publicKey.AsSlice())
 	}
 }

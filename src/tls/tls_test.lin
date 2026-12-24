@@ -1,0 +1,189 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.crypto as stdcrypto
+import std.encoding
+import std.testing
+import std.time
+
+@Test
+fun TestGenerateLocalDevCertLoopbackAndParse(t: ^testing.Test) {
+	// Reject non-loopback hosts.
+	match GenerateLocalDevCert(["example.com"], 7) {
+		.Ok(_) => t.Fail("non-loopback hostname must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	match GenerateLocalDevCert(["10.0.0.1"], 7) {
+		.Ok(_) => t.Fail("non-loopback IP must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	match GenerateLocalDevCert([], 7) {
+		.Ok(_) => t.Fail("empty hosts must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+
+	var bundle = match GenerateLocalDevCert(["localhost", "127.0.0.1", "::1"], 7) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("GenerateLocalDevCert failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		bundle.Zeroize()
+	}
+	t.Equal(bundle.certChainDer.Len(), 1)
+	let cert = match stdcrypto.X509Cert.ParseDer(bundle.certChainDer[0].AsSlice()) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("X509Cert.ParseDer failed: " + e.message)
+			return
+		}
+	}
+	t.Assert(cert.MatchesHostname("localhost"), "matches localhost")
+	t.Assert(cert.MatchesHostname("127.0.0.1"), "matches 127.0.0.1")
+	t.Assert(!cert.MatchesHostname("evil.example"), "rejects evil.example")
+	t.Assert(cert.isCa, "self-signed dev cert marks CA=true")
+
+	let now = time.SystemTime.Now().UnixMillis() / 1000
+	match stdcrypto.X509VerifyChain([cert], [cert], "localhost", now) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("X509VerifyChain failed: " + e.message)
+	}
+	match bundle.ToServerConfig(["http/1.1"]) {
+		.Ok(cfg) => t.Equal(cfg.certChainDer.Len(), 1)
+		.Err(e) => t.Fail("ToServerConfig failed: " + e.ToString())
+	}
+}
+
+@Test
+fun TestVerifyPeerPinningAndMtlsOptions(t: ^testing.Test) {
+	var bundle = match GenerateLocalDevCert(["localhost"], 3) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("GenerateLocalDevCert failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		bundle.Zeroize()
+	}
+	let cert = match stdcrypto.X509Cert.ParseDer(bundle.certChainDer[0].AsSlice()) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ParseDer failed: " + e.message)
+			return
+		}
+	}
+	let spkiHash = match CertSpkiSha256(cert) {
+		.Ok(h) => h
+		.Err(e) => {
+			t.Fail("CertSpkiSha256 failed: " + e.ToString())
+			return
+		}
+	}
+	let b64Pin = encoding.Base64Encode(spkiHash.AsSlice())
+	match VerifyPeerPinning(cert, [b64Pin]) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("valid base64 pin rejected: " + e.ToString())
+	}
+	match VerifyPeerPinning(cert, ["sha256//" + b64Pin]) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("valid sha256// pin rejected: " + e.ToString())
+	}
+	match VerifyPeerPinning(cert, ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="]) {
+		.Ok(_) => t.Fail("mismatched pin must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	match VerifyPeerPinning(cert, []) {
+		.Ok(_) => t.Fail("empty pin list must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+
+	let certPem = EncodePemBlock("CERTIFICATE", bundle.certChainDer[0].AsSlice())
+	let keyPem = EncodePemBlock("PRIVATE KEY", bundle.privateKeyDer.AsSlice())
+	let mtls = MtlsOptions{
+		clientCertPem: certPem
+		clientKeyPem: keyPem
+		pinnedSpkiSha256: [b64Pin]
+		allowedSanPatterns: ["localhost"]
+	}
+	match mtls.Validate() {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("mtls.Validate failed: " + e.ToString())
+	}
+	match mtls.VerifyPeer(cert, time.SystemTime.Now().UnixMillis() / 1000) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("mtls.VerifyPeer failed: " + e.ToString())
+	}
+	// Expired check.
+	match mtls.VerifyPeer(cert, cert.notAfterUnix + 10) {
+		.Ok(_) => t.Fail("expired cert must fail VerifyPeer")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	// Wrong SAN pattern.
+	let badSan = MtlsOptions{ allowedSanPatterns: ["api.internal"] }
+	match badSan.VerifyPeer(cert, time.SystemTime.Now().UnixMillis() / 1000) {
+		.Ok(_) => t.Fail("wrong SAN must fail VerifyPeer")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	// Strict policy rejects insecureSkipVerify.
+	let badPolicy = TlsPolicy{ strict: true; insecureSkipVerify: true }
+	match badPolicy.ToStdClientConfig("localhost") {
+		.Ok(_) => t.Fail("strict policy must forbid insecureSkipVerify")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+}
+
+@Test
+fun TestHotReloadCertStoreReentrancyAndTicketCache(t: ^testing.Test) {
+	let store = HotReloadCertStore.New()
+	var b1 = match GenerateLocalDevCert(["localhost"], 2) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("GenerateLocalDevCert failed: " + e.ToString())
+			return
+		}
+	}
+	var b2 = match GenerateLocalDevCert(["localhost"], 30) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("GenerateLocalDevCert 2 failed: " + e.ToString())
+			return
+		}
+	}
+	store.Reload("localhost", b1)
+	let fired = box false
+	// P8: callback re-enters the store to hot-reload without deadlocking!
+	store.OnExpiring(3 * 86400, (host: String, _rem: I64) => {
+		*fired = true
+		store.Reload(host, b2)
+	})
+	let count = store.CheckExpiring(time.SystemTime.Now().UnixMillis() / 1000)
+	t.Equal(count, 1)
+	t.Assert(*fired, "expiring hook fired")
+	match store.ResolveCert("localhost") {
+		.Ok(cur) => t.Equal(cur.notAfterUnix, b2.notAfterUnix, "hook re-entrantly reloaded cert")
+		.Err(e) => t.Fail("ResolveCert failed: " + e.ToString())
+	}
+	b1.Zeroize()
+	b2.Zeroize()
+
+	// SessionTicketCache bounded LRU eviction.
+	let cache = SessionTicketCache.New(2)
+	cache.Put("a", [1u8])
+	cache.Put("b", [2u8])
+	t.Equal(cache.Len(), 2)
+	// Touch "a" so "b" becomes LRU.
+	match cache.Get("a") {
+		.Some(v) => t.Equal(v[0], 1u8)
+		.None => t.Fail("expected ticket a")
+	}
+	cache.Put("c", [3u8])
+	t.Equal(cache.Len(), 2)
+	t.Assert(cache.Get("b") == .None, "LRU ticket b must be evicted")
+	t.Assert(cache.Get("a") != .None, "ticket a retained")
+	t.Assert(cache.Get("c") != .None, "ticket c retained")
+	cache.Clear()
+	t.Equal(cache.Len(), 0)
+}

@@ -2,13 +2,15 @@
 
 import bytes as byteutil
 import grove.err
+import grove.tls as gtls
 import gzip
+import std.io
 import std.json
 import std.net
 import std.strings
 import std.testing
 import std.time
-import tls
+import std.tls as stdtls
 import url
 
 // --- Test helpers ---
@@ -139,18 +141,17 @@ fun T_SendResponse(stream: net.TcpStream, status: I64, reason: String, headers: 
 	T_SendAll(stream, raw)
 }
 
-fun T_ReadRequestTls(var stream: tls.TlsStream) -> struct(String, List[U8]) ! String {
+fun T_ReadRequestTls(var stream: stdtls.TlsStream) -> struct(String, List[U8]) ! String {
 	let buf: List[U8] = []
 	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
 	var headerEnd: I64 = -1
 	for true {
-		let chunk = match stream.Read(16384) {
-			.Ok(c) => c
-			.Err(e) => return .Err(e)
+		let chunk: List[U8] = []
+		let n = match stream.Read(chunk, 16384) {
+			.Ok(got) => got
+			.Err(e) => return .Err(e.ToString())
 		}
-		if chunk.Len() == 0 {
-			return .Err("test: tls eof while reading request headers")
-		}
+		if n == 0 { return .Err("test: tls eof while reading request headers") }
 		buf.AppendAll(chunk)
 		let idx = byteutil.FindBytes(buf, delim)
 		if idx >= 0 {
@@ -177,26 +178,27 @@ fun T_ReadRequestTls(var stream: tls.TlsStream) -> struct(String, List[U8]) ! St
 	}
 	let total = headerEnd + 4 + contentLength
 	for buf.Len() < total {
-		let chunk = match stream.Read(16384) {
-			.Ok(c) => c
-			.Err(e) => return .Err(e)
+		let chunk: List[U8] = []
+		let n = match stream.Read(chunk, 16384) {
+			.Ok(got) => got
+			.Err(e) => return .Err(e.ToString())
 		}
-		if chunk.Len() == 0 { return .Err("test: tls eof while reading request body") }
+		if n == 0 { return .Err("test: tls eof while reading request body") }
 		buf.AppendAll(chunk)
 	}
 	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
 	.Ok(.(head, body))
 }
 
-fun T_SendResponseTls(var stream: tls.TlsStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
+fun T_SendResponseTls(var stream: stdtls.TlsStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
 	let raw = T_BuildResponseBytes(status, reason, headers, body)
-	match stream.WriteAll(raw) {
+	match io.WriteAll[stdtls.TlsStream](var stream, raw.AsSlice()) {
 		.Ok(_) => .Ok(.())
-		.Err(e) => .Err(e)
+		.Err(e) => .Err(e.ToString())
 	}
 }
 
-fun T_HandleTlsExpectRejectLoop(listener: net.TcpListener, srvCfg: tls.TlsServerConfig, accepts: Mutex[I64], expected: I64) -> Bool {
+fun T_HandleTlsExpectRejectLoop(listener: net.TcpListener, srvCfg: stdtls.TlsServerConfig, accepts: Mutex[I64], expected: I64) -> Bool {
 	var handled: I64 = 0
 	for handled < expected {
 		let tcp = match listener.Accept() {
@@ -206,7 +208,7 @@ fun T_HandleTlsExpectRejectLoop(listener: net.TcpListener, srvCfg: tls.TlsServer
 		accepts.With((n) => {
 			*n += 1
 		})
-		match tls.TlsServer.Accept(tcp, srvCfg) {
+		match stdtls.TlsStream.AcceptWith(tcp, srvCfg) {
 			.Ok(conn0) => {
 				var conn = conn0
 				match T_ReadRequestTls(var conn) {
@@ -747,14 +749,21 @@ fun TestLoopbackTimeoutReturnsTimeoutKind(t: ^testing.Test) {
 
 @Test
 fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
-	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
-		.Ok(c) => c
+	let bundle = match gtls.GenerateLocalDevCert(["localhost", "127.0.0.1"], 7) {
+		.Ok(b) => b
 		.Err(e) => {
-			t.Fail("failed to generate self-signed cert: " + e)
+			t.Fail("failed to generate self-signed cert: " + e.ToString())
 			return
 		}
 	}
-	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	let srvCfg = match bundle.ToServerConfig(["http/1.1"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("failed to build server config: " + e.ToString())
+			return
+		}
+	}
+	let certPem = gtls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0].AsSlice())
 	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
@@ -768,7 +777,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 			.Ok(s) => s
 			.Err(_) => return false
 		}
-		var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+		var conn = match stdtls.TlsStream.AcceptWith(tcp, srvCfg) {
 			.Ok(s) => s
 			.Err(_) => return false
 		}
@@ -776,14 +785,15 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 		let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
 		var headerEnd: I64 = -1
 		for true {
-			let chunk = match conn.Read(16384) {
-				.Ok(c) => c
+			let chunk: List[U8] = []
+			let n = match conn.Read(chunk, 16384) {
+				.Ok(got) => got
 				.Err(_) => {
 					conn.Close()
 					return false
 				}
 			}
-			if chunk.Len() == 0 {
+			if n == 0 {
 				conn.Close()
 				return false
 			}
@@ -806,7 +816,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 		let b = byteutil.FromStringBytes("hello over tls")
 		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
 		let raw = T_BuildResponseBytes(200, "OK", hs, b)
-		match conn.WriteAll(raw) {
+		match io.WriteAll[stdtls.TlsStream](var conn, raw.AsSlice()) {
 			.Ok(_) => .()
 			.Err(_) => {
 				conn.Close()
@@ -1465,15 +1475,21 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 	t.Assert(httpSrvOk, "HTTP keep-alive server failed")
 
 	// --- HTTPS TLS 1.3 keep-alive reuse ---
-	var srvCfg = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
-		.Ok(c) => c
+	let kaBundle = match gtls.GenerateLocalDevCert(["localhost", "127.0.0.1"], 7) {
+		.Ok(b) => b
 		.Err(e) => {
-			t.Fail("failed to generate self-signed cert: " + e)
+			t.Fail("failed to generate self-signed cert: " + e.ToString())
 			return
 		}
 	}
-	srvCfg.readTimeoutMs = 800
-	let certPem = tls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0])
+	let srvCfg = match kaBundle.ToServerConfig(["http/1.1"]) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("failed to build server config: " + e.ToString())
+			return
+		}
+	}
+	let certPem = gtls.EncodePemBlock("CERTIFICATE", srvCfg.certChainDer[0].AsSlice())
 	var tlsListener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
@@ -1494,7 +1510,7 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 			tlsAccepts.With((n) => {
 				*n += 1
 			})
-			var conn = match tls.TlsServer.Accept(tcp, srvCfg) {
+			var conn = match stdtls.TlsStream.AcceptWith(tcp, srvCfg) {
 				.Ok(s) => s
 				.Err(_) => {
 					var tt = tcp
@@ -1502,6 +1518,7 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 					return false
 				}
 			}
+			conn.SetReadTimeout(time.Duration.FromMillis(800))
 			for served < 2 {
 				match T_ReadRequestTls(var conn) {
 					.Ok(_req) => {
@@ -1584,22 +1601,22 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 			return
 		}
 	}
-	let cfgA = match tls.TlsServerConfig.SelfSignedEd25519("ca-a.example", ["ca-a.example"], []) {
+	let bA = match gtls.GenerateLocalDevCert(["localhost"], 7) {
 		.Ok(c) => c
 		.Err(_) => {
 			t.Fail("failed to generate CA A")
 			return
 		}
 	}
-	let cfgB = match tls.TlsServerConfig.SelfSignedEd25519("ca-b.example", ["ca-b.example"], []) {
+	let bB = match gtls.GenerateLocalDevCert(["127.0.0.1"], 7) {
 		.Ok(c) => c
 		.Err(_) => {
 			t.Fail("failed to generate CA B")
 			return
 		}
 	}
-	let pemA = tls.EncodePemBlock("CERTIFICATE", cfgA.certChainDer[0])
-	let pemB = tls.EncodePemBlock("CERTIFICATE", cfgB.certChainDer[0])
+	let pemA = gtls.EncodePemBlock("CERTIFICATE", bA.certChainDer[0].AsSlice())
+	let pemB = gtls.EncodePemBlock("CERTIFICATE", bB.certChainDer[0].AsSlice())
 	let baseOpts = ClientOptions{ customRootCasPem: pemA }
 	let insecureOpts = ClientOptions{ customRootCasPem: pemA; insecureSkipVerify: true }
 	let otherCaOpts = ClientOptions{ customRootCasPem: pemB }
@@ -1619,14 +1636,21 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 	t.Equal(kBase, kDefaultA)
 
 	// Actual server with cert A: untrusted default client, wrong CA B, and mismatched hostname all reject.
-	var cfgLocal = match tls.TlsServerConfig.SelfSignedEd25519("localhost", ["localhost"], ["127.0.0.1"]) {
+	let bLocal = match gtls.GenerateLocalDevCert(["localhost", "127.0.0.1"], 7) {
 		.Ok(c) => c
 		.Err(_) => {
 			t.Fail("failed to generate localhost cert")
 			return
 		}
 	}
-	let localPem = tls.EncodePemBlock("CERTIFICATE", cfgLocal.certChainDer[0])
+	let cfgLocal = match bLocal.ToServerConfig(["http/1.1"]) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to build localhost server config")
+			return
+		}
+	}
+	let _localPem = gtls.EncodePemBlock("CERTIFICATE", cfgLocal.certChainDer[0].AsSlice())
 	var listener = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {
@@ -1661,15 +1685,22 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 	let srvOk = server.Join()
 	t.Assert(srvOk, "TLS reject server failed")
 
-	// Hostname mismatch: cert only valid for other.example, client connects as localhost.
-	var cfgMismatch = match tls.TlsServerConfig.SelfSignedEd25519("other.example", ["other.example"], []) {
+	// Hostname mismatch: cert only valid for 127.0.0.1, client connects as localhost.
+	let bMismatch = match gtls.GenerateLocalDevCert(["127.0.0.1"], 7) {
 		.Ok(c) => c
 		.Err(_) => {
 			t.Fail("failed to generate mismatch cert")
 			return
 		}
 	}
-	let mismatchPem = tls.EncodePemBlock("CERTIFICATE", cfgMismatch.certChainDer[0])
+	let cfgMismatch = match bMismatch.ToServerConfig(["http/1.1"]) {
+		.Ok(c) => c
+		.Err(_) => {
+			t.Fail("failed to build mismatch server config")
+			return
+		}
+	}
+	let mismatchPem = gtls.EncodePemBlock("CERTIFICATE", cfgMismatch.certChainDer[0].AsSlice())
 	var listener2 = match net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)) {
 		.Ok(l) => l
 		.Err(e) => {

@@ -5,13 +5,15 @@
 import bytes as byteutil
 import grove.err
 import grove.limits
+import grove.tls as gtls
+import std.crypto as stdcrypto
 import std.encoding
 import std.hash
 import std.json
 import std.net
 import std.strings
 import std.time
-import tls
+import std.tls as stdtls
 import url
 
 struct Cookie {
@@ -678,26 +680,36 @@ fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectT
 	tcp.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
 	if parsed.scheme == "http" { return .Ok(HttpConn.Plain(tcp)) }
 	if parsed.scheme == "https" {
-		var cfg = tls.TlsClientConfig.Default()
-		cfg.serverName = host
-		cfg.readTimeoutMs = ioTimeoutMs
-		cfg.writeTimeoutMs = ioTimeoutMs
-		cfg.insecureSkipVerify = opts.insecureSkipVerify
-		if opts.customRootCasPem.Len() > 0 {
-			match cfg.AddRootCaPem(opts.customRootCasPem) {
-				.Ok(_) => .()
+		let roots: List[stdcrypto.X509Cert] = if opts.customRootCasPem.Len() > 0 {
+			match gtls.ParseRootCasPem(opts.customRootCasPem) {
+				.Ok(rs) => rs
 				.Err(e) => {
 					var t = tcp
 					t.Close()
-					return .Err(err.GroveError.Wrap(.Tls, "http.tls", "invalid custom root CA PEM", e))
+					return .Err(e)
 				}
 			}
+		} else {
+			let empty: List[stdcrypto.X509Cert] = []
+			empty
 		}
-		match tls.TlsClient.Handshake(tcp, host, cfg) {
-			.Ok(stream) => return .Ok(HttpConn.Tls(stream))
-			.Err(msg) => {
+		let cfg = stdtls.TlsConfig{
+			serverName: host
+			alpn: ["http/1.1"]
+			customRoots: roots
+			insecureSkipVerify: opts.insecureSkipVerify
+		}
+		match stdtls.TlsStream.ConnectWith(tcp, cfg) {
+			.Ok(stream) => {
+				var s = stream
+				s.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
+				s.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
+				return .Ok(HttpConn.Tls(s))
+			}
+			.Err(e) => {
 				var t = tcp
 				t.Close()
+				let msg = e.ToString()
 				if IsTimeoutMessage(msg) {
 					return .Err(err.GroveError.New(.Timeout, "http.tls", msg))
 				}

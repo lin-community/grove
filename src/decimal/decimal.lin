@@ -1,0 +1,84 @@
+//! Financial arbitrary-precision `Decimal` and `BigInt` facade backed by `lin-community/decimal`.
+
+import decimal as deccore
+import grove.err
+import std.strings
+
+/// Re-exported arbitrary-precision decimal type.
+pub type Decimal = deccore.Decimal
+
+/// Re-exported arbitrary-precision signed integer type.
+pub type BigInt = deccore.BigInt
+
+fun MapDecimalError(op: String, e: deccore.DecimalError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.InvalidSyntax => .Parse
+		.Overflow => .InvalidInput
+		.DivisionByZero => .InvalidInput
+		.InvalidScale => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Strictly parses a base-10 decimal string (supports optional sign, fraction, and exponent).
+pub fun ParseDecimal(s: String) -> Decimal ! err.GroveError {
+	match deccore.Decimal.Parse(s) {
+		.Ok(d) => .Ok(d)
+		.Err(e) => .Err(MapDecimalError("decimal.parse", e))
+	}
+}
+
+/// Strictly parses a base-10 arbitrary-precision signed integer.
+pub fun ParseBigInt(s: String) -> BigInt ! err.GroveError {
+	match deccore.BigInt.Parse(s) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapDecimalError("decimal.parse_bigint", e))
+	}
+}
+
+/// Rounds `value` to `scale` fractional digits using IEEE 754 banker's rounding (`HalfEven`).
+pub fun RoundHalfEven(value: Decimal, scale: I64) -> Decimal ! err.GroveError {
+	if scale < 0 || scale > 10000 {
+		return .Err(err.GroveError.New(.InvalidInput, "decimal.round_half_even", "scale must be in 0..10000"))
+	}
+	match value.RoundWith(scale, .HalfEven) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapDecimalError("decimal.round_half_even", e))
+	}
+}
+
+/// Formats `value` as a money string with `scale` fractional digits (`HalfEven`),
+/// thousands separators, and an optional currency prefix (e.g. `"$"` or `"¥"`).
+pub fun FormatMoney(value: Decimal, currency: String, scale: I64) -> String ! err.GroveError {
+	if scale < 0 || scale > 18 {
+		return .Err(err.GroveError.New(.InvalidInput, "decimal.format_money", "scale must be in 0..18"))
+	}
+	let formatted = match value.ToFixedWith(scale, .HalfEven) {
+		.Ok(s) => s
+		.Err(e) => return .Err(MapDecimalError("decimal.format_money", e))
+	}
+	let neg = formatted.StartsWith("-")
+	let unsigned = if neg { formatted.Slice(1, formatted.Len()) } else { formatted }
+	let dotIdx = unsigned.IndexOf(".") ?? -1
+	let intPart = if dotIdx >= 0 { unsigned.Slice(0, dotIdx) } else { unsigned }
+	let fracPart = if dotIdx >= 0 { unsigned.Slice(dotIdx, unsigned.Len()) } else { "" }
+	let sb = StringBuilder.WithCapacity(currency.Len() + formatted.Len() + intPart.Len() / 3 + 2)
+	if neg {
+		sb.AppendByte(b'-')
+	}
+	if currency.Len() > 0 {
+		sb.Append(currency)
+	}
+	let n = intPart.Len()
+	var i: I64 = 0
+	for i < n {
+		if i > 0 && (n - i) % 3 == 0 {
+			sb.AppendByte(b',')
+		}
+		sb.AppendByte(intPart.ByteAt(i))
+		i += 1
+	}
+	sb.Append(fracPart)
+	.Ok(sb.Build())
+}

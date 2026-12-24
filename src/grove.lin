@@ -1,4 +1,4 @@
-//! Grove — Pure-Lin batteries-included high-level toolkit (20 modules).
+//! Grove — Pure-Lin batteries-included high-level toolkit (27 modules).
 //!
 //! Import individual submodules directly:
 //! - `import grove.err`
@@ -21,9 +21,16 @@
 //! - `import grove.task`
 //! - `import grove.desktop`
 //! - `import grove.validate`
+//! - `import grove.regex`
+//! - `import grove.ws`
+//! - `import grove.tls`
+//! - `import grove.decimal`
+//! - `import grove.xml`
+//! - `import grove.xlsx`
+//! - `import grove.gm`
 
-/// Package version aligned with `lin.toml` (`grove 0.3.3`).
-pub const VERSION: String = "0.3.3"
+/// Package version aligned with `lin.toml` (`grove 0.4.0`).
+pub const VERSION: String = "0.4.0"
 
 pub fun Version() -> String {
 	VERSION

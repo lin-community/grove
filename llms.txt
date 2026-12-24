@@ -1,13 +1,12 @@
-# grove 0.3.3 — AI Quick Reference (llms.txt)
+# grove 0.4.0 — AI Quick Reference (llms.txt)
 
-> Pure-Lin batteries-included standard extension kit (20 modules, permanently frozen, zero FFI, 16 direct registry deps).
+> Pure-Lin batteries-included standard extension kit (27 modules, exact 20/20 direct deps, zero FFI, Lin >=0.21.0).
 
-- Package: `lin-community/grove` `0.3.3` (`lin >=0.20.0`, validated on `0.20.2`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`).
-- Import root: `import grove` -> `VERSION = "0.3.3"`, `Version()`. Import submodules directly: `import grove.<mod>`.
-- **20 modules (permanent freeze)**: `err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`.
-- Deps (16 direct, +0 in 0.3.3): `ansi`, `bytes`, `crypto`, `dotenv`, `font`, `gzip`, `image`, `png`, `progress`, `router`, `table`, `tar`, `tls`, `toml`, `url`, `yaml`.
-- Errors: fallible APIs return `T ! grove.err.GroveError`. Gates: `http`/`desktop.RunWith` (`HAS_NET`), `web` (`HAS_NET && HAS_THREADS`), `fs`/file APIs (`HAS_FS`), `config.WithEnv*`/`cli` OS (`HAS_PROCESS`), `log` globals (`HAS_PROCESS && HAS_THREADS`).
-- Tip: on Lin 0.20.2 with `tls`, alias `import grove.http as gh` to avoid `std.http` ambiguity.
+- Package: `lin-community/grove` `0.4.0` (`lin >=0.21.0`, validated on `0.21.0`); `entry = "src"`; pure Lin (no `std.ffi`/`@Extern`/`@Link`).
+- Import root: `import grove` -> `VERSION = "0.4.0"`, `Version()`. Import submodules directly: `import grove.<mod>`.
+- **27 modules (20/20 direct deps permanently capped)**: `err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`.
+- Deps (exact 20/20 direct; `crypto` & `tls` migrated to `std.crypto`/`std.tls`): `ansi`, `bytes`, `decimal`, `dotenv`, `font`, `gm`, `gzip`, `image`, `png`, `progress`, `regex`, `router`, `table`, `tar`, `toml`, `url`, `ws`, `xlsx`, `xml`, `yaml`.
+- Errors: fallible APIs return `T ! grove.err.GroveError` (exact 12 variants). Gates: `http`/`ws`/`desktop.RunWith` (`HAS_NET`), `web` (`HAS_NET && HAS_THREADS`), `fs`/file APIs (`HAS_FS`), `config.WithEnv*`/`cli` OS (`HAS_PROCESS`), `log` globals (`HAS_PROCESS && HAS_THREADS`).
 
 ## Core & Testing (3)
 
@@ -80,7 +79,8 @@ Pure Sans-IO: `GlobMatch(pattern: String, text: String) -> Bool` (non-recursive 
 `Str`/`Int`/`Float`/`Bool`/`Err` field builders; `LogOptions.Default()`, `LogOptions.Json()`.
 `Logger.New(opts)`, `Logger.NewWithWriter(opts, dyn io.Writer)`, `.With(...)`, `.WithFields`, `.WithLevel`, `.Enabled`, `.Log`/`.Trace`/`.Debug`/`.Info`/`.Warn`/`.Error`.
 Globals (`HAS_PROCESS && HAS_THREADS`): `SetDefault`, `Trace`/`Debug`/`Info`/`Warn`/`Error`.
-Sinks: `MultiWriter.New(writers)`, `@When(HAS_FS) RotatingFileWriter.New(RotatingOptions)`.
+Sinks: `MultiWriter.New(writers)`, `@When(HAS_FS) RotatingFileWriter.New(RotatingOptions)`, `AsyncRingWriter.New(inner, AsyncRingOptions)` (`.DroppedCount`, `.Flush`, `.Close`).
+Trace: `TraceFields(traceId, spanId) -> List[Field] ! GroveError` (strict ASCII hex, zero `otel`).
 
 ### grove.config
 `ConfigFormat { Auto Toml Yaml Json Dotenv }`, `ConfigValue`.
@@ -118,6 +118,44 @@ Strict RFC 4180: LF/CRLF, optional UTF-8 BOM skip, quoted newlines/`""` escapes,
 `Image` (`.New`, `.FromRgba`, `.Crop`, `.Resize`/`.ResizeWith`, `.FlipH`/`.FlipV`, `.Rotate90`, `.Grayscale`, `.Overlay`, shapes, `.DrawAsciiText`, `.DrawText`, `.Encode`, `.EncodeJpeg`, `.Save`), `Decode`/`DecodeWith`, `Open`/`OpenWith`, `DetectFormat`.
 `Canvas` (zero-copy in-place: `.New`, `.FromImage`, shapes, `.FillRoundedRect`, `.FillLinearGradient`, `.DrawLineAA`, `.DrawCircleAA`, `.DrawAsciiText`, `.DrawText`, `.ToImage`, `.IntoImage`).
 `MeasureAsciiText`, `LoadFont`/`LoadFontBytes`, `MeasureText`.
+
+## Added in 0.4.0 (7 new modules, Lin 0.21.0)
+
+### grove.regex
+`RegexLimits { maxPatternBytes: 4096, maxInputBytes: 1_048_576 }`, `enum Preset { Email Url Uuid SemVer Ipv4 }`.
+`CompiledRegex`: `.Compile`, `.CompileWith`, `.IsMatch`, `.Find`, `.FindAll`, `.ReplaceAll`, `.Split`, `.Pattern`.
+`MatchPreset(preset, input) -> Bool ! GroveError` (Thompson NFA linear-time).
+
+### grove.ws (`HAS_NET`)
+`WsLimits { maxFrameBytes: 1_048_576, maxMessageBytes: 4_194_304, handshakeTimeoutMs: 10_000 }`.
+`DialOptions { subprotocols, headers, tlsPolicy, limits }`, `UpgradeOptions { allowedOrigins, allowMissingOrigin: false, subprotocols, limits }` (fail-closed).
+`WsConn`: `.SendText`, `.SendBinary`, `.Recv`, `.Ping`, `.Close`, `.Headers`, `.IsClosed`.
+`Dial(url, opts) -> WsConn ! GroveError`, `AcceptHijacked(conn, req, leftover, opts)`, `ValidateUpgradeRequest(req, opts)`.
+`grove.web`: `App.Ws(path, opts, handler)` (`ResponseWriter.Hijack()`), `App.Sse(path, handler)` (`ResponseWriter.BeginSse()`), `App.WithTls(std.tls.TlsServerConfig)`.
+
+### grove.tls (`std.tls` + `std.crypto`, +0 deps)
+`TlsPolicy { strict, insecureSkipVerify, customRootCasPem, pinnedSpkiSha256, alpn, mtls }` (`.Strict`, `.Default`, `.ToStdClientConfig`).
+`MtlsOptions { clientCertPem, clientKeyPem, pinnedSpkiSha256, allowedSanPatterns }` (`.ParseClientPrivateKey` via `std.crypto.PrivateKey.ParsePem`, `.Validate`, `.VerifyPeer`).
+`CertBundle { certChainDer, privateKeyDer, notAfterUnix }` (`.ToServerConfig`, `.Zeroize`).
+Traits: `CertProvider`, `TlsTransport`.
+`HotReloadCertStore` (`.New`, `.SetDefault`, `.Reload`, `.OnExpiring`, `.CheckExpiring`, P8 lock-free hooks).
+`SessionTicketCache` (bounded LRU: `.New`, `.Put`, `.Get`, `.Len`, `.Clear`).
+`VerifyPeerPinning(cert, pins)`, `CertSpkiSha256(cert)`, `GenerateLocalDevCert(hosts, validDays)` (inline DER TLV + `Ed25519Sign`, loopback only), `EncodePemBlock`, `ParseRootCasPem`.
+
+### grove.decimal
+`type Decimal = deccore.Decimal`, `type BigInt = deccore.BigInt`.
+`ParseDecimal(s)`, `ParseBigInt(s)`, `RoundHalfEven(value, scale)`, `FormatMoney(value, currency, scale)`.
+
+### grove.xml
+`XmlLimits { maxDepth: 128, maxBytes: 16_777_216, maxNodes: 200_000, maxAttributes: 256 }`.
+`Parse(input)`, `ParseWith(input, limits)`, `ToXml(doc)` (XXE/DTD expansion disabled).
+
+### grove.xlsx
+`XlsxLimits { maxZipBytes: 33_554_432, maxUncompressedBytes: 67_108_864, maxRows: 200_000, maxCols: 1024, maxCells: 2_000_000 }`.
+`Read(data)`, `ReadWith(data, limits)`, `@When(HAS_FS) ReadFile(path, limits)`, `Write(wb)`.
+
+### grove.gm (OSCCA non-certified software disclaimer)
+`Sm2KeyPair` (`.Zeroize`), `Sm3Hash(data) -> Array[U8, 32]`, `Sm3Hmac(key, data) -> Array[U8, 32]`, `Sm4GcmEncrypt(key, nonce, aad, plaintext)`, `Sm4GcmDecrypt(key, nonce, aad, ciphertextAndTag)`, `Sm2KeyGen() -> Sm2KeyPair`, `Sm2Sign(privKey, userId, message)`, `Sm2Verify(pubKey, userId, message, sig) -> Bool`.
 
 ### grove.html
 `Escape`, `Unescape`, `Parse(html)`, `ParseWith(html, limits)`.

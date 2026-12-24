@@ -1,5 +1,5 @@
 //! HTTP/1.1 wire encoding, streaming header/body parsing, incremental RFC 9112 chunked decoding,
-//! bounded decompression, and transport helpers over `std.net.TcpStream` and `tls.TlsStream`.
+//! bounded decompression, and transport helpers over `std.net.TcpStream` and `std.tls.TlsStream`.
 
 @file:When(BuildTarget.HAS_NET)
 
@@ -10,12 +10,12 @@ import std.io
 import std.net
 import std.strings
 import std.time
-import tls
+import std.tls as stdtls
 
 /// Internal closed transport union; never exposed publicly.
 enum HttpConn {
 	Plain(net.TcpStream)
-	Tls(tls.TlsStream)
+	Tls(stdtls.TlsStream)
 }
 
 const CHUNK_SIZE_LINE_MAX: I64 = 8_192
@@ -166,11 +166,11 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = s.WriteString(text)
+			let res = io.WriteAll[stdtls.TlsStream](var s, text.Bytes())
 			*conn = HttpConn.Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
-				.Err(msg) => .Err(MapIoError("http.send", msg))
+				.Err(e) => .Err(MapIoError("http.send", e.ToString()))
 			}
 		}
 	}
@@ -187,11 +187,11 @@ fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = s.WriteAll(data)
+			let res = io.WriteAll[stdtls.TlsStream](var s, data.AsSlice())
 			*conn = HttpConn.Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
-				.Err(msg) => .Err(MapIoError("http.send", msg))
+				.Err(e) => .Err(MapIoError("http.send", e.ToString()))
 			}
 		}
 	}
@@ -215,11 +215,12 @@ fun ConnReadChunk(conn: ^HttpConn, maxBytes: I64) -> List[U8] ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = s.Read(maxBytes)
+			let out: List[U8] = []
+			let res = s.Read(out, maxBytes)
 			*conn = HttpConn.Tls(s)
 			match res {
-				.Ok(data) => .Ok(data)
-				.Err(msg) => .Err(MapIoError("http.recv", msg))
+				.Ok(_) => .Ok(out)
+				.Err(e) => .Err(MapIoError("http.recv", e.ToString()))
 			}
 		}
 	}

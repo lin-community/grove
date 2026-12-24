@@ -1,0 +1,172 @@
+//! Non-blocking bounded ring-buffer writer and strict trace correlation fields (`grove.log`).
+
+import grove.err
+import std.io
+import std.sync
+
+/// Configuration for `AsyncRingWriter`.
+pub struct AsyncRingOptions {
+	/// Maximum queued log records before new records are dropped (default 4096).
+	pub capacity: I64 = 4096
+	/// Background flush interval hint in milliseconds (default 50 ms).
+	pub flushIntervalMs: I64 = 50
+}
+
+struct AsyncRingState {
+	buf: List[List[U8]]
+	head: I64
+	count: I64
+	cap: I64
+	dropped: I64
+	closed: Bool
+	inner: dyn io.Writer
+}
+
+/// Non-blocking bounded ring-buffer `io.Writer` that drops excess records instead of
+/// stalling caller coroutines. Call `Flush()` or `Close()` to drain buffered records.
+pub struct AsyncRingWriter {
+	opts: AsyncRingOptions
+	state: Mutex[AsyncRingState]
+}
+
+fun WriteAllAsync(writer: dyn io.Writer, data: Slice[U8]) {
+	var w = writer
+	var pos: I64 = 0
+	let total = data.Len()
+	for pos < total {
+		match w.Write(data[pos..total]) {
+			.Ok(n) => {
+				if n <= 0 || n > total - pos { return }
+				pos += n
+			}
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				return
+			}
+		}
+	}
+}
+
+def AsyncRingWriter {
+	/// Creates a new `AsyncRingWriter` wrapping `inner` with bounded capacity `opts.capacity`.
+	pub fun New(inner: dyn io.Writer, opts: AsyncRingOptions) -> AsyncRingWriter ! err.GroveError {
+		if opts.capacity <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "log.async_ring", "capacity must be > 0"))
+		}
+		if opts.flushIntervalMs < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "log.async_ring", "flushIntervalMs must be >= 0"))
+		}
+		let empty: List[List[U8]] = List[List[U8]].WithCapacity(opts.capacity)
+		let state = Mutex[AsyncRingState].New(AsyncRingState{
+			buf: empty
+			head: 0
+			count: 0
+			cap: opts.capacity
+			dropped: 0
+			closed: false
+			inner: inner
+		})
+		.Ok(AsyncRingWriter{ opts: opts; state: state })
+	}
+
+	/// Returns the total number of records dropped while the ring buffer was full.
+	pub fun DroppedCount(self) -> I64 {
+		self.state.With((st) => (*st).dropped)
+	}
+
+	/// Drains all currently queued records into the inner writer (writing outside the lock).
+	pub fun Flush(self) {
+		let batch: List[List[U8]] = []
+		let sink = self.state.With((st) => {
+			var i: I64 = 0
+			for i < (*st).count {
+				let idx = ((*st).head + i) % (*st).buf.Len()
+				batch.Push((*st).buf[idx])
+				i += 1
+			}
+			(*st).buf.Clear()
+			(*st).head = 0
+			(*st).count = 0
+			(*st).inner
+		})
+		for rec in batch {
+			WriteAllAsync(sink, rec.AsSlice())
+		}
+	}
+
+	/// Flushes all queued records and rejects subsequent writes. Idempotent.
+	pub fun Close(self) {
+		let batch: List[List[U8]] = []
+		let sink = self.state.With((st) => {
+			(*st).closed = true
+			var i: I64 = 0
+			for i < (*st).count {
+				let idx = ((*st).head + i) % (*st).buf.Len()
+				batch.Push((*st).buf[idx])
+				i += 1
+			}
+			(*st).buf.Clear()
+			(*st).head = 0
+			(*st).count = 0
+			(*st).inner
+		})
+		for rec in batch {
+			WriteAllAsync(sink, rec.AsSlice())
+		}
+	}
+}
+
+def AsyncRingWriter: io.Writer {
+	/// Enqueues `data` without blocking on the inner sink. When full, increments `DroppedCount()`.
+	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		let n = data.Len()
+		let copy = List[U8].WithCapacity(n)
+		if n > 0 {
+			copy.AppendSlice(data)
+		}
+		self.state.With((st) => {
+			if (*st).closed {
+				(*st).dropped += 1
+				return .()
+			}
+			if (*st).count >= (*st).cap {
+				(*st).dropped += 1
+				return .()
+			}
+			if (*st).buf.Len() < (*st).cap {
+				(*st).buf.Push(copy)
+			} else {
+				let tail = ((*st).head + (*st).count) % (*st).cap
+				(*st).buf.Set(tail, copy)
+			}
+			(*st).count += 1
+			.()
+		})
+		.Ok(n)
+	}
+}
+
+fun IsLowerOrUpperHexAscii(s: String) -> Bool {
+	if s.Len() == 0 { return false }
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		let ok = b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+/// Validates and builds `trace_id` and `span_id` correlation fields with strict ASCII checks.
+///
+/// Zero `otel` dependency: requires non-empty ASCII hex `traceId` (1..64 bytes) and `spanId` (1..32 bytes).
+pub fun TraceFields(traceId: String, spanId: String) -> List[Field] ! err.GroveError {
+	if traceId.Len() == 0 || traceId.Len() > 64 || !IsLowerOrUpperHexAscii(traceId) {
+		return .Err(err.GroveError.New(.InvalidInput, "log.trace_fields", "traceId must be 1..64 ASCII hex chars"))
+	}
+	if spanId.Len() == 0 || spanId.Len() > 32 || !IsLowerOrUpperHexAscii(spanId) {
+		return .Err(err.GroveError.New(.InvalidInput, "log.trace_fields", "spanId must be 1..32 ASCII hex chars"))
+	}
+	.Ok([Str("trace_id", traceId), Str("span_id", spanId)])
+}

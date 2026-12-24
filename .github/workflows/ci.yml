@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  LIN_VERSION: "0.20.2"
+  LIN_VERSION: "0.21.0"
 
 jobs:
   check:
@@ -23,14 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Lin 0.20.2 (Unix)
+      - name: Install Lin 0.21.0 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
 
-      - name: Install Lin 0.20.2 (Windows)
+      - name: Install Lin 0.21.0 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli img datetime html tmpl testing crypto archive log web fs id csv task desktop validate; do
+          for m in err limits http config cli img datetime html tmpl testing crypto archive log web fs id csv task desktop validate regex ws tls decimal xml xlsx gm; do
             echo "==> src/$m"
             lin check --deny-warnings "src/$m"
             tmp=$(mktemp)
@@ -94,7 +94,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in http img crypto testing archive cli log web id task desktop; do
+          for m in http img crypto testing archive cli log web id task desktop ws tls gm xml xlsx; do
             echo "==> race src/$m"
             lin test --no-cache --race -v "src/$m"
           done

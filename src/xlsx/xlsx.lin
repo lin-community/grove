@@ -1,0 +1,114 @@
+//! Bounded OOXML `.xlsx` reading and writing backed by `lin-community/xlsx`.
+//!
+//! Zero new transitive dependencies (reuses `gzip` and `xml`).
+
+import grove.err
+import grove.limits as glimits
+import xlsx as xlsxcore
+
+/// Resource limits enforced before and during `.xlsx` ZIP/XML parsing.
+pub struct XlsxLimits {
+	pub maxZipBytes: I64 = 33_554_432
+	pub maxUncompressedBytes: I64 = 67_108_864
+	pub maxRows: I64 = 200_000
+	pub maxCols: I64 = 1024
+	pub maxCells: I64 = 2_000_000
+}
+
+def XlsxLimits {
+	/// Returns default safe `.xlsx` limits.
+	pub fun Default() -> XlsxLimits {
+		XlsxLimits{}
+	}
+
+	/// Validates that all limits are positive.
+	pub fun Validate(self) -> Unit ! err.GroveError {
+		if self.maxZipBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xlsx.limits", "maxZipBytes must be > 0"))
+		}
+		if self.maxUncompressedBytes <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xlsx.limits", "maxUncompressedBytes must be > 0"))
+		}
+		if self.maxRows <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xlsx.limits", "maxRows must be > 0"))
+		}
+		if self.maxCols <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xlsx.limits", "maxCols must be > 0"))
+		}
+		if self.maxCells <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "xlsx.limits", "maxCells must be > 0"))
+		}
+		.Ok(.())
+	}
+}
+
+fun MapXlsxError(op: String, e: xlsxcore.XlsxError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.UnsafePath => .InvalidInput
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun EnforceWorkbookShape(wb: xlsxcore.Workbook, limits: XlsxLimits, op: String) -> Unit ! err.GroveError {
+	var totalCells: I64 = 0
+	for sheet in wb.sheets {
+		for rowIdx, rowMap in sheet.rows {
+			if rowIdx > limits.maxRows {
+				return .Err(err.GroveError.New(.LimitExceeded, op, "workbook row exceeds maxRows limit"))
+			}
+			for colIdx, _ in rowMap {
+				if colIdx > limits.maxCols {
+					return .Err(err.GroveError.New(.LimitExceeded, op, "workbook column exceeds maxCols limit"))
+				}
+				totalCells += 1
+				if totalCells > limits.maxCells {
+					return .Err(err.GroveError.New(.LimitExceeded, op, "workbook exceeds maxCells limit"))
+				}
+			}
+		}
+	}
+	.Ok(.())
+}
+
+/// Reads an `.xlsx` byte buffer using default `XlsxLimits`.
+pub fun Read(data: List[U8]) -> xlsxcore.Workbook ! err.GroveError {
+	ReadWith(data, XlsxLimits.Default())
+}
+
+/// Reads an `.xlsx` byte buffer enforcing `limits` (ZIP size, decompressed size, rows, cols, cells).
+pub fun ReadWith(data: List[U8], limits: XlsxLimits) -> xlsxcore.Workbook ! err.GroveError {
+	try limits.Validate()
+	if data.Len() > limits.maxZipBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "xlsx.read", "archive exceeds maxZipBytes limit"))
+	}
+	let coreLimits = xlsxcore.XlsxLimits{
+		maxEntryBytes: limits.maxUncompressedBytes
+		maxTotalBytes: limits.maxUncompressedBytes
+		maxCells: limits.maxCells
+		maxSheets: 256
+	}
+	let wb = match xlsxcore.ReadWithLimits(data, coreLimits) {
+		.Ok(w) => w
+		.Err(e) => return .Err(MapXlsxError("xlsx.read", e))
+	}
+	try EnforceWorkbookShape(wb, limits, "xlsx.read")
+	.Ok(wb)
+}
+
+/// Reads an `.xlsx` file from disk bounded by `limits.maxZipBytes` via `grove.limits.ReadFileBounded`.
+@When(BuildTarget.HAS_FS)
+pub fun ReadFile(path: String, limits: XlsxLimits) -> xlsxcore.Workbook ! err.GroveError {
+	try limits.Validate()
+	let bytes = try glimits.ReadFileBounded(path, limits.maxZipBytes)
+	ReadWith(bytes, limits)
+}
+
+/// Writes `wb` to an `.xlsx` byte buffer using default limits.
+pub fun Write(wb: xlsxcore.Workbook) -> List[U8] ! err.GroveError {
+	match xlsxcore.Write(wb) {
+		.Ok(bs) => .Ok(bs)
+		.Err(e) => .Err(MapXlsxError("xlsx.write", e))
+	}
+}

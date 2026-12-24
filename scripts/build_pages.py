@@ -34,6 +34,13 @@ MODULES = [
     "task",
     "desktop",
     "validate",
+    "regex",
+    "ws",
+    "tls",
+    "decimal",
+    "xml",
+    "xlsx",
+    "gm",
 ]
 
 HOME_URL = "https://lin-community.github.io/grove/"
@@ -202,7 +209,7 @@ def patch_api_html(api_dir: Path, version: str) -> int:
             )
             text = text.replace(
                 "<p>Browse the core and standard libraries. This offline reference is generated from source by <code>lin doc</code>.</p>",
-                f"<p>Complete API reference for all 20 pure-Lin <code>grove</code> modules (v{version}), generated directly from source by <code>lin doc</code>.</p>",
+                f"<p>Complete API reference for all {len(MODULES)} pure-Lin <code>grove</code> modules (v{version}), generated directly from source by <code>lin doc</code>.</p>",
             )
             text = text.replace(
                 '<h2 class="sec-hdr" id="std">Standard Library</h2>',
@@ -325,7 +332,7 @@ def main() -> int:
 
     print(
         f"Built Grove {version} Pages site in {site_dir.name}/: "
-        f"{len(MODULES)}/20 modules, {api_html_count} api/*.html files, "
+        f"{len(MODULES)}/27 modules, {api_html_count} api/*.html files, "
         f"{total_html} total HTML files, {links_checked} links verified — ALL GATES PASSED."
     )
     return 0

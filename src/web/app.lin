@@ -16,6 +16,7 @@ import std.http
 import std.json
 import std.net
 import std.time
+import std.tls as stdtls
 
 const WEB_MAX_PORT: I64 = 65535
 
@@ -28,6 +29,9 @@ pub struct App {
 	patternFallbacks: Map[String, Bool]
 	dispatchSeq: Mutex[I64]
 	dispatchCookies: Mutex[Map[String, List[String]]]
+	wsRoutes: List[WsRoute]
+	sseRoutes: List[SseRoute]
+	tlsConfig: ?stdtls.TlsServerConfig = .None
 }
 
 /// A route group sharing a URL prefix and its own middleware chain.
@@ -439,6 +443,9 @@ def App {
 			patternFallbacks: patternFallbacks
 			dispatchSeq: dispatchSeq
 			dispatchCookies: dispatchCookies
+			wsRoutes: []
+			sseRoutes: []
+			tlsConfig: .None
 		})
 	}
 
@@ -597,6 +604,7 @@ def App {
 			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
 			maxHeaderBytes: self.opts.limits.maxHeaderBytes
 			maxBodyBytes: self.opts.maxBodyBytes
+			tlsConfig: self.tlsConfig
 		}
 		let srv = match http.Server.Bind(sockAddr, httpOpts) {
 			.Ok(s) => s
@@ -604,21 +612,33 @@ def App {
 		}
 		let local = srv.LocalAddr()
 		let localStr = local.ToString()
+		let scheme = if self.tlsConfig != .None { "https://" } else { "http://" }
 		let closed = Mutex[Bool].New(false)
 		let r = self.r
+		let wsRoutes = self.wsRoutes
+		let sseRoutes = self.sseRoutes
+		let opts = self.opts
 		let serveSrv = srv
+		let hasStreamRoutes = wsRoutes.Len() > 0 || sseRoutes.Len() > 0
 		let task = spawn {
-			let handler = (req: http.Request) => r.Dispatch(req)
-			match serveSrv.Serve(handler) {
-				.Ok(_) => {}
-				.Err(_) => {}
+			if hasStreamRoutes {
+				match serveSrv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw)) {
+					.Ok(_) => {}
+					.Err(_) => {}
+				}
+			} else {
+				let handler = (req: http.Request) => r.Dispatch(req)
+				match serveSrv.Serve(handler) {
+					.Ok(_) => {}
+					.Err(_) => {}
+				}
 			}
 			true
 		}
 		.Ok(RunningServer{
 			srv: srv
 			addr: localStr
-			baseUrl: "http://" + localStr
+			baseUrl: scheme + localStr
 			closed: closed
 			task: task
 		})
@@ -633,6 +653,7 @@ def App {
 			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
 			maxHeaderBytes: self.opts.limits.maxHeaderBytes
 			maxBodyBytes: self.opts.maxBodyBytes
+			tlsConfig: self.tlsConfig
 		}
 		var srv = match http.Server.Bind(sockAddr, httpOpts) {
 			.Ok(s) => s
@@ -642,7 +663,11 @@ def App {
 			srv.Close()
 		}
 		let r = self.r
-		match srv.Serve((req: http.Request) => r.Dispatch(req)) {
+		let wsRoutes = self.wsRoutes
+		let sseRoutes = self.sseRoutes
+		let opts = self.opts
+		let res = if wsRoutes.Len() > 0 || sseRoutes.Len() > 0 { srv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw)) } else { srv.Serve((req: http.Request) => r.Dispatch(req)) }
+		match res {
 			.Ok(_) => .Ok(.())
 			.Err(e) => .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
 		}

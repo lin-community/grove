@@ -4,15 +4,15 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.3.3` — **20 模块永久封盘**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。直接依赖严格保持 **16 个（+0）**。
+> 状态：`0.4.0` — **27 模块 / 精确 20/20 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`。
 
 ## 安装
 
-需要 Lin `>=0.20.0`，已使用官方 Lin `0.20.2` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（16 个直接依赖、18 个 lock 包含传递 `hmac`/`pqc`；无 `lin-community/zip` 依赖）。
+需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 20/20 直接依赖；无外部 `crypto`/`tls` 依赖）。
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.3.3"
+"lin-community/grove" = ">=0.4.0"
 ```
 
 ## 模块
@@ -42,6 +42,13 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.task` | 固定 worker 池 `MapConcurrent`、无锁退避 `Retry`、单调时钟 `TtlCache[V]`（LRU + 过期）与计数 `Semaphore` |
 | `grove.desktop` | 100% 纯 Lin 桌面壳核心：默认零信任 `Capability`、256-bit `LaunchToken`、环回 Host/Origin 校验、`WebViewDriver` trait、`DesktopApp`、`MockWebViewDriver` |
 | `grove.validate` | 纯 Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换与 `MaskEmail`/`MaskPhone`/`MaskSecret` |
+| `grove.regex` | 有界线性时间 Thompson NFA 正则（`RegexLimits`、`Preset`、`CompiledRegex`、`MatchPreset`） |
+| `grove.ws` | Fail-Closed RFC 6455 WebSocket（`WsLimits`、`DialOptions`、`UpgradeOptions`、`WsConn`、`Dial`、`AcceptHijacked`、`grove.web.App.Ws`），底层直走 `std.tls` |
+| `grove.tls` | TLS 策略、mTLS（`std.crypto.PrivateKey.ParsePem`）、`CertBundle`、`CertProvider`/`TlsTransport` trait、P8 锁外 `HotReloadCertStore`、`SessionTicketCache`、`VerifyPeerPinning`、仅环回 `GenerateLocalDevCert` |
+| `grove.decimal` | 任意精度 `Decimal`/`BigInt` 类型别名、`ParseDecimal`、`ParseBigInt`、`RoundHalfEven`、`FormatMoney` |
+| `grove.xml` | 禁用 XXE 的 XML 1.0 解析/序列化（`XmlLimits`、`Parse`、`ParseWith`、`ToXml`） |
+| `grove.xlsx` | 有界 OOXML `.xlsx` 读写（`XlsxLimits`、`Read`、`ReadWith`、`ReadFile`、`Write`） |
+| `grove.gm` | 纯 Lin 国密 SM2/SM3/SM4 薄门面（`Sm3Hash`、`Sm3Hmac`、`Sm4GcmEncrypt`/`Decrypt`、`Sm2KeyGen`/`Sign`/`Verify`、`Zeroize`；附 **OSCCA 合规免责声明**） |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.img` 的 `Open`/`Save`/`LoadFont` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 

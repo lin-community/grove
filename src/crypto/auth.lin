@@ -1,7 +1,7 @@
 //! Password hashing, Base64 thin wrappers, and algorithm-locked JWT helpers (`grove.crypto`).
 
 import bytes as byteutil
-import crypto
+import std.crypto as stdcrypto
 import grove.err
 import std.encoding
 import std.json
@@ -189,9 +189,7 @@ pub fun JwtSignHs256(secret: Slice[U8], payloadJson: String) -> String ! err.Gro
 	let hB64 = encoding.Base64UrlEncode(JWT_HEADER_HS256.Bytes())
 	let pB64 = encoding.Base64UrlEncode(payloadJson.Bytes())
 	let signingInput = hB64 + "." + pB64
-	let keyList = List[U8].WithCapacity(secret.Len())
-	keyList.AppendSlice(secret)
-	let sig = crypto.HmacSha256(keyList, byteutil.FromStringBytes(signingInput))
+	let sig = stdcrypto.HmacSha256(secret, signingInput.Bytes())
 	let sB64 = encoding.Base64UrlEncode(sig.AsSlice())
 	.Ok(signingInput + "." + sB64)
 }
@@ -217,9 +215,7 @@ pub fun JwtVerifyHs256(secret: Slice[U8], token: String, nowUnixSec: I64) -> Str
 	try JwtCheckAlgLock(headerJson, "HS256", "crypto.jwt_verify_hs256")
 
 	let signingInput = parts[0] + "." + parts[1]
-	let keyList = List[U8].WithCapacity(secret.Len())
-	keyList.AppendSlice(secret)
-	let expectedSig = crypto.HmacSha256(keyList, byteutil.FromStringBytes(signingInput))
+	let expectedSig = stdcrypto.HmacSha256(secret, signingInput.Bytes())
 	if !ConstantTimeEqual(expectedSig.AsSlice(), sigBytes.AsSlice()) {
 		return .Err(InvalidInput("crypto.jwt_verify_hs256", "invalid JWT signature"))
 	}

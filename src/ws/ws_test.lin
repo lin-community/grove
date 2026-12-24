@@ -1,0 +1,98 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import grove.err
+import grove.tls
+import std.http
+import std.testing
+
+fun T_UpgradeReq(origin: String, subproto: String) -> http.Request {
+	let hs: Map[String, String] = [:]
+	hs.Set("Upgrade", "websocket")
+	hs.Set("Connection", "Upgrade")
+	hs.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	hs.Set("Sec-WebSocket-Version", "13")
+	if origin.Len() > 0 {
+		hs.Set("Origin", origin)
+	}
+	if subproto.Len() > 0 {
+		hs.Set("Sec-WebSocket-Protocol", subproto)
+	}
+	http.Request{
+		method: "GET"
+		path: "/ws"
+		headers: hs
+		body: ""
+	}
+}
+
+@Test
+fun TestUpgradePolicyFailClosedAndCrlfRejection(t: ^testing.Test) {
+	// Default empty allowedOrigins must fail closed.
+	let req = T_UpgradeReq("https://app.example.com", "chat")
+	match ValidateUpgradeRequest(req, UpgradeOptions{}) {
+		.Ok(_) => t.Fail("empty allowedOrigins must fail closed")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Http)
+	}
+
+	// Disallowed cross-site origin must return .Http.
+	let opts = UpgradeOptions{
+		allowedOrigins: ["https://app.example.com"]
+		subprotocols: ["chat", "v1"]
+	}
+	let evilReq = T_UpgradeReq("https://evil.example.com", "chat")
+	match ValidateUpgradeRequest(evilReq, opts) {
+		.Ok(_) => t.Fail("cross-site origin must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Http)
+	}
+
+	// Missing origin rejected by default.
+	let noOrigReq = T_UpgradeReq("", "chat")
+	match ValidateUpgradeRequest(noOrigReq, opts) {
+		.Ok(_) => t.Fail("missing origin must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Http)
+	}
+
+	// Valid origin negotiates subprotocol.
+	match ValidateUpgradeRequest(req, opts) {
+		.Ok(proto) => t.Equal(proto, "chat")
+		.Err(e) => t.Fail("valid upgrade rejected: " + e.ToString())
+	}
+
+	// CRLF/NUL in subprotocol or header rejected.
+	let crlfReq = T_UpgradeReq("https://app.example.com", "chat\r\nX-Injected: 1")
+	match ValidateUpgradeRequest(crlfReq, opts) {
+		.Ok(_) => t.Fail("CRLF subprotocol must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	let crlfOpts = UpgradeOptions{
+		allowedOrigins: ["https://app.example.com"]
+		subprotocols: ["bad\nproto"]
+	}
+	match ValidateUpgradeRequest(req, crlfOpts) {
+		.Ok(_) => t.Fail("CRLF option subprotocol must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+}
+
+@Test
+fun TestDialValidationAndStrictTlsPolicy(t: ^testing.Test) {
+	// CRLF in URL rejected.
+	match Dial("ws://127.0.0.1:9999/\r\n", DialOptions{}) {
+		.Ok(_) => t.Fail("CRLF URL must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	// Strict TLS policy forbids insecureSkipVerify.
+	let badTls = DialOptions{
+		tlsPolicy: .Some(tls.TlsPolicy{ strict: true; insecureSkipVerify: true })
+	}
+	match Dial("wss://localhost:9999/ws", badTls) {
+		.Ok(_) => t.Fail("strict TLS policy must reject insecureSkipVerify")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Tls)
+	}
+	// Invalid limits rejected.
+	let badLimits = DialOptions{ limits: WsLimits{ maxFrameBytes: 0 } }
+	match Dial("ws://127.0.0.1:9999/ws", badLimits) {
+		.Ok(_) => t.Fail("zero maxFrameBytes must be rejected")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidConfig)
+	}
+}
