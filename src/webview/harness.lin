@@ -1,0 +1,145 @@
+//! Headless `MockWebViewDriver` and deterministic JSONL trace recorder for `grove.webview`.
+
+import grove.err
+import std.json
+
+struct MockWebViewTraceEvent {
+	kind: String
+	detail: String
+}
+
+struct MockWebViewState {
+	openedUrl: String
+	openedOpts: WindowOptions
+	evalScripts: List[String]
+	trace: List[MockWebViewTraceEvent]
+	closed: Bool
+}
+
+/// Thread-safe headless `WebViewDriver` for unit, `--race`, and AI Harness CI replay testing.
+pub struct MockWebViewDriver {
+	state: ^MockWebViewState
+	lock: WebViewLock
+}
+
+def MockWebViewDriver {
+	pub fun New() -> MockWebViewDriver {
+		let scripts: List[String] = []
+		let trace: List[MockWebViewTraceEvent] = []
+		MockWebViewDriver{
+			state: box MockWebViewState{
+				openedUrl: ""
+				openedOpts: WindowOptions{}
+				evalScripts: scripts
+				trace: trace
+				closed: false
+			}
+			lock: WebViewLock.New()
+		}
+	}
+
+	/// Records a structured event in the deterministic trace log.
+	pub fun RecordTrace(self, kind: String, detail: String) {
+		self.lock.Lock()
+		(*self.state).trace.Push(MockWebViewTraceEvent{ kind: kind; detail: detail })
+		self.lock.Unlock()
+	}
+
+	/// Returns the URL passed to `Open()`.
+	pub fun OpenedUrl(self) -> String {
+		self.lock.Lock()
+		let u = (*self.state).openedUrl
+		self.lock.Unlock()
+		u
+	}
+
+	/// Returns a copy of the `WindowOptions` passed to `Open()` (including composed `preloadScript`).
+	pub fun OpenedOptions(self) -> WindowOptions {
+		self.lock.Lock()
+		let o = (*self.state).openedOpts
+		self.lock.Unlock()
+		o
+	}
+
+	pub fun EvalCount(self) -> I64 {
+		self.lock.Lock()
+		let n = (*self.state).evalScripts.Len()
+		self.lock.Unlock()
+		n
+	}
+
+	pub fun LastScript(self) -> String {
+		self.lock.Lock()
+		let n = (*self.state).evalScripts.Len()
+		let s = if n == 0 { "" } else { (*self.state).evalScripts[n - 1] }
+		self.lock.Unlock()
+		s
+	}
+
+	pub fun IsClosed(self) -> Bool {
+		self.lock.Lock()
+		let c = (*self.state).closed
+		self.lock.Unlock()
+		c
+	}
+
+	/// Exports all recorded lifecycle/IPC events as JSON Lines (one valid JSON object per line).
+	pub fun ExportTraceJsonl(self) -> String {
+		self.lock.Lock()
+		let n = (*self.state).trace.Len()
+		let sb = StringBuilder.WithCapacity(n * 48)
+		var i: I64 = 0
+		for i < n {
+			let ev = (*self.state).trace[i]
+			sb.Append("{\"seq\":")
+			sb.AppendI64(i)
+			sb.Append(",\"kind\":")
+			sb.Append(json.JsonValue.Str(ev.kind).Stringify())
+			sb.Append(",\"detail\":")
+			sb.Append(json.JsonValue.Str(ev.detail).Stringify())
+			sb.Append("}\n")
+			i += 1
+		}
+		self.lock.Unlock()
+		sb.Build()
+	}
+}
+
+def MockWebViewDriver: WebViewDriver {
+	pub fun Open(self, url: String, opts: WindowOptions) -> Unit ! err.GroveError {
+		self.lock.Lock()
+		(*self.state).openedUrl = url
+		(*self.state).openedOpts = opts
+		(*self.state).trace.Push(MockWebViewTraceEvent{ kind: "open"; detail: url })
+		if opts.preloadScript.Len() > 0 {
+			(*self.state).trace.Push(MockWebViewTraceEvent{ kind: "preload"; detail: opts.preloadScript.Len().ToString() })
+		}
+		self.lock.Unlock()
+		.Ok(.())
+	}
+
+	pub fun EvalJs(self, script: String) -> Unit ! err.GroveError {
+		self.lock.Lock()
+		(*self.state).evalScripts.Push(script)
+		(*self.state).trace.Push(MockWebViewTraceEvent{ kind: "eval"; detail: script.Len().ToString() })
+		self.lock.Unlock()
+		.Ok(.())
+	}
+
+	pub fun Close(self) {
+		self.lock.Lock()
+		(*self.state).closed = true
+		(*self.state).trace.Push(MockWebViewTraceEvent{ kind: "close"; detail: "" })
+		self.lock.Unlock()
+	}
+}
+
+def WebViewApp {
+	/// Attaches a `MockWebViewDriver` to record `invoke`, `binary`, `emit`, `cancel`, and `approval` events.
+	pub fun AttachTraceDriver(self, drv: MockWebViewDriver) -> WebViewApp {
+		self.lock.Lock()
+		(*self.state).traceHook = .Some(drv)
+		self.lock.Unlock()
+		self
+	}
+}

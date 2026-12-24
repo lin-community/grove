@@ -1,0 +1,543 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.json
+import std.net
+import std.strings
+import std.testing
+
+fun TestRawLoopbackHttp(port: I64, rawReq: String) -> String {
+	let tcp = match net.TcpStream.Connect(net.SocketAddr.New(net.IpAddr.LocalhostV4(), port as U16)) {
+		.Ok(s) => s
+		.Err(_) => return ""
+	}
+	var s = tcp
+	defer {
+		s.Close()
+	}
+	let reqBytes = rawReq.Bytes()
+	var off: I64 = 0
+	for off < reqBytes.Len() {
+		match s.Write(reqBytes[off..reqBytes.Len()]) {
+			.Ok(n) => {
+				if n <= 0 { return "" }
+				off += n
+			}
+			.Err(_) => return ""
+		}
+	}
+	let respBuf: List[U8] = []
+	let chunk: List[U8] = []
+	for true {
+		chunk.Clear()
+		match s.Read(chunk, 4096) {
+			.Ok(n) => {
+				if n == 0 { break }
+				respBuf.AppendSlice(chunk.AsSlice())
+			}
+			.Err(_) => break
+		}
+	}
+	String.FromBytes(respBuf.AsSlice())
+}
+
+fun TestExtractPortFromUrl(url: String) -> I64 {
+	let rest = url.Slice("http://127.0.0.1:".Len(), url.Len())
+	let portStr = match rest.IndexOf("/") {
+		.Some(i) => rest.Slice(0, i)
+		.None => rest
+	}
+	match WebViewParsePort(portStr) {
+		.Some(p) => p
+		.None => 0
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestWebViewConcurrentStressRace(t: ^testing.Test) {
+	// Spec 50 #9: 4 x 250 --race concurrent Emit + EmitToWindow + DispatchInvoke + DispatchBinary + CancelCommand
+	let app = match WebViewApp.New(WindowOptions{ title: "Race" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("WebViewApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	_ = match app.Command("echo", (args: String) => .Ok(args)) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("Command failed: " + e.ToString())
+			return
+		}
+	}
+	_ = match app.BinaryCommand("becho", [], (buf: Slice[U8]) => {
+		let out = List[U8].WithCapacity(buf.Len())
+		if buf.Len() > 0 {
+			out.AppendSlice(buf)
+		}
+		.Ok(out)
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("BinaryCommand failed: " + e.ToString())
+			return
+		}
+	}
+	let subId = match app.SubscribeEvents("win-1") {
+		.Ok(id) => id
+		.Err(e) => {
+			t.Fail("SubscribeEvents failed: " + e.ToString())
+			return
+		}
+	}
+	defer {
+		app.UnsubscribeEvents(subId)
+	}
+	let tok = app.LaunchToken()
+	let driver = MockWebViewDriver.New()
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let tk = spawn {
+			var ok = true
+			let binPayload: List[U8] = [1u8, 2u8, 3u8, 4u8]
+			var i: I64 = 0
+			for i < 250 {
+				let reqId = "w" + wid.ToString() + "-" + i.ToString()
+				let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", InvokeRequest{
+					id: reqId
+					command: "echo"
+					argsJson: "{\"w\":" + wid.ToString() + "}"
+				})
+				if !resp.ok {
+					ok = false
+				}
+				match app.DispatchBinary(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", "becho", binPayload.AsSlice()) {
+					.Ok(out) => {
+						if out.Len() != 4 {
+							ok = false
+						}
+					}
+					.Err(_) => {
+						ok = false
+					}
+				}
+				_ = app.Emit("tick", "{}")
+				_ = app.EmitToWindow("win-1", "wtick", "{}")
+				_ = app.CancelCommand("c-" + reqId)
+				_ = driver.EvalJs("void " + i.ToString())
+				i += 1
+			}
+			ok
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	w = 0
+	for w < 4 {
+		t.Assert(tasks[w].Join())
+		w += 1
+	}
+	t.Equal(driver.EvalCount(), 1000)
+	let m = app.Metrics()
+	t.Equal(m.invokeCount, 2000)
+	t.Equal(m.binaryBytesIn, 4000)
+	t.Equal(m.binaryBytesOut, 4000)
+	t.Equal(m.canceledRequests, 1000)
+}
+
+@Test
+fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
+	// Spec 50 #6, #7, #11, #12, #15, #16 (bridge idempotency)
+	match WebViewApp.New(WindowOptions{ backgroundColorHex: "red" }) {
+		.Ok(_) => t.Fail("invalid hex color 'red' must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput)
+	}
+	match WebViewApp.New(WindowOptions{ backgroundColorHex: "#123" }) {
+		.Ok(_) => t.Fail("invalid hex color '#123' must fail")
+		.Err(_) => {}
+	}
+	match WebViewApp.New(WindowOptions{ backgroundColorHex: "#GGGGGG" }) {
+		.Ok(_) => t.Fail("invalid hex color '#GGGGGG' must fail")
+		.Err(_) => {}
+	}
+	match WebViewApp.New(WindowOptions{ preloadScript: "alert(1)</script><script>" }) {
+		.Ok(_) => t.Fail("preload with </script> must fail")
+		.Err(_) => {}
+	}
+	match WebViewApp.New(WindowOptions{ preloadScript: "a\0b" }) {
+		.Ok(_) => t.Fail("preload with NUL must fail")
+		.Err(_) => {}
+	}
+
+	let app = match WebViewApp.New(WindowOptions{
+		title: "Secure"
+		backgroundColorHex: "#0F172A"
+		initialHidden: true
+		frameless: true
+		preloadScript: "window.__user = true;"
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("WebViewApp.New failed: " + e.ToString())
+			return
+		}
+	}
+	// Default capabilities must be empty (fail-closed).
+	t.Assert(!app.HasCapability(.FsRead))
+	t.Assert(!app.HasCapability(.FsWrite))
+	t.Assert(!app.HasCapability(.NetHttp))
+	t.Assert(!app.HasCapability(.Clipboard))
+	t.Assert(!app.HasCapability(.Dialogs))
+
+	let app2 = match app.WithLimits(WebViewLimits{
+		maxCommandBodyBytes: 32
+		maxCommands: 4
+		maxCommandNameBytes: 32
+		maxBinaryBodyBytes: 16
+		maxEventSubscribers: 2
+		maxEventQueuePerSub: 3
+		maxEventPayloadBytes: 64
+		maxActiveRequests: 2
+		eventCoalesceMs: 0
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("WithLimits failed: " + e.ToString())
+			return
+		}
+	}
+	_ = match app2.CommandWithCaps("readSecret", [.FsRead], (args: String) => .Ok("{\"ok\":" + args + "}")) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail("CommandWithCaps failed: " + e.ToString())
+			return
+		}
+	}
+	let tok = app2.LaunchToken()
+	t.Equal(tok.Len(), 43)
+	let bridge = app2.BridgeScript()
+	t.Assert(bridge.Contains("window.__lin"))
+	t.Assert(bridge.Contains("if (window.__lin && window.__lin.__v === 2) return;"))
+	t.Assert(bridge.Contains("invokeBinary"))
+	t.Assert(bridge.Contains("listen"))
+	t.Assert(bridge.Contains("cancel"))
+	t.Assert(!bridge.Contains("new EventSource"))
+
+	// Cached bridge returns identical string.
+	t.Equal(app2.BridgeScript(), bridge)
+
+	// Missing capability rejected.
+	let deniedCap = app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000", InvokeRequest{ id: "c1"; command: "readSecret"; argsJson: "true" })
+	t.Assert(!deniedCap.ok)
+	t.Assert(deniedCap.error.StartsWith("forbidden:"))
+
+	_ = app2.AllowCapability(.FsRead)
+	let okResp = app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000", InvokeRequest{ id: "1"; command: "readSecret"; argsJson: "true" })
+	t.Assert(okResp.ok)
+	t.Equal(okResp.dataJson, "{\"ok\":true}")
+
+	// Forged token / DNS rebinding / malicious Origin / oversized payload.
+	t.Assert(!app2.DispatchInvoke("", "127.0.0.1:5000", "", InvokeRequest{ id: "2"; command: "readSecret"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke("wrong-token", "127.0.0.1:5000", "", InvokeRequest{ id: "3"; command: "readSecret"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "evil.com:5000", "", InvokeRequest{ id: "4"; command: "readSecret"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "127.0.0.1:5000", "https://evil.com", InvokeRequest{ id: "5"; command: "readSecret"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(tok, "[::1]:5000", "http://[::1]:5000", InvokeRequest{ id: "9"; command: "readSecret"; argsJson: "x".Repeat(33) }).ok)
+
+	// #11 & #15: CancelCommand lifecycle + maxActiveRequests flood protection.
+	t.Assert(app2.CancelCommand("req-a"))
+	t.Assert(app2.IsCanceled("req-a"))
+	t.Assert(app2.CancelCommand("req-b"))
+	t.Assert(!app2.CancelCommand("req-c")) // exceeds maxActiveRequests=2
+	t.Assert(!app2.CancelCommand("bad\r\nid"))
+	let canceledResp = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "req-a"; command: "readSecret"; argsJson: "true" })
+	t.Assert(!canceledResp.ok)
+	t.Assert(!app2.IsCanceled("req-a")) // cleaned up by defer/clear
+
+	// #12: ApprovalHook denies with 403 error prefix.
+	_ = app2.SetApprovalHook((cmd: String, _sum: String, _caps: List[Capability]) => cmd != "readSecret")
+	let errsBeforeDeny = app2.Metrics().invokeErrors
+	let hookDenied = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "h1"; command: "readSecret"; argsJson: "true" })
+	t.Assert(!hookDenied.ok)
+	t.Assert(hookDenied.error.StartsWith("forbidden:"))
+	t.Equal(app2.Metrics().invokeErrors, errsBeforeDeny + 1)
+
+	// #15: ApprovalHook panic recovered and Fail-Closed.
+	_ = app2.SetApprovalHook((_cmd: String, _sum: String, _caps: List[Capability]) => {
+		if true {
+			panic "approval boom"
+		}
+		false
+	})
+	let errsBeforePanic = app2.Metrics().invokeErrors
+	let hookPanic = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "h2"; command: "readSecret"; argsJson: "true" })
+	t.Assert(!hookPanic.ok)
+	t.Assert(hookPanic.error.StartsWith("forbidden:"))
+	t.Equal(app2.Metrics().invokeErrors, errsBeforePanic + 1)
+}
+
+@Test
+fun TestWebViewEventsDropOldestAndLimit(t: ^testing.Test) {
+	// Spec 50 #3 (sub limit), #4 (slow consumer drop-oldest exact count)
+	let app = match WebViewApp.New(WindowOptions{ title: "Events" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let app2 = match app.WithLimits(WebViewLimits{
+		maxEventSubscribers: 2
+		maxEventQueuePerSub: 3
+		maxEventPayloadBytes: 64
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let s1 = match app2.SubscribeEvents("w1") {
+		.Ok(id) => id
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let s2 = match app2.SubscribeEvents("w2") {
+		.Ok(id) => id
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	match app2.SubscribeEvents("w3") {
+		.Ok(_) => t.Fail("3rd subscriber must fail")
+		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.LimitExceeded)
+	}
+	// Send 2 * maxEventQueuePerSub = 6 events to w1 without polling -> drops 3 oldest!
+	var i: I64 = 0
+	for i < 6 {
+		let d = match app2.EmitToWindow("w1", "tok", i.ToString()) {
+			.Ok(n) => n
+			.Err(e) => {
+				t.Fail(e.ToString())
+				return
+			}
+		}
+		t.Equal(d, 1)
+		i += 1
+	}
+	t.Equal(app2.Metrics().sseDroppedEvents, 3)
+	let first = app2.PollEvent(s1)
+	match first {
+		.Some(ev) => t.Equal(ev.payloadJson, "3")
+		.None => t.Fail("expected oldest kept event 3")
+	}
+	app2.UnsubscribeEvents(s1)
+	app2.UnsubscribeEvents(s2)
+	t.Equal(app2.Metrics().sseActiveSubs, 0)
+}
+
+@Test
+fun TestWebViewEmbeddedAssetsRangeEtagAndTraversal(t: ^testing.Test) {
+	// Spec 50 #5 (traversal), #13 (Range 206/416 & ETag 304)
+	let app = match WebViewApp.New(WindowOptions{ title: "Assets" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let files: Map[String, List[U8]] = [:]
+	let htmlBytes: List[U8] = []
+	htmlBytes.AppendSlice("<h1>hello!</h1>".Bytes())
+	files.Set("/index.html", htmlBytes)
+	_ = match app.MountEmbeddedAssets(files) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	_ = match app.AddEmbeddedAsset("/app.bin", "0123456789".Bytes()) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	// Traversal attempts rejected with 400.
+	t.Equal(app.ServeEmbeddedAsset("../etc/passwd", "", "").status, 400)
+	t.Equal(app.ServeEmbeddedAsset("/%2e%2e/secret", "", "").status, 400)
+	t.Equal(app.ServeEmbeddedAsset("/a\\b", "", "").status, 400)
+	t.Equal(app.ServeEmbeddedAsset("/a\0b", "", "").status, 400)
+	match app.AddEmbeddedAsset("../escape", "x".Bytes()) {
+		.Ok(_) => t.Fail("traversal mount must fail")
+		.Err(_) => {}
+	}
+	// Full 200 + ETag 304 + Range 206 + Range 416.
+	let r200 = app.ServeEmbeddedAsset("/app.bin", "", "")
+	t.Equal(r200.status, 200)
+	t.Assert(r200.etag.StartsWith("W/\""))
+	t.Equal(r200.acceptRanges, "bytes")
+	let r304 = app.ServeEmbeddedAsset("/app.bin", r200.etag, "")
+	t.Equal(r304.status, 304)
+	let r206 = app.ServeEmbeddedAsset("/app.bin", "", "bytes=0-3")
+	t.Equal(r206.status, 206)
+	t.Equal(r206.contentRange, "bytes 0-3/10")
+	t.Equal(String.FromBytes(r206.body.AsSlice()), "0123")
+	let r416 = app.ServeEmbeddedAsset("/app.bin", "", "bytes=99-120")
+	t.Equal(r416.status, 416)
+	// SPA fallback for extension-less path.
+	let spa = app.ServeEmbeddedAsset("/dashboard/settings", "", "")
+	t.Equal(spa.status, 200)
+	t.Assert(spa.contentType.StartsWith("text/html"))
+}
+
+struct FullProbeState {
+	statusEventsNoTok: String = ""
+	statusEventsQueryTok: String = ""
+	statusEventsSubLimit: String = ""
+	statusBinaryOverLimit: String = ""
+	statusBinaryOver1MiB: String = ""
+	statusCancelNoTok: String = ""
+	statusBridge404: String = ""
+	bridgeBody: String = ""
+}
+
+struct FullProbeDriver {
+	state: ^FullProbeState
+	app: WebViewApp
+	tok: String
+}
+
+def FullProbeDriver: WebViewDriver {
+	pub fun Open(self, url: String, opts: WindowOptions) -> Unit ! err.GroveError {
+		_ = opts
+		let port = TestExtractPortFromUrl(url)
+		let host = "127.0.0.1:" + port.ToString()
+		// #1: missing token on /__lin/events -> 403 before SSE headers
+		let r1 = TestRawLoopbackHttp(port, "GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		(*self.state).statusEventsNoTok = r1
+		// #16: query-only ?token=<valid> MUST be rejected with 403!
+		let r2 = TestRawLoopbackHttp(port, "GET /__lin/events?token=" + self.tok + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		(*self.state).statusEventsQueryTok = r2
+		// #3: fill subscriber slot then probe -> 503 BEFORE SSE headers
+		let sid = try self.app.SubscribeEvents("")
+		let r3 = TestRawLoopbackHttp(port, "GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nConnection: close\r\n\r\n")
+		(*self.state).statusEventsSubLimit = r3
+		self.app.UnsubscribeEvents(sid)
+		// #1: cancel without token -> 403
+		let r4 = TestRawLoopbackHttp(port, "POST /__lin/cancel/abc HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		(*self.state).statusCancelNoTok = r4
+		// #2: binary > maxBinaryBodyBytes (1_200_001) -> 413 pre-reject via Content-Length
+		let overBody = "b".Repeat(1200001)
+		let r5 = TestRawLoopbackHttp(port, "POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nContent-Type: application/octet-stream\r\nContent-Length: 1200001\r\nConnection: close\r\n\r\n" + overBody)
+		(*self.state).statusBinaryOverLimit = r5
+		// #2: legal binary > 1 MiB (1_100_000) NOT killed by default 1 MiB server cap!
+		let bigBody = "a".Repeat(1100000)
+		let r6 = TestRawLoopbackHttp(port, "POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nContent-Type: application/octet-stream\r\nContent-Length: 1100000\r\nConnection: close\r\n\r\n" + bigBody)
+		(*self.state).statusBinaryOver1MiB = r6
+		// No unauthenticated /__lin/bridge.js
+		let r7 = TestRawLoopbackHttp(port, "GET /__lin/bridge.js HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		(*self.state).statusBridge404 = r7
+		(*self.state).bridgeBody = r7
+		.Ok(.())
+	}
+
+	pub fun EvalJs(self, _script: String) -> Unit ! err.GroveError {
+		.Ok(.())
+	}
+
+	pub fun Close(self) {
+	}
+}
+
+@Test
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+fun TestWebViewRunWithHttpAdversarial(t: ^testing.Test) {
+	// Covers Spec 50 #1, #2, #3, #8, #14, #16 end-to-end over real loopback HTTP.
+	let app = match WebViewApp.New(WindowOptions{ title: "HttpProbe"; preloadScript: "window.__u=1;" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let app2 = match app.WithLimits(WebViewLimits{
+		maxCommandBodyBytes: 1024
+		maxBinaryBodyBytes: 1200000
+		maxEventSubscribers: 1
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	_ = match app2.BinaryCommand("up", [], (buf: Slice[U8]) => {
+		let out: List[U8] = []
+		out.AppendSlice(buf.Len().ToString().Bytes())
+		.Ok(out)
+	}) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let tok = app2.LaunchToken()
+	let probeSt = box FullProbeState{}
+	let probeDrv = FullProbeDriver{ state: probeSt; app: app2; tok: tok }
+	match app2.RunWith(probeDrv) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("RunWith probe failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert((*probeSt).statusEventsNoTok.StartsWith("HTTP/1.1 403"), "events no tok -> 403")
+	t.Assert((*probeSt).statusEventsQueryTok.StartsWith("HTTP/1.1 403"), "events query-only token -> 403")
+	t.Assert((*probeSt).statusEventsSubLimit.StartsWith("HTTP/1.1 503"), "events over maxEventSubscribers -> 503")
+	t.Assert((*probeSt).statusCancelNoTok.StartsWith("HTTP/1.1 403"), "cancel no tok -> 403")
+	t.Assert((*probeSt).statusBinaryOverLimit.StartsWith("HTTP/1.1 413"), "binary over limit -> 413")
+	t.Assert((*probeSt).statusBinaryOver1MiB.StartsWith("HTTP/1.1 200"), "legal >1 MiB binary -> 200")
+	t.Assert((*probeSt).statusBinaryOver1MiB.Contains("1100000"), "legal >1 MiB body size echoed")
+	t.Assert((*probeSt).statusBridge404.Contains(" 404 "), "GET /__lin/bridge.js -> 404")
+	t.Assert(!(*probeSt).bridgeBody.Contains(tok), "bridge.js 404 must not leak token")
+
+	// #8 & #14: MockWebViewDriver captures preloadScript + ExportTraceJsonl outputs valid JSONL.
+	let mock = MockWebViewDriver.New()
+	_ = app2.AttachTraceDriver(mock)
+	match app2.RunWith(mock) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("RunWith mock failed: " + e.ToString())
+			return
+		}
+	}
+	let openedOpts = mock.OpenedOptions()
+	t.Assert(openedOpts.preloadScript.Contains("window.__lin"))
+	t.Assert(openedOpts.preloadScript.Contains("window.__u=1;"))
+	let bi = openedOpts.preloadScript.IndexOf("__v === 2") ?? -1
+	let ui = openedOpts.preloadScript.IndexOf("window.__u=1;") ?? -1
+	t.Assert(bi >= 0 && ui > bi, "bridge must precede user preloadScript")
+	t.Assert(mock.IsClosed())
+	let trace = mock.ExportTraceJsonl()
+	t.Assert(trace.Len() > 0)
+	let lines = trace.Split("\n")
+	var validLines: I64 = 0
+	for line in lines {
+		if line.Len() == 0 { continue }
+		match json.JsonValue.Parse(line) {
+			.Ok(_) => {
+				validLines += 1
+			}
+			.Err(e) => t.Fail("invalid JSONL trace line: " + line + " err=" + e.ToString())
+		}
+	}
+	t.Assert(validLines >= 3)
+}

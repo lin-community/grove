@@ -12,6 +12,11 @@ import std.tls as stdtls
 /// Handler signature for streaming Server-Sent Events routes (`App.Sse`).
 pub type SseStreamHandler = (^Context, ^http.SseWriter) -> Unit ! err.GroveError
 
+/// Pre-upgrade guard for `App.SseGuarded`.
+/// Return `0` or `200` to allow the SSE stream upgrade; return `403`, `503`, or another
+/// 4xx/5xx HTTP status to reject BEFORE `200 text/event-stream` headers are flushed.
+pub type SseGuard = (^Context) -> I64
+
 /// Handler signature for upgraded WebSocket routes (`App.Ws`).
 pub type WsHandler = (^Context, gws.WsConn) -> Unit ! err.GroveError
 
@@ -23,6 +28,7 @@ struct WsRoute {
 
 struct SseRoute {
 	pattern: String
+	guard: ?SseGuard
 	handler: SseStreamHandler
 }
 
@@ -93,6 +99,16 @@ fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List
 			return
 		}
 		if let .Some(sseRt) = MatchSseRoute(sseRoutes, pathOnly) {
+			let ctx = BuildContextFromHttpReq(req, opts.maxBodyBytes)
+			if let .Some(guard) = sseRt.guard {
+				let code = guard(ctx)
+				if code != 0 && code != 200 {
+					let status = if code >= 400 && code <= 599 { code } else { 403 }
+					let resp = http.Response.New(status, WebStatusText(status), WebJsonErrorBody(WebStatusText(status)))
+					_ = rw.WriteResponse(resp)
+					return
+				}
+			}
 			let sseWriter = match rw.BeginSse() {
 				.Ok(w) => w
 				.Err(e) => {
@@ -101,7 +117,6 @@ fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List
 					return
 				}
 			}
-			let ctx = BuildContextFromHttpReq(req, opts.maxBodyBytes)
 			let boxWriter = box sseWriter
 			let h = sseRt.handler
 			_ = recover { h(ctx, boxWriter) }
@@ -126,6 +141,12 @@ def App {
 
 	/// Registers a true streaming Server-Sent Events endpoint via `std.http.ResponseWriter.BeginSse()`.
 	pub fun Sse(var self, path: String, handler: SseStreamHandler) {
-		self.sseRoutes.Push(SseRoute{ pattern: path; handler: handler })
+		self.sseRoutes.Push(SseRoute{ pattern: path; guard: .None; handler: handler })
+	}
+
+	/// Registers a guarded Server-Sent Events endpoint whose `guard` executes BEFORE
+	/// `ResponseWriter.BeginSse()` flushes `200 text/event-stream` headers.
+	pub fun SseGuarded(var self, path: String, guard: SseGuard, handler: SseStreamHandler) {
+		self.sseRoutes.Push(SseRoute{ pattern: path; guard: .Some(guard); handler: handler })
 	}
 }

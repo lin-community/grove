@@ -1,0 +1,557 @@
+//! Pure-Lin WebView shell core, fail-closed capability model, and IPC bridge (`grove.webview`).
+//!
+//! Zero FFI, zero extern bindings, +0 external dependencies. Native OS WebView windows
+//! (WebView2 / WKWebView / WebKit2GTK) live in the companion thin plugin `lin-community/grove-webview`,
+//! which implements `WebViewDriver` and optional `WindowController`.
+//!
+//! Security invariants (fail-closed, zero trust by default):
+//! 1. Capability allowlist starts empty (`HasCapability` is `false` until explicitly granted).
+//! 2. `New()` generates a 256-bit CSPRNG `launchToken` verified in constant time.
+//! 3. `Host` and `Origin` must be loopback (`127.0.0.1` / `localhost` / `[::1]`) with no CRLF/controls.
+//! 4. `argsJson` is capped by `WebViewLimits.maxCommandBodyBytes` before dispatch; unknown commands fail.
+//! 5. Command handlers and `ApprovalHook` execute lock-free outside the registry lock (P8).
+
+import core.atomic
+import grove.crypto
+import grove.err
+import grove.id
+import grove.limits
+
+/// Window creation options passed to a `WebViewDriver`.
+pub struct WindowOptions {
+	pub title: String = "Grove App"
+	pub width: I64 = 1200
+	pub height: I64 = 800
+	pub minWidth: I64 = 320
+	pub minHeight: I64 = 240
+	pub resizable: Bool = true
+	pub debug: Bool = false
+	pub preloadScript: String = ""
+	pub initialHidden: Bool = false
+	pub backgroundColorHex: String = ""
+	pub frameless: Bool = false
+}
+
+/// Hard resource budgets for `WebViewApp` IPC, binary transfers, SSE streams, and cancellation.
+pub struct WebViewLimits {
+	pub maxCommandBodyBytes: I64 = 1048576
+	pub maxCommands: I64 = 256
+	pub maxCommandNameBytes: I64 = 128
+	pub maxBinaryBodyBytes: I64 = 16_777_216
+	pub maxEventSubscribers: I64 = 32
+	pub maxEventQueuePerSub: I64 = 256
+	pub maxEventPayloadBytes: I64 = 262_144
+	pub maxActiveRequests: I64 = 1024
+	pub eventCoalesceMs: I64 = 0
+}
+
+/// Capabilities explicitly granted to a WebView application (empty by default).
+pub enum Capability {
+	FsRead
+	FsWrite
+	NetHttp
+	Clipboard
+	Dialogs
+}
+
+/// Incoming IPC invocation envelope from `window.__lin.invoke(cmd, args)`.
+pub struct InvokeRequest {
+	pub id: String
+	pub command: String
+	pub argsJson: String
+}
+
+/// Outgoing IPC invocation response envelope.
+pub struct InvokeResponse {
+	pub id: String
+	pub ok: Bool
+	pub dataJson: String
+	pub error: String
+}
+
+/// Lock-free atomic snapshot of `WebViewApp` runtime metrics.
+pub struct WebViewMetricsSnapshot {
+	pub invokeCount: I64
+	pub invokeErrors: I64
+	pub binaryBytesIn: I64
+	pub binaryBytesOut: I64
+	pub sseActiveSubs: I64
+	pub sseDroppedEvents: I64
+	pub canceledRequests: I64
+}
+
+/// Command handler signature (receives JSON args string, returns JSON result string).
+pub type CommandHandler = (String) -> String ! err.GroveError
+
+/// Raw binary IPC handler signature (zero Base64 overhead).
+pub type BinaryHandler = (Slice[U8]) -> List[U8] ! err.GroveError
+
+/// Fail-closed HITL approval hook invoked outside the registry lock:
+/// `(command, summary, requiredCaps) -> Bool`. Returning `false` or panicking denies with `403`.
+pub type ApprovalHook = (String, String, List[Capability]) -> Bool
+
+/// Driver abstraction for native or headless WebView hosts (all `self` receivers for dyn-safety).
+pub trait WebViewDriver {
+	fun Open(self, url: String, opts: WindowOptions) -> Unit ! err.GroveError
+	fun EvalJs(self, script: String) -> Unit ! err.GroveError
+	fun Close(self)
+}
+
+/// Optional native window control extension implemented by companion plugins such as `grove-webview`.
+pub trait WindowController {
+	fun Show(self) -> Unit ! err.GroveError
+	fun Hide(self) -> Unit ! err.GroveError
+	fun SetTitle(self, title: String) -> Unit ! err.GroveError
+	fun Resize(self, width: I64, height: I64) -> Unit ! err.GroveError
+	fun Minimize(self) -> Unit ! err.GroveError
+	fun Maximize(self) -> Unit ! err.GroveError
+	fun SetFullscreen(self, enabled: Bool) -> Unit ! err.GroveError
+}
+
+@When(BuildTarget.HAS_THREADS)
+struct WebViewLock {
+	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def WebViewLock {
+	fun New() -> WebViewLock {
+		let ch: Channel[Bool] = Channel[Bool].New(1)
+		_ = ch.TrySend(true)
+		WebViewLock{ ch: ch }
+	}
+
+	fun Lock(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun Unlock(self) {
+		let ch = self.ch
+		match ch <- true {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct WebViewLock {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def WebViewLock {
+	fun New() -> WebViewLock {
+		WebViewLock{ dummy: false }
+	}
+
+	fun Lock(self) {
+	}
+
+	fun Unlock(self) {
+	}
+}
+
+struct WebViewCommandEntry {
+	handler: CommandHandler
+	requiredCaps: List[Capability]
+}
+
+struct WebViewBinaryEntry {
+	handler: BinaryHandler
+	requiredCaps: List[Capability]
+}
+
+struct WebViewStaticMount {
+	urlPrefix: String
+	dir: String
+}
+
+struct WebViewAppState {
+	opts: WindowOptions
+	limits: WebViewLimits
+	caps: Map[String, Bool]
+	commands: Map[String, WebViewCommandEntry]
+	binaryCommands: Map[String, WebViewBinaryEntry]
+	staticMounts: List[WebViewStaticMount]
+	embeddedAssets: Map[String, WebViewEmbeddedAsset]
+	spaDir: String
+	launchToken: String
+	bridgeScript: String
+	boundPort: I64
+	approvalHook: ?ApprovalHook
+	canceledIds: Map[String, Bool]
+	nextSubId: I64
+	subscribers: List[WebViewSseSub]
+	traceHook: ?MockWebViewDriver
+	invokeCount: atomic.I64
+	invokeErrors: atomic.I64
+	binaryBytesIn: atomic.I64
+	binaryBytesOut: atomic.I64
+	sseActiveSubs: atomic.I64
+	sseDroppedEvents: atomic.I64
+	canceledRequests: atomic.I64
+	activeReqCount: atomic.I64
+	canceledIdsCount: atomic.I64
+}
+
+/// Pure-Lin WebView application container managing commands, capabilities, binary IPC,
+/// SSE event streams, embedded assets, launch-token security, and the JS IPC bridge.
+pub struct WebViewApp {
+	state: ^WebViewAppState
+	lock: WebViewLock
+}
+
+def WebViewApp {
+	/// Creates a new fail-closed WebView app with empty capabilities, a fresh 256-bit launch token,
+	/// and a pre-built cached idempotent bridge script (`__v === 2`).
+	pub fun New(opts: WindowOptions) -> WebViewApp ! err.GroveError {
+		_ = limits.DEFAULT_MAX_BYTES
+		if opts.width <= 0 || opts.height <= 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "webview.new", "window dimensions must be > 0"))
+		}
+		if opts.minWidth < 0 || opts.minHeight < 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "webview.new", "minimum window dimensions must be >= 0"))
+		}
+		if !WebViewIsValidHexColor(opts.backgroundColorHex) {
+			return .Err(err.GroveError.New(.InvalidInput, "webview.new", "backgroundColorHex must be #RRGGBB or #RRGGBBAA"))
+		}
+		try WebViewValidatePreloadScript(opts.preloadScript)
+		let token = try id.SecureToken(32)
+		let bridge = BuildWebViewBridgeScript(token)
+		let caps: Map[String, Bool] = [:]
+		let cmds: Map[String, WebViewCommandEntry] = [:]
+		let binCmds: Map[String, WebViewBinaryEntry] = [:]
+		let mounts: List[WebViewStaticMount] = []
+		let assets: Map[String, WebViewEmbeddedAsset] = [:]
+		let canceled: Map[String, Bool] = [:]
+		let subs: List[WebViewSseSub] = []
+		.Ok(WebViewApp{
+			state: box WebViewAppState{
+				opts: opts
+				limits: WebViewLimits{}
+				caps: caps
+				commands: cmds
+				binaryCommands: binCmds
+				staticMounts: mounts
+				embeddedAssets: assets
+				spaDir: ""
+				launchToken: token
+				bridgeScript: bridge
+				boundPort: 0
+				approvalHook: .None
+				canceledIds: canceled
+				nextSubId: 1
+				subscribers: subs
+				traceHook: .None
+				invokeCount: atomic.I64.New(0)
+				invokeErrors: atomic.I64.New(0)
+				binaryBytesIn: atomic.I64.New(0)
+				binaryBytesOut: atomic.I64.New(0)
+				sseActiveSubs: atomic.I64.New(0)
+				sseDroppedEvents: atomic.I64.New(0)
+				canceledRequests: atomic.I64.New(0)
+				activeReqCount: atomic.I64.New(0)
+				canceledIdsCount: atomic.I64.New(0)
+			}
+			lock: WebViewLock.New()
+		})
+	}
+
+	/// Updates IPC/SSE/binary resource budgets after validating them.
+	pub fun WithLimits(self, lim: WebViewLimits) -> WebViewApp ! err.GroveError {
+		try WebViewValidateLimits(lim)
+		self.lock.Lock()
+		(*self.state).limits = lim
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Explicitly grants `cap`. Capabilities default to empty (fail-closed).
+	pub fun AllowCapability(self, cap: Capability) -> WebViewApp {
+		self.lock.Lock()
+		(*self.state).caps.Set(CapabilityKey(cap), true)
+		self.lock.Unlock()
+		self
+	}
+
+	/// Returns `true` only if `cap` was explicitly allowed.
+	pub fun HasCapability(self, cap: Capability) -> Bool {
+		self.lock.Lock()
+		let ok = (*self.state).caps.GetOr(CapabilityKey(cap), false)
+		self.lock.Unlock()
+		ok
+	}
+
+	/// Registers a named IPC command handler requiring no additional capabilities.
+	pub fun Command(self, name: String, handler: CommandHandler) -> WebViewApp ! err.GroveError {
+		self.CommandWithCaps(name, [], handler)
+	}
+
+	/// Registers a named IPC command handler guarded by `requiredCaps` (fail-closed).
+	pub fun CommandWithCaps(self, name: String, requiredCaps: List[Capability], handler: CommandHandler) -> WebViewApp ! err.GroveError {
+		self.lock.Lock()
+		let lim = (*self.state).limits
+		if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
+			self.lock.Unlock()
+			return .Err(err.GroveError.New(.InvalidInput, "webview.command", "invalid command name"))
+		}
+		let exists = (*self.state).commands.Has(name)
+		if !exists && (*self.state).commands.Len() >= lim.maxCommands {
+			self.lock.Unlock()
+			return .Err(err.GroveError.New(.LimitExceeded, "webview.command", "command count exceeds maxCommands"))
+		}
+		(*self.state).commands.Set(name, WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) })
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Installs a fail-closed HITL approval hook invoked outside the registry lock inside `recover`.
+	pub fun SetApprovalHook(self, hook: ApprovalHook) -> WebViewApp {
+		self.lock.Lock()
+		(*self.state).approvalHook = .Some(hook)
+		self.lock.Unlock()
+		self
+	}
+
+	/// Registers a static directory mount served when `RunWith` starts the loopback server.
+	pub fun StaticDir(self, urlPrefix: String, dir: String) -> WebViewApp ! err.GroveError {
+		if urlPrefix.Len() == 0 || dir.Len() == 0 || WebViewHasControlOrCrlf(urlPrefix) || WebViewHasControlOrCrlf(dir) {
+			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_dir", "invalid static prefix or directory"))
+		}
+		if !urlPrefix.StartsWith("/") {
+			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_dir", "urlPrefix must start with '/'"))
+		}
+		self.lock.Lock()
+		(*self.state).staticMounts.Push(WebViewStaticMount{ urlPrefix: urlPrefix; dir: dir })
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Registers the SPA frontend root directory served when `RunWith` starts the loopback server.
+	pub fun StaticSpa(self, dir: String) -> WebViewApp ! err.GroveError {
+		if dir.Len() == 0 || WebViewHasControlOrCrlf(dir) {
+			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_spa", "invalid SPA directory"))
+		}
+		self.lock.Lock()
+		(*self.state).spaDir = dir
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Returns the 256-bit CSPRNG launch token required for all IPC invocations.
+	pub fun LaunchToken(self) -> String {
+		self.lock.Lock()
+		let tok = (*self.state).launchToken
+		self.lock.Unlock()
+		tok
+	}
+
+	/// Returns the cached idempotent JS bridge script (`window.__lin`, `__v === 2`).
+	pub fun BridgeScript(self) -> String {
+		(*self.state).bridgeScript
+	}
+
+	/// Marks `reqId` as canceled (bounded by `maxActiveRequests`). Returns `false` if invalid or full.
+	pub fun CancelCommand(self, reqId: String) -> Bool {
+		if !WebViewIsValidRequestId(reqId) { return false }
+		self.lock.Lock()
+		let lim = (*self.state).limits
+		let exists = (*self.state).canceledIds.Has(reqId)
+		if !exists && (*self.state).canceledIds.Len() >= lim.maxActiveRequests {
+			self.lock.Unlock()
+			return false
+		}
+		if !exists {
+			(*self.state).canceledIds.Set(reqId, true)
+			_ = (*self.state).canceledIdsCount.FetchAdd(1)
+			_ = (*self.state).canceledRequests.FetchAdd(1)
+		}
+		let trace = (*self.state).traceHook
+		self.lock.Unlock()
+		if let .Some(drv) = trace {
+			drv.RecordTrace("cancel", reqId)
+		}
+		true
+	}
+
+	/// Returns `true` if `reqId` has been marked canceled (0 lock / 0 alloc fast path when none active).
+	pub fun IsCanceled(self, reqId: String) -> Bool {
+		if (*self.state).canceledIdsCount.Load() == 0 { return false }
+		self.lock.Lock()
+		let c = (*self.state).canceledIds.GetOr(reqId, false)
+		self.lock.Unlock()
+		c
+	}
+
+	/// Returns a lock-free atomic snapshot of runtime metrics (`0 B/op`, `0 allocs/op`).
+	pub fun Metrics(self) -> WebViewMetricsSnapshot {
+		WebViewMetricsSnapshot{
+			invokeCount: (*self.state).invokeCount.Load()
+			invokeErrors: (*self.state).invokeErrors.Load()
+			binaryBytesIn: (*self.state).binaryBytesIn.Load()
+			binaryBytesOut: (*self.state).binaryBytesOut.Load()
+			sseActiveSubs: (*self.state).sseActiveSubs.Load()
+			sseDroppedEvents: (*self.state).sseDroppedEvents.Load()
+			canceledRequests: (*self.state).canceledRequests.Load()
+		}
+	}
+
+	fun ClearCanceledIfAny(self, reqId: String) {
+		if (*self.state).canceledIdsCount.Load() == 0 || reqId.Len() == 0 { return }
+		self.lock.Lock()
+		if (*self.state).canceledIds.Has(reqId) {
+			_ = (*self.state).canceledIds.Delete(reqId)
+			_ = (*self.state).canceledIdsCount.FetchSub(1)
+		}
+		self.lock.Unlock()
+	}
+
+	/// Validates token, loopback Host/Origin, capability allowlist, approval hook, and payload bounds,
+	/// then dispatches `req` lock-free (P8). Fast path achieves `0 B/op`, `0 allocs/op`.
+	pub fun DispatchInvoke(self, token: String, host: String, origin: String, req: InvokeRequest) -> InvokeResponse {
+		_ = (*self.state).invokeCount.FetchAdd(1)
+		self.lock.Lock()
+		let expectedToken = (*self.state).launchToken
+		let lim = (*self.state).limits
+		let expectedPort = (*self.state).boundPort
+		let maybeEntry = (*self.state).commands.Get(req.command)
+		let hookOpt = (*self.state).approvalHook
+		var capsOk = true
+		if let .Some(entry) = maybeEntry {
+			if entry.requiredCaps.Len() > 0 {
+				capsOk = WebViewCheckCaps((*self.state).caps, entry.requiredCaps)
+			}
+		}
+		let trace = (*self.state).traceHook
+		self.lock.Unlock()
+
+		if token.Len() == 0 || !crypto.ConstantTimeEqual(token.Bytes(), expectedToken.Bytes()) {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "forbidden: invalid launch token"
+			}
+		}
+		if !WebViewIsLoopbackHostPort(host, expectedPort) {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "forbidden: non-loopback host"
+			}
+		}
+		if origin.Len() > 0 && !WebViewIsAllowedOrigin(origin, expectedPort) {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "forbidden: disallowed origin"
+			}
+		}
+		if !WebViewIsValidCommandName(req.command, lim.maxCommandNameBytes) {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "invalid command name"
+			}
+		}
+		if req.argsJson.Bytes().Len() > lim.maxCommandBodyBytes {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "payload exceeds maxCommandBodyBytes"
+			}
+		}
+		let entry = match maybeEntry {
+			.Some(e) => e
+			.None => {
+				_ = (*self.state).invokeErrors.FetchAdd(1)
+				return InvokeResponse{
+					id: req.id
+					ok: false
+					dataJson: ""
+					error: "unknown command"
+				}
+			}
+		}
+		if !capsOk {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "forbidden: missing capability"
+			}
+		}
+		if let .Some(hook) = hookOpt {
+			let approved = WebViewEvalApproval(hook, req.command, req.argsJson, entry.requiredCaps)
+			if let .Some(drv) = trace {
+				drv.RecordTrace("approval", req.command)
+			}
+			if !approved {
+				_ = (*self.state).invokeErrors.FetchAdd(1)
+				return InvokeResponse{
+					id: req.id
+					ok: false
+					dataJson: ""
+					error: "forbidden: approval denied"
+				}
+			}
+		}
+		if (*self.state).canceledIdsCount.Load() > 0 && req.id.Len() > 0 && self.IsCanceled(req.id) {
+			self.ClearCanceledIfAny(req.id)
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "canceled"
+			}
+		}
+		if (*self.state).activeReqCount.Load() >= lim.maxActiveRequests {
+			_ = (*self.state).invokeErrors.FetchAdd(1)
+			return InvokeResponse{
+				id: req.id
+				ok: false
+				dataJson: ""
+				error: "too many active requests"
+			}
+		}
+		_ = (*self.state).activeReqCount.FetchAdd(1)
+		defer {
+			_ = (*self.state).activeReqCount.FetchSub(1)
+			self.ClearCanceledIfAny(req.id)
+		}
+		if let .Some(drv) = trace {
+			drv.RecordTrace("invoke", req.command)
+		}
+		let handler = entry.handler
+		match handler(req.argsJson) {
+			.Ok(dataJson) => InvokeResponse{
+				id: req.id
+				ok: true
+				dataJson: dataJson
+				error: ""
+			}
+			.Err(e) => {
+				_ = (*self.state).invokeErrors.FetchAdd(1)
+				InvokeResponse{
+					id: req.id
+					ok: false
+					dataJson: ""
+					error: e.ToString()
+				}
+			}
+		}
+	}
+}

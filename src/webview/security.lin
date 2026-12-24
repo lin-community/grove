@@ -1,0 +1,279 @@
+//! Security validators, capability checks, approval hook wrapper, and idempotent JS bridge builder
+//! for `grove.webview`.
+
+import grove.err
+import std.json
+import std.strings
+
+fun CapabilityKey(cap: Capability) -> String {
+	match cap {
+		.FsRead => "fs:read"
+		.FsWrite => "fs:write"
+		.NetHttp => "net:http"
+		.Clipboard => "clipboard"
+		.Dialogs => "dialogs"
+	}
+}
+
+fun WebViewHasControlOrCrlf(s: String) -> Bool {
+	let bs = s.Bytes()
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		i += 1
+	}
+	false
+}
+
+fun WebViewIsValidCommandName(name: String, maxBytes: I64) -> Bool {
+	let bs = name.Bytes()
+	if bs.Len() == 0 || bs.Len() > maxBytes { return false }
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'_' || b == b'-' || b == b'.' || b == b':' || b == b'/'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+fun WebViewIsValidRequestId(reqId: String) -> Bool {
+	let bs = reqId.Bytes()
+	if bs.Len() == 0 || bs.Len() > 128 { return false }
+	!WebViewHasControlOrCrlf(reqId)
+}
+
+fun WebViewIsHexDigit(b: U8) -> Bool {
+	b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+}
+
+/// Validates optional CSS hex background color (`""`, `#RRGGBB`, or `#RRGGBBAA`).
+fun WebViewIsValidHexColor(hex: String) -> Bool {
+	if hex.Len() == 0 { return true }
+	let bs = hex.Bytes()
+	if bs.Len() != 7 && bs.Len() != 9 { return false }
+	if bs[0] != b'#' { return false }
+	var i: I64 = 1
+	for i < bs.Len() {
+		if !WebViewIsHexDigit(bs[i]) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Validates user `preloadScript`: rejects NUL bytes and case-insensitive `</script`.
+fun WebViewValidatePreloadScript(script: String) -> Unit ! err.GroveError {
+	if script.Len() == 0 { return .Ok(.()) }
+	let bs = script.Bytes()
+	var i: I64 = 0
+	for i < bs.Len() {
+		if bs[i] == 0u8 {
+			return .Err(err.GroveError.New(.InvalidInput, "webview.preload", "preloadScript must not contain NUL bytes"))
+		}
+		i += 1
+	}
+	let lower = script.ToAsciiLower()
+	if lower.Contains("</script") {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.preload", "preloadScript must not contain '</script'"))
+	}
+	.Ok(.())
+}
+
+fun WebViewParsePort(s: String) -> ?I64 {
+	let bs = s.Bytes()
+	if bs.Len() == 0 || bs.Len() > 5 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < bs.Len() {
+		let b = bs[i]
+		if b < b'0' || b > b'9' { return .None }
+		acc = acc * 10 + (b - b'0') as I64
+		i += 1
+	}
+	if acc < 1 || acc > 65535 { return .None }
+	.Some(acc)
+}
+
+fun WebViewIsLoopbackHostPort(rawHostPort: String, expectedPort: I64) -> Bool {
+	if rawHostPort.Len() == 0 || WebViewHasControlOrCrlf(rawHostPort) {
+		return false
+	}
+	let lower = rawHostPort.ToAsciiLower()
+	var host = ""
+	var port: I64 = -1
+	if lower.StartsWith("[") {
+		let close = match lower.IndexOf("]") {
+			.Some(idx) => idx
+			.None => return false
+		}
+		host = lower.Slice(0, close + 1)
+		if close + 1 < lower.Len() {
+			if lower.ByteAt(close + 1) != b':' { return false }
+			port = match WebViewParsePort(lower.Slice(close + 2, lower.Len())) {
+				.Some(p) => p
+				.None => return false
+			}
+		}
+	} else {
+		match lower.IndexOf(":") {
+			.Some(colon) => {
+				let rest = lower.Slice(colon + 1, lower.Len())
+				if rest.Contains(":") { return false }
+				host = lower.Slice(0, colon)
+				port = match WebViewParsePort(rest) {
+					.Some(p) => p
+					.None => return false
+				}
+			}
+			.None => {
+				host = lower
+			}
+		}
+	}
+	let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]"
+	if !isLoopback { return false }
+	if expectedPort > 0 && port != expectedPort { return false }
+	true
+}
+
+fun WebViewIsAllowedOrigin(origin: String, expectedPort: I64) -> Bool {
+	if origin.Len() == 0 || WebViewHasControlOrCrlf(origin) { return false }
+	let lower = origin.ToAsciiLower()
+	let rest = if lower.StartsWith("http://") {
+		lower.Slice(7, lower.Len())
+	} else if lower.StartsWith("https://") {
+		lower.Slice(8, lower.Len())
+	} else {
+		return false
+	}
+	if rest.Contains("/") || rest.Contains("?") || rest.Contains("#") || rest.Contains("@") {
+		return false
+	}
+	WebViewIsLoopbackHostPort(rest, expectedPort)
+}
+
+fun WebViewValidateLimits(l: WebViewLimits) -> Unit ! err.GroveError {
+	if l.maxCommandBodyBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxCommandBodyBytes must be > 0"))
+	}
+	if l.maxCommands <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxCommands must be > 0"))
+	}
+	if l.maxCommandNameBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxCommandNameBytes must be > 0"))
+	}
+	if l.maxBinaryBodyBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxBinaryBodyBytes must be > 0"))
+	}
+	if l.maxEventSubscribers <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxEventSubscribers must be > 0"))
+	}
+	if l.maxEventQueuePerSub <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxEventQueuePerSub must be > 0"))
+	}
+	if l.maxEventPayloadBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxEventPayloadBytes must be > 0"))
+	}
+	if l.maxActiveRequests <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "maxActiveRequests must be > 0"))
+	}
+	if l.eventCoalesceMs < 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "webview.limits", "eventCoalesceMs must be >= 0"))
+	}
+	.Ok(.())
+}
+
+fun BuildWebViewBridgeScript(tok: String) -> String {
+	let tokJson = json.JsonValue.Str(tok).Stringify()
+	let sb = StringBuilder.WithCapacity(1536)
+	sb.Append("(function(){\n")
+	sb.Append("  if (window.__lin && window.__lin.__v === 2) return;\n")
+	sb.Append("  const TOKEN = ")
+	sb.Append(tokJson)
+	sb.Append(";\n")
+	sb.Append("  let nextId = 0;\n")
+	sb.Append("  async function invoke(command, args, reqId) {\n")
+	sb.Append("    const id = reqId ? String(reqId) : String(++nextId);\n")
+	sb.Append("    const res = await fetch('/__lin/invoke', {\n")
+	sb.Append("      method: 'POST',\n")
+	sb.Append("      headers: { 'Content-Type': 'application/json', 'X-Lin-Token': TOKEN },\n")
+	sb.Append("      body: JSON.stringify({ id: id, command: command, argsJson: JSON.stringify(args === undefined ? null : args) })\n")
+	sb.Append("    });\n")
+	sb.Append("    const payload = await res.json();\n")
+	sb.Append("    if (!res.ok || !payload.ok) { throw new Error(payload.error || 'invoke failed'); }\n")
+	sb.Append("    return payload.dataJson ? JSON.parse(payload.dataJson) : null;\n")
+	sb.Append("  }\n")
+	sb.Append("  async function invokeBinary(command, data) {\n")
+	sb.Append("    const res = await fetch('/__lin/binary/' + encodeURIComponent(command), {\n")
+	sb.Append("      method: 'POST',\n")
+	sb.Append("      headers: { 'Content-Type': 'application/octet-stream', 'X-Lin-Token': TOKEN },\n")
+	sb.Append("      body: data\n")
+	sb.Append("    });\n")
+	sb.Append("    if (!res.ok) { throw new Error(await res.text() || 'binary invoke failed'); }\n")
+	sb.Append("    return await res.arrayBuffer();\n")
+	sb.Append("  }\n")
+	sb.Append("  async function cancel(reqId) {\n")
+	sb.Append("    const res = await fetch('/__lin/cancel/' + encodeURIComponent(String(reqId)), {\n")
+	sb.Append("      method: 'POST',\n")
+	sb.Append("      headers: { 'X-Lin-Token': TOKEN }\n")
+	sb.Append("    });\n")
+	sb.Append("    return res.ok;\n")
+	sb.Append("  }\n")
+	sb.Append("  function listen(eventName, cb, windowId) {\n")
+	sb.Append("    const ctrl = new AbortController();\n")
+	sb.Append("    const qs = windowId ? ('?windowId=' + encodeURIComponent(windowId)) : '';\n")
+	sb.Append("    fetch('/__lin/events' + qs, { headers: { 'X-Lin-Token': TOKEN }, signal: ctrl.signal }).then(async (res) => {\n")
+	sb.Append("      if (!res.ok || !res.body) return;\n")
+	sb.Append("      const reader = res.body.getReader();\n")
+	sb.Append("      const dec = new TextDecoder();\n")
+	sb.Append("      let buf = '';\n")
+	sb.Append("      while (true) {\n")
+	sb.Append("        const part = await reader.read();\n")
+	sb.Append("        if (part.done) break;\n")
+	sb.Append("        buf += dec.decode(part.value, { stream: true });\n")
+	sb.Append("        let sep;\n")
+	sb.Append("        while ((sep = buf.indexOf('\\n\\n')) >= 0) {\n")
+	sb.Append("          const frame = buf.slice(0, sep); buf = buf.slice(sep + 2);\n")
+	sb.Append("          let ev = 'message'; let data = '';\n")
+	sb.Append("          for (const line of frame.split('\\n')) {\n")
+	sb.Append("            if (line.startsWith('event:')) ev = line.slice(6).trim();\n")
+	sb.Append("            else if (line.startsWith('data:')) data += (data ? '\\n' : '') + line.slice(5).trimStart();\n")
+	sb.Append("          }\n")
+	sb.Append("          if (ev === eventName) { try { cb(data ? JSON.parse(data) : null); } catch (_) { cb(data); } }\n")
+	sb.Append("        }\n")
+	sb.Append("      }\n")
+	sb.Append("    }).catch(() => {});\n")
+	sb.Append("    return () => ctrl.abort();\n")
+	sb.Append("  }\n")
+	sb.Append("  window.__lin = Object.freeze({ __v: 2, invoke: invoke, invokeBinary: invokeBinary, listen: listen, cancel: cancel });\n")
+	sb.Append("})();\n")
+	sb.Build()
+}
+
+fun WebViewCopyCaps(caps: List[Capability]) -> List[Capability] {
+	let out: List[Capability] = []
+	var i: I64 = 0
+	for i < caps.Len() {
+		out.Push(caps[i])
+		i += 1
+	}
+	out
+}
+
+fun WebViewEvalApproval(hook: ApprovalHook, command: String, summary: String, caps: List[Capability]) -> Bool {
+	match recover { hook(command, summary, caps) } {
+		.Ok(allowed) => allowed
+		.Err(_) => false
+	}
+}
+
+fun WebViewCheckCaps(granted: Map[String, Bool], required: List[Capability]) -> Bool {
+	var i: I64 = 0
+	for i < required.Len() {
+		if !granted.GetOr(CapabilityKey(required[i]), false) { return false }
+		i += 1
+	}
+	true
+}

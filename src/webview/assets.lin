@@ -1,0 +1,233 @@
+//! Embedded single-file frontend asset table with mount-time MIME/ETag precomputation,
+//! traversal rejection, and `Range 206/416` + `ETag 304` reuse from `grove.web`.
+
+import grove.err
+import grove.web
+
+struct WebViewEmbeddedAsset {
+	path: String
+	data: List[U8]
+	mime: String
+	etag: String
+}
+
+/// Response computed for an embedded asset request (usable both by HTTP server and unit tests).
+pub struct WebViewAssetResponse {
+	pub status: I64
+	pub contentType: String
+	pub etag: String
+	pub contentRange: String
+	pub acceptRanges: String
+	pub body: List[U8]
+}
+
+fun WebViewAssetHasUnsafeEncoding(raw: String) -> Bool {
+	let lower = raw.ToAsciiLower()
+	if lower.Contains("..") || lower.Contains("%2e") || lower.Contains("%5c") || lower.Contains("\\") || lower.Contains("%00") {
+		return true
+	}
+	var i: I64 = 0
+	for i < raw.Len() {
+		let b = raw.ByteAt(i)
+		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		i += 1
+	}
+	false
+}
+
+/// Validates and normalizes an embedded asset URL path (returns `/...`, rejects traversal/NUL/`\`).
+fun WebViewNormalizeAssetPath(raw: String) -> String ! err.GroveError {
+	if raw.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "asset path must not be empty"))
+	}
+	if WebViewAssetHasUnsafeEncoding(raw) {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "unsafe asset path"))
+	}
+	var p = raw
+	if let .Some(q) = p.IndexOf("?") {
+		p = p.Slice(0, q)
+	}
+	if let .Some(h) = p.IndexOf("#") {
+		p = p.Slice(0, h)
+	}
+	if p.Len() == 0 || p.StartsWith("//") {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "invalid asset path"))
+	}
+	if !p.StartsWith("/") {
+		p = "/" + p
+	}
+	if p.Contains("//") || p.Contains(":") {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "invalid asset path"))
+	}
+	.Ok(p)
+}
+
+fun WebViewMimeForPath(path: String) -> String {
+	let lower = path.ToAsciiLower()
+	if lower.EndsWith(".html") || lower.EndsWith(".htm") {
+		return "text/html; charset=utf-8"
+	}
+	if lower.EndsWith(".js") || lower.EndsWith(".mjs") {
+		return "application/javascript; charset=utf-8"
+	}
+	if lower.EndsWith(".css") { return "text/css; charset=utf-8" }
+	if lower.EndsWith(".svg") { return "image/svg+xml" }
+	if lower.EndsWith(".png") { return "image/png" }
+	if lower.EndsWith(".jpg") || lower.EndsWith(".jpeg") { return "image/jpeg" }
+	if lower.EndsWith(".webp") { return "image/webp" }
+	if lower.EndsWith(".woff2") { return "font/woff2" }
+	if lower.EndsWith(".json") { return "application/json; charset=utf-8" }
+	if lower.EndsWith(".wasm") { return "application/wasm" }
+	if lower.EndsWith(".pdf") { return "application/pdf" }
+	if lower.EndsWith(".mp3") { return "audio/mpeg" }
+	if lower.EndsWith(".mp4") { return "video/mp4" }
+	"application/octet-stream"
+}
+
+fun WebViewHasExtension(path: String) -> Bool {
+	let lastSlash = match path.LastIndexOf("/") {
+		.Some(i) => i
+		.None => -1
+	}
+	match path.LastIndexOf(".") {
+		.Some(dot) => dot > lastSlash + 1
+		.None => false
+	}
+}
+
+fun WebViewSliceToOwned(data: Slice[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(data.Len())
+	if data.Len() > 0 {
+		out.AppendSlice(data)
+	}
+	out
+}
+
+def WebViewApp {
+	/// Mounts owned embedded frontend assets (precomputes normalized path, MIME, and weak ETag).
+	pub fun MountEmbeddedAssets(self, files: Map[String, List[U8]]) -> WebViewApp ! err.GroveError {
+		let prepared: List[WebViewEmbeddedAsset] = []
+		for k, v in files {
+			let norm = try WebViewNormalizeAssetPath(k)
+			let copied = WebViewSliceToOwned(v.AsSlice())
+			let etag = web.WeakEtag(copied.AsSlice())
+			prepared.Push(WebViewEmbeddedAsset{
+				path: norm
+				data: copied
+				mime: WebViewMimeForPath(norm)
+				etag: etag
+			})
+		}
+		self.lock.Lock()
+		var i: I64 = 0
+		for i < prepared.Len() {
+			let item = prepared[i]
+			(*self.state).embeddedAssets.Set(item.path, item)
+			i += 1
+		}
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Copies `data` into an owned `List[U8]` and mounts it at `path` (avoids `Slice[U8]` escape).
+	pub fun AddEmbeddedAsset(self, path: String, data: Slice[U8]) -> WebViewApp ! err.GroveError {
+		let norm = try WebViewNormalizeAssetPath(path)
+		let copied = WebViewSliceToOwned(data)
+		let etag = web.WeakEtag(copied.AsSlice())
+		let asset = WebViewEmbeddedAsset{
+			path: norm
+			data: copied
+			mime: WebViewMimeForPath(norm)
+			etag: etag
+		}
+		self.lock.Lock()
+		(*self.state).embeddedAssets.Set(norm, asset)
+		self.lock.Unlock()
+		.Ok(self)
+	}
+
+	/// Returns `true` when at least one embedded asset has been mounted.
+	pub fun HasEmbeddedAssets(self) -> Bool {
+		self.lock.Lock()
+		let ok = (*self.state).embeddedAssets.Len() > 0
+		self.lock.Unlock()
+		ok
+	}
+
+	/// Serves an embedded asset with traversal protection, precomputed MIME/ETag (`304`),
+	/// `Range` (`206`/`416`), and SPA fallback to `/index.html` for extension-less routes.
+	pub fun ServeEmbeddedAsset(self, reqPath: String, ifNoneMatch: String, rangeHeader: String) -> WebViewAssetResponse {
+		let norm = match WebViewNormalizeAssetPath(reqPath) {
+			.Ok(p) => p
+			.Err(_) => return WebViewAssetResponse{
+				status: 400
+				contentType: "text/plain; charset=utf-8"
+				etag: ""
+				contentRange: ""
+				acceptRanges: ""
+				body: []
+			}
+		}
+		self.lock.Lock()
+		var maybeAsset = (*self.state).embeddedAssets.Get(norm)
+		if let .None = maybeAsset {
+			if norm == "/" || !WebViewHasExtension(norm) {
+				maybeAsset = (*self.state).embeddedAssets.Get("/index.html")
+			}
+		}
+		self.lock.Unlock()
+
+		let asset = match maybeAsset {
+			.Some(a) => a
+			.None => return WebViewAssetResponse{
+				status: 404
+				contentType: "text/plain; charset=utf-8"
+				etag: ""
+				contentRange: ""
+				acceptRanges: ""
+				body: []
+			}
+		}
+		if ifNoneMatch.Len() > 0 && web.IfNoneMatchMatches(ifNoneMatch, asset.etag) {
+			return WebViewAssetResponse{
+				status: 304
+				contentType: ""
+				etag: asset.etag
+				contentRange: ""
+				acceptRanges: "bytes"
+				body: []
+			}
+		}
+		let total = asset.data.Len()
+		match web.ParseSingleByteRange(rangeHeader, total) {
+			.Satisfiable(start, end) => {
+				let sub = WebViewSliceToOwned(asset.data.AsSlice()[start..end + 1])
+				let cr = "bytes " + start.ToString() + "-" + end.ToString() + "/" + total.ToString()
+				WebViewAssetResponse{
+					status: 206
+					contentType: asset.mime
+					etag: asset.etag
+					contentRange: cr
+					acceptRanges: "bytes"
+					body: sub
+				}
+			}
+			.Unsatisfiable => WebViewAssetResponse{
+				status: 416
+				contentType: "text/plain; charset=utf-8"
+				etag: asset.etag
+				contentRange: "bytes */" + total.ToString()
+				acceptRanges: "bytes"
+				body: []
+			}
+			_ => WebViewAssetResponse{
+				status: 200
+				contentType: asset.mime
+				etag: asset.etag
+				contentRange: ""
+				acceptRanges: "bytes"
+				body: asset.data
+			}
+		}
+	}
+}

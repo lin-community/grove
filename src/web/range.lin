@@ -113,6 +113,16 @@ pub fun ParseSingleByteRange(header: String, totalLen: I64) -> ByteRangeResult {
 const STATIC_HEX_DIGITS: String = "0123456789abcdef"
 
 /// Builds a deterministic weak ETag `W/"<len>-<fnv64hex>"` for `data` without crypto overhead.
+pub fun WeakEtag(data: Slice[U8]) -> String {
+	StaticWeakEtag(data)
+}
+
+/// Evaluates RFC 9110 weak ETag comparison for `If-None-Match`.
+pub fun IfNoneMatchMatches(header: String, etag: String) -> Bool {
+	StaticIfNoneMatchMatches(header, etag)
+}
+
+/// Builds a deterministic weak ETag `W/"<len>-<fnv64hex>"` for `data` without crypto overhead.
 fun StaticWeakEtag(data: Slice[U8]) -> String {
 	let h = hash.Fnv1a64(data)
 	let sb = StringBuilder.WithCapacity(40)

@@ -258,11 +258,11 @@
       kw: "error result kind wrap diagnostics 错误 处理 tostring context 诊断 类型"
     },
     {
-      id: "desktop", cat: "cat.web",
+      id: "webview", cat: "cat.web",
       icon: "M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm4 16h8m-4-3v3",
-      en: "Pure-Lin desktop shell core with fail-closed capabilities, launch token, and WebView IPC bridge.",
-      zh: "纯 Lin 桌面壳核心：默认零信任能力授权、启动令牌与 WebView IPC 桥接。",
-      kw: "desktop webview tauri ipc bridge capability token loopback 桌面 桥接 能力 令牌"
+      en: "Pure-Lin WebView shell core: fail-closed capabilities, launch token, guarded SSE, binary IPC, embedded assets, and HITL hooks.",
+      zh: "纯 Lin WebView 宿主核心：零信任能力授权、启动令牌、前置鉴权 SSE、二进制 IPC、内嵌资源与 HITL 审批。",
+      kw: "webview desktop tauri ipc bridge capability token loopback sse binary hitl 桌面 桥接 能力 令牌"
     },
     {
       id: "fs", cat: "cat.app",
@@ -502,25 +502,25 @@ pub fun Main() -> I64 {
 }`
     },
     {
-      id: "desktop",
-      mod: "grove.desktop",
-      labelEn: "Desktop shell",
-      labelZh: "桌面壳",
+      id: "webview",
+      mod: "grove.webview",
+      labelEn: "WebView shell",
+      labelZh: "WebView 壳",
       descEn: "Register an IPC command with fail-closed capabilities and dispatch it headlessly.",
       descZh: "使用默认零信任能力模型注册 IPC 命令并无窗口调度调用。",
-      code: `import grove.desktop
-import grove.err
+      code: `import grove.err
+import grove.webview
 
-fun RunDesktop() -> Unit ! err.GroveError {
-\tlet app = try desktop.DesktopApp.New(desktop.WindowOptions{ title: "Notes" })
+fun RunWebView() -> Unit ! err.GroveError {
+\tlet app = try webview.WebViewApp.New(webview.WindowOptions{ title: "Notes" })
 \t// Capabilities start empty (fail-closed) until explicitly granted.
 \tif !app.HasCapability(.FsRead) {
 \t\t_ = app.AllowCapability(.FsRead)
 \t}
 \t_ = try app.Command("ping", (args: String) => .Ok("{\\"pong\\":" + args + "}"))
-\tlet drv = desktop.MockWebViewDriver.New()
+\tlet drv = webview.MockWebViewDriver.New()
 \tlet tok = app.LaunchToken()
-\tlet resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", desktop.InvokeRequest{
+\tlet resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", webview.InvokeRequest{
 \t\tid: "1"
 \t\tcommand: "ping"
 \t\targsJson: "true"
@@ -531,7 +531,7 @@ fun RunDesktop() -> Unit ! err.GroveError {
 }
 
 pub fun Main() -> I64 {
-\tmatch RunDesktop() {
+\tmatch RunWebView() {
 \t\t.Ok(_) => 0
 \t\t.Err(e) => { Println(e.ToString()); 1 }
 \t}

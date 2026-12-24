@@ -1,0 +1,309 @@
+//! Loopback `grove.web` runner for `grove.webview.WebViewApp.RunWith`.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+
+import grove.crypto
+import grove.err
+import grove.web
+import std.http
+import std.json
+import std.time
+
+fun WebViewExtractPort(addr: String) -> I64 {
+	match addr.LastIndexOf(":") {
+		.Some(idx) => {
+			let p = addr.Slice(idx + 1, addr.Len())
+			match WebViewParsePort(p) {
+				.Some(v) => v
+				.None => 0
+			}
+		}
+		.None => 0
+	}
+}
+
+fun WebViewParseContentLength(raw: String) -> ?I64 {
+	if raw.Len() == 0 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < raw.Len() {
+		let b = raw.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		let d = (b - b'0') as I64
+		if acc > (9223372036854775807 - d) / 10 { return .None }
+		acc = acc * 10 + d
+		i += 1
+	}
+	.Some(acc)
+}
+
+fun WebViewHeaderOrEmpty(ctx: ^web.Context, name: String) -> String {
+	match ctx.Header(name) {
+		.Some(v) => v
+		.None => ""
+	}
+}
+
+fun WebViewCheckHttpAuth(selfApp: WebViewApp, ctx: ^web.Context) -> Bool {
+	let token = WebViewHeaderOrEmpty(ctx, "X-Lin-Token")
+	let host = WebViewHeaderOrEmpty(ctx, "Host")
+	let origin = WebViewHeaderOrEmpty(ctx, "Origin")
+	let expectedToken = selfApp.LaunchToken()
+	selfApp.lock.Lock()
+	let expectedPort = (*selfApp.state).boundPort
+	selfApp.lock.Unlock()
+	if token.Len() == 0 || !crypto.ConstantTimeEqual(token.Bytes(), expectedToken.Bytes()) {
+		return false
+	}
+	if !WebViewIsLoopbackHostPort(host, expectedPort) { return false }
+	if origin.Len() > 0 && !WebViewIsAllowedOrigin(origin, expectedPort) {
+		return false
+	}
+	true
+}
+
+fun WebViewServeAssetToCtx(ctx: ^web.Context, res: WebViewAssetResponse) {
+	if res.etag.Len() > 0 {
+		_ = ctx.SetHeader("ETag", res.etag)
+	}
+	if res.acceptRanges.Len() > 0 {
+		_ = ctx.SetHeader("Accept-Ranges", res.acceptRanges)
+	}
+	if res.contentRange.Len() > 0 {
+		_ = ctx.SetHeader("Content-Range", res.contentRange)
+	}
+	if res.status == 304 || res.status == 416 || res.status == 400 || res.status == 404 {
+		ctx.Status(res.status)
+		return
+	}
+	ctx.Bytes(res.status, res.contentType, res.body)
+}
+
+def WebViewApp {
+	/// Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
+	/// cancellation (`/__lin/cancel/:reqId`), guarded SSE (`/__lin/events`), embedded assets,
+	/// static directories, and SPA fallback.
+	///
+	/// Injects the cached idempotent `BridgeScript()` (before any user `preloadScript`) into
+	/// `effOpts.preloadScript` passed to `driver.Open`, and also calls `driver.EvalJs` fallback.
+	/// Guarantees deterministic cleanup of both server and `driver` via `defer`.
+	pub fun RunWith(self, driver: dyn WebViewDriver) -> Unit ! err.GroveError {
+		self.lock.Lock()
+		let opts = (*self.state).opts
+		let lim = (*self.state).limits
+		let mounts: List[WebViewStaticMount] = []
+		var mi: I64 = 0
+		for mi < (*self.state).staticMounts.Len() {
+			mounts.Push((*self.state).staticMounts[mi])
+			mi += 1
+		}
+		let spaDir = (*self.state).spaDir
+		let hasEmbedded = (*self.state).embeddedAssets.Len() > 0
+		let bridge = (*self.state).bridgeScript
+		self.lock.Unlock()
+
+		let binCap = lim.maxBinaryBodyBytes + 1024
+		let cmdCap = lim.maxCommandBodyBytes + 4096
+		let serverMaxBody = if binCap > cmdCap { binCap } else { cmdCap }
+		var app = try web.App.NewWith(web.ServerOptions{
+			addr: "127.0.0.1:0"
+			maxBodyBytes: serverMaxBody
+			exposeInternalErrors: false
+		})
+		app.Use(web.SecurityHeadersMiddleware())
+
+		let selfApp = self
+		app.Post("/__lin/invoke", (ctx: ^web.Context) => {
+			if let .Some(cl) = WebViewParseContentLength(WebViewHeaderOrEmpty(ctx, "Content-Length")) {
+				if cl > lim.maxCommandBodyBytes {
+					ctx.JsonRaw(413, "{\"ok\":false,\"error\":\"payload exceeds maxCommandBodyBytes\"}")
+					return .Ok(.())
+				}
+			}
+			let rawBody = try ctx.BodyText()
+			if rawBody.Bytes().Len() > lim.maxCommandBodyBytes {
+				ctx.JsonRaw(413, "{\"ok\":false,\"error\":\"payload exceeds maxCommandBodyBytes\"}")
+				return .Ok(.())
+			}
+			let token = WebViewHeaderOrEmpty(ctx, "X-Lin-Token")
+			let host = WebViewHeaderOrEmpty(ctx, "Host")
+			let origin = WebViewHeaderOrEmpty(ctx, "Origin")
+			let parsed = match json.JsonValue.Parse(rawBody) {
+				.Ok(v) => v
+				.Err(e) => return .Err(err.GroveError.New(.Parse, "webview.invoke", e.ToString()))
+			}
+			var reqId = ""
+			var cmdName = ""
+			var argsJson = ""
+			match parsed {
+				.Obj(m) => {
+					match m.Get("id") {
+						.Some(.Str(s)) => {
+							reqId = s
+						}
+						_ => {}
+					}
+					match m.Get("command") {
+						.Some(.Str(s)) => {
+							cmdName = s
+						}
+						_ => {}
+					}
+					match m.Get("argsJson") {
+						.Some(.Str(s)) => {
+							argsJson = s
+						}
+						_ => {}
+					}
+				}
+				_ => return .Err(err.GroveError.New(.InvalidInput, "webview.invoke", "request body must be a JSON object"))
+			}
+			let resp = selfApp.DispatchInvoke(token, host, origin, InvokeRequest{ id: reqId; command: cmdName; argsJson: argsJson })
+			let out: Map[String, json.JsonValue] = [:]
+			out.Set("id", json.JsonValue.Str(resp.id))
+			out.Set("ok", json.JsonValue.Bool(resp.ok))
+			out.Set("dataJson", json.JsonValue.Str(resp.dataJson))
+			out.Set("error", json.JsonValue.Str(resp.error))
+			let status: I64 = if resp.ok {
+				200
+			} else if resp.error.StartsWith("forbidden:") {
+				403
+			} else if resp.error == "payload exceeds maxCommandBodyBytes" {
+				413
+			} else if resp.error == "too many active requests" {
+				429
+			} else {
+				400
+			}
+			ctx.Json(status, json.JsonValue.Obj(out))
+			.Ok(.())
+		})
+
+		app.Post("/__lin/binary/:cmd", (ctx: ^web.Context) => {
+			if let .Some(cl) = WebViewParseContentLength(WebViewHeaderOrEmpty(ctx, "Content-Length")) {
+				if cl > lim.maxBinaryBodyBytes {
+					ctx.Text(413, "payload exceeds maxBinaryBodyBytes")
+					return .Ok(.())
+				}
+			}
+			let bodyBytes = try ctx.BodyBytes()
+			if bodyBytes.Len() > lim.maxBinaryBodyBytes {
+				ctx.Text(413, "payload exceeds maxBinaryBodyBytes")
+				return .Ok(.())
+			}
+			let cmd = ctx.Param("cmd")
+			let token = WebViewHeaderOrEmpty(ctx, "X-Lin-Token")
+			let host = WebViewHeaderOrEmpty(ctx, "Host")
+			let origin = WebViewHeaderOrEmpty(ctx, "Origin")
+			match selfApp.DispatchBinary(token, host, origin, cmd, bodyBytes.AsSlice()) {
+				.Ok(out) => ctx.Bytes(200, "application/octet-stream", out)
+				.Err(e) => {
+					let status: I64 = if e.message.StartsWith("forbidden:") {
+						403
+					} else if e.kind == .LimitExceeded {
+						413
+					} else if e.kind == .NotFound {
+						404
+					} else {
+						400
+					}
+					ctx.Text(status, e.ToString())
+				}
+			}
+			.Ok(.())
+		})
+
+		app.Post("/__lin/cancel/:reqId", (ctx: ^web.Context) => {
+			if !WebViewCheckHttpAuth(selfApp, ctx) {
+				ctx.JsonRaw(403, "{\"ok\":false,\"error\":\"forbidden\"}")
+				return .Ok(.())
+			}
+			let reqId = ctx.Param("reqId")
+			if selfApp.CancelCommand(reqId) {
+				ctx.JsonRaw(200, "{\"ok\":true}")
+			} else {
+				ctx.JsonRaw(429, "{\"ok\":false,\"error\":\"cancel limit or invalid reqId\"}")
+			}
+			.Ok(.())
+		})
+
+		// Header-only X-Lin-Token auth BEFORE SSE headers are flushed; rejects query-only ?token=.
+		app.SseGuarded("/__lin/events", (ctx: ^web.Context) => {
+			if !WebViewCheckHttpAuth(selfApp, ctx) { return 403 }
+			if (*selfApp.state).sseActiveSubs.Load() >= lim.maxEventSubscribers {
+				return 503
+			}
+			200
+		}, (ctx: ^web.Context, w: ^http.SseWriter) => {
+			let winId = match ctx.Query("windowId") {
+				.Some(v) => v
+				.None => ""
+			}
+			let subId = match selfApp.SubscribeEvents(winId) {
+				.Ok(id) => id
+				.Err(_) => return .Ok(.())
+			}
+			defer {
+				selfApp.UnsubscribeEvents(subId)
+			}
+			var idleTicks: I64 = 0
+			for idleTicks < 200 {
+				match selfApp.PollEvent(subId) {
+					.Some(ev) => {
+						idleTicks = 0
+						match w.WriteEvent(http.SseEvent{ event: ev.event; data: ev.payloadJson }) {
+							.Ok(_) => {}
+							.Err(_) => return .Ok(.())
+						}
+					}
+					.None => {
+						idleTicks += 1
+						time.SleepMillis(10)
+					}
+				}
+			}
+			.Ok(.())
+		})
+
+		mi = 0
+		for mi < mounts.Len() {
+			try app.Static(mounts[mi].urlPrefix, mounts[mi].dir)
+			mi += 1
+		}
+		if spaDir.Len() > 0 {
+			try app.StaticSpa("/", spaDir, "index.html")
+		} else if hasEmbedded {
+			app.Get("/", (ctx: ^web.Context) => {
+				let res = selfApp.ServeEmbeddedAsset("/", WebViewHeaderOrEmpty(ctx, "If-None-Match"), WebViewHeaderOrEmpty(ctx, "Range"))
+				WebViewServeAssetToCtx(ctx, res)
+				.Ok(.())
+			})
+			app.Get("/*rest", (ctx: ^web.Context) => {
+				let p = ctx.Path()
+				if p.StartsWith("/__lin/") {
+					ctx.Status(404)
+					return .Ok(.())
+				}
+				let res = selfApp.ServeEmbeddedAsset(p, WebViewHeaderOrEmpty(ctx, "If-None-Match"), WebViewHeaderOrEmpty(ctx, "Range"))
+				WebViewServeAssetToCtx(ctx, res)
+				.Ok(.())
+			})
+		}
+
+		let srv = try app.Start()
+		defer {
+			driver.Close()
+			srv.Close()
+		}
+		let port = WebViewExtractPort(srv.Addr())
+		self.lock.Lock()
+		(*self.state).boundPort = port
+		self.lock.Unlock()
+
+		var effOpts = opts
+		effOpts.preloadScript = if opts.preloadScript.Len() > 0 { bridge + "\n" + opts.preloadScript } else { bridge }
+		try driver.Open(srv.BaseUrl() + "/", effOpts)
+		try driver.EvalJs(bridge)
+		.Ok(.())
+	}
+}

@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.4.2` — **28 模块 / 精确 19/19 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`、`kv`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`；已移除/内联 `png`、`ansi`、`dotenv`；新增内嵌 IANA 时区 `tzdb`（`grove.datetime`）与嵌入式存储 `kv`（`grove.kv`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.4.3` — **28 模块 / 精确 19/19 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`、`kv`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`；已移除/内联 `png`、`ansi`、`dotenv`；新增内嵌 IANA 时区 `tzdb`（`grove.datetime`）与嵌入式存储 `kv`（`grove.kv`）；`grove.desktop` 已正名为 `grove.webview`（V2：前置鉴权 SSE、二进制 IPC、内嵌资源、HITL 审批、请求取消、原子指标）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 安装
 
@@ -40,7 +40,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.id` | OS CSPRNG 单调 `UuidV7`、`UuidV4`、`Ulid`、拒绝采样无偏 `NanoId`/`NanoIdWithAlphabet`、`SecureToken` 与 `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | 纯 Sans-IO 严格 RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
 | `grove.task` | 固定 worker 池 `MapConcurrent`、无锁退避 `Retry`、单调时钟 `TtlCache[V]`（LRU + 过期）与计数 `Semaphore` |
-| `grove.desktop` | 100% 纯 Lin 桌面壳核心：默认零信任 `Capability`、256-bit `LaunchToken`、环回 Host/Origin 校验、`WebViewDriver` trait、`DesktopApp`、`MockWebViewDriver` |
+| `grove.webview` | 100% 纯 Lin WebView 宿主核心（由 `grove.desktop` 正名）：零信任 `Capability`、256-bit `LaunchToken`、环回 Host/Origin 校验、前置鉴权 SSE 事件流、零 Base64 二进制 IPC、内嵌资源（`Range 206`/`ETag 304`）、`ApprovalHook`、`CancelCommand`、原子 `Metrics()`、`WebViewDriver` + `WindowController`、`WebViewApp`、`MockWebViewDriver` |
 | `grove.validate` | 纯 Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换与 `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | 有界线性时间 Thompson NFA 正则（`RegexLimits`、`Preset`、`CompiledRegex`、`MatchPreset`） |
 | `grove.ws` | Fail-Closed RFC 6455 WebSocket（`WsLimits`、`DialOptions`、`UpgradeOptions`、`WsConn`、`Dial`、`AcceptHijacked`、`grove.web.App.Ws`），底层直走 `std.tls` |
@@ -442,7 +442,7 @@ done
 | `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG 单调 RFC 9562 UUIDv7 |
 | `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 行带引号 RFC 4180 解析（4.1 MB/s） |
 | `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | 单调时钟 `TtlCache.Get` 命中 |
-| `BenchDesktopInvokeDispatch` | `desktop` | 3.8 us | **0 B** | **0** | 常量时间令牌 + Host/Origin + P8 分发 |
+| `BenchWebViewInvokeDispatch` | `webview` | 2.4 us | **0 B** | **0** | 常量时间令牌 + Host/Origin + P8 零分配快路径 |
 | `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 次文件名清洗 + 命名转换 |
 
 零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。

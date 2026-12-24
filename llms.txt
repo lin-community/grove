@@ -1,4 +1,4 @@
-# grove 0.4.2 — AI Reference (llms.txt)
+# grove 0.4.3 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (28 modules, 19 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -19,8 +19,8 @@
 
 ## Module `grove`
 Grove — Pure-Lin batteries-included high-level toolkit (28 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.4.2`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.4.2`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.4.3`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.4.3`).
 
 ## Module `grove.err`
 Unified error model for all Grove modules.
@@ -652,6 +652,8 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun Context.Form(self) -> Result[Map[String,List[String]],err.GroveError]` — Parses the request body as `application/x-www-form-urlencoded` form fields.
 - `pub enum ByteRangeResult { None Satisfiable(I64, I64) Unsatisfiable Ignore }`
 - `pub fun ParseSingleByteRange(header: String, totalLen: I64) -> ByteRangeResult` — Parses a single HTTP `Range` header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`)
+- `pub fun WeakEtag(data: Slice[U8]) -> String` — Builds a deterministic weak ETag `W/"<len>-<fnv64hex>"` for `data` without crypto overhead.
+- `pub fun IfNoneMatchMatches(header: String, etag: String) -> Bool` — Evaluates RFC 9110 weak ETag comparison for `If-None-Match`.
 - `pub fun App.New() -> App` — Creates an application with default `ServerOptions` (`127.0.0.1:8080`,
 - `pub fun App.NewWith(opts: ServerOptions) -> Result[App,err.GroveError]` — Creates an application with explicit `ServerOptions`.
 - `pub fun App.Use(var self, mw: Middleware)` — Appends an application-wide middleware (outermost order is registration order).
@@ -693,10 +695,12 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun TestResponse.Header(self, name: String) -> Option[String]` — Looks up a response header ASCII case-insensitively.
 - `pub struct Context { /* private fields */ }` — Per-request execution context shared between middleware and handlers.
 - `pub type SseStreamHandler = Func(^Context,^http.SseWriter)->Result[Unit,err.GroveError]` — Handler signature for streaming Server-Sent Events routes (`App.Sse`).
+- `pub type SseGuard = Func(^Context)->I64` — Pre-upgrade guard for `App.SseGuarded`.
 - `pub type WsHandler = Func(^Context,gws.WsConn)->Result[Unit,err.GroveError]` — Handler signature for upgraded WebSocket routes (`App.Ws`).
 - `pub fun App.WithTls(var self, cfg: stdtls.TlsServerConfig)` — Configures native TLS 1.3 (`std.http.ServerOptions.tlsConfig`) for `Start()` and `Serve()`.
 - `pub fun App.Ws(var self, path: String, opts: gws.UpgradeOptions, handler: WsHandler)` — Registers a Fail-Closed WebSocket endpoint upgraded via `std.http.ResponseWriter.Hijack()`.
 - `pub fun App.Sse(var self, path: String, handler: SseStreamHandler)` — Registers a true streaming Server-Sent Events endpoint via `std.http.ResponseWriter.BeginSse()`.
+- `pub fun App.SseGuarded(var self, path: String, guard: SseGuard, handler: SseStreamHandler)` — Registers a guarded Server-Sent Events endpoint whose `guard` executes BEFORE
 
 ## Module `grove.fs` [Requires: `HAS_FS`]
 Pure Sans-IO, non-recursive DP glob matcher for `grove.fs`.
@@ -753,36 +757,63 @@ Lightweight concurrency and resilience primitives for `grove.task`.
 - `pub fun Semaphore.TryAcquire(self) -> Bool` — Attempts to acquire a permit without blocking.
 - `pub fun Semaphore.Release(self)` — Releases a permit back to the semaphore (never blocks if already full).
 
-## Module `grove.desktop` [Requires: `HAS_NET`]
-Pure-Lin desktop shell core, fail-closed capability model, and IPC bridge (`grove.desktop`).
-- `pub struct WindowOptions { pub title: String pub width: I64 pub height: I64 pub minWidth: I64 pub minHeight: I64 pub resizable: Bool pub debug: Bool }` — Window creation options passed to a `WebViewDriver`.
-- `pub struct DesktopLimits { pub maxCommandBodyBytes: I64 pub maxCommands: I64 pub maxCommandNameBytes: I64 }` — Hard resource budgets for `DesktopApp` IPC dispatch.
-- `pub enum Capability { FsRead FsWrite NetHttp Clipboard Dialogs }` — Capabilities explicitly granted to a desktop application (empty by default).
-- `pub struct InvokeRequest { pub id: String pub command: String pub argsJson: String }` — Incoming IPC invocation envelope from `window.__lin.invoke(cmd, args)`.
-- `pub struct InvokeResponse { pub id: String pub ok: Bool pub dataJson: String pub error: String }` — Outgoing IPC invocation response envelope.
-- `pub type CommandHandler = Func(String)->Result[String,err.GroveError]` — Command handler signature (receives JSON args string, returns JSON result string).
-- `pub trait WebViewDriver { fun Open(self, url: String, opts: WindowOptions) -> Result[Unit,err.GroveError] fun EvalJs(self, script: String) -> Result[Unit,err.GroveError] fun Close(self) }` — Driver abstraction for native or headless WebView hosts (all `self` receivers for dyn-safety).
-- `pub struct DesktopApp { /* private fields */ }` — Pure-Lin desktop application container managing commands, capabilities, static mounts,
-- `pub fun DesktopApp.New(opts: WindowOptions) -> Result[DesktopApp,err.GroveError]` — Creates a new fail-closed desktop app with empty capabilities and a fresh 256-bit launch token.
-- `pub fun DesktopApp.WithLimits(self, lim: DesktopLimits) -> Result[DesktopApp,err.GroveError]` — Updates IPC resource budgets after validating them.
-- `pub fun DesktopApp.AllowCapability(self, cap: Capability) -> DesktopApp` — Explicitly grants `cap`. Capabilities default to empty (fail-closed).
-- `pub fun DesktopApp.HasCapability(self, cap: Capability) -> Bool` — Returns `true` only if `cap` was explicitly allowed.
-- `pub fun DesktopApp.Command(self, name: String, handler: CommandHandler) -> Result[DesktopApp,err.GroveError]` — Registers a named IPC command handler.
-- `pub fun DesktopApp.StaticDir(self, urlPrefix: String, dir: String) -> Result[DesktopApp,err.GroveError]` — Registers a static directory mount served when `RunWith` starts the loopback server.
-- `pub fun DesktopApp.StaticSpa(self, dir: String) -> Result[DesktopApp,err.GroveError]` — Registers the SPA frontend root directory served when `RunWith` starts the loopback server.
-- `pub fun DesktopApp.LaunchToken(self) -> String` — Returns the 256-bit CSPRNG launch token required for all IPC invocations.
-- `pub fun DesktopApp.BridgeScript(self) -> String` — Generates the frontend JS bridge script installing `window.__lin.invoke(cmd, args)`.
-- `pub fun DesktopApp.DispatchInvoke(self, token: String, host: String, origin: String, req: InvokeRequest) -> InvokeResponse` — Validates token, loopback Host/Origin, payload bounds, and dispatches `req` lock-free (P8).
-- `pub struct MockWebViewDriver { /* private fields */ }` — Thread-safe headless `WebViewDriver` for unit and `--race` testing.
+## Module `grove.webview` [Requires: `HAS_NET`]
+Embedded single-file frontend asset table with mount-time MIME/ETag precomputation,
+- `pub struct WebViewAssetResponse { pub status: I64 pub contentType: String pub etag: String pub contentRange: String pub acceptRanges: String pub body: List[U8] }` — Response computed for an embedded asset request (usable both by HTTP server and unit tests).
+- `pub fun WebViewApp.MountEmbeddedAssets(self, files: Map[String,List[U8]]) -> Result[WebViewApp,err.GroveError]` — Mounts owned embedded frontend assets (precomputes normalized path, MIME, and weak ETag).
+- `pub fun WebViewApp.AddEmbeddedAsset(self, path: String, data: Slice[U8]) -> Result[WebViewApp,err.GroveError]` — Copies `data` into an owned `List[U8]` and mounts it at `path` (avoids `Slice[U8]` escape).
+- `pub fun WebViewApp.HasEmbeddedAssets(self) -> Bool` — Returns `true` when at least one embedded asset has been mounted.
+- `pub fun WebViewApp.ServeEmbeddedAsset(self, reqPath: String, ifNoneMatch: String, rangeHeader: String) -> WebViewAssetResponse` — Serves an embedded asset with traversal protection, precomputed MIME/ETag (`304`),
+- `pub fun WebViewApp.BinaryCommand(self, name: String, requiredCaps: List[Capability], handler: BinaryHandler) -> Result[WebViewApp,err.GroveError]` — Registers a binary IPC command handler (`Slice[U8]` -> `List[U8]`) guarded by `requiredCaps`.
+- `pub fun WebViewApp.DispatchBinary(self, token: String, host: String, origin: String, command: String, payload: Slice[U8]) -> Result[List[U8],err.GroveError]` — Validates token, loopback Host/Origin, command name, payload size, capability allowlist,
+- `pub struct WebViewEventFrame { pub event: String pub payloadJson: String }`
+- `pub fun WebViewApp.SubscribeEvents(self, windowId: String) -> Result[I64,err.GroveError]` — Registers a bounded SSE event subscriber (optionally scoped to `windowId`).
+- `pub fun WebViewApp.UnsubscribeEvents(self, subId: I64)` — Removes an SSE subscriber and decrements `sseActiveSubs`.
+- `pub fun WebViewApp.PollEvent(self, subId: I64) -> Option[WebViewEventFrame]` — Pops the next queued SSE frame for `subId`, or returns `.None` when empty.
+- `pub fun WebViewApp.Emit(self, event: String, payloadJson: String) -> Result[I64,err.GroveError]` — Broadcasts an event to all subscribers (`0 B/op`, `0 allocs/op` atomic short-circuit when none).
+- `pub fun WebViewApp.EmitAll(self, event: String, payloadJson: String) -> Result[I64,err.GroveError]` — Alias for broadcasting an event to all connected windows.
+- `pub fun WebViewApp.EmitToWindow(self, windowId: String, event: String, payloadJson: String) -> Result[I64,err.GroveError]` — Sends an event only to subscribers bound to `windowId`.
+- `pub struct MockWebViewDriver { /* private fields */ }` — Thread-safe headless `WebViewDriver` for unit, `--race`, and AI Harness CI replay testing.
 - `pub fun MockWebViewDriver.New() -> MockWebViewDriver`
-- `pub fun MockWebViewDriver.OpenedUrl(self) -> String`
+- `pub fun MockWebViewDriver.RecordTrace(self, kind: String, detail: String)` — Records a structured event in the deterministic trace log.
+- `pub fun MockWebViewDriver.OpenedUrl(self) -> String` — Returns the URL passed to `Open()`.
+- `pub fun MockWebViewDriver.OpenedOptions(self) -> WindowOptions` — Returns a copy of the `WindowOptions` passed to `Open()` (including composed `preloadScript`).
 - `pub fun MockWebViewDriver.EvalCount(self) -> I64`
 - `pub fun MockWebViewDriver.LastScript(self) -> String`
 - `pub fun MockWebViewDriver.IsClosed(self) -> Bool`
+- `pub fun MockWebViewDriver.ExportTraceJsonl(self) -> String` — Exports all recorded lifecycle/IPC events as JSON Lines (one valid JSON object per line).
 - `pub fun MockWebViewDriver.Open(self, url: String, opts: WindowOptions) -> Result[Unit,err.GroveError]`
 - `pub fun MockWebViewDriver.EvalJs(self, script: String) -> Result[Unit,err.GroveError]`
 - `pub fun MockWebViewDriver.Close(self)`
-- `pub fun DesktopApp.RunWith(self, driver: dyn WebViewDriver) -> Result[Unit,err.GroveError]` — Binds `127.0.0.1:0`, mounts IPC (`/__lin/invoke`), static directories, and SPA fallback,
+- `pub fun WebViewApp.AttachTraceDriver(self, drv: MockWebViewDriver) -> WebViewApp` — Attaches a `MockWebViewDriver` to record `invoke`, `binary`, `emit`, `cancel`, and `approval` events.
+- `pub struct WindowOptions { pub title: String pub width: I64 pub height: I64 pub minWidth: I64 pub minHeight: I64 pub resizable: Bool pub debug: Bool pub preloadScript: String pub initialHidden: Bool pub backgroundColorHex: String pub frameless: Bool }` — Window creation options passed to a `WebViewDriver`.
+- `pub struct WebViewLimits { pub maxCommandBodyBytes: I64 pub maxCommands: I64 pub maxCommandNameBytes: I64 pub maxBinaryBodyBytes: I64 pub maxEventSubscribers: I64 pub maxEventQueuePerSub: I64 pub maxEventPayloadBytes: I64 pub maxActiveRequests: I64 pub eventCoalesceMs: I64 }` — Hard resource budgets for `WebViewApp` IPC, binary transfers, SSE streams, and cancellation.
+- `pub enum Capability { FsRead FsWrite NetHttp Clipboard Dialogs }` — Capabilities explicitly granted to a WebView application (empty by default).
+- `pub struct InvokeRequest { pub id: String pub command: String pub argsJson: String }` — Incoming IPC invocation envelope from `window.__lin.invoke(cmd, args)`.
+- `pub struct InvokeResponse { pub id: String pub ok: Bool pub dataJson: String pub error: String }` — Outgoing IPC invocation response envelope.
+- `pub struct WebViewMetricsSnapshot { pub invokeCount: I64 pub invokeErrors: I64 pub binaryBytesIn: I64 pub binaryBytesOut: I64 pub sseActiveSubs: I64 pub sseDroppedEvents: I64 pub canceledRequests: I64 }` — Lock-free atomic snapshot of `WebViewApp` runtime metrics.
+- `pub type CommandHandler = Func(String)->Result[String,err.GroveError]` — Command handler signature (receives JSON args string, returns JSON result string).
+- `pub type BinaryHandler = Func(Slice[U8])->Result[List[U8],err.GroveError]` — Raw binary IPC handler signature (zero Base64 overhead).
+- `pub type ApprovalHook = Func(String,String,List[Capability])->Bool` — Fail-closed HITL approval hook invoked outside the registry lock:
+- `pub trait WebViewDriver { fun Open(self, url: String, opts: WindowOptions) -> Result[Unit,err.GroveError] fun EvalJs(self, script: String) -> Result[Unit,err.GroveError] fun Close(self) }` — Driver abstraction for native or headless WebView hosts (all `self` receivers for dyn-safety).
+- `pub trait WindowController { fun Show(self) -> Result[Unit,err.GroveError] fun Hide(self) -> Result[Unit,err.GroveError] fun SetTitle(self, title: String) -> Result[Unit,err.GroveError] fun Resize(self, width: I64, height: I64) -> Result[Unit,err.GroveError] fun Minimize(self) -> Result[Unit,err.GroveError] fun Maximize(self) -> Result[Unit,err.GroveError] fun SetFullscreen(self, enabled: Bool) -> Result[Unit,err.GroveError] }` — Optional native window control extension implemented by companion plugins such as `grove-webview`.
+- `pub struct WebViewApp { /* private fields */ }` — Pure-Lin WebView application container managing commands, capabilities, binary IPC,
+- `pub fun WebViewApp.New(opts: WindowOptions) -> Result[WebViewApp,err.GroveError]` — Creates a new fail-closed WebView app with empty capabilities, a fresh 256-bit launch token,
+- `pub fun WebViewApp.WithLimits(self, lim: WebViewLimits) -> Result[WebViewApp,err.GroveError]` — Updates IPC/SSE/binary resource budgets after validating them.
+- `pub fun WebViewApp.AllowCapability(self, cap: Capability) -> WebViewApp` — Explicitly grants `cap`. Capabilities default to empty (fail-closed).
+- `pub fun WebViewApp.HasCapability(self, cap: Capability) -> Bool` — Returns `true` only if `cap` was explicitly allowed.
+- `pub fun WebViewApp.Command(self, name: String, handler: CommandHandler) -> Result[WebViewApp,err.GroveError]` — Registers a named IPC command handler requiring no additional capabilities.
+- `pub fun WebViewApp.CommandWithCaps(self, name: String, requiredCaps: List[Capability], handler: CommandHandler) -> Result[WebViewApp,err.GroveError]` — Registers a named IPC command handler guarded by `requiredCaps` (fail-closed).
+- `pub fun WebViewApp.SetApprovalHook(self, hook: ApprovalHook) -> WebViewApp` — Installs a fail-closed HITL approval hook invoked outside the registry lock inside `recover`.
+- `pub fun WebViewApp.StaticDir(self, urlPrefix: String, dir: String) -> Result[WebViewApp,err.GroveError]` — Registers a static directory mount served when `RunWith` starts the loopback server.
+- `pub fun WebViewApp.StaticSpa(self, dir: String) -> Result[WebViewApp,err.GroveError]` — Registers the SPA frontend root directory served when `RunWith` starts the loopback server.
+- `pub fun WebViewApp.LaunchToken(self) -> String` — Returns the 256-bit CSPRNG launch token required for all IPC invocations.
+- `pub fun WebViewApp.BridgeScript(self) -> String` — Returns the cached idempotent JS bridge script (`window.__lin`, `__v === 2`).
+- `pub fun WebViewApp.CancelCommand(self, reqId: String) -> Bool` — Marks `reqId` as canceled (bounded by `maxActiveRequests`). Returns `false` if invalid or full.
+- `pub fun WebViewApp.IsCanceled(self, reqId: String) -> Bool` — Returns `true` if `reqId` has been marked canceled (0 lock / 0 alloc fast path when none active).
+- `pub fun WebViewApp.Metrics(self) -> WebViewMetricsSnapshot` — Returns a lock-free atomic snapshot of runtime metrics (`0 B/op`, `0 allocs/op`).
+- `pub fun WebViewApp.DispatchInvoke(self, token: String, host: String, origin: String, req: InvokeRequest) -> InvokeResponse` — Validates token, loopback Host/Origin, capability allowlist, approval hook, and payload bounds,
+- `pub fun WebViewApp.RunWith(self, driver: dyn WebViewDriver) -> Result[Unit,err.GroveError]` — Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
 
 ## Module `grove.validate`
 Sensitive data masking helpers for `grove.validate`.

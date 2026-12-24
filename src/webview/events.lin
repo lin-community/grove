@@ -1,0 +1,204 @@
+//! Bounded SSE event bus, slow-consumer drop-oldest protection, and optional frame coalescing
+//! for `grove.webview`.
+
+import grove.err
+import std.time
+
+pub struct WebViewEventFrame {
+	pub event: String
+	pub payloadJson: String
+}
+
+struct WebViewSseSub {
+	id: I64
+	windowId: String
+	queue: List[WebViewEventFrame]
+	maxQueue: I64
+	coalesceMs: I64
+	lastCoalesceNs: I64
+	closed: Bool
+}
+
+fun WebViewValidateEvent(event: String, payloadJson: String, maxPayloadBytes: I64) -> Unit ! err.GroveError {
+	if event.Len() == 0 || WebViewHasControlOrCrlf(event) {
+		return .Err(err.GroveError.New(.InvalidInput, "webview.emit", "invalid event name"))
+	}
+	if payloadJson.Bytes().Len() > maxPayloadBytes {
+		return .Err(err.GroveError.New(.LimitExceeded, "webview.emit", "event payload exceeds maxEventPayloadBytes"))
+	}
+	.Ok(.())
+}
+
+struct WebViewPopResult {
+	head: WebViewEventFrame
+	rest: List[WebViewEventFrame]
+}
+
+fun WebViewPopFrontFrame(q: List[WebViewEventFrame]) -> WebViewPopResult {
+	let head = q[0]
+	let next = List[WebViewEventFrame].WithCapacity(q.Len() - 1)
+	var i: I64 = 1
+	for i < q.Len() {
+		next.Push(q[i])
+		i += 1
+	}
+	WebViewPopResult{ head: head; rest: next }
+}
+
+fun WebViewRemoveSubAt(subs: List[WebViewSseSub], idx: I64) -> List[WebViewSseSub] {
+	let next = List[WebViewSseSub].WithCapacity(subs.Len() - 1)
+	var i: I64 = 0
+	for i < subs.Len() {
+		if i != idx {
+			next.Push(subs[i])
+		}
+		i += 1
+	}
+	next
+}
+
+fun WebViewPushCoalesced(sub: WebViewSseSub, event: String, payloadJson: String, maxPayloadBytes: I64, nowNs: I64, state: ^WebViewAppState) -> WebViewSseSub {
+	var cur = sub
+	let qLen = cur.queue.Len()
+	if cur.coalesceMs > 0 && qLen > 0 {
+		let lastIdx = qLen - 1
+		let prev = cur.queue[lastIdx]
+		let windowNs = cur.coalesceMs * 1_000_000
+		if prev.event == event && nowNs - cur.lastCoalesceNs < windowNs {
+			let mergedLen = prev.payloadJson.Len() + payloadJson.Len() + 1
+			if mergedLen <= maxPayloadBytes {
+				let sb = StringBuilder.WithCapacity(mergedLen)
+				sb.Append(prev.payloadJson)
+				sb.Append(payloadJson)
+				cur.queue[lastIdx] = WebViewEventFrame{ event: event; payloadJson: sb.Build() }
+				return cur
+			}
+		}
+	}
+	if qLen >= cur.maxQueue {
+		// Drop oldest frame non-blockingly so slow consumers never stall emitters or OOM.
+		let popped = WebViewPopFrontFrame(cur.queue)
+		cur.queue = popped.rest
+		_ = (*state).sseDroppedEvents.FetchAdd(1)
+	}
+	cur.queue.Push(WebViewEventFrame{ event: event; payloadJson: payloadJson })
+	cur.lastCoalesceNs = nowNs
+	cur
+}
+
+def WebViewApp {
+	/// Registers a bounded SSE event subscriber (optionally scoped to `windowId`).
+	pub fun SubscribeEvents(self, windowId: String) -> I64 ! err.GroveError {
+		self.lock.Lock()
+		let lim = (*self.state).limits
+		if (*self.state).subscribers.Len() >= lim.maxEventSubscribers {
+			self.lock.Unlock()
+			return .Err(err.GroveError.New(.LimitExceeded, "webview.events", "subscriber limit exceeded"))
+		}
+		let subId = (*self.state).nextSubId
+		(*self.state).nextSubId = subId + 1
+		let q: List[WebViewEventFrame] = []
+		(*self.state).subscribers.Push(WebViewSseSub{
+			id: subId
+			windowId: windowId
+			queue: q
+			maxQueue: lim.maxEventQueuePerSub
+			coalesceMs: lim.eventCoalesceMs
+			lastCoalesceNs: 0
+			closed: false
+		})
+		_ = (*self.state).sseActiveSubs.FetchAdd(1)
+		self.lock.Unlock()
+		.Ok(subId)
+	}
+
+	/// Removes an SSE subscriber and decrements `sseActiveSubs`.
+	pub fun UnsubscribeEvents(self, subId: I64) {
+		self.lock.Lock()
+		var i: I64 = 0
+		for i < (*self.state).subscribers.Len() {
+			if (*self.state).subscribers[i].id == subId {
+				(*self.state).subscribers = WebViewRemoveSubAt((*self.state).subscribers, i)
+				_ = (*self.state).sseActiveSubs.FetchSub(1)
+				break
+			}
+			i += 1
+		}
+		self.lock.Unlock()
+	}
+
+	/// Pops the next queued SSE frame for `subId`, or returns `.None` when empty.
+	pub fun PollEvent(self, subId: I64) -> ?WebViewEventFrame {
+		self.lock.Lock()
+		var i: I64 = 0
+		for i < (*self.state).subscribers.Len() {
+			if (*self.state).subscribers[i].id == subId {
+				if (*self.state).subscribers[i].queue.Len() == 0 {
+					self.lock.Unlock()
+					return .None
+				}
+				let popped = WebViewPopFrontFrame((*self.state).subscribers[i].queue)
+				var sub = (*self.state).subscribers[i]
+				sub.queue = popped.rest
+				(*self.state).subscribers[i] = sub
+				self.lock.Unlock()
+				return .Some(popped.head)
+			}
+			i += 1
+		}
+		self.lock.Unlock()
+		.None
+	}
+
+	/// Broadcasts an event to all subscribers (`0 B/op`, `0 allocs/op` atomic short-circuit when none).
+	pub fun Emit(self, event: String, payloadJson: String) -> I64 ! err.GroveError {
+		if (*self.state).sseActiveSubs.Load() == 0 {
+			let maxB = (*self.state).limits.maxEventPayloadBytes
+			try WebViewValidateEvent(event, payloadJson, maxB)
+			return .Ok(0)
+		}
+		self.EmitInternal("", event, payloadJson)
+	}
+
+	/// Alias for broadcasting an event to all connected windows.
+	pub fun EmitAll(self, event: String, payloadJson: String) -> I64 ! err.GroveError {
+		self.Emit(event, payloadJson)
+	}
+
+	/// Sends an event only to subscribers bound to `windowId`.
+	pub fun EmitToWindow(self, windowId: String, event: String, payloadJson: String) -> I64 ! err.GroveError {
+		if (*self.state).sseActiveSubs.Load() == 0 {
+			let maxB = (*self.state).limits.maxEventPayloadBytes
+			try WebViewValidateEvent(event, payloadJson, maxB)
+			return .Ok(0)
+		}
+		self.EmitInternal(windowId, event, payloadJson)
+	}
+
+	fun EmitInternal(self, targetWindowId: String, event: String, payloadJson: String) -> I64 ! err.GroveError {
+		self.lock.Lock()
+		let maxB = (*self.state).limits.maxEventPayloadBytes
+		if let .Err(e) = WebViewValidateEvent(event, payloadJson, maxB) {
+			self.lock.Unlock()
+			return .Err(e)
+		}
+		let nowNs = time.NowNanos()
+		var delivered: I64 = 0
+		var i: I64 = 0
+		for i < (*self.state).subscribers.Len() {
+			let sub = (*self.state).subscribers[i]
+			let matches = targetWindowId.Len() == 0 || sub.windowId == targetWindowId
+			if !sub.closed && matches {
+				(*self.state).subscribers[i] = WebViewPushCoalesced(sub, event, payloadJson, maxB, nowNs, self.state)
+				delivered += 1
+			}
+			i += 1
+		}
+		let trace = (*self.state).traceHook
+		self.lock.Unlock()
+		if let .Some(drv) = trace {
+			drv.RecordTrace("emit", event)
+		}
+		.Ok(delivered)
+	}
+}

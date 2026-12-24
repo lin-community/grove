@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.4.2` — **28 modules / exact 19/19 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`, `kv`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`; `png`/`ansi`/`dotenv` inlined/removed; `tzdb` (embedded IANA timezones in `grove.datetime`) and `kv` (`grove.kv`) added. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.4.3` — **28 modules / exact 19/19 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`, `kv`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`; `png`/`ansi`/`dotenv` inlined/removed; `tzdb` (embedded IANA timezones in `grove.datetime`) and `kv` (`grove.kv`) added; `grove.desktop` renamed to `grove.webview` (V2: guarded SSE, binary IPC, embedded assets, HITL approval, cancellation, atomic metrics). All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Installation
 
@@ -40,7 +40,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.id` | OS CSPRNG monotonic `UuidV7`, `UuidV4`, `Ulid`, unbiased rejection-sampled `NanoId`/`NanoIdWithAlphabet`, `SecureToken`, `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | Pure Sans-IO strict RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |
 | `grove.task` | Fixed worker pool `MapConcurrent`, lock-free backoff `Retry`, monotonic `TtlCache[V]` (LRU + expiry), and counting `Semaphore` |
-| `grove.desktop` | 100% pure-Lin desktop shell core: fail-closed `Capability`, 256-bit `LaunchToken`, loopback Host/Origin checks, `WebViewDriver` trait, `DesktopApp`, `MockWebViewDriver` |
+| `grove.webview` | 100% pure-Lin WebView shell core (renamed from `grove.desktop`): fail-closed `Capability`, 256-bit `LaunchToken`, loopback Host/Origin checks, `SseGuarded` event bus, zero-Base64 binary IPC, embedded assets (`Range 206`/`ETag 304`), `ApprovalHook`, `CancelCommand`, atomic `Metrics()`, `WebViewDriver` + `WindowController`, `WebViewApp`, `MockWebViewDriver` |
 | `grove.validate` | Pure Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`, Windows-safe `SanitizeFilename`, `Slugify`, case converters, `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | Bounded linear-time Thompson NFA regex (`RegexLimits`, `Preset`, `CompiledRegex`, `MatchPreset`) |
 | `grove.ws` | Fail-closed RFC 6455 WebSocket (`WsLimits`, `DialOptions`, `UpgradeOptions`, `WsConn`, `Dial`, `AcceptHijacked`, `grove.web.App.Ws`) over `std.tls` |
@@ -442,7 +442,7 @@ done
 | `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG monotonic RFC 9562 UUIDv7 |
 | `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 quoted RFC 4180 rows (4.1 MB/s) |
 | `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | Monotonic `TtlCache.Get` hit |
-| `BenchDesktopInvokeDispatch` | `desktop` | 3.8 us | **0 B** | **0** | Constant-time token + Host/Origin + P8 dispatch |
+| `BenchWebViewInvokeDispatch` | `webview` | 2.4 us | **0 B** | **0** | Constant-time token + Host/Origin + P8 fast path |
 | `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 sanitize + snake/camel conversions |
 
 The zero-copy `Canvas`, gradient, and ASCII-text benchmarks report **0 B/op and 0 allocs/op**, confirming in-place drawing reuses the single pixel buffer.

@@ -19,7 +19,7 @@
 //! - `import grove.id`
 //! - `import grove.csv`
 //! - `import grove.task`
-//! - `import grove.desktop`
+//! - `import grove.webview`
 //! - `import grove.validate`
 //! - `import grove.regex`
 //! - `import grove.ws`
@@ -30,8 +30,8 @@
 //! - `import grove.gm`
 //! - `import grove.kv`
 
-/// Package version aligned with `lin.toml` (`grove 0.4.2`).
-pub const VERSION: String = "0.4.2"
+/// Package version aligned with `lin.toml` (`grove 0.4.3`).
+pub const VERSION: String = "0.4.3"
 
 pub fun Version() -> String {
 	VERSION

@@ -32,7 +32,7 @@ MODULES = [
     "id",
     "csv",
     "task",
-    "desktop",
+    "webview",
     "validate",
     "regex",
     "ws",
