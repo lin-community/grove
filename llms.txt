@@ -1,4 +1,4 @@
-# grove 0.5.0 — AI Reference (llms.txt)
+# grove 0.5.2 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (26 modules, 16 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -26,8 +26,8 @@
 
 ## Module `grove`
 Grove — Pure-Lin batteries-included high-level toolkit (26 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.5.0`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.5.0`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.5.2`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.5.2`).
 
 ## Module `grove.err`
 Unified error model for all Grove modules.
@@ -662,6 +662,8 @@ Strict RFC 4180 CSV / TSV parser and encoder for `grove.csv` (pure Sans-IO).
 - `pub struct CsvOptions { pub delimiter: U8 pub hasHeader: Bool pub maxRows: I64 pub maxCols: I64 pub maxFieldBytes: I64 }` — Configuration and hard safety budgets for CSV parsing and encoding.
 - `pub fun Parse(input: String) -> Result[List[List[String]],err.GroveError]` — Parses RFC 4180 CSV text with default options.
 - `pub fun ParseWith(input: String, opts: CsvOptions) -> Result[List[List[String]],err.GroveError]` — Parses RFC 4180 CSV/TSV text with explicit delimiter and hard resource limits.
+- `pub fun ParseEach(input: String, onRow: Func(Slice[String])->Result[Unit,err.GroveError]) -> Result[Unit,err.GroveError]` — Streams RFC 4180 CSV rows with default options, reusing a single row buffer across callbacks.
+- `pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: Func(Slice[String])->Result[Unit,err.GroveError]) -> Result[Unit,err.GroveError]` — Streams RFC 4180 CSV/TSV rows with explicit `opts`, reusing a single `List[String]` row buffer.
 - `pub fun ParseRecords(input: String, opts: CsvOptions) -> Result[List[Map[String,String]],err.GroveError]` — Parses CSV text using the first row as column headers, returning one `Map` per data row.
 - `pub fun EncodeRowInto(var sb: StringBuilder, row: List[String], delimiter: U8) -> Result[Unit,err.GroveError]` — Encodes one row into `sb` without a trailing newline using `delimiter`.
 - `pub fun Encode(rows: List[List[String]]) -> Result[String,err.GroveError]` — Encodes `rows` as RFC 4180 CSV with default options (comma delimiter, LF line endings).
@@ -758,6 +760,11 @@ Embedded single-file frontend asset table with mount-time MIME/ETag precomputati
 - `pub fun WebViewApp.IsCanceled(self, reqId: String) -> Bool` — Returns `true` if `reqId` has been marked canceled (0 lock / 0 alloc fast path when none active).
 - `pub fun WebViewApp.Metrics(self) -> WebViewMetricsSnapshot` — Returns a lock-free atomic snapshot of runtime metrics (`0 B/op`, `0 allocs/op`).
 - `pub fun WebViewApp.DispatchInvoke(self, token: String, host: String, origin: String, req: InvokeRequest) -> InvokeResponse` — Validates token, loopback Host/Origin, capability allowlist, approval hook, and payload bounds,
+- `pub struct RunningWebView { /* private fields */ }` — Non-blocking launch handle returned by `WebViewApp.StartWith`.
+- `pub fun RunningWebView.Port(self) -> I64` — Returns the ephemeral loopback TCP port bound by the embedded server.
+- `pub fun RunningWebView.BaseUrl(self) -> String` — Returns the loopback base URL (for example `"http://127.0.0.1:54321"`).
+- `pub fun RunningWebView.Close(self)` — Signals SSE shutdown, closes the WebView driver, and gracefully stops the HTTP server (idempotent and thread-safe).
+- `pub fun WebViewApp.StartWith(self, driver: dyn WebViewDriver) -> Result[RunningWebView,err.GroveError]` — Starts the loopback IPC/SSE/asset server and opens `driver` without blocking teardown.
 - `pub fun WebViewApp.RunWith(self, driver: dyn WebViewDriver) -> Result[Unit,err.GroveError]` — Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
 
 ## Module `grove.validate`

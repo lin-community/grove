@@ -55,8 +55,8 @@ fun BuildContextFromHttpReq(req: http.Request, maxBodyBytes: I64) -> ^Context {
 		rawPath = req.path.Slice(0, q)
 		rawQuery = req.path.Slice(q + 1, req.path.Len())
 	}
-	let emptyParams: Map[String, String] = [:]
-	NewWebContext(WebAsciiUpper(req.method), router.CleanPath(rawPath), rawQuery, emptyParams, req.headers, req.body, maxBodyBytes)
+	let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 { .None } else { .Some(req.headers) }
+	NewWebContext(WebAsciiUpper(req.method), router.CleanPath(rawPath), rawQuery, .None, headersOpt, req.body, maxBodyBytes)
 }
 
 fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List[SseRoute], opts: ServerOptions, req: http.Request, rw: ^http.ResponseWriter) {

@@ -47,15 +47,14 @@ fun WebHeaderHasToken(value: String, token: String) -> Bool {
 }
 
 fun WebVaryAddToken(ctx: ^Context, token: String) {
-	let headers = ctx.ResponseHeaders()
 	let lowerTok = WebAsciiLower(token)
-	match HeaderGetCI(headers, "Vary") {
+	match RespHeaderGet(ctx, WEB_HEADER_VARY) {
 		.Some(existing) => {
 			if !WebHeaderHasToken(existing, lowerTok) {
-				HeaderSetCI(headers, "Vary", existing + ", " + token)
+				RespHeaderSet(ctx, WEB_HEADER_VARY, existing + ", " + token)
 			}
 		}
-		.None => HeaderSetCI(headers, "Vary", token)
+		.None => RespHeaderSet(ctx, WEB_HEADER_VARY, token)
 	}
 }
 
@@ -97,9 +96,8 @@ pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
 		}
 		let accept = ctx.HeaderValue("Accept-Encoding")
 		if !WebHeaderHasToken(accept, "gzip") { return res }
-		let headers = ctx.ResponseHeaders()
-		if HeaderGetCI(headers, "Content-Encoding") != .None { return res }
-		let ct = match HeaderGetCI(headers, "Content-Type") {
+		if RespHeaderGet(ctx, "Content-Encoding") != .None { return res }
+		let ct = match RespHeaderGet(ctx, WEB_HEADER_CONTENT_TYPE) {
 			.Some(v) => v
 			.None => ""
 		}
@@ -112,13 +110,13 @@ pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
 		inList.AppendSlice(rawBytes)
 		let gz = gzip.GzipCompress(inList)
 		(*ctx).respBody = String.FromBytes(gz.AsSlice())
-		HeaderSetCI(headers, "Content-Encoding", "gzip")
-		HeaderSetCI(headers, "Content-Length", gz.Len().ToString())
+		RespHeaderSet(ctx, "Content-Encoding", "gzip")
+		RespHeaderSet(ctx, WEB_HEADER_CONTENT_LENGTH, gz.Len().ToString())
 		WebVaryAddToken(ctx, "Accept-Encoding")
-		match HeaderGetCI(headers, "ETag") {
+		match RespHeaderGet(ctx, WEB_HEADER_ETAG) {
 			.Some(etag) => {
 				if etag.Len() >= 2 && etag.ByteAt(0) == b'"' && !etag.StartsWith("W/") {
-					HeaderSetCI(headers, "ETag", "W/" + etag)
+					RespHeaderSet(ctx, WEB_HEADER_ETAG, "W/" + etag)
 				}
 			}
 			.None => {}
@@ -136,21 +134,20 @@ pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
 pub fun BearerAuthMiddleware(verifyFn: (String) -> Bool) -> Middleware {
 	(ctx: ^Context, next: Handler) => {
 		let auth = ctx.HeaderValue("Authorization")
-		let headers = ctx.ResponseHeaders()
 		if auth.Len() < 8 {
-			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			RespHeaderSet(ctx, "WWW-Authenticate", "Bearer")
 			ctx.JsonRaw(401, WebDefaultErrorBody(401))
 			return .Ok(.())
 		}
 		let prefix = auth.Slice(0, 7)
 		if !WebAsciiEqualFold(prefix, "Bearer ") {
-			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			RespHeaderSet(ctx, "WWW-Authenticate", "Bearer")
 			ctx.JsonRaw(401, WebDefaultErrorBody(401))
 			return .Ok(.())
 		}
 		let token = WebTrimAscii(auth.Slice(7, auth.Len()))
 		if token.Len() == 0 || !WebIsHeaderValue(token) || !verifyFn(token) {
-			HeaderSetCI(headers, "WWW-Authenticate", "Bearer")
+			RespHeaderSet(ctx, "WWW-Authenticate", "Bearer")
 			ctx.JsonRaw(401, WebDefaultErrorBody(401))
 			return .Ok(.())
 		}
@@ -187,9 +184,8 @@ pub fun BasicAuthMiddleware(realm: String, verifyFn: (String, String) -> Bool) -
 	let challenge = "Basic realm=\"" + safeRealm + "\""
 	(ctx: ^Context, next: Handler) => {
 		let auth = ctx.HeaderValue("Authorization")
-		let headers = ctx.ResponseHeaders()
 		if auth.Len() < 7 || !WebAsciiEqualFold(auth.Slice(0, 6), "Basic ") {
-			HeaderSetCI(headers, "WWW-Authenticate", challenge)
+			RespHeaderSet(ctx, "WWW-Authenticate", challenge)
 			ctx.JsonRaw(401, WebDefaultErrorBody(401))
 			return .Ok(.())
 		}
@@ -197,7 +193,7 @@ pub fun BasicAuthMiddleware(realm: String, verifyFn: (String, String) -> Bool) -
 		let decodedBytes = match encoding.Base64Decode(encoded) {
 			.Ok(bs) => bs
 			.Err(_) => {
-				HeaderSetCI(headers, "WWW-Authenticate", challenge)
+				RespHeaderSet(ctx, "WWW-Authenticate", challenge)
 				ctx.JsonRaw(401, WebDefaultErrorBody(401))
 				return .Ok(.())
 			}
@@ -206,7 +202,7 @@ pub fun BasicAuthMiddleware(realm: String, verifyFn: (String, String) -> Bool) -
 		let colon = match creds.IndexOf(":") {
 			.Some(idx) => idx
 			.None => {
-				HeaderSetCI(headers, "WWW-Authenticate", challenge)
+				RespHeaderSet(ctx, "WWW-Authenticate", challenge)
 				ctx.JsonRaw(401, WebDefaultErrorBody(401))
 				return .Ok(.())
 			}
@@ -214,7 +210,7 @@ pub fun BasicAuthMiddleware(realm: String, verifyFn: (String, String) -> Bool) -
 		let user = creds.Slice(0, colon)
 		let pass = creds.Slice(colon + 1, creds.Len())
 		if !verifyFn(user, pass) {
-			HeaderSetCI(headers, "WWW-Authenticate", challenge)
+			RespHeaderSet(ctx, "WWW-Authenticate", challenge)
 			ctx.JsonRaw(401, WebDefaultErrorBody(401))
 			return .Ok(.())
 		}
@@ -355,7 +351,7 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 			}
 		})
 		if !allowed {
-			HeaderSetCI(ctx.ResponseHeaders(), "Retry-After", "1")
+			RespHeaderSet(ctx, "Retry-After", "1")
 			ctx.JsonRaw(429, WebDefaultErrorBody(429))
 			return .Ok(.())
 		}

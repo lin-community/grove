@@ -43,7 +43,7 @@ def Context {
 	/// Looks up request cookie `name` in the `Cookie` header, returning `.None` when absent.
 	pub fun Cookie(self, name: String) -> ?String {
 		if name.Len() == 0 { return .None }
-		let header = match HeaderGetCI(self.headers, "Cookie") {
+		let header = match HeaderGetCIOpt(self.headers, "Cookie") {
 			.Some(v) => v
 			.None => return .None
 		}
@@ -130,7 +130,7 @@ def Context {
 		}
 		// Lin 0.20.2 std.http.Response.headers is single-valued; keep only the latest
 		// Set-Cookie on the wire while App.Dispatch preserves every entry in TestResponse.cookies.
-		HeaderSetCI(self.respHeaders, "Set-Cookie", text)
+		self.SetRespHeader(WEB_HEADER_SET_COOKIE, text)
 		.Ok(.())
 	}
 }

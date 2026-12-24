@@ -211,6 +211,185 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 	.Ok(rows)
 }
 
+/// Streams RFC 4180 CSV rows with default options, reusing a single row buffer across callbacks.
+///
+/// The `Slice[String]` passed to `onRow` is only valid for the duration of that callback.
+pub fun ParseEach(input: String, onRow: (Slice[String]) -> Unit ! err.GroveError) -> Unit ! err.GroveError {
+	ParseEachWith(input, CsvOptions{}, onRow)
+}
+
+/// Streams RFC 4180 CSV/TSV rows with explicit `opts`, reusing a single `List[String]` row buffer.
+///
+/// Supports LF and CRLF line endings, skips an optional leading UTF-8 BOM, supports
+/// quoted newlines/delimiters/`""` escapes, and enforces `maxRows`/`maxCols`/`maxFieldBytes`.
+/// Stops immediately and propagates the first error returned by `onRow`.
+/// The `Slice[String]` passed to `onRow` is only valid during the callback invocation.
+pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: (Slice[String]) -> Unit ! err.GroveError) -> Unit ! err.GroveError {
+	try CsvValidateOptions(opts)
+	let bs = input.Bytes()
+	let n = bs.Len()
+	var i: I64 = 0
+	if n >= 3 && bs[0] == 0xEFu8 && bs[1] == 0xBBu8 && bs[2] == 0xBFu8 {
+		i = 3
+	}
+	if i >= n { return .Ok(.()) }
+
+	let delim = opts.delimiter
+	var rowCount: I64 = 0
+	let row = List[String].WithCapacity(8)
+
+	for i < n {
+		let b = bs[i]
+		if b == b'"' {
+			i += 1
+			let contentStart = i
+			var hasEscape = false
+			var closed = false
+			var fieldBytes: I64 = 0
+			for i < n {
+				let qb = bs[i]
+				if qb == b'"' {
+					if i + 1 < n && bs[i + 1] == b'"' {
+						fieldBytes += 1
+						if fieldBytes > opts.maxFieldBytes {
+							return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+						}
+						hasEscape = true
+						i += 2
+					} else {
+						closed = true
+						break
+					}
+				} else {
+					fieldBytes += 1
+					if fieldBytes > opts.maxFieldBytes {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+					}
+					i += 1
+				}
+			}
+			if !closed {
+				return .Err(err.GroveError.New(.Parse, "csv.parse", "unterminated quoted field"))
+			}
+			let closePos = i
+			i += 1
+			let val: String = if !hasEscape {
+				input.Slice(contentStart, closePos)
+			} else {
+				let field = StringBuilder.WithCapacity(fieldBytes)
+				var j = contentStart
+				for j < closePos {
+					let qb = bs[j]
+					if qb == b'"' && j + 1 < closePos && bs[j + 1] == b'"' {
+						field.AppendByte(b'"')
+						j += 2
+					} else {
+						field.AppendByte(qb)
+						j += 1
+					}
+				}
+				field.Build()
+			}
+			if row.Len() >= opts.maxCols {
+				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+			}
+			row.Push(val)
+			if i >= n {
+				if rowCount >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				try onRow(row.AsSlice())
+				rowCount += 1
+				break
+			}
+			let next = bs[i]
+			if next == delim {
+				i += 1
+				if i >= n {
+					if row.Len() >= opts.maxCols {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+					}
+					if rowCount >= opts.maxRows {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+					}
+					row.Push("")
+					try onRow(row.AsSlice())
+					rowCount += 1
+					break
+				}
+			} else if next == b'\r' || next == b'\n' {
+				if rowCount >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				try onRow(row.AsSlice())
+				rowCount += 1
+				row.Clear()
+				if next == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
+					i += 2
+				} else {
+					i += 1
+				}
+			} else {
+				return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected character after closing quote"))
+			}
+		} else {
+			let start = i
+			for i < n {
+				let ub = bs[i]
+				if ub == delim || ub == b'\r' || ub == b'\n' { break }
+				if ub == b'"' {
+					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
+				}
+				if i - start >= opts.maxFieldBytes {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+				}
+				i += 1
+			}
+			if row.Len() >= opts.maxCols {
+				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+			}
+			row.Push(input.Slice(start, i))
+			if i >= n {
+				if rowCount >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				try onRow(row.AsSlice())
+				rowCount += 1
+				break
+			}
+			let next = bs[i]
+			if next == delim {
+				i += 1
+				if i >= n {
+					if row.Len() >= opts.maxCols {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+					}
+					if rowCount >= opts.maxRows {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+					}
+					row.Push("")
+					try onRow(row.AsSlice())
+					rowCount += 1
+					break
+				}
+			} else {
+				if rowCount >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				try onRow(row.AsSlice())
+				rowCount += 1
+				row.Clear()
+				if next == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
+					i += 2
+				} else {
+					i += 1
+				}
+			}
+		}
+	}
+	.Ok(.())
+}
+
 /// Parses CSV text using the first row as column headers, returning one `Map` per data row.
 pub fun ParseRecords(input: String, opts: CsvOptions) -> List[Map[String, String]] ! err.GroveError {
 	let rows = try ParseWith(input, opts)

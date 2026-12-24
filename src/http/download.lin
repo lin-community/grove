@@ -236,7 +236,7 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 					streamErr = .Some(err.GroveError.New(.Http, "http.download", "unsupported Transfer-Encoding"))
 				} else {
 					let extra = box false
-					match ReadChunkedBody(conn, initial, maxBytes, client.opts.maxHeaderBytes, extra) {
+					match ReadChunkedBody(conn, initial.AsSlice(), maxBytes, client.opts.maxHeaderBytes, extra) {
 						.Ok(decoded) => {
 							match WriteSliceAllToFile(var tmpFile, decoded.AsSlice()) {
 								.Ok(_) => {

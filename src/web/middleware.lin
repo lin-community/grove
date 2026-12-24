@@ -38,16 +38,15 @@ fun GenerateRequestId() -> String {
 }
 
 fun VaryAddOrigin(ctx: ^Context) {
-	let headers = ctx.ResponseHeaders()
-	match HeaderGetCI(headers, "Vary") {
+	match RespHeaderGet(ctx, WEB_HEADER_VARY) {
 		.Some(existing) => {
 			// Avoid duplicating the Origin token when middleware runs more than once.
 			let lower = WebAsciiLower(existing)
 			if !lower.Contains("origin") {
-				HeaderSetCI(headers, "Vary", existing + ", Origin")
+				RespHeaderSet(ctx, WEB_HEADER_VARY, existing + ", Origin")
 			}
 		}
-		.None => HeaderSetCI(headers, "Vary", "Origin")
+		.None => RespHeaderSet(ctx, WEB_HEADER_VARY, "Origin")
 	}
 }
 
@@ -154,7 +153,6 @@ fun CorsWildcardOnly(opts: CorsOptions, origin: String) -> Bool {
 }
 
 fun ApplyCorsResponseHeaders(ctx: ^Context, opts: CorsOptions, origin: String) {
-	let headers = ctx.ResponseHeaders()
 	let allowed = CorsOriginAllowed(opts, origin)
 	if !allowed {
 		VaryAddOrigin(ctx)
@@ -162,9 +160,9 @@ fun ApplyCorsResponseHeaders(ctx: ^Context, opts: CorsOptions, origin: String) {
 	}
 	let wildcard = CorsWildcardOnly(opts, origin)
 	let allowOrigin = if wildcard { "*" } else { origin }
-	HeaderSetCI(headers, "Access-Control-Allow-Origin", allowOrigin)
+	RespHeaderSet(ctx, "Access-Control-Allow-Origin", allowOrigin)
 	if opts.allowCredentials && !wildcard {
-		HeaderSetCI(headers, "Access-Control-Allow-Credentials", "true")
+		RespHeaderSet(ctx, "Access-Control-Allow-Credentials", "true")
 	}
 	VaryAddOrigin(ctx)
 }
@@ -176,7 +174,7 @@ pub fun RequestIdMiddleware() -> Middleware {
 		let incoming = ctx.HeaderValue("X-Request-Id")
 		let id = if WebIsSafeRequestId(incoming) { incoming } else { GenerateRequestId() }
 		ctx.Set("req_id", id)
-		HeaderSetCI(ctx.ResponseHeaders(), "X-Request-Id", id)
+		RespHeaderSet(ctx, "X-Request-Id", id)
 		next(ctx)
 	}
 }
@@ -221,10 +219,9 @@ pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware {
 pub fun SecurityHeadersMiddleware() -> Middleware {
 	(ctx: ^Context, next: Handler) => {
 		let result = next(ctx)
-		let headers = ctx.ResponseHeaders()
-		HeaderSetCI(headers, "X-Content-Type-Options", "nosniff")
-		HeaderSetCI(headers, "X-Frame-Options", "DENY")
-		HeaderSetCI(headers, "Referrer-Policy", "no-referrer")
+		RespHeaderSet(ctx, "X-Content-Type-Options", "nosniff")
+		RespHeaderSet(ctx, "X-Frame-Options", "DENY")
+		RespHeaderSet(ctx, "Referrer-Policy", "no-referrer")
 		result
 	}
 }
@@ -253,12 +250,12 @@ pub fun CorsMiddleware(opts: CorsOptions) -> Middleware ! err.GroveError {
 			if CorsOriginAllowed(snapshot, origin) && ListContainsAsciiFold(snapshot.allowMethods, requestedMethod) {
 				ApplyCorsResponseHeaders(ctx, snapshot, origin)
 				if snapshot.allowMethods.Len() > 0 {
-					HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Allow-Methods", JoinHeaderList(snapshot.allowMethods))
+					RespHeaderSet(ctx, "Access-Control-Allow-Methods", JoinHeaderList(snapshot.allowMethods))
 				}
 				if snapshot.allowHeaders.Len() > 0 {
-					HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Allow-Headers", JoinHeaderList(snapshot.allowHeaders))
+					RespHeaderSet(ctx, "Access-Control-Allow-Headers", JoinHeaderList(snapshot.allowHeaders))
 				}
-				HeaderSetCI(ctx.ResponseHeaders(), "Access-Control-Max-Age", snapshot.maxAgeSeconds.ToString())
+				RespHeaderSet(ctx, "Access-Control-Max-Age", snapshot.maxAgeSeconds.ToString())
 			}
 			ctx.NoContent()
 			return .Ok(.())

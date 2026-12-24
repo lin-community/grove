@@ -28,14 +28,44 @@ fun PoolKeyFor(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTi
 	PoolKeyForProxy(parsed, opts, "direct", ioTimeoutMs, connectTimeoutMs)
 }
 
+fun AppendAsciiLower(var sb: StringBuilder, s: String) {
+	let n = s.Len()
+	var i: I64 = 0
+	for i < n {
+		var b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			b += 32u8
+		}
+		sb.AppendByte(b)
+		i += 1
+	}
+}
+
 /// Strict pool isolation key including normalized proxy URL (with hashed credentials).
 fun PoolKeyForProxy(parsed: url.Url, opts: ClientOptions, proxyNorm: String, ioTimeoutMs: I64, connectTimeoutMs: I64) -> String {
-	let scheme = byteutil.AsciiLower(parsed.scheme)
-	let host = byteutil.AsciiLower(parsed.host)
-	let port = parsed.EffectivePort()
-	let verify = if opts.insecureSkipVerify { "insecure" } else { "verify" }
-	let caHash = if opts.customRootCasPem.Len() > 0 { hash.Sha256Hex(opts.customRootCasPem.Bytes()) } else { "none" }
-	scheme + "|" + host + "|" + port.ToString() + "|" + verify + "|" + caHash + "|" + proxyNorm + "|" + ioTimeoutMs.ToString() + "|" + connectTimeoutMs.ToString()
+	var sb = StringBuilder.WithCapacity(parsed.scheme.Len() + parsed.host.Len() + proxyNorm.Len() + 48)
+	AppendAsciiLower(var sb, parsed.scheme)
+	sb.AppendByte(b'|')
+	AppendAsciiLower(var sb, parsed.host)
+	sb.AppendByte(b'|')
+	sb.AppendI64(parsed.EffectivePort())
+	if opts.insecureSkipVerify {
+		sb.Append("|insecure|")
+	} else {
+		sb.Append("|verify|")
+	}
+	if opts.customRootCasPem.Len() > 0 {
+		sb.Append(hash.Sha256Hex(opts.customRootCasPem.Bytes()))
+	} else {
+		sb.Append("none")
+	}
+	sb.AppendByte(b'|')
+	sb.Append(proxyNorm)
+	sb.AppendByte(b'|')
+	sb.AppendI64(ioTimeoutMs)
+	sb.AppendByte(b'|')
+	sb.AppendI64(connectTimeoutMs)
+	sb.Build()
 }
 
 fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
@@ -60,10 +90,12 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 			.None => {}
 		}
 		h
-	} else {
+	} else if outgoing.Has("Proxy-Authorization") {
 		var h = CloneHeaders(outgoing)
 		h.Remove("Proxy-Authorization")
 		h
+	} else {
+		outgoing
 	}
 	let poolEnabled = client.opts.pool.enabled
 	let requestClose = HeadersHaveToken(reqHeaders, "Connection", "close")
@@ -182,8 +214,8 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 	}
 
 	var currentMethod = builder.method
-	var carried = CloneHeaders(builder.headers)
-	var body = byteutil.CloneBytes(builder.body)
+	var carried = builder.headers
+	var body: List[U8] = if builder.body.Len() == 0 { [] } else { byteutil.CloneBytes(builder.body) }
 	var hasBody = builder.hasBody
 	var redirects: I64 = 0
 	let reqTimeout = builder.timeoutMs
@@ -269,16 +301,19 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 				}
 			}
 			if !nextHasBody && hasBody {
+				carried = CloneHeaders(carried)
 				ClearBodyHeaders(var carried)
 				body = []
 			}
 			if crossOrigin {
+				carried = CloneHeaders(carried)
 				carried.Remove("Authorization")
 				carried.Remove("Cookie")
 				carried.Remove("Proxy-Authorization")
 			}
 			// Remove stale auto-computed Content-Length if method/body changed.
 			if nextMethod != currentMethod || nextHasBody != hasBody {
+				carried = CloneHeaders(carried)
 				carried.Remove("Content-Length")
 			}
 			// User-supplied Host must be recomputed for a different authority.

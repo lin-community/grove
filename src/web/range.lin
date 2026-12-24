@@ -60,7 +60,14 @@ pub fun ParseSingleByteRange(header: String, totalLen: I64) -> ByteRangeResult {
 	}
 	if bEnd - a < 7 { return .Ignore }
 	let trimmed = if a == 0 && bEnd == rawLen { header } else { header.Slice(a, bEnd) }
-	if !WebAsciiEqualFold(trimmed.Slice(0, 6), "bytes=") { return .Ignore }
+	let p0 = trimmed.ByteAt(0)
+	let p1 = trimmed.ByteAt(1)
+	let p2 = trimmed.ByteAt(2)
+	let p3 = trimmed.ByteAt(3)
+	let p4 = trimmed.ByteAt(4)
+	if p0 != b'b' && p0 != b'B' || p1 != b'y' && p1 != b'Y' || p2 != b't' && p2 != b'T' || p3 != b'e' && p3 != b'E' || p4 != b's' && p4 != b'S' || trimmed.ByteAt(5) != b'=' {
+		return .Ignore
+	}
 	let spec = trimmed.Slice(6, trimmed.Len())
 	if spec.Len() == 0 { return .Ignore }
 

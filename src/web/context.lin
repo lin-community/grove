@@ -73,11 +73,40 @@ fun WebDefaultErrorMessage(status: I64) -> String {
 	"internal server error"
 }
 
-/// Serializes a single-field JSON error object using strict `std.json`.
+/// Serializes a single-field JSON error object directly without building a `Map` or `JsonValue`.
 fun WebJsonErrorBody(message: String) -> String {
-	let obj: Map[String, json.JsonValue] = [:]
-	obj.Set("error", json.JsonValue.Str(message))
-	json.JsonValue.Obj(obj).StringifyWith(json.StringifyOptions{ sortKeys: true })
+	let sb = StringBuilder.WithCapacity(message.Len() + 16)
+	sb.Append("{\"error\":\"")
+	let n = message.Len()
+	var i: I64 = 0
+	for i < n {
+		let b = message.ByteAt(i)
+		if b == b'"' {
+			sb.Append("\\\"")
+		} else if b == b'\\' {
+			sb.Append("\\\\")
+		} else if b == 8u8 {
+			sb.Append("\\b")
+		} else if b == 12u8 {
+			sb.Append("\\f")
+		} else if b == b'\n' {
+			sb.Append("\\n")
+		} else if b == b'\r' {
+			sb.Append("\\r")
+		} else if b == b'\t' {
+			sb.Append("\\t")
+		} else if b < 0x20u8 {
+			let hex = "0123456789abcdef"
+			sb.Append("\\u00")
+			sb.AppendByte(hex.ByteAt((b >> 4) as I64))
+			sb.AppendByte(hex.ByteAt((b & 0xFu8) as I64))
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Append("\"}")
+	sb.Build()
 }
 
 /// Builds an escaped JSON error body; uses a precomputed literal for safe default messages.
@@ -176,8 +205,7 @@ fun LookupWebQuery(rawQuery: String, name: String) -> ?String {
 	.None
 }
 
-fun NewWebContext(method: String, path: String, rawQuery: String, params: Map[String, String], headers: Map[String, String], body: String, bodyLimit: I64) -> ^Context {
-	let responseHeaders: Map[String, String] = [:]
+fun NewWebContext(method: String, path: String, rawQuery: String, params: ?Map[String, String], headers: ?Map[String, String], body: String, bodyLimit: I64) -> ^Context {
 	box Context{
 		method: method
 		path: path
@@ -186,7 +214,6 @@ fun NewWebContext(method: String, path: String, rawQuery: String, params: Map[St
 		headers: headers
 		body: body
 		bodyLimit: bodyLimit
-		respHeaders: responseHeaders
 	}
 }
 
@@ -209,7 +236,8 @@ fun ApplyErrorToContext(ctx: ^Context, e: err.GroveError, exposeInternal: Bool) 
 		WebDefaultErrorBody(status)
 	}
 	(*ctx).status = status
-	HeaderSetCI(ctx.respHeaders, "Content-Type", "application/json; charset=utf-8")
+	(*ctx).respContentType = WEB_CT_JSON
+	(*ctx).respBodyBytes = .None
 	(*ctx).respBody = body
 }
 
@@ -218,7 +246,8 @@ fun ApplyPanicToContext(ctx: ^Context, panicMsg: String, exposeInternal: Bool) {
 	LogWebInternalError(ctx.method, ctx.path, detail)
 	let body: String = if exposeInternal { WebJsonErrorBody(detail) } else { "{\"error\":\"internal server error\"}" }
 	(*ctx).status = 500
-	HeaderSetCI(ctx.respHeaders, "Content-Type", "application/json; charset=utf-8")
+	(*ctx).respContentType = WEB_CT_JSON
+	(*ctx).respBodyBytes = .None
 	(*ctx).respBody = body
 }
 
@@ -276,7 +305,10 @@ def Context {
 	///
 	/// Returns `""` when the parameter is absent.
 	pub fun Param(self, name: String) -> String {
-		self.params.GetOr(name, "")
+		match self.params {
+			.Some(p) => p.GetOr(name, "")
+			.None => if self.staticRest.Len() > 0 && name == "rest" { self.staticRest } else { "" }
+		}
 	}
 
 	/// Strictly parses path parameter `name` as a decimal `I64` without trimming whitespace.
@@ -284,9 +316,16 @@ def Context {
 	/// Returns `.Err(.InvalidInput)` when the parameter is missing, empty, contains whitespace,
 	/// is malformed, or overflows `I64`.
 	pub fun ParamIntStrict(self, name: String) -> I64 ! err.GroveError {
-		let raw = match self.params.Get(name) {
-			.Some(v) => v
-			.None => return .Err(err.GroveError.New(.InvalidInput, "web.param_int", "missing path parameter: " + name))
+		let raw = match self.params {
+			.Some(p) => match p.Get(name) {
+				.Some(v) => v
+				.None => return .Err(err.GroveError.New(.InvalidInput, "web.param_int", "missing path parameter: " + name))
+			}
+			.None => if self.staticRest.Len() > 0 && name == "rest" {
+				self.staticRest
+			} else {
+				return .Err(err.GroveError.New(.InvalidInput, "web.param_int", "missing path parameter: " + name))
+			}
 		}
 		match WebParseStrictI64(raw) {
 			.Some(v) => .Ok(v)
@@ -349,7 +388,7 @@ def Context {
 
 	/// Looks up request header `name` ASCII case-insensitively, returning `.None` when absent.
 	pub fun Header(self, name: String) -> ?String {
-		HeaderGetCI(self.headers, name)
+		HeaderGetCIOpt(self.headers, name)
 	}
 
 	/// Returns raw request body bytes.
@@ -414,7 +453,7 @@ def Context {
 		if !WebIsHeaderValue(value) {
 			return .Err(err.GroveError.New(.InvalidInput, "web.header.value", "invalid header value"))
 		}
-		HeaderSetCI(self.respHeaders, name, value)
+		self.SetRespHeader(name, value)
 		.Ok(.())
 	}
 
@@ -434,7 +473,8 @@ def Context {
 		} else {
 			self.status = code
 		}
-		HeaderSetCI(self.respHeaders, "Content-Type", "text/plain; charset=utf-8")
+		self.respContentType = WEB_CT_TEXT
+		self.respBodyBytes = .None
 		self.respBody = text
 	}
 
@@ -445,7 +485,8 @@ def Context {
 		} else {
 			self.status = code
 		}
-		HeaderSetCI(self.respHeaders, "Content-Type", "text/html; charset=utf-8")
+		self.respContentType = WEB_CT_HTML
+		self.respBodyBytes = .None
 		self.respBody = html
 	}
 
@@ -453,7 +494,12 @@ def Context {
 	pub fun Json(var self, code: I64, val: json.JsonValue) {
 		// `StringifyWith` is infallible (non-finite floats and excess depth become `null`),
 		// producing strict RFC 8259 output compatible with strict `JsonValue.Parse`.
-		self.JsonRaw(code, val.StringifyWith(json.StringifyOptions{}))
+		let raw: String = match val {
+			.Null => "null"
+			.Bool(b) => if b { "true" } else { "false" }
+			_ => val.StringifyWith(json.StringifyOptions{})
+		}
+		self.JsonRaw(code, raw)
 	}
 
 	/// Writes pre-serialized JSON text with a JSON content type.
@@ -463,7 +509,8 @@ def Context {
 		} else {
 			self.status = code
 		}
-		HeaderSetCI(self.respHeaders, "Content-Type", "application/json; charset=utf-8")
+		self.respContentType = WEB_CT_JSON
+		self.respBodyBytes = .None
 		self.respBody = rawJson
 	}
 
@@ -475,9 +522,10 @@ def Context {
 			self.status = code
 		}
 		if contentType.Len() > 0 && WebIsHeaderValue(contentType) {
-			HeaderSetCI(self.respHeaders, "Content-Type", contentType)
+			self.respContentType = contentType
 		}
-		self.respBody = if data.Len() == 0 { "" } else { String.FromBytes(data.AsSlice()) }
+		self.respBody = ""
+		self.respBodyBytes = if data.Len() == 0 { .None } else { .Some(data) }
 	}
 
 	/// Sends a redirect (`code` must be in `300..399`) with a validated `Location` header.
@@ -492,8 +540,9 @@ def Context {
 			return .Err(err.GroveError.New(.InvalidInput, "web.redirect", "invalid redirect location"))
 		}
 		self.status = code
-		HeaderSetCI(self.respHeaders, "Location", location)
-		HeaderRemoveCI(self.respHeaders, "Content-Type")
+		self.SetRespHeader(WEB_HEADER_LOCATION, location)
+		self.respContentType = ""
+		self.respBodyBytes = .None
 		self.respBody = ""
 		.Ok(.())
 	}
@@ -501,8 +550,9 @@ def Context {
 	/// Writes an empty `204 No Content` response.
 	pub fun NoContent(var self) {
 		self.status = 204
-		HeaderRemoveCI(self.respHeaders, "Content-Type")
-		HeaderRemoveCI(self.respHeaders, "Content-Length")
+		self.respContentType = ""
+		self.RemoveRespHeader(WEB_HEADER_CONTENT_LENGTH)
+		self.respBodyBytes = .None
 		self.respBody = ""
 	}
 
@@ -526,12 +576,15 @@ def Context {
 		}
 	}
 
-	fun ResponseHeaders(self) -> Map[String, String] {
-		self.respHeaders
+	fun ResponseBody(self) -> String {
+		match self.respBodyBytes {
+			.Some(bs) => if bs.Len() == 0 { "" } else { String.FromBytes(bs.AsSlice()) }
+			.None => self.respBody
+		}
 	}
 
-	fun ResponseBody(self) -> String {
-		self.respBody
+	fun ResponseBodyBytes(self) -> ?List[U8] {
+		self.respBodyBytes
 	}
 
 	fun ResponseCookies(self) -> ?List[String] {
@@ -539,7 +592,7 @@ def Context {
 	}
 
 	fun HeaderValue(self, name: String) -> String {
-		match HeaderGetCI(self.headers, name) {
+		match HeaderGetCIOpt(self.headers, name) {
 			.Some(v) => v
 			.None => ""
 		}

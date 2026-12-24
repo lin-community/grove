@@ -5,6 +5,25 @@ import grove.limits
 import std.json
 import std.strings
 
+fun HeaderAsciiEqFold(a: String, b: String) -> Bool {
+	let n = a.Len()
+	if n != b.Len() { return false }
+	var i: I64 = 0
+	for i < n {
+		var ca = a.ByteAt(i)
+		var cb = b.ByteAt(i)
+		if ca >= b'A' && ca <= b'Z' {
+			ca += 32u8
+		}
+		if cb >= b'A' && cb <= b'Z' {
+			cb += 32u8
+		}
+		if ca != cb { return false }
+		i += 1
+	}
+	true
+}
+
 /// Case-insensitive HTTP header collection preserving insertion order and multiple values.
 pub struct Headers {
 	entries: List[struct(String, String)] = []
@@ -17,57 +36,100 @@ def Headers {
 		Headers{ entries: entries }
 	}
 
+	/// Creates an empty header collection pre-sized for `cap` entries.
+	fun WithCapacity(cap: I64) -> Headers {
+		Headers{ entries: List[struct(String, String)].WithCapacity(cap) }
+	}
+
 	/// Sets `name` to `value`, replacing any existing values for that header name.
 	pub fun Set(var self, name: String, value: String) {
+		var firstIdx: I64 = -1
+		var dupFound = false
+		var i: I64 = 0
+		for i < self.entries.Len() {
+			if self.entries[i].0 == name || HeaderAsciiEqFold(self.entries[i].0, name) {
+				if firstIdx < 0 {
+					firstIdx = i
+				} else {
+					dupFound = true
+					break
+				}
+			}
+			i += 1
+		}
+		if firstIdx < 0 {
+			self.entries.Push(.(name, value))
+			return
+		}
+		if !dupFound {
+			self.entries.Set(firstIdx, .(name, value))
+			return
+		}
 		self.Remove(name)
-		let entry: struct(String, String) = .(name, value)
-		self.entries.Push(entry)
+		self.entries.Push(.(name, value))
 	}
 
 	/// Appends `value` for `name`, keeping any existing values.
 	pub fun Add(var self, name: String, value: String) {
-		let entry: struct(String, String) = .(name, value)
-		self.entries.Push(entry)
+		self.entries.Push(.(name, value))
 	}
 
 	/// Returns the first value for `name` (ASCII case-insensitive), or `.None`.
 	pub fun Get(self, name: String) -> ?String {
-		let target = name.ToAsciiLower()
-		for e in self.entries {
-			if e.0.ToAsciiLower() == target { return .Some(e.1) }
+		var i: I64 = 0
+		for i < self.entries.Len() {
+			let e = self.entries[i]
+			if e.0 == name || HeaderAsciiEqFold(e.0, name) { return .Some(e.1) }
+			i += 1
 		}
 		.None
 	}
 
 	/// Returns all values for `name` in insertion order (ASCII case-insensitive).
 	pub fun GetAll(self, name: String) -> List[String] {
-		let target = name.ToAsciiLower()
 		let out: List[String] = []
-		for e in self.entries {
-			if e.0.ToAsciiLower() == target {
+		var i: I64 = 0
+		for i < self.entries.Len() {
+			let e = self.entries[i]
+			if e.0 == name || HeaderAsciiEqFold(e.0, name) {
 				out.Push(e.1)
 			}
+			i += 1
 		}
 		out
 	}
 
 	/// Returns `true` when at least one value is stored for `name`.
 	pub fun Has(self, name: String) -> Bool {
-		let target = name.ToAsciiLower()
-		for e in self.entries {
-			if e.0.ToAsciiLower() == target { return true }
+		var i: I64 = 0
+		for i < self.entries.Len() {
+			let e = self.entries[i]
+			if e.0 == name || HeaderAsciiEqFold(e.0, name) { return true }
+			i += 1
 		}
 		false
 	}
 
 	/// Removes every value stored for `name` (ASCII case-insensitive).
 	pub fun Remove(var self, name: String) {
-		let target = name.ToAsciiLower()
-		let kept: List[struct(String, String)] = []
-		for e in self.entries {
-			if e.0.ToAsciiLower() != target {
+		var hasMatch = false
+		var i: I64 = 0
+		for i < self.entries.Len() {
+			if self.entries[i].0 == name || HeaderAsciiEqFold(self.entries[i].0, name) {
+				hasMatch = true
+				break
+			}
+			i += 1
+		}
+		if !hasMatch { return }
+		let kept: List[struct(String, String)] = List[struct(String, String)].WithCapacity(self.entries.Len())
+		i = 0
+		for i < self.entries.Len() {
+			let e = self.entries[i]
+			if !(e.0 == name || HeaderAsciiEqFold(e.0, name)) {
 				kept.Push(e)
 			}
+			i += 1
 		}
 		self.entries = kept
 	}
@@ -79,9 +141,13 @@ def Headers {
 }
 
 fun CloneHeaders(headers: Headers) -> Headers {
-	let out = Headers.New()
-	for e in headers.entries {
-		out.entries.Push(e)
+	let n = headers.entries.Len()
+	if n == 0 { return Headers.WithCapacity(6) }
+	let out = Headers.WithCapacity(n + 2)
+	var i: I64 = 0
+	for i < n {
+		out.entries.Push(headers.entries[i])
+		i += 1
 	}
 	out
 }

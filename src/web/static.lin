@@ -87,6 +87,30 @@ fun StaticCheckComponents(root: String, rel: String) -> struct(fs.Metadata, Stri
 	}
 	var cur = root
 	var last: ?fs.Metadata = .None
+	if rel.IndexOf("/") == .None {
+		cur = if root == "/" { "/" + rel } else { root + "/" + rel }
+		let meta = match fs.Lstat(cur) {
+			.Ok(m) => m
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.NotADirectory => .NotFound
+					.InvalidInput => .InvalidInput
+					_ => .Io
+				}
+				return .Err(err.GroveError.New(kind, "web.static", "static path not accessible: " + e.ToString()))
+			}
+		}
+		if meta.isSymlink {
+			let target = match fs.ReadLink(cur) {
+				.Ok(t) => t
+				.Err(_) => ""
+			}
+			_ = target
+			return .Err(err.GroveError.New(.InvalidInput, "web.static", "symbolic links are not served"))
+		}
+		return .Ok(.(meta, cur))
+	}
 	var segStart: I64 = 0
 	var i: I64 = 0
 	for i <= n {
@@ -126,44 +150,64 @@ fun StaticCheckComponents(root: String, rel: String) -> struct(fs.Metadata, Stri
 	}
 }
 
-/// Maps a served filename extension to an HTTP `Content-Type` header value.
-fun StaticContentType(rel: String) -> String {
-	var lastSlash: I64 = -1
-	var i: I64 = 0
-	for i < rel.Len() {
-		if rel.ByteAt(i) == b'/' {
-			lastSlash = i
+fun StaticReadFileWithHint(path: String, hintSize: I64, maxBytes: I64) -> List[U8] ! err.GroveError {
+	var file = match fs.File.Open(path) {
+		.Ok(f) => f
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				_ => .Io
+			}
+			return .Err(err.GroveError.New(kind, "limits.read_file", e.ToString()))
 		}
-		i += 1
 	}
-	let name = rel.Slice(lastSlash + 1, rel.Len())
-	let dotOpt = name.LastIndexOf(".")
-	let ext = match dotOpt {
-		.Some(d) => WebAsciiLower(name.Slice(d + 1, name.Len()))
-		.None => ""
+	defer file.Close()
+	let initCap: I64 = if hintSize >= 0 && hintSize <= maxBytes {
+		hintSize + 1
+	} else if maxBytes < 4096 {
+		maxBytes + 1
+	} else {
+		4096
 	}
-	if ext == "html" || ext == "htm" { return "text/html; charset=utf-8" }
-	if ext == "css" { return "text/css; charset=utf-8" }
-	if ext == "js" || ext == "mjs" {
-		return "application/javascript; charset=utf-8"
+	let out = List[U8].WithCapacity(initCap)
+	var probedEof = false
+	for true {
+		let curLen = out.Len()
+		let remaining = maxBytes - curLen
+		let maxRead = if remaining >= 65536 { 65536 } else { remaining + 1 }
+		let want: I64 = if hintSize >= 0 && curLen < hintSize {
+			let diff = hintSize - curLen
+			if diff >= maxRead {
+				maxRead
+			} else {
+				diff + 1
+			}
+		} else if hintSize >= 0 && curLen == hintSize && !probedEof {
+			probedEof = true
+			1
+		} else {
+			if remaining >= 32768 {
+				32768
+			} else {
+				remaining + 1
+			}
+		}
+		let n = match file.Read(out, want) {
+			.Ok(got) => got
+			.Err(e) => {
+				if e.kind == .Interrupted { continue }
+				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
+			}
+		}
+		if n < 0 {
+			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
+		}
+		if n == 0 { break }
+		if out.Len() > maxBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit"))
+		}
 	}
-	if ext == "json" { return "application/json; charset=utf-8" }
-	if ext == "txt" || ext == "md" { return "text/plain; charset=utf-8" }
-	if ext == "svg" { return "image/svg+xml" }
-	if ext == "png" { return "image/png" }
-	if ext == "jpg" || ext == "jpeg" { return "image/jpeg" }
-	if ext == "gif" { return "image/gif" }
-	if ext == "webp" { return "image/webp" }
-	if ext == "ico" { return "image/x-icon" }
-	if ext == "wasm" { return "application/wasm" }
-	if ext == "xml" { return "application/xml" }
-	if ext == "pdf" { return "application/pdf" }
-	if ext == "woff" { return "font/woff" }
-	if ext == "woff2" { return "font/woff2" }
-	if ext == "ttf" { return "font/ttf" }
-	if ext == "eot" { return "application/vnd.ms-fontobject" }
-	if ext == "map" { return "application/json" }
-	"application/octet-stream"
+	.Ok(out)
 }
 
 /// Creates a handler serving files under `root` for the wildcard param `"rest"`.
@@ -206,7 +250,7 @@ fun StaticServeHandler(root: String) -> Handler {
 		if meta.size > limit {
 			return .Err(err.GroveError.New(.LimitExceeded, "web.static", "static file exceeds maxBodyBytes"))
 		}
-		let data = match limits.ReadFileBounded(fullPath, limit) {
+		let data = match StaticReadFileWithHint(fullPath, meta.size, limit) {
 			.Ok(d) => d
 			.Err(e) => return .Err(e)
 		}
@@ -346,7 +390,7 @@ fun StaticSpaServeHandler(root: String, indexFile: String) -> Handler {
 		if meta.size > limit {
 			return .Err(err.GroveError.New(.LimitExceeded, "web.static", "static file exceeds maxBodyBytes"))
 		}
-		let data = match limits.ReadFileBounded(fullPath, limit) {
+		let data = match StaticReadFileWithHint(fullPath, meta.size, limit) {
 			.Ok(d) => d
 			.Err(e) => return .Err(e)
 		}
@@ -374,44 +418,54 @@ def Context {
 	fun ApplyStaticFileResponse(var self, contentType: String, data: List[U8], disposition: String, noCache: Bool, setContentLengthOn200: Bool) {
 		let total = data.Len()
 		let etag = StaticWeakEtag(data.AsSlice())
-		HeaderSetCI(self.respHeaders, "Accept-Ranges", "bytes")
-		HeaderSetCI(self.respHeaders, "ETag", etag)
+		self.respAcceptRanges = WEB_HEADER_BYTES
+		self.respEtag = etag
 		if noCache {
-			HeaderSetCI(self.respHeaders, "Cache-Control", "no-cache")
+			self.SetRespHeader(WEB_HEADER_CACHE_CONTROL, WEB_HEADER_NO_CACHE)
 		}
-		if let .Some(inm) = HeaderGetCI(self.headers, "If-None-Match") {
+		if let .Some(inm) = HeaderGetCIOpt(self.headers, "If-None-Match") {
 			if StaticIfNoneMatchMatches(inm, etag) {
 				self.status = 304
-				HeaderRemoveCI(self.respHeaders, "Content-Type")
-				HeaderRemoveCI(self.respHeaders, "Content-Length")
-				HeaderRemoveCI(self.respHeaders, "Content-Range")
-				HeaderRemoveCI(self.respHeaders, "Content-Disposition")
+				self.respContentType = ""
+				self.respBodyBytes = .None
 				self.respBody = ""
 				return
 			}
 		}
-		if let .Some(rangeHdr) = HeaderGetCI(self.headers, "Range") {
+		if let .Some(rangeHdr) = HeaderGetCIOpt(self.headers, "Range") {
 			match ParseSingleByteRange(rangeHdr, total) {
 				.Satisfiable(start, end) => {
 					let partLen = end - start + 1
 					self.status = 206
 					if contentType.Len() > 0 && WebIsHeaderValue(contentType) {
-						HeaderSetCI(self.respHeaders, "Content-Type", contentType)
+						self.respContentType = contentType
 					}
 					if disposition.Len() > 0 {
-						HeaderSetCI(self.respHeaders, "Content-Disposition", disposition)
+						self.SetRespHeader("Content-Disposition", disposition)
 					}
-					HeaderSetCI(self.respHeaders, "Content-Range", "bytes " + start.ToString() + "-" + end.ToString() + "/" + total.ToString())
-					HeaderSetCI(self.respHeaders, "Content-Length", partLen.ToString())
-					self.respBody = String.FromBytes(data.AsSlice()[start..end + 1])
+					let cr = StringBuilder.WithCapacity(40)
+					cr.Append("bytes ")
+					cr.AppendI64(start)
+					cr.AppendByte(b'-')
+					cr.AppendI64(end)
+					cr.AppendByte(b'/')
+					cr.AppendI64(total)
+					self.respContentRange = cr.Build()
+					self.respContentLength = partLen.ToString()
+					let part = List[U8].WithCapacity(partLen)
+					part.AppendSlice(data.AsSlice()[start..end + 1])
+					self.respBody = ""
+					self.respBodyBytes = .Some(part)
 					return
 				}
 				.Unsatisfiable => {
 					self.status = 416
-					HeaderRemoveCI(self.respHeaders, "Content-Type")
-					HeaderRemoveCI(self.respHeaders, "Content-Length")
-					HeaderRemoveCI(self.respHeaders, "Content-Disposition")
-					HeaderSetCI(self.respHeaders, "Content-Range", "bytes */" + total.ToString())
+					self.respContentType = ""
+					let cr = StringBuilder.WithCapacity(24)
+					cr.Append("bytes */")
+					cr.AppendI64(total)
+					self.respContentRange = cr.Build()
+					self.respBodyBytes = .None
 					self.respBody = ""
 					return
 				}
@@ -421,15 +475,16 @@ def Context {
 		}
 		self.status = 200
 		if contentType.Len() > 0 && WebIsHeaderValue(contentType) {
-			HeaderSetCI(self.respHeaders, "Content-Type", contentType)
+			self.respContentType = contentType
 		}
 		if disposition.Len() > 0 {
-			HeaderSetCI(self.respHeaders, "Content-Disposition", disposition)
+			self.SetRespHeader("Content-Disposition", disposition)
 		}
 		if setContentLengthOn200 {
-			HeaderSetCI(self.respHeaders, "Content-Length", total.ToString())
+			self.respContentLength = total.ToString()
 		}
-		self.respBody = if total == 0 { "" } else { String.FromBytes(data.AsSlice()) }
+		self.respBody = ""
+		self.respBodyBytes = if total == 0 { .None } else { .Some(data) }
 	}
 
 	/// Sends a local file as an attachment with a safe `Content-Disposition` filename.

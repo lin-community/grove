@@ -129,16 +129,16 @@ def Context {
 		}
 		if failed {
 			self.status = 400
-			HeaderSetCI(self.respHeaders, "Content-Type", "application/json; charset=utf-8")
-			HeaderRemoveCI(self.respHeaders, "Cache-Control")
-			HeaderRemoveCI(self.respHeaders, "X-Accel-Buffering")
+			self.respContentType = WEB_CT_JSON
+			self.RemoveRespHeader(WEB_HEADER_CACHE_CONTROL)
+			self.RemoveRespHeader("X-Accel-Buffering")
 			self.respBody = WebDefaultErrorBody(400)
 			return
 		}
 		self.status = 200
-		HeaderSetCI(self.respHeaders, "Content-Type", "text/event-stream; charset=utf-8")
-		HeaderSetCI(self.respHeaders, "Cache-Control", "no-cache")
-		HeaderSetCI(self.respHeaders, "X-Accel-Buffering", "no")
+		self.respContentType = "text/event-stream; charset=utf-8"
+		self.SetRespHeader(WEB_HEADER_CACHE_CONTROL, WEB_HEADER_NO_CACHE)
+		self.SetRespHeader("X-Accel-Buffering", "no")
 		self.respBody = sb.Build()
 	}
 }

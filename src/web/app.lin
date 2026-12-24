@@ -9,6 +9,7 @@
 
 @file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 
+import core.atomic
 import grove.err
 import grove.limits
 import router
@@ -27,11 +28,20 @@ pub struct App {
 	mws: List[Middleware]
 	patternMethods: Map[String, List[String]]
 	patternFallbacks: Map[String, Bool]
-	dispatchSeq: Mutex[I64]
+	fastExactRoutes: Map[String, Handler]
+	fastStaticMounts: List[StaticMountFast]
+	hasNonStaticRoutes: atomic.Bool
+	dispatchSeq: atomic.I64
+	dispatchCookiesCount: atomic.I64
 	dispatchCookies: Mutex[Map[String, ?List[String]]]
 	wsRoutes: List[WsRoute]
 	sseRoutes: List[SseRoute]
 	tlsConfig: ?stdtls.TlsServerConfig = .None
+}
+
+struct StaticMountFast {
+	urlPrefix: String
+	handler: Handler
 }
 
 /// A route group sharing a URL prefix and its own middleware chain.
@@ -44,6 +54,8 @@ pub struct Group {
 	patternFallbacks: Map[String, Bool]
 	opts: ServerOptions
 	dispatchCookies: Mutex[Map[String, ?List[String]]]
+	dispatchCookiesCount: atomic.I64
+	hasNonStaticRoutes: atomic.Bool
 }
 
 const INTERNAL_DISPATCH_ID_HEADER: String = "X-Grove-Internal-Dispatch-Id"
@@ -172,20 +184,70 @@ fun ComposeWebChain(mws: List[Middleware], target: Handler) -> Handler {
 	chain
 }
 
+fun WebIsCleanExactPath(path: String) -> Bool {
+	let n = path.Len()
+	if n == 0 || path.ByteAt(0) != b'/' { return false }
+	if n == 1 { return true }
+	if path.ByteAt(n - 1) == b'/' { return false }
+	var prevSlash = true
+	var i: I64 = 1
+	for i < n {
+		let b = path.ByteAt(i)
+		if b == b'?' || b == b'%' || b == b'\\' || b == b'#' || b < 0x20u8 || b == 0x7fu8 {
+			return false
+		}
+		if b == b'/' {
+			if prevSlash { return false }
+			prevSlash = true
+		} else if prevSlash && b == b'.' {
+			if i + 1 >= n || path.ByteAt(i + 1) == b'/' { return false }
+			if i + 1 < n && path.ByteAt(i + 1) == b'.' && (i + 2 >= n || path.ByteAt(i + 2) == b'/') {
+				return false
+			}
+			prevSlash = false
+		} else {
+			prevSlash = false
+		}
+		i += 1
+	}
+	true
+}
+
+fun WebPatternIsStaticExact(pattern: String) -> Bool {
+	let n = pattern.Len()
+	if n == 0 || !WebIsCleanExactPath(pattern) { return false }
+	var i: I64 = 0
+	for i < n {
+		let b = pattern.ByteAt(i)
+		if b == b':' || b == b'*' { return false }
+		i += 1
+	}
+	true
+}
+
+fun WebFastExactKey(method: String, path: String) -> String {
+	if method == "GET" { return path }
+	method + " " + path
+}
+
 fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> struct(^Context, String) {
 	var dispatchId = ""
 	var hasDispatchId = false
-	for k, v in rctx.req.headers {
-		if WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
-			dispatchId = v
-			hasDispatchId = true
-			break
+	if rctx.req.headers.Len() > 0 {
+		for k, v in rctx.req.headers {
+			if WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
+				dispatchId = v
+				hasDispatchId = true
+				break
+			}
 		}
 	}
-	let headers: Map[String, String] = if !hasDispatchId {
-		rctx.req.headers
+	let headers: ?Map[String, String] = if rctx.req.headers.Len() == 0 {
+		.None
+	} else if !hasDispatchId {
+		.Some(rctx.req.headers)
 	} else if rctx.req.headers.Len() == 1 {
-		[:]
+		.None
 	} else {
 		let cleanHeaders: Map[String, String] = [:]
 		for k, v in rctx.req.headers {
@@ -193,13 +255,14 @@ fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> struct(^Cont
 				cleanHeaders.Set(k, v)
 			}
 		}
-		cleanHeaders
+		.Some(cleanHeaders)
 	}
-	let ctx = NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, headers, rctx.req.body, opts.maxBodyBytes)
+	let paramsOpt: ?Map[String, String] = if rctx.params.Len() == 0 { .None } else { .Some(rctx.params) }
+	let ctx = NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, paramsOpt, headers, rctx.req.body, opts.maxBodyBytes)
 	.(ctx, dispatchId)
 }
 
-fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchId: String, cookiesOpt: ?List[String]) {
+fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchCookiesCount: atomic.I64, dispatchId: String, cookiesOpt: ?List[String]) {
 	if dispatchId.Len() == 0 { return }
 	let cookies = match cookiesOpt {
 		.Some(cs) => cs
@@ -208,11 +271,8 @@ fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, ?List[String]]], di
 	if cookies.Len() == 0 { return }
 	let snapshot: List[String] = List[String].WithCapacity(cookies.Len())
 	snapshot.AppendAll(cookies)
-	dispatchCookies.With((m) => {
-		if (*m).Has(dispatchId) {
-			(*m).Set(dispatchId, .Some(snapshot))
-		}
-	})
+	_ = dispatchCookiesCount.FetchAdd(1)
+	dispatchCookies.With((m) => { (*m).Set(dispatchId, .Some(snapshot)) })
 }
 
 fun BuildHttpResponse(ctx: ^Context) -> http.Response {
@@ -220,17 +280,13 @@ fun BuildHttpResponse(ctx: ^Context) -> http.Response {
 	http.Response{
 		status: status
 		statusText: WebStatusText(status)
-		headers: ctx.ResponseHeaders()
+		headers: BuildRespHeadersMap(ctx)
 		body: ctx.ResponseBody()
 	}
 }
 
-/// Runs the application middleware chain plus `groupMws` around `target`, mapping
-/// errors and panics into responses honoring `opts.exposeInternalErrors`.
-fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions, dispatchCookies: Mutex[Map[String, ?List[String]]]) -> http.Response {
-	let built = ContextFromRouter(rctx, opts)
-	let ctx = built.0
-	let dispatchId = built.1
+/// Runs `target` with `appMws` and `groupMws` directly on `ctx`, returning `ctx` without router indirection.
+fun ExecuteWebPipelineOnContext(ctx: ^Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions) {
 	let appLen = appMws.Len()
 	let groupLen = groupMws.Len()
 	if appLen == 0 && groupLen == 0 {
@@ -275,7 +331,16 @@ fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: Lis
 			.Err(panicMsg) => ApplyPanicToContext(ctx, panicMsg, opts.exposeInternalErrors)
 		}
 	}
-	RecordDispatchCookies(dispatchCookies, dispatchId, ctx.ResponseCookies())
+}
+
+/// Runs the application middleware chain plus `groupMws` around `target`, mapping
+/// errors and panics into responses honoring `opts.exposeInternalErrors`.
+fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions, dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchCookiesCount: atomic.I64) -> http.Response {
+	let built = ContextFromRouter(rctx, opts)
+	let ctx = built.0
+	let dispatchId = built.1
+	ExecuteWebPipelineOnContext(ctx, appMws, groupMws, target, opts)
+	RecordDispatchCookies(dispatchCookies, dispatchCookiesCount, dispatchId, ctx.ResponseCookies())
 	BuildHttpResponse(ctx)
 }
 
@@ -288,30 +353,30 @@ fun NotFoundTarget() -> Handler {
 
 fun MethodNotAllowedTarget(patternMethods: Map[String, List[String]], fullPattern: String) -> Handler {
 	(ctx: ^Context) => {
-		HeaderSetCI(ctx.ResponseHeaders(), "Allow", BuildAllowHeader(patternMethods, fullPattern))
+		RespHeaderSet(ctx, WEB_HEADER_ALLOW, BuildAllowHeader(patternMethods, fullPattern))
 		ctx.JsonRaw(405, "{\"error\":\"method not allowed\"}")
 		.Ok(.())
 	}
 }
 
-fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]]) {
+fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchCookiesCount: atomic.I64) {
 	if patternFallbacks.Has(fullPattern) { return }
 	patternFallbacks.Set(fullPattern, true)
 	let methodsMap = patternMethods
 	let full = fullPattern
 	let target = MethodNotAllowedTarget(methodsMap, full)
 	let groupSnapshot = CloneWebMiddlewares(groupMws)
-	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies, dispatchCookiesCount)
 	r.Handle("*", pattern, handler)
 }
 
-fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]], target: Handler) {
+fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchCookiesCount: atomic.I64, target: Handler) {
 	let full = WebJoinPattern(prefix, pattern)
 	RecordPatternMethod(patternMethods, full, method)
 	let groupSnapshot = CloneWebMiddlewares(groupMws)
-	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies)
+	let handler: router.Handler = (rctx: router.Context) => RunWebPipeline(rctx, appMws, groupSnapshot, target, opts, dispatchCookies, dispatchCookiesCount)
 	r.Handle(method, pattern, handler)
-	EnsureMethodFallback(var r, pattern, full, groupSnapshot, appMws, opts, patternMethods, patternFallbacks, dispatchCookies)
+	EnsureMethodFallback(var r, pattern, full, groupSnapshot, appMws, opts, patternMethods, patternFallbacks, dispatchCookies, dispatchCookiesCount)
 }
 
 fun ValidateServerOptions(opts: ServerOptions) -> Unit ! err.GroveError {

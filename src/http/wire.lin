@@ -13,9 +13,25 @@ import std.time
 import std.tls as stdtls
 
 /// Internal closed transport union; never exposed publicly.
-enum HttpConn {
+enum HttpConnKind {
 	Plain(net.TcpStream)
 	Tls(stdtls.TlsStream)
+}
+
+/// Internal connection wrapper carrying a reusable connection-level read buffer.
+struct HttpConn {
+	kind: HttpConnKind
+	readBuf: List[U8]
+}
+
+def HttpConn {
+	fun Plain(tcp: net.TcpStream) -> HttpConn {
+		HttpConn{ kind: .Plain(tcp); readBuf: List[U8].WithCapacity(16384) }
+	}
+
+	fun Tls(stream: stdtls.TlsStream) -> HttpConn {
+		HttpConn{ kind: .Tls(stream); readBuf: List[U8].WithCapacity(16384) }
+	}
 }
 
 const CHUNK_SIZE_LINE_MAX: I64 = 8_192
@@ -55,14 +71,50 @@ fun ValidateHeaderName(name: String) -> Bool {
 
 /// Returns `true` iff any comma-separated value for header `name` equals `token` (ASCII case-insensitive).
 fun HeadersHaveToken(headers: Headers, name: String, token: String) -> Bool {
-	let target = byteutil.AsciiLower(token)
-	for v in headers.GetAll(name) {
-		let parts = v.Split(",")
-		var i: I64 = 0
-		for i < parts.Len() {
-			if byteutil.AsciiLower(parts[i].Trim()) == target { return true }
-			i += 1
+	var i: I64 = 0
+	for i < headers.entries.Len() {
+		let e = headers.entries[i]
+		if e.0 == name || HeaderAsciiEqFold(e.0, name) {
+			let v = e.1
+			let n = v.Len()
+			var start: I64 = 0
+			var j: I64 = 0
+			for j <= n {
+				if j == n || v.ByteAt(j) == b',' {
+					var a = start
+					var b = j
+					for a < b && (v.ByteAt(a) == b' ' || v.ByteAt(a) == b'\t') {
+						a += 1
+					}
+					for b > a && (v.ByteAt(b - 1) == b' ' || v.ByteAt(b - 1) == b'\t') {
+						b -= 1
+					}
+					if b - a == token.Len() {
+						var matchOk = true
+						var k: I64 = 0
+						for k < token.Len() {
+							var ca = v.ByteAt(a + k)
+							var cb = token.ByteAt(k)
+							if ca >= b'A' && ca <= b'Z' {
+								ca += 32u8
+							}
+							if cb >= b'A' && cb <= b'Z' {
+								cb += 32u8
+							}
+							if ca != cb {
+								matchOk = false
+								break
+							}
+							k += 1
+						}
+						if matchOk { return true }
+					}
+					start = j + 1
+				}
+				j += 1
+			}
 		}
+		i += 1
 	}
 	false
 }
@@ -105,16 +157,19 @@ fun EncodeRequestHead(method: String, target: String, headers: Headers) -> Strin
 			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header value (CR/LF/NUL rejected)"))
 		}
 	}
-	let sb = StringBuilder.New()
+	let sb = StringBuilder.WithCapacity(256)
 	sb.Append(method)
 	sb.AppendByte(b' ')
 	sb.Append(target)
 	sb.Append(" HTTP/1.1\r\n")
-	for e in headers.Entries() {
+	var hi: I64 = 0
+	for hi < headers.entries.Len() {
+		let e = headers.entries[hi]
 		sb.Append(e.0)
 		sb.Append(": ")
 		sb.Append(e.1)
 		sb.Append("\r\n")
+		hi += 1
 	}
 	sb.Append("\r\n")
 	.Ok(sb.Build())
@@ -137,7 +192,7 @@ fun TcpWriteAllBytes(var tcp: net.TcpStream, data: List[U8]) -> Unit ! err.Grove
 }
 
 fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
-	match *conn {
+	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
 			let view = text.Bytes()
@@ -158,7 +213,7 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 					}
 				}
 			}
-			*conn = HttpConn.Plain(t)
+			(*conn).kind = .Plain(t)
 			match writeErr {
 				.Some(e) => .Err(e)
 				.None => .Ok(.())
@@ -167,7 +222,7 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 		.Tls(stream) => {
 			var s = stream
 			let res = io.WriteAll[stdtls.TlsStream](var s, text.Bytes())
-			*conn = HttpConn.Tls(s)
+			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
 				.Err(e) => .Err(MapIoError("http.send", e.ToString()))
@@ -178,20 +233,45 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 
 fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 	if data.Len() == 0 { return .Ok(.()) }
-	match *conn {
+	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
 			let res = TcpWriteAllBytes(var t, data)
-			*conn = HttpConn.Plain(t)
+			(*conn).kind = .Plain(t)
 			res
 		}
 		.Tls(stream) => {
 			var s = stream
 			let res = io.WriteAll[stdtls.TlsStream](var s, data.AsSlice())
-			*conn = HttpConn.Tls(s)
+			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
 				.Err(e) => .Err(MapIoError("http.send", e.ToString()))
+			}
+		}
+	}
+}
+
+/// Appends up to `maxBytes` directly from `conn` into `dst`, avoiding per-call chunk allocation.
+fun ConnReadInto(conn: ^HttpConn, dst: List[U8], maxBytes: I64) -> I64 ! err.GroveError {
+	if maxBytes <= 0 { return .Ok(0) }
+	match (*conn).kind {
+		.Plain(tcp) => {
+			var t = tcp
+			let res = t.Read(dst, maxBytes)
+			(*conn).kind = .Plain(t)
+			match res {
+				.Ok(n) => .Ok(n)
+				.Err(e) => .Err(MapNetError("http.recv", e.ToString()))
+			}
+		}
+		.Tls(stream) => {
+			var s = stream
+			let res = s.Read(dst, maxBytes)
+			(*conn).kind = .Tls(s)
+			match res {
+				.Ok(n) => .Ok(n)
+				.Err(e) => .Err(MapIoError("http.recv", e.ToString()))
 			}
 		}
 	}
@@ -202,59 +282,40 @@ fun ConnReadChunk(conn: ^HttpConn, maxBytes: I64) -> List[U8] ! err.GroveError {
 		let empty: List[U8] = []
 		return .Ok(empty)
 	}
-	match *conn {
-		.Plain(tcp) => {
-			var t = tcp
-			let out: List[U8] = []
-			let res = t.Read(out, maxBytes)
-			*conn = HttpConn.Plain(t)
-			match res {
-				.Ok(_) => .Ok(out)
-				.Err(e) => .Err(MapNetError("http.recv", e.ToString()))
-			}
-		}
-		.Tls(stream) => {
-			var s = stream
-			let out: List[U8] = []
-			let res = s.Read(out, maxBytes)
-			*conn = HttpConn.Tls(s)
-			match res {
-				.Ok(_) => .Ok(out)
-				.Err(e) => .Err(MapIoError("http.recv", e.ToString()))
-			}
-		}
-	}
+	let out: List[U8] = List[U8].WithCapacity(maxBytes)
+	_ = try ConnReadInto(conn, out, maxBytes)
+	.Ok(out)
 }
 
 fun ConnSetTimeouts(conn: ^HttpConn, ioTimeoutMs: I64) {
 	let d = time.Duration.FromMillis(ioTimeoutMs)
-	match *conn {
+	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
 			t.SetReadTimeout(d)
 			t.SetWriteTimeout(d)
-			*conn = .Plain(t)
+			(*conn).kind = .Plain(t)
 		}
 		.Tls(tlsStream) => {
 			var s = tlsStream
 			s.SetReadTimeout(d)
 			s.SetWriteTimeout(d)
-			*conn = .Tls(s)
+			(*conn).kind = .Tls(s)
 		}
 	}
 }
 
 fun ConnClose(conn: ^HttpConn) {
-	match *conn {
+	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
 			t.Close()
-			*conn = HttpConn.Plain(t)
+			(*conn).kind = .Plain(t)
 		}
 		.Tls(stream) => {
 			var s = stream
 			s.Close()
-			*conn = HttpConn.Tls(s)
+			(*conn).kind = .Tls(s)
 		}
 	}
 }
@@ -265,14 +326,14 @@ fun SendHttpRequest(conn: ^HttpConn, method: String, target: String, headers: He
 		.Ok(h) => h
 		.Err(e) => return .Err(e)
 	}
-	match *conn {
+	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
 			let res: Unit ! err.GroveError = match io.WriteAll[net.TcpStream](var t, head.Bytes()) {
 				.Ok(_) => .Ok(.())
 				.Err(e) => .Err(MapNetError("http.send", e.ToString()))
 			}
-			*conn = HttpConn.Plain(t)
+			(*conn).kind = .Plain(t)
 			match res {
 				.Ok(_) => .()
 				.Err(e) => return .Err(e)

@@ -477,7 +477,7 @@ def Context {
 		if self.body.Len() > opts.maxTotalBytes {
 			return .Err(MpError(.LimitExceeded, "web.multipart", "multipart body exceeds maxTotalBytes"))
 		}
-		let contentType = match HeaderGetCI(self.headers, "Content-Type") {
+		let contentType = match HeaderGetCIOpt(self.headers, WEB_HEADER_CONTENT_TYPE) {
 			.Some(v) => v
 			.None => return .Err(MpError(.InvalidInput, "web.multipart", "missing multipart Content-Type"))
 		}

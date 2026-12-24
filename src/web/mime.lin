@@ -1,0 +1,64 @@
+//! Zero-allocation filename extension to MIME `Content-Type` mapping for `grove.web`.
+
+fun StaticExtEqCI(s: String, start: I64, target: String) -> Bool {
+	let n = s.Len() - start
+	if n != target.Len() { return false }
+	var i: I64 = 0
+	for i < n {
+		var b = s.ByteAt(start + i)
+		if b >= b'A' && b <= b'Z' {
+			b += 32u8
+		}
+		if b != target.ByteAt(i) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Maps a served filename extension to an HTTP `Content-Type` header value (zero-alloc).
+fun StaticContentType(rel: String) -> String {
+	let n = rel.Len()
+	var dot: I64 = -1
+	var i: I64 = n - 1
+	for i >= 0 {
+		let b = rel.ByteAt(i)
+		if b == b'.' {
+			dot = i
+			break
+		}
+		if b == b'/' { break }
+		i -= 1
+	}
+	if dot < 0 || dot + 1 >= n { return "application/octet-stream" }
+	let extStart = dot + 1
+	if StaticExtEqCI(rel, extStart, "html") || StaticExtEqCI(rel, extStart, "htm") {
+		return WEB_CT_HTML
+	}
+	if StaticExtEqCI(rel, extStart, "css") { return "text/css; charset=utf-8" }
+	if StaticExtEqCI(rel, extStart, "js") || StaticExtEqCI(rel, extStart, "mjs") {
+		return "application/javascript; charset=utf-8"
+	}
+	if StaticExtEqCI(rel, extStart, "json") { return WEB_CT_JSON }
+	if StaticExtEqCI(rel, extStart, "txt") || StaticExtEqCI(rel, extStart, "md") {
+		return WEB_CT_TEXT
+	}
+	if StaticExtEqCI(rel, extStart, "svg") { return "image/svg+xml" }
+	if StaticExtEqCI(rel, extStart, "png") { return "image/png" }
+	if StaticExtEqCI(rel, extStart, "jpg") || StaticExtEqCI(rel, extStart, "jpeg") {
+		return "image/jpeg"
+	}
+	if StaticExtEqCI(rel, extStart, "gif") { return "image/gif" }
+	if StaticExtEqCI(rel, extStart, "webp") { return "image/webp" }
+	if StaticExtEqCI(rel, extStart, "ico") { return "image/x-icon" }
+	if StaticExtEqCI(rel, extStart, "wasm") { return "application/wasm" }
+	if StaticExtEqCI(rel, extStart, "xml") { return "application/xml" }
+	if StaticExtEqCI(rel, extStart, "pdf") { return "application/pdf" }
+	if StaticExtEqCI(rel, extStart, "woff") { return "font/woff" }
+	if StaticExtEqCI(rel, extStart, "woff2") { return "font/woff2" }
+	if StaticExtEqCI(rel, extStart, "ttf") { return "font/ttf" }
+	if StaticExtEqCI(rel, extStart, "eot") {
+		return "application/vnd.ms-fontobject"
+	}
+	if StaticExtEqCI(rel, extStart, "map") { return "application/json" }
+	"application/octet-stream"
+}

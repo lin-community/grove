@@ -49,41 +49,53 @@ fun PoolBorrow(state: ^PoolState, key: String) -> ?^HttpConn {
 	if !state.opts.enabled { return .None }
 	let timeout = state.opts.idleTimeoutMs
 	let now = PoolNowMs()
-	let expired: List[PooledConn] = []
+	let expiredBox = box Option[List[PooledConn]].None
 	let found = box Option[^HttpConn].None
 	state.mu.With((inner) => {
-		let kept: List[PooledConn] = []
-		var i: I64 = 0
-		for i < (*inner).idle.Len() {
-			let e = (*inner).idle[i]
+		let idle = (*inner).idle
+		if idle.Len() == 0 { return }
+		var i: I64 = idle.Len() - 1
+		for i >= 0 {
+			let e = idle[i]
 			let age = now - e.idleSinceMs
 			if age < 0 || age >= timeout {
-				expired.Push(e)
-			} else {
-				kept.Push(e)
+				match *expiredBox {
+					.Some(xs) => xs.Push(e)
+					.None => {
+						let xs: List[PooledConn] = [e]
+						*expiredBox = .Some(xs)
+					}
+				}
+				let last = idle.Len() - 1
+				if i != last {
+					idle.Set(i, idle[last])
+				}
+				_ = idle.Pop()
 			}
-			i += 1
+			i -= 1
 		}
 		var chosen: I64 = -1
-		var j: I64 = kept.Len() - 1
+		var j: I64 = idle.Len() - 1
 		for j >= 0 {
-			if kept[j].key == key {
+			if idle[j].key == key {
 				chosen = j
 				break
 			}
 			j -= 1
 		}
 		if chosen >= 0 {
-			*found = .Some(kept[chosen].conn)
-			let last = kept.Len() - 1
+			*found = .Some(idle[chosen].conn)
+			let last = idle.Len() - 1
 			if chosen != last {
-				kept.Set(chosen, kept[last])
+				idle.Set(chosen, idle[last])
 			}
-			_ = kept.Pop()
+			_ = idle.Pop()
 		}
-		(*inner).idle = kept
 	})
-	ClosePooledItems(expired)
+	match *expiredBox {
+		.Some(xs) => ClosePooledItems(xs)
+		.None => {}
+	}
 	*found
 }
 
@@ -102,24 +114,33 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 	}
 	let timeout = state.opts.idleTimeoutMs
 	let now = PoolNowMs()
-	let toClose: List[PooledConn] = []
+	let toCloseBox = box Option[List[PooledConn]].None
 	state.mu.With((inner) => {
-		let kept: List[PooledConn] = []
-		var i: I64 = 0
-		for i < (*inner).idle.Len() {
-			let e = (*inner).idle[i]
+		let idle = (*inner).idle
+		var i: I64 = idle.Len() - 1
+		for i >= 0 {
+			let e = idle[i]
 			let age = now - e.idleSinceMs
 			if age < 0 || age >= timeout {
-				toClose.Push(e)
-			} else {
-				kept.Push(e)
+				match *toCloseBox {
+					.Some(xs) => xs.Push(e)
+					.None => {
+						let xs: List[PooledConn] = [e]
+						*toCloseBox = .Some(xs)
+					}
+				}
+				let last = idle.Len() - 1
+				if i != last {
+					idle.Set(i, idle[last])
+				}
+				_ = idle.Pop()
 			}
-			i += 1
+			i -= 1
 		}
 		var sameCount: I64 = 0
 		var si: I64 = 0
-		for si < kept.Len() {
-			if kept[si].key == key {
+		for si < idle.Len() {
+			if idle[si].key == key {
 				sameCount += 1
 			}
 			si += 1
@@ -128,44 +149,60 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 			var oldest: I64 = -1
 			var oldestTs: I64 = 9223372036854775807
 			var k: I64 = 0
-			for k < kept.Len() {
-				if kept[k].key == key && kept[k].idleSinceMs < oldestTs {
-					oldestTs = kept[k].idleSinceMs
+			for k < idle.Len() {
+				if idle[k].key == key && idle[k].idleSinceMs < oldestTs {
+					oldestTs = idle[k].idleSinceMs
 					oldest = k
 				}
 				k += 1
 			}
 			if oldest < 0 { break }
-			toClose.Push(kept[oldest])
-			let last = kept.Len() - 1
-			if oldest != last {
-				kept.Set(oldest, kept[last])
+			let victim = idle[oldest]
+			match *toCloseBox {
+				.Some(xs) => xs.Push(victim)
+				.None => {
+					let xs: List[PooledConn] = [victim]
+					*toCloseBox = .Some(xs)
+				}
 			}
-			_ = kept.Pop()
+			let last = idle.Len() - 1
+			if oldest != last {
+				idle.Set(oldest, idle[last])
+			}
+			_ = idle.Pop()
 			sameCount -= 1
 		}
-		for kept.Len() >= maxTotal {
+		for idle.Len() >= maxTotal {
 			var oldest: I64 = 0
-			var oldestTs = kept[0].idleSinceMs
+			var oldestTs = idle[0].idleSinceMs
 			var k: I64 = 1
-			for k < kept.Len() {
-				if kept[k].idleSinceMs < oldestTs {
-					oldestTs = kept[k].idleSinceMs
+			for k < idle.Len() {
+				if idle[k].idleSinceMs < oldestTs {
+					oldestTs = idle[k].idleSinceMs
 					oldest = k
 				}
 				k += 1
 			}
-			toClose.Push(kept[oldest])
-			let last = kept.Len() - 1
-			if oldest != last {
-				kept.Set(oldest, kept[last])
+			let victim = idle[oldest]
+			match *toCloseBox {
+				.Some(xs) => xs.Push(victim)
+				.None => {
+					let xs: List[PooledConn] = [victim]
+					*toCloseBox = .Some(xs)
+				}
 			}
-			_ = kept.Pop()
+			let last = idle.Len() - 1
+			if oldest != last {
+				idle.Set(oldest, idle[last])
+			}
+			_ = idle.Pop()
 		}
-		kept.Push(PooledConn{ key: key; conn: conn; idleSinceMs: now })
-		(*inner).idle = kept
+		idle.Push(PooledConn{ key: key; conn: conn; idleSinceMs: now })
 	})
-	ClosePooledItems(toClose)
+	match *toCloseBox {
+		.Some(xs) => ClosePooledItems(xs)
+		.None => {}
+	}
 }
 
 /// Drains and closes every idle connection (used by `Client.CloseIdleConnections`).

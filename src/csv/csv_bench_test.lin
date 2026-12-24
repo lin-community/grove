@@ -23,3 +23,31 @@ fun BenchCsvParse1kRows(b: ^testing.Bench) {
 		}
 	})
 }
+
+@Bench
+fun BenchCsvParseEach1kRows(b: ^testing.Bench) {
+	let sb = StringBuilder.New()
+	sb.Append("id,name,email,score\n")
+	var i: I64 = 0
+	for i < 1000 {
+		sb.AppendI64(i)
+		sb.Append(",\"User, ")
+		sb.AppendI64(i)
+		sb.Append("\",user@example.com,99.5\n")
+		i += 1
+	}
+	let data = sb.Build()
+	b.SetBytes(data.Bytes().Len())
+	b.Iter(() => {
+		let rows = box 0
+		let cols = box 0
+		match ParseEach(data, (row: Slice[String]) => {
+			*rows += 1
+			*cols += row.Len()
+			.Ok(.())
+		}) {
+			.Ok(_) => b.Keep(*rows + *cols)
+			.Err(_) => panic "csv bench: ParseEach failed"
+		}
+	})
+}

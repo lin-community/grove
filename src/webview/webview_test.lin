@@ -597,3 +597,32 @@ fun TestWebViewEventCoalescingProducesValidJsonArray(t: ^testing.Test) {
 		.Some(_) => t.Fail("expected all 3 tokens merged into 1 frame")
 	}
 }
+
+@Test
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+fun TestWebViewStartWithAndIdempotentClose(t: ^testing.Test) {
+	let app = match WebViewApp.New(WindowOptions{ title: "StartWith"; preloadScript: "window.__sw=1;" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let mock = MockWebViewDriver.New()
+	let running = match app.StartWith(mock) {
+		.Ok(r) => r
+		.Err(e) => {
+			t.Fail("StartWith failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(running.Port() > 0, "bound port must be positive")
+	t.Equal(running.BaseUrl(), "http://127.0.0.1:" + running.Port().ToString())
+	t.Assert(!mock.IsClosed(), "driver must remain open until Close()")
+	t.Assert(mock.OpenedOptions().preloadScript.Contains("window.__sw=1;"))
+	// Close is idempotent across repeated calls.
+	running.Close()
+	t.Assert(mock.IsClosed())
+	running.Close()
+	t.Assert(mock.IsClosed())
+}

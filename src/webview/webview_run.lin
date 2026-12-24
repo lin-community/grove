@@ -2,12 +2,47 @@
 
 @file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 
+import core.atomic
 import grove.crypto
 import grove.err
 import grove.web
 import std.http
 import std.json
 import std.time
+
+/// Non-blocking launch handle returned by `WebViewApp.StartWith`.
+///
+/// Allows callers (for example `grove-webview` with `runEventLoop: false`) to adjust window
+/// controls before entering the native event loop, then shut down deterministically via `Close()`.
+pub struct RunningWebView {
+	srv: web.RunningServer
+	driver: dyn WebViewDriver
+	appState: ^WebViewAppState
+	closed: ^atomic.Bool
+	port: I64
+	baseUrl: String
+}
+
+def RunningWebView {
+	/// Returns the ephemeral loopback TCP port bound by the embedded server.
+	pub fun Port(self) -> I64 {
+		self.port
+	}
+
+	/// Returns the loopback base URL (for example `"http://127.0.0.1:54321"`).
+	pub fun BaseUrl(self) -> String {
+		self.baseUrl
+	}
+
+	/// Signals SSE shutdown, closes the WebView driver, and gracefully stops the HTTP server.
+	/// Idempotent and thread-safe.
+	pub fun Close(self) {
+		if (*self.closed).Swap(true) { return }
+		(*self.appState).closing.Store(true)
+		self.driver.Close()
+		self.srv.Close()
+	}
+}
 
 fun WebViewExtractPort(addr: String) -> I64 {
 	match addr.LastIndexOf(":") {
@@ -80,14 +115,13 @@ fun WebViewServeAssetToCtx(ctx: ^web.Context, res: WebViewAssetResponse) {
 }
 
 def WebViewApp {
-	/// Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
-	/// cancellation (`/__lin/cancel/:reqId`), guarded SSE (`/__lin/events`), embedded assets,
-	/// static directories, and SPA fallback.
+	/// Starts the loopback IPC/SSE/asset server and opens `driver` without blocking teardown.
 	///
 	/// Injects the cached idempotent `BridgeScript()` (before any user `preloadScript`) into
 	/// `effOpts.preloadScript` passed to `driver.Open`, and also calls `driver.EvalJs` fallback.
-	/// Guarantees deterministic cleanup of both server and `driver` via `defer`.
-	pub fun RunWith(self, driver: dyn WebViewDriver) -> Unit ! err.GroveError {
+	/// On any error during startup, both `driver` and the HTTP server are closed before returning.
+	/// Callers must invoke `RunningWebView.Close()` when done.
+	pub fun StartWith(self, driver: dyn WebViewDriver) -> RunningWebView ! err.GroveError {
 		self.lock.Lock()
 		let opts = (*self.state).opts
 		let lim = (*self.state).limits
@@ -299,11 +333,6 @@ def WebViewApp {
 
 		(*self.state).closing.Store(false)
 		let srv = try app.Start()
-		defer {
-			(*self.state).closing.Store(true)
-			driver.Close()
-			srv.Close()
-		}
 		let port = WebViewExtractPort(srv.Addr())
 		self.lock.Lock()
 		(*self.state).boundPort = port
@@ -311,8 +340,44 @@ def WebViewApp {
 
 		var effOpts = opts
 		effOpts.preloadScript = if opts.preloadScript.Len() > 0 { bridge + "\n" + opts.preloadScript } else { bridge }
-		try driver.Open(srv.BaseUrl() + "/", effOpts)
-		try driver.EvalJs(bridge)
+		match driver.Open(srv.BaseUrl() + "/", effOpts) {
+			.Ok(_) => {}
+			.Err(e) => {
+				(*self.state).closing.Store(true)
+				driver.Close()
+				srv.Close()
+				return .Err(e)
+			}
+		}
+		match driver.EvalJs(bridge) {
+			.Ok(_) => {}
+			.Err(e) => {
+				(*self.state).closing.Store(true)
+				driver.Close()
+				srv.Close()
+				return .Err(e)
+			}
+		}
+		.Ok(RunningWebView{
+			srv: srv
+			driver: driver
+			appState: self.state
+			closed: box atomic.Bool.New(false)
+			port: port
+			baseUrl: srv.BaseUrl()
+		})
+	}
+
+	/// Binds `127.0.0.1:0`, mounts JSON IPC (`/__lin/invoke`), binary IPC (`/__lin/binary/:cmd`),
+	/// cancellation (`/__lin/cancel/:reqId`), guarded SSE (`/__lin/events`), embedded assets,
+	/// static directories, and SPA fallback.
+	///
+	/// Injects the cached idempotent `BridgeScript()` (before any user `preloadScript`) into
+	/// `effOpts.preloadScript` passed to `driver.Open`, and also calls `driver.EvalJs` fallback.
+	/// Guarantees deterministic cleanup of both server and `driver` via `defer`.
+	pub fun RunWith(self, driver: dyn WebViewDriver) -> Unit ! err.GroveError {
+		let running = try self.StartWith(driver)
+		running.Close()
 		.Ok(.())
 	}
 }

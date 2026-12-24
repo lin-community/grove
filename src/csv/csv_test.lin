@@ -1,5 +1,6 @@
 @file:When(BuildTarget.IS_TEST)
 
+import grove.err
 import std.testing
 
 @Test
@@ -90,6 +91,68 @@ fun TestCsvAdversarialAndLimits(t: ^testing.Test) {
 	}
 	match ParseWith("123456\n", CsvOptions{ maxFieldBytes: 5 }) {
 		.Ok(_) => t.Fail("maxFieldBytes+1 must fail")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+}
+
+@Test
+fun TestCsvParseEachStreamingAndAdversarial(t: ^testing.Test) {
+	let input = "﻿id,name,note\r\n1,Alice,\"a, \"\"b\"\"\"\r\n2,Bob,\"x\ny\"\r\n3,Eve,"
+	let seen: List[String] = []
+	match ParseEach(input, (row: Slice[String]) => {
+		let sb = StringBuilder.New()
+		var i: I64 = 0
+		for i < row.Len() {
+			if i > 0 {
+				sb.AppendByte(b'|')
+			}
+			sb.Append(row[i])
+			i += 1
+		}
+		seen.Push(sb.Build())
+		.Ok(.())
+	}) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("ParseEach failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(seen.Len(), 4)
+	t.Equal(seen[0], "id|name|note")
+	t.Equal(seen[1], "1|Alice|a, \"b\"")
+	t.Equal(seen[2], "2|Bob|x\ny")
+	t.Equal(seen[3], "3|Eve|")
+
+	// Empty input and BOM-only input emit zero rows.
+	let count = box 0
+	match ParseEach("", (_row: Slice[String]) => {
+		*count += 1
+		.Ok(.())
+	}) {
+		.Ok(_) => t.Equal(*count, 0)
+		.Err(e) => t.Fail("empty ParseEach failed: " + e.ToString())
+	}
+
+	// Early error propagation stops streaming immediately.
+	let stopCount = box 0
+	match ParseEach("a,1\nb,2\nc,3\n", (_row: Slice[String]) => {
+		*stopCount += 1
+		if *stopCount == 2 {
+			return .Err(err.GroveError.New(.InvalidInput, "test", "stop"))
+		}
+		.Ok(.())
+	}) {
+		.Ok(_) => t.Fail("expected callback error to stop ParseEach")
+		.Err(e) => {
+			t.Equal(e.KindName(), "InvalidInput")
+			t.Equal(*stopCount, 2)
+		}
+	}
+
+	// Limit checks and TSV delimiter.
+	match ParseEachWith("1\t2\n3\t4\n5\t6\n", CsvOptions{ delimiter: b'\t'; maxRows: 2 }, (_row: Slice[String]) => .Ok(.())) {
+		.Ok(_) => t.Fail("maxRows+1 must fail in ParseEachWith")
 		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
 	}
 }
