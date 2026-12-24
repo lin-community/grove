@@ -121,7 +121,13 @@ def Context {
 			sb.Append("; HttpOnly")
 		}
 		let text = sb.Build()
-		self.respCookies.Push(text)
+		match self.respCookies {
+			.Some(cs) => cs.Push(text)
+			.None => {
+				let cs: List[String] = [text]
+				self.respCookies = .Some(cs)
+			}
+		}
 		// Lin 0.20.2 std.http.Response.headers is single-valued; keep only the latest
 		// Set-Cookie on the wire while App.Dispatch preserves every entry in TestResponse.cookies.
 		HeaderSetCI(self.respHeaders, "Set-Cookie", text)

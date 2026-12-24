@@ -28,7 +28,7 @@ pub struct App {
 	patternMethods: Map[String, List[String]]
 	patternFallbacks: Map[String, Bool]
 	dispatchSeq: Mutex[I64]
-	dispatchCookies: Mutex[Map[String, List[String]]]
+	dispatchCookies: Mutex[Map[String, ?List[String]]]
 	wsRoutes: List[WsRoute]
 	sseRoutes: List[SseRoute]
 	tlsConfig: ?stdtls.TlsServerConfig = .None
@@ -43,7 +43,7 @@ pub struct Group {
 	patternMethods: Map[String, List[String]]
 	patternFallbacks: Map[String, Bool]
 	opts: ServerOptions
-	dispatchCookies: Mutex[Map[String, List[String]]]
+	dispatchCookies: Mutex[Map[String, ?List[String]]]
 }
 
 const INTERNAL_DISPATCH_ID_HEADER: String = "X-Grove-Internal-Dispatch-Id"
@@ -173,26 +173,44 @@ fun ComposeWebChain(mws: List[Middleware], target: Handler) -> Handler {
 }
 
 fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> struct(^Context, String) {
-	let cleanHeaders: Map[String, String] = [:]
 	var dispatchId = ""
+	var hasDispatchId = false
 	for k, v in rctx.req.headers {
 		if WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
 			dispatchId = v
-		} else {
-			cleanHeaders.Set(k, v)
+			hasDispatchId = true
+			break
 		}
 	}
-	let ctx = NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, cleanHeaders, rctx.req.body, opts.maxBodyBytes)
+	let headers: Map[String, String] = if !hasDispatchId {
+		rctx.req.headers
+	} else if rctx.req.headers.Len() == 1 {
+		[:]
+	} else {
+		let cleanHeaders: Map[String, String] = [:]
+		for k, v in rctx.req.headers {
+			if !WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
+				cleanHeaders.Set(k, v)
+			}
+		}
+		cleanHeaders
+	}
+	let ctx = NewWebContext(rctx.req.method, rctx.path, rctx.rawQuery, rctx.params, headers, rctx.req.body, opts.maxBodyBytes)
 	.(ctx, dispatchId)
 }
 
-fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, List[String]]], dispatchId: String, cookies: List[String]) {
-	if dispatchId.Len() == 0 || cookies.Len() == 0 { return }
+fun RecordDispatchCookies(dispatchCookies: Mutex[Map[String, ?List[String]]], dispatchId: String, cookiesOpt: ?List[String]) {
+	if dispatchId.Len() == 0 { return }
+	let cookies = match cookiesOpt {
+		.Some(cs) => cs
+		.None => return
+	}
+	if cookies.Len() == 0 { return }
 	let snapshot: List[String] = List[String].WithCapacity(cookies.Len())
 	snapshot.AppendAll(cookies)
 	dispatchCookies.With((m) => {
 		if (*m).Has(dispatchId) {
-			(*m).Set(dispatchId, snapshot)
+			(*m).Set(dispatchId, .Some(snapshot))
 		}
 	})
 }
@@ -209,7 +227,7 @@ fun BuildHttpResponse(ctx: ^Context) -> http.Response {
 
 /// Runs the application middleware chain plus `groupMws` around `target`, mapping
 /// errors and panics into responses honoring `opts.exposeInternalErrors`.
-fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions, dispatchCookies: Mutex[Map[String, List[String]]]) -> http.Response {
+fun RunWebPipeline(rctx: router.Context, appMws: List[Middleware], groupMws: List[Middleware], target: Handler, opts: ServerOptions, dispatchCookies: Mutex[Map[String, ?List[String]]]) -> http.Response {
 	let built = ContextFromRouter(rctx, opts)
 	let ctx = built.0
 	let dispatchId = built.1
@@ -276,7 +294,7 @@ fun MethodNotAllowedTarget(patternMethods: Map[String, List[String]], fullPatter
 	}
 }
 
-fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, List[String]]]) {
+fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]]) {
 	if patternFallbacks.Has(fullPattern) { return }
 	patternFallbacks.Set(fullPattern, true)
 	let methodsMap = patternMethods
@@ -287,7 +305,7 @@ fun EnsureMethodFallback(var r: router.Router, pattern: String, fullPattern: Str
 	r.Handle("*", pattern, handler)
 }
 
-fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, List[String]]], target: Handler) {
+fun RegisterWebRoute(var r: router.Router, prefix: String, pattern: String, method: String, groupMws: List[Middleware], appMws: List[Middleware], opts: ServerOptions, patternMethods: Map[String, List[String]], patternFallbacks: Map[String, Bool], dispatchCookies: Mutex[Map[String, ?List[String]]], target: Handler) {
 	let full = WebJoinPattern(prefix, pattern)
 	RecordPatternMethod(patternMethods, full, method)
 	let groupSnapshot = CloneWebMiddlewares(groupMws)
@@ -432,8 +450,8 @@ def App {
 		let appMws = mws
 		let notFoundTarget = NotFoundTarget()
 		let dispatchSeq = Mutex[I64].New(0)
-		let emptyCookieSlots: Map[String, List[String]] = [:]
-		let dispatchCookies = Mutex[Map[String, List[String]]].New(emptyCookieSlots)
+		let emptyCookieSlots: Map[String, ?List[String]] = [:]
+		let dispatchCookies = Mutex[Map[String, ?List[String]]].New(emptyCookieSlots)
 		r.SetNotFound((rctx: router.Context) => RunWebPipeline(rctx, appMws, [], notFoundTarget, opts, dispatchCookies))
 		.Ok(App{
 			opts: opts
@@ -554,8 +572,7 @@ def App {
 			*seq = next
 			next.ToString()
 		})
-		let emptySlot: List[String] = []
-		self.dispatchCookies.With((m) => { (*m).Set(dispatchId, emptySlot) })
+		self.dispatchCookies.With((m) => { (*m).Set(dispatchId, .None) })
 		headers.Set(INTERNAL_DISPATCH_ID_HEADER, dispatchId)
 		let body = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
 		let hreq = http.Request{
@@ -567,8 +584,8 @@ def App {
 		let resp = self.r.Dispatch(hreq)
 		let outCookies = self.dispatchCookies.With((m) => {
 			let captured = match (*m).Get(dispatchId) {
-				.Some(cs) => cs
-				.None => {
+				.Some(.Some(cs)) => cs
+				_ => {
 					let none: List[String] = []
 					none
 				}
@@ -576,15 +593,11 @@ def App {
 			_ = (*m).Delete(dispatchId)
 			captured
 		})
-		let outHeaders: Map[String, String] = [:]
-		for k, v in resp.headers {
-			outHeaders.Set(k, v)
-		}
 		let emptyOutBody: List[U8] = []
 		let outBody = if resp.body.Len() == 0 { emptyOutBody } else { WebCopyBytes(resp.body.Bytes()) }
 		TestResponse{
 			status: resp.status
-			headers: outHeaders
+			headers: resp.headers
 			body: outBody
 			cookies: outCookies
 		}

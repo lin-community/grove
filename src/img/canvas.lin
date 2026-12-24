@@ -249,11 +249,7 @@ def Canvas {
 		let y1 = if bottom > self.height { self.height } else { bottom }
 		var py: I64 = y0
 		for py < y1 {
-			var px: I64 = x0
-			for px < x1 {
-				ImgBlendPixelAt(self.pixels, self.width, self.height, px, py, c)
-				px += 1
-			}
+			ImgBlendSpan(self.pixels, self.width, py, x0, x1, c)
 			py += 1
 		}
 	}
@@ -301,11 +297,7 @@ def Canvas {
 			if rx >= self.width {
 				rx = self.width - 1
 			}
-			var px = lx
-			for px <= rx {
-				ImgBlendPixelAt(self.pixels, self.width, self.height, px, y0, c)
-				px += 1
-			}
+			ImgBlendSpan(self.pixels, self.width, y0, lx, rx + 1, c)
 			return
 		}
 		if x0 == x1 {
@@ -610,22 +602,80 @@ def Canvas {
 		for py <= y1 {
 			let dy = py as F64 - cy
 			let dy2 = dy * dy
-			var px: I64 = x0
-			for px <= x1 {
-				let dx = px as F64 - cx
-				let d2 = dx * dx + dy2
-				if d2 < outer2 {
-					if d2 <= inner2 {
-						ImgBlendPixelAt(self.pixels, self.width, self.height, px, py, c)
-					} else {
-						let d = ImgSqrtF64(d2)
-						let cov = outer - d
-						if cov > 0.0 {
-							ImgBlendScaledAt(self.pixels, self.width, self.height, px, py, c, cov)
+			if dy2 < outer2 {
+				if dy2 <= inner2 {
+					let halfInner = ImgFloorF64(ImgSqrtF64(inner2 - dy2))
+					var ix0 = ImgClampI64(ImgCeilF64(cx) - halfInner, x0, x1 + 1)
+					var ix1 = ImgClampI64(ImgFloorF64(cx) + halfInner + 1, x0, x1 + 1)
+					// Exact boundary adjustment against `dx*dx + dy2 <= inner2`.
+					for ix0 > x0 {
+						let tdx = (ix0 - 1) as F64 - cx
+						if tdx * tdx + dy2 <= inner2 {
+							ix0 -= 1
+						} else {
+							break
 						}
 					}
+					for ix0 < ix1 {
+						let tdx = ix0 as F64 - cx
+						if tdx * tdx + dy2 <= inner2 { break }
+						ix0 += 1
+					}
+					for ix1 <= x1 {
+						let tdx = ix1 as F64 - cx
+						if tdx * tdx + dy2 <= inner2 {
+							ix1 += 1
+						} else {
+							break
+						}
+					}
+					for ix1 > ix0 {
+						let tdx = (ix1 - 1) as F64 - cx
+						if tdx * tdx + dy2 <= inner2 { break }
+						ix1 -= 1
+					}
+					if ix0 < ix1 {
+						ImgBlendSpan(self.pixels, self.width, py, ix0, ix1, c)
+					}
+					var lx = ix0 - 1
+					for lx >= x0 {
+						let dx = lx as F64 - cx
+						let d2 = dx * dx + dy2
+						if d2 >= outer2 { break }
+						let cov = outer - ImgSqrtF64(d2)
+						if cov > 0.0 {
+							ImgBlendScaledAt(self.pixels, self.width, self.height, lx, py, c, cov)
+						}
+						lx -= 1
+					}
+					var rx = ix1
+					for rx <= x1 {
+						let dx = rx as F64 - cx
+						let d2 = dx * dx + dy2
+						if d2 >= outer2 { break }
+						let cov = outer - ImgSqrtF64(d2)
+						if cov > 0.0 {
+							ImgBlendScaledAt(self.pixels, self.width, self.height, rx, py, c, cov)
+						}
+						rx += 1
+					}
+				} else {
+					let halfOuter = ImgCeilF64(ImgSqrtF64(outer2 - dy2))
+					let ex0 = ImgClampI64(ImgFloorF64(cx) - halfOuter, x0, x1)
+					let ex1 = ImgClampI64(ImgCeilF64(cx) + halfOuter, x0, x1)
+					var px = ex0
+					for px <= ex1 {
+						let dx = px as F64 - cx
+						let d2 = dx * dx + dy2
+						if d2 < outer2 {
+							let cov = outer - ImgSqrtF64(d2)
+							if cov > 0.0 {
+								ImgBlendScaledAt(self.pixels, self.width, self.height, px, py, c, cov)
+							}
+						}
+						px += 1
+					}
 				}
-				px += 1
 			}
 			py += 1
 		}
@@ -657,26 +707,36 @@ def Canvas {
 		for py < y1 {
 			let dyT = ImgSafeSub(py, y)
 			let dyB = ImgSafeSub(bottomEdge, py)
-			var px: I64 = x0
-			for px < x1 {
-				let dxL = ImgSafeSub(px, x)
-				let dxR = ImgSafeSub(rightEdge, px)
-				var inside = true
-				if r > 0 {
-					if dxL < r && dyT < r {
-						inside = ImgCornerInside(dxL, dyT, r)
-					} else if dxR < r && dyT < r {
-						inside = ImgCornerInside(dxR, dyT, r)
-					} else if dxL < r && dyB < r {
-						inside = ImgCornerInside(dxL, dyB, r)
-					} else if dxR < r && dyB < r {
-						inside = ImgCornerInside(dxR, dyB, r)
+			var sx0 = x0
+			var sx1 = x1
+			if r > 0 && (dyT < r || dyB < r) {
+				let dyCorner = if dyT < r { dyT } else { dyB }
+				for sx0 < sx1 {
+					let dxL = ImgSafeSub(sx0, x)
+					let dxR = ImgSafeSub(rightEdge, sx0)
+					if dxL < r && !ImgCornerInside(dxL, dyCorner, r) {
+						sx0 += 1
+					} else if dxR < r && !ImgCornerInside(dxR, dyCorner, r) {
+						sx0 += 1
+					} else {
+						break
 					}
 				}
-				if inside {
-					ImgBlendPixelAt(self.pixels, self.width, self.height, px, py, c)
+				for sx1 > sx0 {
+					let last = sx1 - 1
+					let dxL = ImgSafeSub(last, x)
+					let dxR = ImgSafeSub(rightEdge, last)
+					if dxL < r && !ImgCornerInside(dxL, dyCorner, r) {
+						sx1 -= 1
+					} else if dxR < r && !ImgCornerInside(dxR, dyCorner, r) {
+						sx1 -= 1
+					} else {
+						break
+					}
 				}
-				px += 1
+			}
+			if sx0 < sx1 {
+				ImgBlendSpan(self.pixels, self.width, py, sx0, sx1, c)
 			}
 			py += 1
 		}
@@ -694,6 +754,23 @@ def Canvas {
 		let x1 = if right > self.width { self.width } else { right }
 		let y1 = if bottom > self.height { self.height } else { bottom }
 		let span = if horizontal { w } else { h }
+		if horizontal {
+			let row = ImgBuildGradRow(x, x0, x1, span, start, end)
+			let count = x1 - x0
+			let rowBytes = count * 4
+			let opaque = start.a == 255u8 && end.a == 255u8
+			var py: I64 = y0
+			for py < y1 {
+				let dstOff = (py * self.width + x0) * 4
+				if opaque {
+					ImgCopySpan(self.pixels, dstOff, row, 0, rowBytes)
+				} else {
+					ImgBlendRowRgba(self.pixels, dstOff, row, 0, count)
+				}
+				py += 1
+			}
+			return
+		}
 		let denom = if span > 1 { (span - 1) as F64 } else { 1.0 }
 		let sr = start.r as F64
 		let sg = start.g as F64
@@ -705,28 +782,24 @@ def Canvas {
 		let da = end.a as F64 - sa
 		var py: I64 = y0
 		for py < y1 {
-			var px: I64 = x0
-			for px < x1 {
-				var t = 0.0
-				if span > 1 {
-					let d = if horizontal { ImgSafeSub(px, x) } else { ImgSafeSub(py, y) }
-					t = d as F64 / denom
-					if t < 0.0 {
-						t = 0.0
-					}
-					if t > 1.0 {
-						t = 1.0
-					}
+			var t = 0.0
+			if span > 1 {
+				let d = ImgSafeSub(py, y)
+				t = d as F64 / denom
+				if t < 0.0 {
+					t = 0.0
 				}
-				let gc = Color{
-					r: ImgClampU8(ImgRoundToI64(sr + dr * t))
-					g: ImgClampU8(ImgRoundToI64(sg + dg * t))
-					b: ImgClampU8(ImgRoundToI64(sb + db * t))
-					a: ImgClampU8(ImgRoundToI64(sa + da * t))
+				if t > 1.0 {
+					t = 1.0
 				}
-				ImgBlendPixelAt(self.pixels, self.width, self.height, px, py, gc)
-				px += 1
 			}
+			let gc = Color{
+				r: ImgClampU8(ImgRoundToI64(sr + dr * t))
+				g: ImgClampU8(ImgRoundToI64(sg + dg * t))
+				b: ImgClampU8(ImgRoundToI64(sb + db * t))
+				a: ImgClampU8(ImgRoundToI64(sa + da * t))
+			}
+			ImgBlendSpan(self.pixels, self.width, py, x0, x1, gc)
 			py += 1
 		}
 	}
@@ -741,20 +814,12 @@ def Canvas {
 		let sy0 = if y < 0 { -y } else { 0 }
 		let sx1 = if x + overlay.width > self.width { self.width - x } else { overlay.width }
 		let sy1 = if y + overlay.height > self.height { self.height - y } else { overlay.height }
+		let count = sx1 - sx0
 		var sy = sy0
 		for sy < sy1 {
-			var sx = sx0
-			for sx < sx1 {
-				let idx = (sy * overlay.width + sx) * 4
-				let cc = Color{
-					r: overlay.pixels[idx]
-					g: overlay.pixels[idx + 1]
-					b: overlay.pixels[idx + 2]
-					a: overlay.pixels[idx + 3]
-				}
-				ImgBlendPixelAt(self.pixels, self.width, self.height, x + sx, y + sy, cc)
-				sx += 1
-			}
+			let srcOff = (sy * overlay.width + sx0) * 4
+			let dstOff = ((y + sy) * self.width + (x + sx0)) * 4
+			ImgBlendRowRgba(self.pixels, dstOff, overlay.pixels, srcOff, count)
 			sy += 1
 		}
 	}

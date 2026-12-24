@@ -461,6 +461,16 @@ fun ImgResizeNearest(img: Image, w: I64, h: I64) -> Image ! err.GroveError {
 }
 
 fun ImgResizeBilinear(img: Image, w: I64, h: I64) -> Image ! err.GroveError {
+	if ImgUseSimd256() {
+		ImgResizeBilinearSimd256(img, w, h)
+	} else if ImgUseSimd128() {
+		ImgResizeBilinearSimd128(img, w, h)
+	} else {
+		ImgResizeBilinearScalar(img, w, h)
+	}
+}
+
+fun ImgResizeBilinearScalar(img: Image, w: I64, h: I64) -> Image ! err.GroveError {
 	let maxX16 = (img.width - 1) * 65536
 	let maxY16 = (img.height - 1) * 65536
 	let x0Map = List[I64].WithCapacity(w)
