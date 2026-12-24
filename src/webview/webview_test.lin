@@ -5,6 +5,7 @@ import std.json
 import std.net
 import std.strings
 import std.testing
+import std.time
 
 fun TestRawLoopbackHttp(port: I64, rawReq: String) -> String {
 	let tcp = match net.TcpStream.Connect(net.SocketAddr.New(net.IpAddr.LocalhostV4(), port as U16)) {
@@ -634,4 +635,73 @@ fun TestWebViewStartWithAndIdempotentClose(t: ^testing.Test) {
 	t.Assert(mock.IsClosed())
 	running.Close()
 	t.Assert(mock.IsClosed())
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestWebViewEventWakeAndShutdownSignal(t: ^testing.Test) {
+	let app = match WebViewApp.New(WindowOptions{ title: "WakeTest" }) {
+		.Ok(a) => a
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let subId = match app.SubscribeEvents("w1") {
+		.Ok(id) => id
+		.Err(e) => {
+			t.Fail(e.ToString())
+			return
+		}
+	}
+	let emitStart = time.NowNanos()
+	let emitter = spawn {
+		time.SleepMillis(20)
+		_ = app.EmitToWindow("w1", "ping", "{\"n\":1}")
+	}
+	match app.WaitEvent(subId, 15_000) {
+		.Signaled => {}
+		.Timeout => t.Fail("WaitEvent timed out instead of waking on Emit")
+		.Closed => t.Fail("WaitEvent returned Closed unexpectedly")
+	}
+	emitter.Join()
+	let emitElapsedMs = (time.NowNanos() - emitStart) / 1_000_000
+	t.Assert(emitElapsedMs < 2000, "WaitEvent should wake promptly on Emit")
+	match app.PollEvent(subId) {
+		.Some(ev) => {
+			t.Equal(ev.event, "ping")
+			t.Equal(ev.payloadJson, "{\"n\":1}")
+		}
+		.None => t.Fail("expected ping event after wake")
+	}
+
+	// Short timeout returns .Timeout cleanly when idle.
+	match app.WaitEvent(subId, 15) {
+		.Timeout => {}
+		.Signaled => t.Fail("expected Timeout when queue is empty")
+		.Closed => t.Fail("expected Timeout while subscriber is open")
+	}
+
+	// Shutdown closes wake channels immediately without waiting for the 15s timeout.
+	let closeStart = time.NowNanos()
+	let closer = spawn {
+		time.SleepMillis(20)
+		(*app.state).closing.Store(true)
+		CloseAllWebViewSubscribers(app.state, app.lock)
+	}
+	match app.WaitEvent(subId, 15_000) {
+		.Closed => {}
+		.Timeout => t.Fail("WaitEvent timed out instead of waking on CloseAllWebViewSubscribers")
+		.Signaled => t.Fail("WaitEvent returned Signaled instead of Closed")
+	}
+	closer.Join()
+	let closeElapsedMs = (time.NowNanos() - closeStart) / 1_000_000
+	t.Assert(closeElapsedMs < 2000, "WaitEvent should wake promptly on shutdown")
+
+	// Subscribing while closing is rejected fail-closed.
+	match app.SubscribeEvents("w2") {
+		.Ok(_) => t.Fail("SubscribeEvents must reject while closing")
+		.Err(_) => {}
+	}
+	app.UnsubscribeEvents(subId)
 }

@@ -10,6 +10,66 @@ pub struct WebViewEventFrame {
 	pub coalesced: Bool = false
 }
 
+enum WebViewWakeResult {
+	Signaled
+	Timeout
+	Closed
+}
+
+@When(BuildTarget.HAS_THREADS)
+struct WebViewWake {
+	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def WebViewWake {
+	fun New() -> WebViewWake {
+		WebViewWake{ ch: Channel[Bool].New(1) }
+	}
+
+	fun Signal(self) {
+		let ch = self.ch
+		_ = ch.TrySend(true)
+	}
+
+	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
+		let ch = self.ch
+		match ch.RecvTimeoutMs(timeoutMs) {
+			.Ok(_) => .Signaled
+			.Empty => .Timeout
+			.Closed => .Closed
+		}
+	}
+
+	fun Close(self) {
+		var ch = self.ch
+		ch.Close()
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct WebViewWake {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def WebViewWake {
+	fun New() -> WebViewWake {
+		WebViewWake{ dummy: false }
+	}
+
+	fun Signal(self) {
+	}
+
+	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
+		_ = timeoutMs
+		.Closed
+	}
+
+	fun Close(self) {
+	}
+}
+
 struct WebViewSseSub {
 	id: I64
 	windowId: String
@@ -18,6 +78,7 @@ struct WebViewSseSub {
 	coalesceMs: I64
 	lastCoalesceNs: I64
 	closed: Bool
+	wake: WebViewWake
 }
 
 fun WebViewValidateEvent(event: String, payloadJson: String, maxPayloadBytes: I64) -> Unit ! err.GroveError {
@@ -103,10 +164,33 @@ fun WebViewPushCoalesced(sub: WebViewSseSub, event: String, payloadJson: String,
 	cur
 }
 
+fun CloseAllWebViewSubscribers(state: ^WebViewAppState, lock: WebViewLock) {
+	lock.Lock()
+	let toClose: List[WebViewWake] = []
+	var i: I64 = 0
+	for i < (*state).subscribers.Len() {
+		var sub = (*state).subscribers[i]
+		sub.closed = true
+		(*state).subscribers[i] = sub
+		toClose.Push(sub.wake)
+		i += 1
+	}
+	lock.Unlock()
+	i = 0
+	for i < toClose.Len() {
+		toClose[i].Close()
+		i += 1
+	}
+}
+
 def WebViewApp {
 	/// Registers a bounded SSE event subscriber (optionally scoped to `windowId`).
 	pub fun SubscribeEvents(self, windowId: String) -> I64 ! err.GroveError {
 		self.lock.Lock()
+		if (*self.state).closing.Load() {
+			self.lock.Unlock()
+			return .Err(err.GroveError.New(.Internal, "webview.events", "webview is closing"))
+		}
 		let lim = (*self.state).limits
 		if (*self.state).subscribers.Len() >= lim.maxEventSubscribers {
 			self.lock.Unlock()
@@ -123,18 +207,21 @@ def WebViewApp {
 			coalesceMs: lim.eventCoalesceMs
 			lastCoalesceNs: 0
 			closed: false
+			wake: WebViewWake.New()
 		})
 		_ = (*self.state).sseActiveSubs.FetchAdd(1)
 		self.lock.Unlock()
 		.Ok(subId)
 	}
 
-	/// Removes an SSE subscriber and decrements `sseActiveSubs`.
+	/// Removes an SSE subscriber, closes its wake channel, and decrements `sseActiveSubs`.
 	pub fun UnsubscribeEvents(self, subId: I64) {
 		self.lock.Lock()
+		var closedWake: ?WebViewWake = .None
 		var i: I64 = 0
 		for i < (*self.state).subscribers.Len() {
 			if (*self.state).subscribers[i].id == subId {
+				closedWake = .Some((*self.state).subscribers[i].wake)
 				(*self.state).subscribers = WebViewRemoveSubAt((*self.state).subscribers, i)
 				_ = (*self.state).sseActiveSubs.FetchSub(1)
 				break
@@ -142,6 +229,31 @@ def WebViewApp {
 			i += 1
 		}
 		self.lock.Unlock()
+		if let .Some(w) = closedWake {
+			w.Close()
+		}
+	}
+
+	/// Blocks up to `timeoutMs` waiting for an event wake signal on `subId` outside `self.lock`.
+	/// Returns `.Closed` if the subscriber is missing, closed, or shutdown begins.
+	fun WaitEvent(self, subId: I64, timeoutMs: I64) -> WebViewWakeResult {
+		self.lock.Lock()
+		var wakeOpt: ?WebViewWake = .None
+		var i: I64 = 0
+		for i < (*self.state).subscribers.Len() {
+			if (*self.state).subscribers[i].id == subId {
+				if !(*self.state).subscribers[i].closed {
+					wakeOpt = .Some((*self.state).subscribers[i].wake)
+				}
+				break
+			}
+			i += 1
+		}
+		self.lock.Unlock()
+		match wakeOpt {
+			.Some(w) => w.WaitMs(timeoutMs)
+			.None => .Closed
+		}
 	}
 
 	/// Pops the next queued SSE frame for `subId`, or returns `.None` when empty.
@@ -201,18 +313,26 @@ def WebViewApp {
 		}
 		let nowNs = time.NowNanos()
 		var delivered: I64 = 0
+		let toWake: List[WebViewWake] = []
 		var i: I64 = 0
 		for i < (*self.state).subscribers.Len() {
 			let sub = (*self.state).subscribers[i]
 			let matches = targetWindowId.Len() == 0 || sub.windowId == targetWindowId
 			if !sub.closed && matches {
 				(*self.state).subscribers[i] = WebViewPushCoalesced(sub, event, payloadJson, maxB, nowNs, self.state)
+				toWake.Push(sub.wake)
 				delivered += 1
 			}
 			i += 1
 		}
 		let trace = (*self.state).traceHook
 		self.lock.Unlock()
+		// Signal subscribers outside self.lock to avoid lock-order inversion and keep Emit critical section minimal.
+		i = 0
+		for i < toWake.Len() {
+			toWake[i].Signal()
+			i += 1
+		}
 		if let .Some(drv) = trace {
 			drv.RecordTrace("emit", event)
 		}

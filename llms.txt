@@ -1,4 +1,4 @@
-# grove 0.6.1 — AI Reference (llms.txt)
+# grove 0.6.2 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (26 modules, 16 direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -26,8 +26,8 @@
 
 ## Module `grove`
 Grove — Pure-Lin batteries-included high-level toolkit (26 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.6.1`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.6.1`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.6.2`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.6.2`).
 
 ## Module `grove.err`
 Unified error model for all Grove modules.
