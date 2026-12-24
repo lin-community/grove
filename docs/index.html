@@ -76,7 +76,7 @@
           <span class="version">__GROVE_VERSION__</span>
         </div>
         <p class="tagline" data-i18n="hero.title">Community extensions for Lin</p>
-        <p class="hero-lead" data-i18n="hero.lead">Build web services, command-line tools, and image pipelines with 28 pure Lin modules. Import only what you need.</p>
+        <p class="hero-lead" data-i18n="hero.lead">Build web services, desktop shells, CLI tools, KV storage, and image pipelines with 28 pure Lin modules. Import only what you need.</p>
         <div class="hero-actions">
           <a class="btn primary" href="./api/"><svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg><span data-i18n="hero.ctaApi">API reference</span></a>
           <button class="install" type="button" data-copy="lin add lin-community/grove" aria-label="Copy install command" data-label="hero.copy" aria-describedby="installCmd">
@@ -136,26 +136,26 @@
     <section class="section" id="bench" aria-labelledby="benchTitle">
       <div class="container">
         <h2 id="benchTitle" data-i18n="bench.title">Benchmarks</h2>
-        <p class="section-sub" data-i18n="bench.sub">Measured with Lin 0.20.2 on macOS ARM64, five samples of 200 ms each.</p>
+        <p class="section-sub" data-i18n="bench.sub">Measured with Lin 0.21.0 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.</p>
         <div class="metrics">
           <div>
             <code>grove.img</code>
-            <strong>0 <small>B/op</small></strong>
-            <span data-i18n="bench.kpi1">Draw 200 shapes on a 512 × 512 canvas</span>
+            <strong>256.6×</strong>
+            <span data-i18n="bench.kpi1">Faster 512 × 512 linear gradient fill (71.45 µs, SIMD)</span>
           </div>
           <div>
             <code>grove.log</code>
-            <strong>27.6–31.4 <small>ns</small></strong>
+            <strong>26.1 <small>ns</small></strong>
             <span data-i18n="bench.kpi2">Skip a disabled log level with zero allocations</span>
           </div>
           <div>
             <code>grove.http</code>
-            <strong>~30×</strong>
-            <span data-i18n="bench.kpi3">Faster loopback requests with TLS connection reuse</span>
+            <strong>~75×</strong>
+            <span data-i18n="bench.kpi3">Faster loopback TLS 1.3 requests with keep-alive reuse</span>
           </div>
         </div>
         <details class="bench-detail">
-          <summary><span data-i18n="bench.details">All 16 benchmark results</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+          <summary><span data-i18n="bench.details">All 21 benchmark results</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
           <div class="table-wrap" role="region" aria-labelledby="benchTitle" tabindex="0">
             <table class="bench-table">
               <thead>
@@ -170,139 +170,179 @@
               </thead>
               <tbody id="benchBody">
                 <tr>
-                  <td><code>BenchLogDisabledLevelFastPath</code></td>
-                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">27.6–31.4 ns</td>
+                  <td><code>BenchFillLinearGradient512</code></td>
+                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+                  <td class="num good">71.45 µs</td>
+                  <td class="num">2.0 KB</td>
+                  <td class="num">1.98</td>
+                  <td data-i18n="bench.n17">256.56× speedup · 13996.8 MB/s linear gradient</td>
+                </tr>
+                <tr>
+                  <td><code>BenchPngRoundTrip256</code></td>
+                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+                  <td class="num good">12.15 ms</td>
+                  <td class="num good">2.30 MB</td>
+                  <td class="num good">146</td>
+                  <td data-i18n="bench.n18">15.82× speedup · 91× fewer allocs (20.6 MB/s)</td>
+                </tr>
+                <tr>
+                  <td><code>BenchDrawAsciiText512</code></td>
+                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+                  <td class="num good">72.24 µs</td>
                   <td class="num good">0 B</td>
                   <td class="num good">0</td>
-                  <td data-i18n="bench.n1">Disabled level short-circuit (&lt;50 ns target)</td>
+                  <td data-i18n="bench.n11">33.36× speedup · two 5×7 ASCII bitmap lines</td>
                 </tr>
                 <tr>
-                  <td><code>BenchLogPrettyStructured</code></td>
-                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">5.3 µs</td>
-                  <td class="num">223–225 B</td>
-                  <td class="num">2</td>
-                  <td data-i18n="bench.n2">Pretty terminal output, color on, 5 fields</td>
-                </tr>
-                <tr>
-                  <td><code>BenchLogJsonStructured</code></td>
-                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">4.3–5.1 µs</td>
-                  <td class="num">224 B</td>
-                  <td class="num">2</td>
-                  <td data-i18n="bench.n3">Strict NDJSON with prebuilt fields</td>
-                </tr>
-                <tr>
-                  <td><code>BenchRotatingLogWrite</code></td>
-                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">896.0 µs</td>
-                  <td class="num">1.1 KB</td>
-                  <td class="num">17</td>
-                  <td data-i18n="bench.n4">Locked write + Sync() + 64 KiB rotation</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebDispatchJsonRoute</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">14.0 µs</td>
-                  <td class="num">2.3 KB</td>
-                  <td class="num">20</td>
-                  <td data-i18n="bench.n5">Zero-port App.Dispatch JSON route</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebMiddlewareChain</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">27.2 µs</td>
-                  <td class="num">3.2 KB</td>
-                  <td class="num">35</td>
-                  <td data-i18n="bench.n6">RequestId + SecurityHeaders + AccessLog</td>
-                </tr>
-                <tr>
-                  <td><code>BenchParseMultipart64KB</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">809.8 µs</td>
-                  <td class="num">65.8 KB</td>
-                  <td class="num">25</td>
-                  <td data-i18n="bench.n7">64 KiB multipart form parse (77.5 MB/s)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebStaticFileServe</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num good">84.3 µs</td>
-                  <td class="num good">6.0 KB</td>
-                  <td class="num">43</td>
-                  <td data-i18n="bench.n13">512 B static file, pre-allocated ReadFileBounded (11.7&times; less B/op)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebRangeAndEtag304</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">271.2 µs</td>
-                  <td class="num">18.5 KB</td>
-                  <td class="num">102</td>
-                  <td data-i18n="bench.n14">Single-byte Range 206 + weak ETag 304 round-trip</td>
-                </tr>
-                <tr>
-                  <td><code>BenchFormatParseSse100</code></td>
-                  <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num good">317.7 µs</td>
-                  <td class="num good">25.8 KB</td>
-                  <td class="num good">111</td>
-                  <td data-i18n="bench.n15">100 SSE frames, byte-cursor scan (5.7&times; faster, 9.2&times; fewer allocs)</td>
+                  <td><code>BenchCanvas200Shapes512</code></td>
+                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
+                  <td class="num good">2.33 ms</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n10">5.19× speedup · in-place Canvas batch drawing</td>
                 </tr>
                 <tr>
                   <td><code>BenchDrawTextTrueType512</code></td>
                   <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num good">7.3 ms</td>
-                  <td class="num">173.8 KB</td>
-                  <td class="num">953</td>
-                  <td data-i18n="bench.n16">Smooth-AA TrueType with call-local glyph cache (-46% time)</td>
+                  <td class="num good">2.17 ms</td>
+                  <td class="num">173.5 KB</td>
+                  <td class="num">950.58</td>
+                  <td data-i18n="bench.n16">3.62× speedup · smooth-AA TrueType, glyph cache</td>
+                </tr>
+                <tr>
+                  <td><code>BenchSha256File1MB</code></td>
+                  <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
+                  <td class="num good">4.74 ms</td>
+                  <td class="num">32.1 KB</td>
+                  <td class="num">3</td>
+                  <td data-i18n="bench.n12">34.38× speedup · 210.9 MB/s (hardware-accelerated std.crypto)</td>
+                </tr>
+                <tr>
+                  <td><code>BenchZipUnpack</code></td>
+                  <td><a class="mod-pill" href="./api/grove.archive.html">archive</a></td>
+                  <td class="num good">154.2 µs</td>
+                  <td class="num">47.5 KB</td>
+                  <td class="num">56.02</td>
+                  <td data-i18n="bench.n19">29.52× speedup · 101.4 MB/s ZIP extraction</td>
+                </tr>
+                <tr>
+                  <td><code>BenchFsGlobMatch1k</code></td>
+                  <td><a class="mod-pill" href="./api/grove.fs.html">fs</a></td>
+                  <td class="num good">412.0 µs</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n20">27.28× speedup · DP glob matcher, zero allocs</td>
+                </tr>
+                <tr>
+                  <td><code>BenchDesktopInvokeDispatch</code></td>
+                  <td><a class="mod-pill" href="./api/grove.desktop.html">desktop</a></td>
+                  <td class="num good">1.44 µs</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n21">2.07× speedup · fail-closed IPC dispatch</td>
+                </tr>
+                <tr>
+                  <td><code>BenchLogDisabledLevelFastPath</code></td>
+                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+                  <td class="num good">26.10 ns</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n1">1.44× speedup · disabled level short-circuit</td>
+                </tr>
+                <tr>
+                  <td><code>BenchLogPrettyStructured</code></td>
+                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+                  <td class="num">2.61 µs</td>
+                  <td class="num">224 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n2">2.35× speedup · pretty terminal output, 5 fields</td>
+                </tr>
+                <tr>
+                  <td><code>BenchLogJsonStructured</code></td>
+                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+                  <td class="num">2.70 µs</td>
+                  <td class="num">224 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n3">2.23× speedup · strict NDJSON, prebuilt fields</td>
+                </tr>
+                <tr>
+                  <td><code>BenchRotatingLogWrite</code></td>
+                  <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
+                  <td class="num">318.8 µs</td>
+                  <td class="num">1.3 KB</td>
+                  <td class="num">21.77</td>
+                  <td data-i18n="bench.n4">1.71× speedup · locked write + Sync() + rotation</td>
+                </tr>
+                <tr>
+                  <td><code>BenchWebDispatchJsonRoute</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">21.24 µs</td>
+                  <td class="num">3.0 KB</td>
+                  <td class="num">30.12</td>
+                  <td data-i18n="bench.n5">1.42× speedup · zero-port App.Dispatch JSON route</td>
+                </tr>
+                <tr>
+                  <td><code>BenchWebMiddlewareChain</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">36.95 µs</td>
+                  <td class="num">4.2 KB</td>
+                  <td class="num">49.13</td>
+                  <td data-i18n="bench.n6">1.31× speedup · RequestId + SecurityHeaders + AccessLog</td>
+                </tr>
+                <tr>
+                  <td><code>BenchParseMultipart64KB</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">194.2 µs</td>
+                  <td class="num">65.8 KB</td>
+                  <td class="num">25</td>
+                  <td data-i18n="bench.n7">2.52× speedup · 323.0 MB/s multipart form parse</td>
+                </tr>
+                <tr>
+                  <td><code>BenchWebStaticFileServe</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">59.11 µs</td>
+                  <td class="num">5.4 KB</td>
+                  <td class="num">39.10</td>
+                  <td data-i18n="bench.n13">1.52× speedup · 512 B static file serve</td>
+                </tr>
+                <tr>
+                  <td><code>BenchWebRangeAndEtag304</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">168.6 µs</td>
+                  <td class="num">17.5 KB</td>
+                  <td class="num">98.39</td>
+                  <td data-i18n="bench.n14">2.27× speedup · Range 206 + weak ETag 304 round-trip</td>
+                </tr>
+                <tr>
+                  <td><code>BenchFormatParseSse100</code></td>
+                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
+                  <td class="num">167.8 µs</td>
+                  <td class="num">25.8 KB</td>
+                  <td class="num">110.09</td>
+                  <td data-i18n="bench.n15">2.57× speedup · 100 SSE frames, byte-cursor scan</td>
                 </tr>
                 <tr>
                   <td><code>BenchHttpsKeepAliveReuseGet</code></td>
                   <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num good">0.48–0.66 ms</td>
-                  <td class="num">46.5 KB</td>
-                  <td class="num">403</td>
+                  <td class="num good">291.3 µs</td>
+                  <td class="num">11.5 KB</td>
+                  <td class="num">285.06</td>
                   <td data-i18n="bench.n8">Loopback TLS 1.3 GET, reused pooled socket</td>
                 </tr>
                 <tr>
                   <td><code>BenchHttpsNewConnectionGet</code></td>
                   <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num">16.7–22.5 ms</td>
-                  <td class="num">1.1 MB</td>
-                  <td class="num">~5300</td>
-                  <td data-i18n="bench.n9">Fresh TLS 1.3 handshake per request (~30&times; slower)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchCanvas200Shapes512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num">8.6–10.2 ms</td>
-                  <td class="num good">0 B</td>
-                  <td class="num good">0</td>
-                  <td data-i18n="bench.n10">In-place Canvas batch drawing (zero-copy hot path)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchDrawAsciiText512</code></td>
-                  <td><a class="mod-pill" href="./api/grove.img.html">img</a></td>
-                  <td class="num">1.9–3.4 ms</td>
-                  <td class="num good">0 B</td>
-                  <td class="num good">0</td>
-                  <td data-i18n="bench.n11">Two 5&times;7 ASCII bitmap lines + fill</td>
-                </tr>
-                <tr>
-                  <td><code>BenchSha256File1MB</code></td>
-                  <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
-                  <td class="num">311.9 ms</td>
-                  <td class="num">32.1 KB</td>
-                  <td class="num">3</td>
-                  <td data-i18n="bench.n12">1 MiB streaming SHA-256 (O(1) 32 KiB buffer)</td>
+                  <td class="num">21.80 ms</td>
+                  <td class="num">39.4 KB</td>
+                  <td class="num">790.80</td>
+                  <td data-i18n="bench.n9">Fresh TLS 1.3 handshake per request (~75× slower)</td>
                 </tr>
               </tbody>
             </table>
           </div>
           <div class="bench-help">
-            <code>lin bench src/&lt;mod&gt; --samples 5 --time 200ms</code>
-            <p data-i18n="bench.footnote">Replace &lt;mod&gt; with a module name. Compare allocations first, as timings vary with system load.</p>
+            <code>lin bench ./src/... --samples 5 --time 200ms</code>
+            <p data-i18n="bench.footnote">Run on any module with src/&lt;mod&gt;. Compare allocations first, as timings vary with system load.</p>
           </div>
         </details>
       </div>
@@ -329,9 +369,14 @@
             </div>
           </article>
           <article>
-            <h3>grove-pulse</h3>
-            <p data-i18n="pulse.desc">A site monitor that combines HTTP checks, PNG status cards, and signed archives.</p>
-            <a class="text-link" href="./api/"><span data-i18n="pulse.explore">Explore the APIs</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            <h3 data-i18n="pulse.title">Showcases &amp; CLI</h3>
+            <p data-i18n="pulse.desc">Explore real Lin applications and scaffolding built with Grove.</p>
+            <div class="resource-actions resource-links">
+              <a class="text-link" href="https://github.com/lin-community/grove-pulse" target="_blank" rel="noopener noreferrer">grove-pulse<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/create-lin" target="_blank" rel="noopener noreferrer">create-lin<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/ruoyi-lin" target="_blank" rel="noopener noreferrer">ruoyi-lin<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/local-ai-desk" target="_blank" rel="noopener noreferrer">local-ai-desk<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+            </div>
           </article>
         </div>
       </div>

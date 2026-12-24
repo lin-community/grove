@@ -12,7 +12,7 @@
       "nav.api": "API Docs",
       "nav.footer": "Footer",
       "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, command-line tools, and image pipelines with 28 pure Lin modules. Import only what you need.",
+      "hero.lead": "Build web services, desktop shells, CLI tools, KV storage, and image pipelines with 28 pure Lin modules. Import only what you need.",
       "hero.ctaApi": "API reference",
       "hero.copy": "Copy install command",
       "fact.ffi": "Zero FFI",
@@ -31,40 +31,45 @@
       "recipes.title": "Code examples",
       "recipes.sub": "Try these examples in a Lin project with Grove installed.",
       "bench.title": "Benchmarks",
-      "bench.sub": "Measured with Lin 0.20.2 on macOS ARM64, five samples of 200 ms each.",
-      "bench.kpi1": "Draw 200 shapes on a 512 × 512 canvas",
+      "bench.sub": "Measured with Lin 0.21.0 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.",
+      "bench.kpi1": "Faster 512 × 512 linear gradient fill (71.45 µs, SIMD)",
       "bench.kpi2": "Skip a disabled log level with zero allocations",
-      "bench.kpi3": "Faster loopback requests with TLS connection reuse",
-      "bench.details": "All 16 benchmark results",
+      "bench.kpi3": "Faster loopback TLS 1.3 requests with keep-alive reuse",
+      "bench.details": "All 21 benchmark results",
       "bench.colName": "Benchmark",
       "bench.colMod": "Module",
       "bench.colMedian": "Median",
       "bench.colNotes": "Notes",
-      "bench.n1": "Disabled level short-circuit (<50 ns target)",
-      "bench.n2": "Pretty terminal output, color on, 5 fields",
-      "bench.n3": "Strict NDJSON with prebuilt fields",
-      "bench.n4": "Locked write + Sync() + 64 KiB rotation",
-      "bench.n5": "Zero-port App.Dispatch JSON route",
-      "bench.n6": "RequestId + SecurityHeaders + AccessLog",
-      "bench.n7": "64 KiB multipart form parse (77.5 MB/s)",
+      "bench.n1": "1.44× speedup · disabled level short-circuit",
+      "bench.n2": "2.35× speedup · pretty terminal output, 5 fields",
+      "bench.n3": "2.23× speedup · strict NDJSON, prebuilt fields",
+      "bench.n4": "1.71× speedup · locked write + Sync() + rotation",
+      "bench.n5": "1.42× speedup · zero-port App.Dispatch JSON route",
+      "bench.n6": "1.31× speedup · RequestId + SecurityHeaders + AccessLog",
+      "bench.n7": "2.52× speedup · 323.0 MB/s multipart form parse",
       "bench.n8": "Loopback TLS 1.3 GET, reused pooled socket",
-      "bench.n9": "Fresh TLS 1.3 handshake per request (~30× slower)",
-      "bench.n10": "In-place Canvas batch drawing (zero-copy hot path)",
-      "bench.n11": "Two 5×7 ASCII bitmap lines + fill",
-      "bench.n12": "1 MiB streaming SHA-256 (O(1) 32 KiB buffer)",
-      "bench.n13": "512 B static file, pre-allocated ReadFileBounded (11.7× less B/op)",
-      "bench.n14": "Single-byte Range 206 + weak ETag 304 round-trip",
-      "bench.n15": "100 SSE frames, byte-cursor scan (5.7× faster, 9.2× fewer allocs)",
-      "bench.n16": "Smooth-AA TrueType with call-local glyph cache (-46% time)",
-      "bench.footnote": "Replace <mod> with a module name. Compare allocations first, as timings vary with system load.",
+      "bench.n9": "Fresh TLS 1.3 handshake per request (~75× slower)",
+      "bench.n10": "5.19× speedup · in-place Canvas batch drawing",
+      "bench.n11": "33.36× speedup · two 5×7 ASCII bitmap lines",
+      "bench.n12": "34.38× speedup · 210.9 MB/s (hardware-accelerated std.crypto)",
+      "bench.n13": "1.52× speedup · 512 B static file serve",
+      "bench.n14": "2.27× speedup · Range 206 + weak ETag 304 round-trip",
+      "bench.n15": "2.57× speedup · 100 SSE frames, byte-cursor scan",
+      "bench.n16": "3.62× speedup · smooth-AA TrueType, glyph cache",
+      "bench.n17": "256.56× speedup · 13996.8 MB/s linear gradient",
+      "bench.n18": "15.82× speedup · 91× fewer allocs (20.6 MB/s)",
+      "bench.n19": "29.52× speedup · 101.4 MB/s ZIP extraction",
+      "bench.n20": "27.28× speedup · DP glob matcher, zero allocs",
+      "bench.n21": "2.07× speedup · fail-closed IPC dispatch",
+      "bench.footnote": "Run on any module with src/<mod>. Compare allocations first, as timings vary with system load.",
       "resources.title": "Resources",
       "art.title": "Drawing Grove",
       "art.desc": "Explore the Lin code that paints this page’s day and night scenes with grove.img.",
       "ai.desc": "Give your coding assistant a reference for Grove’s types, signatures, and examples.",
       "ai.open": "Open file",
       "ai.copy": "Copy URL",
-      "pulse.desc": "A site monitor that combines HTTP checks, PNG status cards, and signed archives.",
-      "pulse.explore": "Explore the APIs",
+      "pulse.title": "Showcases & CLI",
+      "pulse.desc": "Explore real Lin applications and scaffolding built with Grove.",
       "footer.packages": "Lin Packages",
       "footer.lin": "Lin Language",
       "btn.copy": "Copy",
@@ -84,7 +89,7 @@
       "nav.api": "API 文档",
       "nav.footer": "页脚",
       "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、命令行工具和图像处理应用。\n28 个模块按需导入，独立于编译器发布。",
+      "hero.lead": "用纯 Lin 构建 Web 服务、桌面壳、CLI、KV 存储与图像流水线。\n28 个模块按需导入，独立于编译器发布。",
       "hero.ctaApi": "查看 API 文档",
       "hero.copy": "复制安装命令",
       "fact.ffi": "零 FFI",
@@ -98,45 +103,50 @@
       "cat.web": "Web 与网络",
       "cat.app": "应用工具",
       "cat.media": "媒体与文本",
-      "cat.sec": "安全与归档",
+      "cat.sec": "安全与存储",
       "cat.core": "基础与测试",
       "recipes.title": "代码示例",
       "recipes.sub": "在已安装 Grove 的 Lin 项目中运行以下示例。",
       "bench.title": "性能测试",
-      "bench.sub": "在 macOS ARM64 上使用 Lin 0.20.2 测试，每项采样 5 次，每次 200 毫秒。",
-      "bench.kpi1": "在 512 × 512 画布上原地绘制 200 个图形",
+      "bench.sub": "在 macOS ARM64（Apple M6）上使用 Lin 0.21.0（grove __GROVE_VERSION__）测试，每项采样 5 次，每次 200 毫秒。",
+      "bench.kpi1": "512 × 512 线性渐变填充提速幅度（71.45 µs，SIMD）",
       "bench.kpi2": "跳过未启用级别的日志，零内存分配",
-      "bench.kpi3": "本机回环请求中复用 TLS 连接的提速幅度",
-      "bench.details": "查看全部 16 项测试结果",
+      "bench.kpi3": "本机回环 TLS 1.3 请求复用连接的提速幅度",
+      "bench.details": "查看全部 21 项测试结果",
       "bench.colName": "基准项",
       "bench.colMod": "模块",
       "bench.colMedian": "中位耗时",
       "bench.colNotes": "说明",
-      "bench.n1": "未启用级别快路径短路（<50 ns 目标）",
-      "bench.n2": "Pretty 彩色终端输出，5 个字段",
-      "bench.n3": "严格单行 NDJSON（预构建字段）",
-      "bench.n4": "加锁写入 + Sync() + 64 KiB 轮转",
-      "bench.n5": "零端口 App.Dispatch JSON 路由",
-      "bench.n6": "RequestId + SecurityHeaders + AccessLog",
-      "bench.n7": "64 KiB Multipart 表单解析（77.5 MB/s）",
+      "bench.n1": "提速 1.44× · 未启用级别快路径短路",
+      "bench.n2": "提速 2.35× · Pretty 终端输出，5 个字段",
+      "bench.n3": "提速 2.23× · 严格单行 NDJSON（预构建字段）",
+      "bench.n4": "提速 1.71× · 加锁写入 + Sync() + 轮转",
+      "bench.n5": "提速 1.42× · 零端口 App.Dispatch JSON 路由",
+      "bench.n6": "提速 1.31× · RequestId + SecurityHeaders + AccessLog",
+      "bench.n7": "提速 2.52× · 323.0 MB/s Multipart 表单解析",
       "bench.n8": "本地回环 TLS 1.3 GET，连接池复用",
-      "bench.n9": "每次新建 TLS 1.3 握手（慢约 30 倍）",
-      "bench.n10": "原地 Canvas 批量绘制（零拷贝热路径）",
-      "bench.n11": "双行 5×7 ASCII 位图文字 + 填充",
-      "bench.n12": "1 MiB 流式 SHA-256（O(1) 32 KiB 缓冲）",
-      "bench.n13": "512 B 静态文件，预分配 ReadFileBounded（分配降 11.7 倍）",
-      "bench.n14": "单段 Range 206 + 弱 ETag 304 往返",
-      "bench.n15": "100 帧 SSE 字节游标扫描（提速 5.7 倍，allocs 降 9.2 倍）",
-      "bench.n16": "平滑 AA TrueType + 局部字形缓存（耗时降 46%）",
-      "bench.footnote": "将 <mod> 换成模块名。耗时会随系统负载变化，比较不同版本时可优先看分配次数。",
+      "bench.n9": "每次新建 TLS 1.3 握手（慢约 75 倍）",
+      "bench.n10": "提速 5.19× · 原地 Canvas 批量绘制",
+      "bench.n11": "提速 33.36× · 双行 5×7 ASCII 位图文字",
+      "bench.n12": "提速 34.38× · 210.9 MB/s（硬件加速 std.crypto）",
+      "bench.n13": "提速 1.52× · 512 B 静态文件服务",
+      "bench.n14": "提速 2.27× · Range 206 + 弱 ETag 304 往返",
+      "bench.n15": "提速 2.57× · 100 帧 SSE 字节游标扫描",
+      "bench.n16": "提速 3.62× · 平滑 AA TrueType + 局部字形缓存",
+      "bench.n17": "提速 256.56× · 13996.8 MB/s 线性渐变填充",
+      "bench.n18": "提速 15.82× · allocs 降 91×（20.6 MB/s）",
+      "bench.n19": "提速 29.52× · 101.4 MB/s ZIP 解压",
+      "bench.n20": "提速 27.28× · DP Glob 匹配，零分配",
+      "bench.n21": "提速 2.07× · 默认 Fail-Closed IPC 调度",
+      "bench.footnote": "可通过 src/<mod> 单独运行任意模块基准。耗时会随系统负载变化，比较不同版本时可优先看分配次数。",
       "resources.title": "相关资源",
       "art.title": "绘制 Grove 林景",
       "art.desc": "下载本页插画的 Lin 源码，看看如何用 grove.img 绘制昼夜两种林景。",
       "ai.desc": "把 Grove 的类型、函数签名和代码示例提供给编程助手。",
       "ai.open": "打开文件",
       "ai.copy": "复制链接",
-      "pulse.desc": "用多个 Grove 模块完成站点巡检、绘制 PNG 状态卡片和归档签名。",
-      "pulse.explore": "查看相关 API",
+      "pulse.title": "实战项目与脚手架",
+      "pulse.desc": "浏览基于 Grove 构建的真实 Lin 应用与项目脚手架。",
       "footer.packages": "Lin 包索引",
       "footer.lin": "Lin 语言",
       "btn.copy": "复制",
@@ -490,12 +500,188 @@ pub fun Main() -> I64 {
 \t\t.Err(e) => { Println(e.ToString()); 1 }
 \t}
 }`
+    },
+    {
+      id: "desktop",
+      mod: "grove.desktop",
+      labelEn: "Desktop shell",
+      labelZh: "桌面壳",
+      descEn: "Register an IPC command with fail-closed capabilities and dispatch it headlessly.",
+      descZh: "使用默认零信任能力模型注册 IPC 命令并无窗口调度调用。",
+      code: `import grove.desktop
+import grove.err
+
+fun RunDesktop() -> Unit ! err.GroveError {
+\tlet app = try desktop.DesktopApp.New(desktop.WindowOptions{ title: "Notes" })
+\t// Capabilities start empty (fail-closed) until explicitly granted.
+\tif !app.HasCapability(.FsRead) {
+\t\t_ = app.AllowCapability(.FsRead)
+\t}
+\t_ = try app.Command("ping", (args: String) => .Ok("{\\"pong\\":" + args + "}"))
+\tlet drv = desktop.MockWebViewDriver.New()
+\tlet tok = app.LaunchToken()
+\tlet resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", desktop.InvokeRequest{
+\t\tid: "1"
+\t\tcommand: "ping"
+\t\targsJson: "true"
+\t})
+\t_ = drv.EvalJs("void " + resp.dataJson)
+\tPrintln(resp.ok.ToString() + " " + resp.dataJson)
+\t.Ok(.())
+}
+
+pub fun Main() -> I64 {
+\tmatch RunDesktop() {
+\t\t.Ok(_) => 0
+\t\t.Err(e) => { Println(e.ToString()); 1 }
+\t}
+}`
+    },
+    {
+      id: "kv",
+      mod: "grove.kv",
+      labelEn: "KV store",
+      labelZh: "KV 存储",
+      descEn: "Persist a key/value entry with Sync, reopen the store, and read it back.",
+      descZh: "写入并 Sync 持久化键值，重新打开存储后读取验证。",
+      code: `import grove.err
+import grove.kv
+
+fun Persist() -> Unit ! err.GroveError {
+\tlet path = "app.kv"
+\tvar db = try kv.Store.Open(path)
+\ttry db.PutString("theme", "dark")
+\ttry db.Sync()
+\tdb.Close()
+
+\tvar reopened = try kv.Store.Open(path)
+\tdefer reopened.Close()
+\tmatch try reopened.GetString("theme") {
+\t\t.Some(v) => Println("loaded=" + v)
+\t\t.None => Println("missing")
+\t}
+\t.Ok(.())
+}
+
+pub fun Main() -> I64 {
+\tmatch Persist() {
+\t\t.Ok(_) => 0
+\t\t.Err(e) => { Println(e.ToString()); 1 }
+\t}
+}`
+    },
+    {
+      id: "xlsx_decimal",
+      mod: "grove.xlsx",
+      labelEn: "Excel & Decimal",
+      labelZh: "Excel 与金融",
+      descEn: "grove.xlsx + grove.decimal: format banker's-rounded currency and round-trip an .xlsx workbook.",
+      descZh: "grove.xlsx + grove.decimal：银行家舍入格式化金额并往返读写 .xlsx 工作簿。",
+      code: `import grove.decimal
+import grove.err
+import grove.xlsx
+import xlsx as xlsxcore
+
+fun BuildInvoice() -> Unit ! err.GroveError {
+\tlet raw = try decimal.ParseDecimal("1234.565")
+\tlet rounded = try decimal.RoundHalfEven(raw, 2)
+\tlet label = try decimal.FormatMoney(rounded, "$", 2)
+
+\tvar wb = xlsxcore.Workbook.New()
+\tlet sIdx = match wb.AddSheet("Invoices") {
+\t\t.Ok(i) => i
+\t\t.Err(e) => return .Err(err.GroveError.New(.Parse, "xlsx.sheet", e.ToString()))
+\t}
+\t_ = wb.SetCell(sIdx, 1, 1, .Str("Total"))
+\t_ = wb.SetCell(sIdx, 1, 2, .Str(label))
+
+\tlet bytes = try xlsx.Write(wb)
+\tlet parsed = try xlsx.Read(bytes)
+\tmatch parsed.GetCell(0, 1, 2) {
+\t\t.Ok(v) => Println(v.ToString())
+\t\t.Err(e) => return .Err(err.GroveError.New(.Parse, "xlsx.read", e.ToString()))
+\t}
+\t.Ok(.())
+}
+
+pub fun Main() -> I64 {
+\tmatch BuildInvoice() {
+\t\t.Ok(_) => 0
+\t\t.Err(e) => { Println(e.ToString()); 1 }
+\t}
+}`
+    },
+    {
+      id: "gm",
+      mod: "grove.gm",
+      labelEn: "GM crypto",
+      labelZh: "国密加解密",
+      descEn: "SM3 digest, SM4-GCM AEAD, and SM2 sign/verify (non-certified pure-software implementation).",
+      descZh: "SM3 摘要、SM4-GCM 加解密与 SM2 签名验签（非商密认证纯软件实现）。",
+      code: `import grove.err
+import grove.gm
+
+fun DemoGm() -> Unit ! err.GroveError {
+\tlet digest = gm.Sm3Hash(b"grove")
+\tlet key: List[U8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8]
+\tlet nonce: List[U8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8]
+\tlet ct = try gm.Sm4GcmEncrypt(key.AsSlice(), nonce.AsSlice(), b"aad", b"secret")
+\tlet pt = try gm.Sm4GcmDecrypt(key.AsSlice(), nonce.AsSlice(), b"aad", ct.AsSlice())
+
+\tvar kp = try gm.Sm2KeyGen()
+\tdefer kp.Zeroize()
+\tlet sk = kp.privateKey.ToBytes()
+\tlet pk = kp.publicKey.ToBytes()
+\tlet sig = try gm.Sm2Sign(sk.AsSlice(), b"", digest.AsSlice())
+\tlet ok = gm.Sm2Verify(pk.AsSlice(), b"", digest.AsSlice(), sig.AsSlice())
+\tPrintln(String.FromBytes(pt.AsSlice()) + " verified=" + ok.ToString())
+\t.Ok(.())
+}
+
+pub fun Main() -> I64 {
+\tmatch DemoGm() {
+\t\t.Ok(_) => 0
+\t\t.Err(e) => { Println(e.ToString()); 1 }
+\t}
+}`
+    },
+    {
+      id: "tz_regex",
+      mod: "grove.datetime",
+      labelEn: "Timezone & Regex",
+      labelZh: "时区与正则",
+      descEn: "grove.datetime + grove.regex: convert embedded IANA zones and match linear-time patterns.",
+      descZh: "grove.datetime + grove.regex：内嵌 IANA 时区换算与线性时间正则校验。",
+      code: `import grove.datetime
+import grove.err
+import grove.regex
+
+fun CheckSchedule() -> Unit ! err.GroveError {
+\tlet shanghai = try datetime.NowInZone("Asia/Shanghai")
+\tlet nyZone = try datetime.LoadZone("America/New_York")
+\tlet ny = shanghai.InZone(nyZone)
+\tlet validEmail = try regex.MatchPreset(.Email, "ops@grove.dev")
+\tlet re = try regex.CompiledRegex.Compile("v[0-9]+\\\\.[0-9]+\\\\.[0-9]+")
+\tlet hasVer = try re.IsMatch("release v0.4.2")
+\tPrintln(shanghai.FormatRfc3339() + " | " + ny.FormatRfc3339())
+\tPrintln("email=" + validEmail.ToString() + " ver=" + hasVer.ToString())
+\t.Ok(.())
+}
+
+pub fun Main() -> I64 {
+\tmatch CheckSchedule() {
+\t\t.Ok(_) => 0
+\t\t.Err(e) => { Println(e.ToString()); 1 }
+\t}
+}`
     }
   ];
 
   const LIN_KEYWORDS = new Set([
     "import", "as", "pub", "fun", "let", "var", "try", "match",
-    "if", "else", "return", "defer", "struct", "enum", "true", "false"
+    "if", "else", "for", "in", "break", "continue", "return", "defer",
+    "const", "def", "struct", "enum", "trait", "type", "unsafe", "box",
+    "spawn", "true", "false"
   ]);
 
   const root = document.documentElement;
@@ -542,7 +728,7 @@ pub fun Main() -> I64 {
   }
 
   function highlightLin(src) {
-    const tokenRe = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?(?:u8|i64|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    const tokenRe = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?(?:u8|u16|u32|u64|i8|i16|i32|i64|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
     let out = "";
     let last = 0;
     let m;
@@ -711,9 +897,12 @@ pub fun Main() -> I64 {
   });
   recipeTabs.addEventListener("keydown", event => {
     const n = RECIPES.length;
+    const cols = matchMedia("(max-width: 768px)").matches ? 2 : 5;
     const target = {
       ArrowLeft: (activeRecipe + n - 1) % n,
       ArrowRight: (activeRecipe + 1) % n,
+      ArrowUp: (activeRecipe + n - cols) % n,
+      ArrowDown: (activeRecipe + cols) % n,
       Home: 0,
       End: n - 1
     }[event.key];

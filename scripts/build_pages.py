@@ -48,6 +48,10 @@ HOME_URL = "https://lin-community.github.io/grove/"
 ALLOWED_EXTERNAL_URLS = {
     "https://linlang-dev.github.io/packages/",
     "https://github.com/lin-community/grove",
+    "https://github.com/lin-community/grove-pulse",
+    "https://github.com/lin-community/create-lin",
+    "https://github.com/lin-community/ruoyi-lin",
+    "https://github.com/lin-community/local-ai-desk",
     "https://github.com/linlang-dev/lin",
     "https://lin-community.github.io/grove/",
 }
