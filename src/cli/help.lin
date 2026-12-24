@@ -1,0 +1,272 @@
+//! Plain and ANSI-styled help rendering for `grove.cli`.
+
+import ansi
+import grove.err
+import std.io
+import std.os
+import std.strings
+
+fun CliAppendFlagHelp(sb: StringBuilder, flags: List[FlagSpec]) {
+	var i: I64 = 0
+	for i < flags.Len() {
+		let spec = flags[i]
+		sb.Append("  ")
+		if spec.short.Len() > 0 {
+			sb.Append("-" + spec.short + ", ")
+		} else {
+			sb.Append("    ")
+		}
+		sb.Append("--" + spec.name)
+		sb.Append(CliPlaceholder(spec.kind))
+		if spec.required {
+			sb.Append(" (required)")
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 && spec.kind != .Bool {
+			sb.Append(" (default: " + spec.defaultVal + ")")
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendArgHelp(sb: StringBuilder, args: List[ArgSpec]) {
+	var i: I64 = 0
+	for i < args.Len() {
+		let spec = args[i]
+		sb.Append("  " + spec.name)
+		if spec.required {
+			sb.Append(" (required)")
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 {
+			sb.Append(" (default: " + spec.defaultVal + ")")
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bool, hasSubcommands: Bool) {
+	sb.Append("Usage: " + label)
+	if hasFlags {
+		sb.Append(" [options]")
+	}
+	if hasSubcommands {
+		sb.Append(" <command>")
+	}
+	if hasArgs {
+		sb.Append(" [args]")
+	}
+	sb.Append("\n")
+}
+
+fun CliStyle(code: String, text: String) -> String {
+	if ColorEnabled() {
+		ansi.Style(code, text)
+	} else {
+		text
+	}
+}
+
+fun CliAppendStyledUsage(sb: StringBuilder, label: String, hasFlags: Bool, hasArgs: Bool, hasSubcommands: Bool) {
+	sb.Append(CliStyle("1;34", "Usage:") + " " + CliStyle("1;36", label))
+	if hasFlags {
+		sb.Append(" [options]")
+	}
+	if hasSubcommands {
+		sb.Append(" <command>")
+	}
+	if hasArgs {
+		sb.Append(" [args]")
+	}
+	sb.Append("\n")
+}
+
+fun CliAppendStyledFlagHelp(sb: StringBuilder, flags: List[FlagSpec]) {
+	var i: I64 = 0
+	for i < flags.Len() {
+		let spec = flags[i]
+		var part = "  "
+		if spec.short.Len() > 0 {
+			part = part + "-" + spec.short + ", "
+		} else {
+			part = part + "    "
+		}
+		part = part + "--" + spec.name + CliPlaceholder(spec.kind)
+		sb.Append(CliStyle("36", part))
+		if spec.required {
+			sb.Append(CliStyle("31", " (required)"))
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 && spec.kind != .Bool {
+			sb.Append(CliStyle("2", " (default: " + spec.defaultVal + ")"))
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliAppendStyledArgHelp(sb: StringBuilder, args: List[ArgSpec]) {
+	var i: I64 = 0
+	for i < args.Len() {
+		let spec = args[i]
+		sb.Append("  " + CliStyle("33", spec.name))
+		if spec.required {
+			sb.Append(CliStyle("31", " (required)"))
+		}
+		if spec.help.Len() > 0 {
+			sb.Append("  " + spec.help)
+		}
+		if spec.defaultVal.Len() > 0 {
+			sb.Append(CliStyle("2", " (default: " + spec.defaultVal + ")"))
+		}
+		sb.Append("\n")
+		i += 1
+	}
+}
+
+fun CliWriteOut[W](var out: W, text: String) -> Unit where W: io.Writer {
+	match io.WriteString(var out, text) {
+		.Ok(_) => .()
+		.Err(_) => .()
+	}
+}
+
+fun CliVersionLine(app: App) -> String {
+	if app.version.Len() > 0 { return app.name + " " + app.version }
+	app.name
+}
+
+fun CliStyledSubcommandHelp(app: App, cmd: Command) -> String {
+	let label = app.name + " " + cmd.name
+	let sb = StringBuilder.New()
+	sb.Append(CliStyle("1;36", label) + "\n")
+	if cmd.about.Len() > 0 {
+		sb.Append(CliStyle("2", cmd.about) + "\n")
+	}
+	sb.Append("\n")
+	CliAppendStyledUsage(sb, label, true, cmd.args.Len() > 0, false)
+	if cmd.args.Len() > 0 {
+		sb.Append("\n" + CliStyle("1;35", "Arguments:") + "\n")
+		CliAppendStyledArgHelp(sb, cmd.args)
+	}
+	sb.Append("\n" + CliStyle("1;35", "Options:") + "\n")
+	CliAppendStyledFlagHelp(sb, cmd.flags)
+	if app.flags.Len() > 0 {
+		sb.Append("\n" + CliStyle("1;35", "Global Options:") + "\n")
+		CliAppendStyledFlagHelp(sb, app.flags)
+	}
+	sb.Append(CliStyle("36", "  -h, --help") + "  Show this help message\n")
+	sb.Build()
+}
+
+def App {
+	pub fun HelpText(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(self.name)
+		if self.version.Len() > 0 {
+			sb.Append(" " + self.version)
+		}
+		sb.Append("\n")
+		if self.about.Len() > 0 {
+			sb.Append(self.about + "\n")
+		}
+		sb.Append("\n")
+		CliAppendUsage(sb, self.name, true, self.args.Len() > 0, self.subcommands.Len() > 0)
+		if self.subcommands.Len() > 0 {
+			sb.Append("\nCommands:\n")
+			var i: I64 = 0
+			for i < self.subcommands.Len() {
+				let cmd = self.subcommands[i]
+				sb.Append("  " + cmd.name)
+				if cmd.about.Len() > 0 {
+					sb.Append("  " + cmd.about)
+				}
+				sb.Append("\n")
+				i += 1
+			}
+		}
+		if self.args.Len() > 0 {
+			sb.Append("\nArguments:\n")
+			CliAppendArgHelp(sb, self.args)
+		}
+		sb.Append("\nOptions:\n")
+		CliAppendFlagHelp(sb, self.flags)
+		sb.Append("  -h, --help  Show this help message\n")
+		sb.Append("  -V, --version  Show version information\n")
+		sb.Build()
+	}
+
+	/// Renders color/alignment-styled top-level help text honoring `ColorEnabled()`.
+	/// Stripping ANSI from the result yields exactly `HelpText()`.
+	pub fun StyledHelpText(self) -> String {
+		let sb = StringBuilder.New()
+		sb.Append(CliStyle("1;36", self.name))
+		if self.version.Len() > 0 {
+			sb.Append(" " + CliStyle("2", self.version))
+		}
+		sb.Append("\n")
+		if self.about.Len() > 0 {
+			sb.Append(CliStyle("2", self.about) + "\n")
+		}
+		sb.Append("\n")
+		CliAppendStyledUsage(sb, self.name, true, self.args.Len() > 0, self.subcommands.Len() > 0)
+		if self.subcommands.Len() > 0 {
+			sb.Append("\n" + CliStyle("1;35", "Commands:") + "\n")
+			var i: I64 = 0
+			for i < self.subcommands.Len() {
+				let cmd = self.subcommands[i]
+				sb.Append("  " + CliStyle("32", cmd.name))
+				if cmd.about.Len() > 0 {
+					sb.Append("  " + cmd.about)
+				}
+				sb.Append("\n")
+				i += 1
+			}
+		}
+		if self.args.Len() > 0 {
+			sb.Append("\n" + CliStyle("1;35", "Arguments:") + "\n")
+			CliAppendStyledArgHelp(sb, self.args)
+		}
+		sb.Append("\n" + CliStyle("1;35", "Options:") + "\n")
+		CliAppendStyledFlagHelp(sb, self.flags)
+		sb.Append(CliStyle("36", "  -h, --help") + "  Show this help message\n")
+		sb.Append(CliStyle("36", "  -V, --version") + "  Show version information\n")
+		sb.Build()
+	}
+
+	/// Renders help text for the subcommand named `cmdName`.
+	pub fun SubcommandHelpText(self, cmdName: String) -> String ! err.GroveError {
+		let cmd = match CliFindCommand(self.subcommands, cmdName) {
+			.Some(c) => c
+			.None => return .Err(err.GroveError.New(.NotFound, "cli.help", "unknown command: " + cmdName))
+		}
+		let label = self.name + " " + cmd.name
+		let sb = StringBuilder.New()
+		sb.Append(label + "\n")
+		if cmd.about.Len() > 0 {
+			sb.Append(cmd.about + "\n")
+		}
+		sb.Append("\n")
+		CliAppendUsage(sb, label, true, cmd.args.Len() > 0, false)
+		if cmd.args.Len() > 0 {
+			sb.Append("\nArguments:\n")
+			CliAppendArgHelp(sb, cmd.args)
+		}
+		sb.Append("\nOptions:\n")
+		CliAppendFlagHelp(sb, cmd.flags)
+		if self.flags.Len() > 0 {
+			sb.Append("\nGlobal Options:\n")
+			CliAppendFlagHelp(sb, self.flags)
+		}
+		sb.Append("  -h, --help  Show this help message\n")
+		.Ok(sb.Build())
+	}
+}

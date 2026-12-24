@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "scripts/build_llms.py"
       - "scripts/build_pages.py"
       - "src/**"
       - "llms.txt"
@@ -22,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  LIN_VERSION: "0.20.2"
+  LIN_VERSION: "0.21.0"
 
 jobs:
   build:
@@ -38,6 +39,11 @@ jobs:
 
       - name: Verify Lin toolchain
         run: lin --version
+
+      - name: Regenerate llms.txt
+        run: |
+          python3 scripts/build_llms.py
+          ! grep -E '/Users/|/home/' llms.txt
 
       - name: Build and verify Pages site
         run: python3 scripts/build_pages.py

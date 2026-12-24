@@ -1,0 +1,411 @@
+//! HTTP request builder, cookie jar, URL resolution, and connection setup for `grove.http`.
+
+@file:When(BuildTarget.HAS_NET)
+
+import bytes as byteutil
+import grove.err
+import grove.limits
+import grove.tls as gtls
+import std.crypto as stdcrypto
+import std.encoding
+import std.hash
+import std.json
+import std.net
+import std.strings
+import std.time
+import std.tls as stdtls
+import url
+
+def RequestBuilder {
+	/// Adds or replaces a request header (rejects CR/LF/NUL when sent).
+	pub fun Header(self, name: String, value: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		if !ValidateHeaderName(name) || !ValidateHeaderValue(value) {
+			b.invalid = .Some("invalid header name or value (CR/LF/NUL rejected)")
+		} else {
+			b.headers.Set(name, value)
+		}
+		b
+	}
+
+	/// Sets an `Authorization: Bearer <token>` header.
+	pub fun BearerAuth(self, token: String) -> RequestBuilder {
+		self.Header("Authorization", "Bearer " + token)
+	}
+
+	/// Sets an `Authorization: Basic <base64(user:pass)>` header.
+	pub fun BasicAuth(self, user: String, pass: String) -> RequestBuilder {
+		let token = encoding.Base64Encode(byteutil.FromStringBytes(user + ":" + pass).AsSlice())
+		self.Header("Authorization", "Basic " + token)
+	}
+
+	/// Appends a percent-encoded query parameter.
+	pub fun Query(self, key: String, value: String) -> RequestBuilder {
+		var b = self
+		b.query = []
+		for q in self.query {
+			b.query.Push(q)
+		}
+		let pair: struct(String, String) = .(key, value)
+		b.query.Push(pair)
+		b
+	}
+
+	/// Sets a UTF-8 text body (`text/plain; charset=utf-8`).
+	pub fun TextBody(self, text: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "text/plain; charset=utf-8")
+		b.body = byteutil.FromStringBytes(text)
+		b.hasBody = true
+		b
+	}
+
+	/// Sets a JSON body (`application/json`).
+	pub fun JsonBody(self, jsonText: String) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "application/json")
+		b.body = byteutil.FromStringBytes(jsonText)
+		b.hasBody = true
+		b
+	}
+
+	/// Encodes `fields` as `application/x-www-form-urlencoded`.
+	pub fun FormBody(self, fields: Map[String, String]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		b.headers.Set("Content-Type", "application/x-www-form-urlencoded")
+		let encoded = EncodeFormFields(fields)
+		b.body = byteutil.FromStringBytes(encoded)
+		b.hasBody = true
+		b
+	}
+
+	/// Sets raw binary `data` with `contentType`.
+	pub fun BytesBody(self, contentType: String, data: List[U8]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		if contentType.Len() > 0 {
+			if !ValidateHeaderValue(contentType) {
+				b.invalid = .Some("invalid contentType (CR/LF/NUL rejected)")
+			} else {
+				b.headers.Set("Content-Type", contentType)
+			}
+		}
+		b.body = byteutil.CloneBytes(data)
+		b.hasBody = true
+		b
+	}
+
+	/// Encodes `parts` as a `multipart/form-data` body with a generated boundary.
+	pub fun Multipart(self, parts: List[MultipartPart]) -> RequestBuilder {
+		var b = self
+		b.headers = CloneHeaders(self.headers)
+		match EncodeMultipartBody(parts) {
+			.Ok(enc) => {
+				b.headers.Set("Content-Type", "multipart/form-data; boundary=" + enc.0)
+				b.body = enc.1
+				b.hasBody = true
+			}
+			.Err(msg) => {
+				b.invalid = .Some(msg)
+			}
+		}
+		b
+	}
+
+	/// Overrides connect/read/write timeouts for this request (`ms > 0`).
+	pub fun TimeoutMs(self, ms: I64) -> RequestBuilder {
+		var b = self
+		b.timeoutMs = ms
+		if ms < 0 {
+			b.invalid = .Some("timeoutMs must be >= 0")
+		}
+		b
+	}
+
+	/// Executes the request, following redirects/retries and honoring configured limits.
+	pub fun Send(self) -> Response ! err.GroveError {
+		if let .Some(msg) = self.invalid {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", msg))
+		}
+		SendWithClient(self.client, self)
+	}
+}
+
+fun ParseOrResolveUrl(opts: ClientOptions, rawUrl: String) -> url.Url ! err.GroveError {
+	let parsed = match url.Parse(rawUrl) {
+		.Ok(u) => u
+		.Err(e) => return .Err(err.GroveError.New(.InvalidInput, "http.url", "invalid URL: " + e))
+	}
+	var u = parsed
+	if u.scheme.Len() == 0 {
+		if opts.baseUrl.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidInput, "http.url", "relative URL requires a baseUrl"))
+		}
+		let base = match url.Parse(opts.baseUrl) {
+			.Ok(b) => b
+			.Err(e) => return .Err(err.GroveError.New(.InvalidConfig, "http.url", "invalid baseUrl: " + e))
+		}
+		if base.scheme != "http" && base.scheme != "https" {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.url", "baseUrl must use http or https"))
+		}
+		if base.host.Len() == 0 {
+			return .Err(err.GroveError.New(.InvalidConfig, "http.url", "baseUrl must include a host"))
+		}
+		u = base.Resolve(parsed)
+	}
+	if u.scheme != "http" && u.scheme != "https" {
+		return .Err(err.GroveError.New(.Unsupported, "http.url", "unsupported URL scheme: " + u.scheme))
+	}
+	if u.host.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.url", "URL has no host"))
+	}
+	.Ok(u)
+}
+
+fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Headers) {
+	let host = byteutil.AsciiLower(requestUrl.host)
+	let https = requestUrl.scheme == "https"
+	let reqPath = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	for setCookie in headers.GetAll("Set-Cookie") {
+		let parts = setCookie.Split(";")
+		if parts.Len() == 0 { continue }
+		let first = parts[0].Trim()
+		let eq = first.IndexOf("=") ?? -1
+		if eq <= 0 { continue }
+		let name = first.Slice(0, eq).Trim()
+		let value = first.Slice(eq + 1, first.Len()).Trim()
+		if name.Len() == 0 { continue }
+		if !ValidateHeaderValue(name) || !ValidateHeaderValue(value) { continue }
+
+		var domain = host
+		var hostOnly = true
+		var cookiePath = ""
+		var secure = false
+		var expired = false
+		var i: I64 = 1
+		for i < parts.Len() {
+			let attr = parts[i].Trim()
+			let attrLower = byteutil.AsciiLower(attr)
+			if attrLower.StartsWith("domain=") {
+				let d = attr.Slice(7, attr.Len()).Trim()
+				let dl = byteutil.AsciiLower(d)
+				let cleaned = if dl.StartsWith(".") { dl.Slice(1, dl.Len()) } else { dl }
+				if cleaned.Len() == 0 || host != cleaned && !host.EndsWith("." + cleaned) {
+					expired = true
+				} else {
+					domain = cleaned
+					hostOnly = false
+				}
+			} else if attrLower.StartsWith("path=") {
+				let p = attr.Slice(5, attr.Len()).Trim()
+				if p.Len() > 0 && p.ByteAt(0) == b'/' {
+					cookiePath = p
+				}
+			} else if attrLower == "secure" {
+				secure = true
+			} else if attrLower.StartsWith("max-age=") {
+				let mv = attr.Slice(8, attr.Len()).Trim()
+				if mv.StartsWith("-") || mv == "0" {
+					expired = true
+				}
+			}
+			i += 1
+		}
+		if cookiePath.Len() == 0 {
+			let slash = reqPath.LastIndexOf("/") ?? -1
+			if slash <= 0 {
+				cookiePath = "/"
+			} else {
+				cookiePath = reqPath.Slice(0, slash)
+			}
+		}
+		if secure && !https {
+			// Reject Secure cookies from plaintext responses without touching the jar.
+			continue
+		}
+		if expired {
+			// Delete any matching stored cookie.
+			let kept: List[Cookie] = []
+			for c in jar {
+				if c.name == name && c.domain == domain && c.path == cookiePath { continue }
+				kept.Push(c)
+			}
+			jar.Clear()
+			jar.AppendAll(kept)
+			continue
+		}
+		let cookie = Cookie{
+			name: name
+			value: value
+			domain: domain
+			path: cookiePath
+			secure: secure
+			hostOnly: hostOnly
+		}
+		var replaced = false
+		var j: I64 = 0
+		for j < jar.Len() {
+			if jar[j].name == name && jar[j].domain == domain && jar[j].path == cookiePath {
+				jar.Set(j, cookie)
+				replaced = true
+				break
+			}
+			j += 1
+		}
+		if !replaced {
+			jar.Push(cookie)
+		}
+	}
+}
+
+fun BuildCookieHeader(jar: List[Cookie], requestUrl: url.Url) -> String {
+	let host = byteutil.AsciiLower(requestUrl.host)
+	let path = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	let https = requestUrl.scheme == "https"
+	let sb = StringBuilder.New()
+	for c in jar {
+		if c.secure && !https { continue }
+		let domainOk = if c.hostOnly { host == c.domain } else { host == c.domain || host.EndsWith("." + c.domain) }
+		if !domainOk { continue }
+		var pathOk = path == c.path
+		if !pathOk && path.StartsWith(c.path) {
+			if c.path.EndsWith("/") || path.Len() > c.path.Len() && path.ByteAt(c.path.Len()) == b'/' {
+				pathOk = true
+			}
+		}
+		if !pathOk { continue }
+		if sb.Len() > 0 {
+			sb.Append("; ")
+		}
+		sb.Append(c.name)
+		sb.AppendByte(b'=')
+		sb.Append(c.value)
+	}
+	sb.Build()
+}
+
+fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, baseHeaders: Headers, bodyLen: I64, hasBody: Bool) -> Headers ! err.GroveError {
+	var h = CloneHeaders(baseHeaders)
+	if !h.Has("Host") {
+		h.Set("Host", target.HostPort())
+	}
+	if !h.Has("User-Agent") && client.opts.userAgent.Len() > 0 {
+		h.Set("User-Agent", client.opts.userAgent)
+	}
+	if !h.Has("Connection") {
+		if client.opts.pool.enabled {
+			h.Set("Connection", "keep-alive")
+		} else {
+			h.Set("Connection", "close")
+		}
+	}
+	if client.opts.autoDecompress && !h.Has("Accept-Encoding") {
+		h.Set("Accept-Encoding", "gzip")
+	}
+	if client.opts.enableCookies && !h.Has("Cookie") {
+		let ck = BuildCookieHeader(client.cookies, target)
+		if ck.Len() > 0 {
+			h.Set("Cookie", ck)
+		}
+	}
+	if h.Has("Transfer-Encoding") {
+		return .Err(err.GroveError.New(.InvalidInput, "http.request", "chunked request uploads are not supported"))
+	}
+	if hasBody {
+		if let .Some(cl) = h.Get("Content-Length") {
+			if cl.Trim() != bodyLen.ToString() {
+				return .Err(err.GroveError.New(.InvalidInput, "http.request", "Content-Length header does not match body length"))
+			}
+		}
+		h.Set("Content-Length", bodyLen.ToString())
+	} else {
+		if let .Some(cl) = h.Get("Content-Length") {
+			if cl.Trim() != "0" {
+				return .Err(err.GroveError.New(.InvalidInput, "http.request", "Content-Length header supplied without a body"))
+			}
+		} else if method == "POST" || method == "PUT" || method == "PATCH" {
+			h.Set("Content-Length", "0")
+		}
+	}
+	for e in h.Entries() {
+		if !ValidateHeaderName(e.0) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header name"))
+		}
+		if !ValidateHeaderValue(e.1) {
+			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header value (CR/LF/NUL rejected)"))
+		}
+	}
+	.Ok(h)
+}
+
+fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> HttpConn ! err.GroveError {
+	let host = parsed.host
+	let port = parsed.EffectivePort()
+	if port <= 0 || port > 65535 {
+		return .Err(err.GroveError.New(.InvalidInput, "http.connect", "invalid port in URL"))
+	}
+	let addrs = match net.Resolve(host) {
+		.Ok(v) => v
+		.Err(e) => return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": " + e.ToString()))
+	}
+	if addrs.Len() == 0 {
+		return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": no addresses returned"))
+	}
+	let addr = net.SocketAddr.New(addrs[0], port as U16)
+	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
+		.Ok(s) => s
+		.Err(en) => {
+			let errMap = MapNetError("http.connect", en.ToString())
+			return .Err(errMap)
+		}
+	}
+	_ = tcp.SetNoDelay(true)
+	tcp.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
+	tcp.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
+	if parsed.scheme == "http" { return .Ok(HttpConn.Plain(tcp)) }
+	if parsed.scheme == "https" {
+		let roots: List[stdcrypto.X509Cert] = if opts.customRootCasPem.Len() > 0 {
+			match gtls.ParseRootCasPem(opts.customRootCasPem) {
+				.Ok(rs) => rs
+				.Err(e) => {
+					var t = tcp
+					t.Close()
+					return .Err(e)
+				}
+			}
+		} else {
+			let empty: List[stdcrypto.X509Cert] = []
+			empty
+		}
+		let cfg = stdtls.TlsConfig{
+			serverName: host
+			alpn: ["http/1.1"]
+			customRoots: roots
+			insecureSkipVerify: opts.insecureSkipVerify
+		}
+		match stdtls.TlsStream.ConnectWith(tcp, cfg) {
+			.Ok(stream) => {
+				var s = stream
+				s.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
+				s.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
+				return .Ok(HttpConn.Tls(s))
+			}
+			.Err(e) => {
+				var t = tcp
+				t.Close()
+				let msg = e.ToString()
+				if IsTimeoutMessage(msg) {
+					return .Err(err.GroveError.New(.Timeout, "http.tls", msg))
+				}
+				return .Err(err.GroveError.New(.Tls, "http.tls", msg))
+			}
+		}
+	}
+	var t = tcp
+	t.Close()
+	.Err(err.GroveError.New(.Unsupported, "http.connect", "unsupported URL scheme: " + parsed.scheme))
+}

@@ -453,6 +453,7 @@ unsafe var LOG_DEFAULT: ?Logger = .None
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 fun TakeDefaultLogger() -> Logger {
 	let existing: ?Logger = LOG_DEFAULT_LOCK.With((_state) => {
+		// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
 		let cur: ?Logger = unsafe { LOG_DEFAULT }
 		cur
 	})
@@ -461,10 +462,12 @@ fun TakeDefaultLogger() -> Logger {
 		.None => {
 			let created = NewLoggerUnchecked(LogOptions.Default(), DefaultStderrWriter())
 			let chosen: Logger = LOG_DEFAULT_LOCK.With((_state) => {
+				// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
 				let cur: ?Logger = unsafe { LOG_DEFAULT }
 				match cur {
 					.Some(l) => l
 					.None => {
+						// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
 						unsafe {
 							LOG_DEFAULT = .Some(created)
 						}
@@ -480,6 +483,7 @@ fun TakeDefaultLogger() -> Logger {
 /// Sets the process-wide default logger used by top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`.
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 pub fun SetDefault(logger: Logger) {
+	// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
 	LOG_DEFAULT_LOCK.With((_state) => { unsafe {
 		LOG_DEFAULT = .Some(logger)
 	} })

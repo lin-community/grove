@@ -1,0 +1,185 @@
+//! HTTP single-byte `Range` parsing and weak `ETag` matching for `grove.web`.
+
+import grove.err
+import grove.limits
+import std.fs
+import std.hash
+
+pub enum ByteRangeResult {
+	/// No `Range` header was supplied.
+	None
+	/// Inclusive `[start, end]` byte range (`0 <= start <= end < totalLen`).
+	Satisfiable(I64, I64)
+	/// Syntactically valid single byte range that cannot be satisfied for `totalLen` (`416`).
+	Unsatisfiable
+	/// Unsupported unit, multi-range (contains `,`), or malformed range — fall back to `200 OK`.
+	Ignore
+}
+
+fun StaticParseNonNegI64(s: String) -> ?I64 {
+	let n = s.Len()
+	if n == 0 { return .None }
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let b = s.ByteAt(i)
+		if b < b'0' || b > b'9' { return .None }
+		let d = (b - b'0') as I64
+		if acc > (9223372036854775807 - d) / 10 { return .None }
+		acc = acc * 10 + d
+		i += 1
+	}
+	.Some(acc)
+}
+
+/// Parses a single HTTP `Range` header (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`)
+/// against `totalLen`.
+///
+/// Empty headers return `.None`. Multi-range headers (containing `,`), non-`bytes=` units,
+/// control/CRLF bytes, inverted bounds (`start > end`), and overflowing or malformed values
+/// return `.Ignore` (caller serves a full `200 OK`). Valid single ranges outside `[0, totalLen)`
+/// or against `totalLen <= 0` return `.Unsatisfiable` (caller serves `416`).
+pub fun ParseSingleByteRange(header: String, totalLen: I64) -> ByteRangeResult {
+	let rawLen = header.Len()
+	if rawLen == 0 { return .None }
+	var i: I64 = 0
+	for i < rawLen {
+		let b = header.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b == 0x7fu8 || b < 0x20u8 && b != b'\t' {
+			return .Ignore
+		}
+		i += 1
+	}
+	var a: I64 = 0
+	var bEnd: I64 = rawLen
+	for a < bEnd && (header.ByteAt(a) == b' ' || header.ByteAt(a) == b'\t') {
+		a += 1
+	}
+	for bEnd > a && (header.ByteAt(bEnd - 1) == b' ' || header.ByteAt(bEnd - 1) == b'\t') {
+		bEnd -= 1
+	}
+	if bEnd - a < 7 { return .Ignore }
+	let trimmed = if a == 0 && bEnd == rawLen { header } else { header.Slice(a, bEnd) }
+	if !WebAsciiEqualFold(trimmed.Slice(0, 6), "bytes=") { return .Ignore }
+	let spec = trimmed.Slice(6, trimmed.Len())
+	if spec.Len() == 0 { return .Ignore }
+
+	var dash: I64 = -1
+	i = 0
+	for i < spec.Len() {
+		let ch = spec.ByteAt(i)
+		if ch == b',' { return .Ignore }
+		if ch == b'-' {
+			if dash >= 0 { return .Ignore }
+			dash = i
+		}
+		i += 1
+	}
+	if dash < 0 { return .Ignore }
+
+	let startStr = spec.Slice(0, dash)
+	let endStr = spec.Slice(dash + 1, spec.Len())
+	if startStr.Len() == 0 && endStr.Len() == 0 { return .Ignore }
+
+	if startStr.Len() == 0 {
+		let suffix = match StaticParseNonNegI64(endStr) {
+			.Some(v) => v
+			.None => return .Ignore
+		}
+		if totalLen <= 0 || suffix == 0 { return .Unsatisfiable }
+		let start = if suffix >= totalLen { 0 } else { totalLen - suffix }
+		return .Satisfiable(start, totalLen - 1)
+	}
+
+	let start = match StaticParseNonNegI64(startStr) {
+		.Some(v) => v
+		.None => return .Ignore
+	}
+	if endStr.Len() == 0 {
+		if totalLen <= 0 || start >= totalLen { return .Unsatisfiable }
+		return .Satisfiable(start, totalLen - 1)
+	}
+
+	let rawEnd = match StaticParseNonNegI64(endStr) {
+		.Some(v) => v
+		.None => return .Ignore
+	}
+	if start > rawEnd { return .Ignore }
+	if totalLen <= 0 || start >= totalLen { return .Unsatisfiable }
+	let end = if rawEnd >= totalLen { totalLen - 1 } else { rawEnd }
+	.Satisfiable(start, end)
+}
+
+const STATIC_HEX_DIGITS: String = "0123456789abcdef"
+
+/// Builds a deterministic weak ETag `W/"<len>-<fnv64hex>"` for `data` without crypto overhead.
+fun StaticWeakEtag(data: Slice[U8]) -> String {
+	let h = hash.Fnv1a64(data)
+	let sb = StringBuilder.WithCapacity(40)
+	sb.Append("W/\"")
+	sb.AppendI64(data.Len())
+	sb.AppendByte(b'-')
+	var shift: U64 = 60u64
+	var i: I64 = 0
+	for i < 16 {
+		let nibble = (h >> shift & 0xFu64) as I64
+		sb.AppendByte(STATIC_HEX_DIGITS.ByteAt(nibble))
+		if shift >= 4u64 {
+			shift -= 4u64
+		}
+		i += 1
+	}
+	sb.AppendByte(b'"')
+	sb.Build()
+}
+
+fun StaticStripWeakPrefix(tag: String) -> String {
+	if tag.Len() >= 2 && tag.ByteAt(0) == b'W' && tag.ByteAt(1) == b'/' {
+		tag.Slice(2, tag.Len())
+	} else {
+		tag
+	}
+}
+
+/// Evaluates RFC 9110 weak ETag comparison for `If-None-Match` (single value, comma-separated
+/// list, or `*`).
+fun StaticIfNoneMatchMatches(header: String, etag: String) -> Bool {
+	let n = header.Len()
+	if n == 0 { return false }
+	let target = StaticStripWeakPrefix(etag)
+	var start: I64 = 0
+	var inQuotes = false
+	var escaped = false
+	var i: I64 = 0
+	for i <= n {
+		let atEnd = i == n
+		let isSplit = atEnd || !inQuotes && header.ByteAt(i) == b','
+		if isSplit {
+			var a = start
+			var b = i
+			for a < b && (header.ByteAt(a) == b' ' || header.ByteAt(a) == b'\t') {
+				a += 1
+			}
+			for b > a && (header.ByteAt(b - 1) == b' ' || header.ByteAt(b - 1) == b'\t') {
+				b -= 1
+			}
+			if b > a {
+				let item = header.Slice(a, b)
+				if item == "*" { return true }
+				if StaticStripWeakPrefix(item) == target { return true }
+			}
+			start = i + 1
+		} else {
+			let ch = header.ByteAt(i)
+			if escaped {
+				escaped = false
+			} else if inQuotes && ch == b'\\' {
+				escaped = true
+			} else if ch == b'"' {
+				inQuotes = !inQuotes
+			}
+		}
+		i += 1
+	}
+	false
+}

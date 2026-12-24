@@ -1,0 +1,475 @@
+//! Filename sanitization, URL slugification, and case conversion for `grove.validate`.
+
+import std.strings
+
+@NoGC
+fun ValIsWindowsReservedStemBytes(bs: Slice[U8], stemLen: I64) -> Bool {
+	if stemLen == 3 {
+		let c0 = ValToLowerByte(bs[0])
+		let c1 = ValToLowerByte(bs[1])
+		let c2 = ValToLowerByte(bs[2])
+		if c0 == b'c' && c1 == b'o' && c2 == b'n' { return true }
+		if c0 == b'p' && c1 == b'r' && c2 == b'n' { return true }
+		if c0 == b'a' && c1 == b'u' && c2 == b'x' { return true }
+		if c0 == b'n' && c1 == b'u' && c2 == b'l' { return true }
+		return false
+	}
+	if stemLen == 4 {
+		let c0 = ValToLowerByte(bs[0])
+		let c1 = ValToLowerByte(bs[1])
+		let c2 = ValToLowerByte(bs[2])
+		let c3 = bs[3]
+		if c3 >= b'1' && c3 <= b'9' {
+			if c0 == b'c' && c1 == b'o' && c2 == b'm' { return true }
+			if c0 == b'l' && c1 == b'p' && c2 == b't' { return true }
+		}
+	}
+	false
+}
+
+@NoGC
+fun ValFilenameStemLen(bs: Slice[U8], start: I64, end: I64) -> I64 {
+	var k = start
+	for k < end {
+		if bs[k] == b'.' { return k - start }
+		k += 1
+	}
+	end - start
+}
+
+@NoGC
+fun ValFilenameIsBadByte(b: U8) -> Bool {
+	b == b'/' || b == b'\\' || b == b':' || b == b'*' || b == b'?' || b == b'"' || b == b'<' || b == b'>' || b == b'|'
+}
+
+/// Sanitizes an untrusted filename: strips path separators, `..`, control bytes,
+/// dangerous punctuation, leading/trailing dots/spaces, and neutralizes Windows reserved
+/// device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`).
+pub fun SanitizeFilename(name: String, maxLen: I64) -> String {
+	let limit = if maxLen <= 0 { 128 } else { maxLen }
+	let bs = name.Bytes()
+	let n = bs.Len()
+	if n == 0 { return "file" }
+
+	// Zero-allocation fast path for already-clean filenames.
+	if n <= limit && bs[0] != b' ' && bs[0] != b'.' && bs[0] != b'_' && bs[n - 1] != b' ' && bs[n - 1] != b'.' {
+		var clean = true
+		var prevDot = false
+		var firstDot: I64 = n
+		var i: I64 = 0
+		for i < n {
+			let b = bs[i]
+			if b < 0x20u8 || b == 0x7Fu8 || ValFilenameIsBadByte(b) {
+				clean = false
+				break
+			}
+			if b == b'.' {
+				if prevDot {
+					clean = false
+					break
+				}
+				if firstDot == n {
+					firstDot = i
+				}
+				prevDot = true
+			} else {
+				prevDot = false
+			}
+			i += 1
+		}
+		if clean && !ValIsWindowsReservedStemBytes(bs, firstDot) { return name }
+	}
+
+	// Single-allocation stack buffer fast path for filenames <= 256 bytes.
+	if n + 1 <= 256 {
+		var buf = Array[U8, 256].Zero()
+		var outLen: I64 = 0
+		var i: I64 = 0
+		var prevUnderscore = false
+		var prevDot = false
+		var hasDoubleDot = false
+		for i < n {
+			let b = bs[i]
+			if b < 0x20u8 || b == 0x7Fu8 {
+				i += 1
+				continue
+			}
+			if ValFilenameIsBadByte(b) {
+				if !prevUnderscore {
+					buf[outLen] = b'_'
+					outLen += 1
+					prevUnderscore = true
+				}
+				prevDot = false
+			} else if b == b'.' {
+				if prevDot {
+					prevDot = false
+					prevUnderscore = true
+					hasDoubleDot = true
+				} else if i + 1 < n && bs[i + 1] == b'.' {
+					buf[outLen] = b'_'
+					outLen += 1
+					prevUnderscore = true
+					prevDot = false
+					for i + 1 < n && bs[i + 1] == b'.' {
+						i += 1
+					}
+				} else {
+					buf[outLen] = b'.'
+					outLen += 1
+					prevUnderscore = false
+					prevDot = true
+				}
+			} else {
+				buf[outLen] = b
+				outLen += 1
+				prevUnderscore = b == b'_'
+				prevDot = false
+			}
+			i += 1
+		}
+		if !hasDoubleDot {
+			var a: I64 = 0
+			var e = outLen
+			for a < e && (buf[a] == b' ' || buf[a] == b'.' || buf[a] == b'_') {
+				a += 1
+			}
+			for e > a && (buf[e - 1] == b' ' || buf[e - 1] == b'.') {
+				e -= 1
+			}
+			if a >= e { return "file" }
+			let view = buf[a..e]
+			let stemLen = ValFilenameStemLen(view, 0, e - a)
+			let needPrefix = ValIsWindowsReservedStemBytes(view, stemLen)
+			var startOut = a
+			if needPrefix && a > 0 {
+				startOut = a - 1
+				buf[startOut] = b'_'
+			} else if needPrefix {
+				// Shift right by 1 inside stack buffer.
+				var k = e
+				for k > a {
+					buf[k] = buf[k - 1]
+					k -= 1
+				}
+				buf[a] = b'_'
+				e += 1
+			}
+			var finalEnd = e
+			if finalEnd - startOut > limit {
+				var cut = startOut + limit
+				for cut > startOut && buf[cut] & 0xC0u8 == 0x80u8 {
+					cut -= 1
+				}
+				if cut == startOut { return "file" }
+				finalEnd = cut
+			}
+			if finalEnd <= startOut { return "file" }
+			return String.FromBytes(buf[startOut..finalEnd])
+		}
+	}
+
+	let sb = StringBuilder.WithCapacity(if n < limit { n + 1 } else { limit + 1 })
+	var i: I64 = 0
+	var prevUnderscore = false
+	var prevDot = false
+	for i < n {
+		let b = bs[i]
+		if b < 0x20u8 || b == 0x7Fu8 {
+			i += 1
+			continue
+		}
+		if ValFilenameIsBadByte(b) {
+			if !prevUnderscore {
+				sb.AppendByte(b'_')
+				prevUnderscore = true
+			}
+			prevDot = false
+		} else if b == b'.' {
+			if prevDot {
+				prevDot = false
+				prevUnderscore = true
+			} else if i + 1 < n && bs[i + 1] == b'.' {
+				sb.AppendByte(b'_')
+				prevUnderscore = true
+				prevDot = false
+				for i + 1 < n && bs[i + 1] == b'.' {
+					i += 1
+				}
+			} else {
+				sb.AppendByte(b'.')
+				prevUnderscore = false
+				prevDot = true
+			}
+		} else {
+			sb.AppendByte(b)
+			prevUnderscore = b == b'_'
+			prevDot = false
+		}
+		i += 1
+	}
+	var cleaned = sb.Build()
+	// Ensure no `..` slipped through when separated by stripped control bytes.
+	if cleaned.Contains("..") {
+		for cleaned.Contains("..") {
+			cleaned = cleaned.Replace("..", "_")
+		}
+	}
+	// Trim leading/trailing spaces and dots.
+	let cbs = cleaned.Bytes()
+	var a: I64 = 0
+	var e = cbs.Len()
+	for a < e && (cbs[a] == b' ' || cbs[a] == b'.' || cbs[a] == b'_') {
+		a += 1
+	}
+	for e > a && (cbs[e - 1] == b' ' || cbs[e - 1] == b'.') {
+		e -= 1
+	}
+	if a >= e { return "file" }
+	var out = if a == 0 && e == cbs.Len() { cleaned } else { cleaned.Slice(a, e) }
+
+	// Zero-allocation Windows reserved device name check.
+	let obs = out.Bytes()
+	let stemLen = ValFilenameStemLen(obs, 0, obs.Len())
+	if ValIsWindowsReservedStemBytes(obs, stemLen) {
+		out = "_" + out
+	}
+
+	// Safe byte-length truncation without splitting a multi-byte UTF-8 sequence.
+	let finalBs = out.Bytes()
+	if finalBs.Len() > limit {
+		var cut = limit
+		for cut > 0 && finalBs[cut] & 0xC0u8 == 0x80u8 {
+			cut -= 1
+		}
+		if cut == 0 { return "file" }
+		out = out.Slice(0, cut)
+	}
+	if out.Len() == 0 {
+		"file"
+	} else {
+		out
+	}
+}
+
+/// Converts `s` into a lowercase ASCII URL slug separated by `-`, capped at `maxLen` bytes.
+pub fun Slugify(s: String, maxLen: I64) -> String {
+	let limit = if maxLen <= 0 { 64 } else { maxLen }
+	let bs = s.Bytes()
+	let sb = StringBuilder.WithCapacity(if bs.Len() < limit { bs.Len() } else { limit })
+	var needDash = false
+	var i: I64 = 0
+	for i < bs.Len() && sb.Len() < limit {
+		let b = ValToLowerByte(bs[i])
+		if b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' {
+			if needDash && sb.Len() > 0 {
+				if sb.Len() + 1 >= limit { break }
+				sb.AppendByte(b'-')
+			}
+			sb.AppendByte(b)
+			needDash = false
+		} else {
+			if sb.Len() > 0 {
+				needDash = true
+			}
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+@NoGC
+fun ValIsCanonicalDelimitedCase(bs: Slice[U8], sep: U8) -> Bool {
+	let n = bs.Len()
+	if n == 0 { return true }
+	if bs[0] == sep || bs[n - 1] == sep { return false }
+	var prevSep = false
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if b == sep {
+			if prevSep { return false }
+			prevSep = true
+		} else if b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9' {
+			prevSep = false
+		} else {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+fun ValConvertDelimitedCase(s: String, sep: U8) -> String {
+	let bs = s.Bytes()
+	if ValIsCanonicalDelimitedCase(bs, sep) { return s }
+	let n = bs.Len()
+	if n <= 128 {
+		var buf = Array[U8, 256].Zero()
+		var outLen: I64 = 0
+		var i: I64 = 0
+		var wrote = false
+		var needSep = false
+		for i < n {
+			let b = bs[i]
+			let isDelim = b == b'_' || b == b'-' || b == b' ' || b == b'\t' || b == b'.'
+			if isDelim {
+				if wrote {
+					needSep = true
+				}
+				i += 1
+				continue
+			}
+			let isUpper = b >= b'A' && b <= b'Z'
+			if isUpper && wrote && !needSep {
+				let prev = bs[i - 1]
+				let prevLower = prev >= b'a' && prev <= b'z' || prev >= b'0' && prev <= b'9'
+				let nextLower = i + 1 < n && bs[i + 1] >= b'a' && bs[i + 1] <= b'z'
+				let prevUpper = prev >= b'A' && prev <= b'Z'
+				if prevLower || prevUpper && nextLower {
+					needSep = true
+				}
+			}
+			if needSep && wrote {
+				buf[outLen] = sep
+				outLen += 1
+			}
+			buf[outLen] = if isUpper { b + 32u8 } else { b }
+			outLen += 1
+			wrote = true
+			needSep = false
+			i += 1
+		}
+		return String.FromBytes(buf[0..outLen])
+	}
+	let sb = StringBuilder.WithCapacity(n + 8)
+	var i: I64 = 0
+	var wrote = false
+	var needSep = false
+	for i < n {
+		let b = bs[i]
+		let isDelim = b == b'_' || b == b'-' || b == b' ' || b == b'\t' || b == b'.'
+		if isDelim {
+			if wrote {
+				needSep = true
+			}
+			i += 1
+			continue
+		}
+		let isUpper = b >= b'A' && b <= b'Z'
+		let isLower = b >= b'a' && b <= b'z'
+		let isDigit = b >= b'0' && b <= b'9'
+		if isUpper && wrote && !needSep {
+			let prev = bs[i - 1]
+			let prevLower = prev >= b'a' && prev <= b'z' || prev >= b'0' && prev <= b'9'
+			let nextLower = i + 1 < n && bs[i + 1] >= b'a' && bs[i + 1] <= b'z'
+			let prevUpper = prev >= b'A' && prev <= b'Z'
+			if prevLower || prevUpper && nextLower {
+				needSep = true
+			}
+		}
+		if needSep && wrote {
+			sb.AppendByte(sep)
+		}
+		if isUpper {
+			sb.AppendByte(b + 32u8)
+		} else if isLower || isDigit {
+			sb.AppendByte(b)
+		} else {
+			sb.AppendByte(b)
+		}
+		wrote = true
+		needSep = false
+		i += 1
+	}
+	sb.Build()
+}
+
+/// Converts identifiers or phrases to `snake_case`.
+pub fun ToSnakeCase(s: String) -> String {
+	ValConvertDelimitedCase(s, b'_')
+}
+
+/// Converts identifiers or phrases to `kebab-case`.
+pub fun ToKebabCase(s: String) -> String {
+	ValConvertDelimitedCase(s, b'-')
+}
+
+/// Converts identifiers or phrases to `camelCase` in a single allocation-light pass.
+pub fun ToCamelCase(s: String) -> String {
+	let bs = s.Bytes()
+	let n = bs.Len()
+	if n == 0 { return s }
+	// Zero-allocation fast path when already lowercase alphanumeric.
+	var hasChange = false
+	var i: I64 = 0
+	for i < n {
+		let b = bs[i]
+		if !(b >= b'a' && b <= b'z' || b >= b'0' && b <= b'9') {
+			hasChange = true
+			break
+		}
+		i += 1
+	}
+	if !hasChange { return s }
+	if n <= 256 {
+		var buf = Array[U8, 256].Zero()
+		var outLen: I64 = 0
+		var wrote = false
+		var wordBreak = false
+		i = 0
+		for i < n {
+			let b = bs[i]
+			let isDelim = b == b'_' || b == b'-' || b == b' ' || b == b'\t' || b == b'.'
+			if isDelim {
+				if wrote {
+					wordBreak = true
+				}
+				i += 1
+				continue
+			}
+			let isUpper = b >= b'A' && b <= b'Z'
+			let isBoundary = isUpper && wrote && !wordBreak && (bs[i - 1] >= b'a' && bs[i - 1] <= b'z' || bs[i - 1] >= b'0' && bs[i - 1] <= b'9' || bs[i - 1] >= b'A' && bs[i - 1] <= b'Z' && i + 1 < n && bs[i + 1] >= b'a' && bs[i + 1] <= b'z')
+			if wordBreak || isBoundary {
+				buf[outLen] = ValToUpperByte(b)
+			} else if isUpper {
+				buf[outLen] = b + 32u8
+			} else {
+				buf[outLen] = b
+			}
+			outLen += 1
+			wrote = true
+			wordBreak = false
+			i += 1
+		}
+		return String.FromBytes(buf[0..outLen])
+	}
+	let sb = StringBuilder.WithCapacity(n)
+	var wrote = false
+	var wordBreak = false
+	i = 0
+	for i < n {
+		let b = bs[i]
+		let isDelim = b == b'_' || b == b'-' || b == b' ' || b == b'\t' || b == b'.'
+		if isDelim {
+			if wrote {
+				wordBreak = true
+			}
+			i += 1
+			continue
+		}
+		let isUpper = b >= b'A' && b <= b'Z'
+		let isBoundary = isUpper && wrote && !wordBreak && (bs[i - 1] >= b'a' && bs[i - 1] <= b'z' || bs[i - 1] >= b'0' && bs[i - 1] <= b'9' || bs[i - 1] >= b'A' && bs[i - 1] <= b'Z' && i + 1 < n && bs[i + 1] >= b'a' && bs[i + 1] <= b'z')
+		if wordBreak || isBoundary {
+			sb.AppendByte(ValToUpperByte(b))
+		} else if isUpper {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		wrote = true
+		wordBreak = false
+		i += 1
+	}
+	sb.Build()
+}

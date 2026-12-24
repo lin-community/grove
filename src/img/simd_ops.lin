@@ -1,0 +1,549 @@
+//! SIMD-accelerated linear gradient row synthesis and bilinear resize kernels for `grove.img`.
+
+import core.cpu
+import core.simd
+
+/// Exact scalar horizontal gradient row builder (matches original `FillLinearGradient`).
+fun ImgBuildGradRowScalar(x: I64, x0: I64, x1: I64, span: I64, start: Color, end: Color) -> List[U8] {
+	let count = x1 - x0
+	let out = List[U8].WithCapacity(count * 4)
+	let denom = if span > 1 { (span - 1) as F64 } else { 1.0 }
+	let sr = start.r as F64
+	let sg = start.g as F64
+	let sb = start.b as F64
+	let sa = start.a as F64
+	let dr = end.r as F64 - sr
+	let dg = end.g as F64 - sg
+	let db = end.b as F64 - sb
+	let da = end.a as F64 - sa
+	var px = x0
+	for px < x1 {
+		var t = 0.0
+		if span > 1 {
+			let d = ImgSafeSub(px, x)
+			t = d as F64 / denom
+			if t < 0.0 {
+				t = 0.0
+			}
+			if t > 1.0 {
+				t = 1.0
+			}
+		}
+		out.Push(ImgClampU8(ImgRoundToI64(sr + dr * t)))
+		out.Push(ImgClampU8(ImgRoundToI64(sg + dg * t)))
+		out.Push(ImgClampU8(ImgRoundToI64(sb + db * t)))
+		out.Push(ImgClampU8(ImgRoundToI64(sa + da * t)))
+		px += 1
+	}
+	out
+}
+
+/// 128-bit `F32x4` horizontal gradient row builder (4 pixels per step).
+fun ImgBuildGradRowSimd128(x: I64, x0: I64, x1: I64, span: I64, start: Color, end: Color) -> List[U8] {
+	let count = x1 - x0
+	let byteLen = count * 4
+	var out = List[U8].WithCapacity(byteLen)
+	let invDenom: F32 = if span > 1 { 1.0f32 / (span - 1) as F32 } else { 0.0f32 }
+	let sr = simd.F32x4.Splat(start.r as F32 + 0.5f32)
+	let sg = simd.F32x4.Splat(start.g as F32 + 0.5f32)
+	let sb = simd.F32x4.Splat(start.b as F32 + 0.5f32)
+	let sa = simd.F32x4.Splat(start.a as F32 + 0.5f32)
+	let dr = simd.F32x4.Splat(end.r as F32 - start.r as F32)
+	let dg = simd.F32x4.Splat(end.g as F32 - start.g as F32)
+	let db = simd.F32x4.Splat(end.b as F32 - start.b as F32)
+	let da = simd.F32x4.Splat(end.a as F32 - start.a as F32)
+	let zero = simd.F32x4.Zero()
+	let one = simd.F32x4.Splat(1.0f32)
+	let step4 = simd.F32x4.Splat(4.0f32)
+	let invDenomV = simd.F32x4.Splat(invDenom)
+	let d0 = ImgSafeSub(x0, x) as F32
+	var idxArr: Array[F32, 4] = [d0, d0 + 1.0f32, d0 + 2.0f32, d0 + 3.0f32]
+	var rArr: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var gArr: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var bArr: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var aArr: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		out.SetLen(byteLen)
+	}
+	fixed (out) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			var idxV = simd.F32x4.Load(idxArr.AsPtr())
+			let op = out.AsPtr()
+			var off: I64 = 0
+			var rem = count
+			for rem >= 4 {
+				let t = idxV.Mul(invDenomV).Max(zero).Min(one)
+				let vr = dr.Fma(t, sr)
+				let vg = dg.Fma(t, sg)
+				let vb = db.Fma(t, sb)
+				let va = da.Fma(t, sa)
+				vr.Store(rArr.AsPtr())
+				vg.Store(gArr.AsPtr())
+				vb.Store(bArr.AsPtr())
+				va.Store(aArr.AsPtr())
+				*(op + off) = ImgClampU8F32(rArr[0])
+				*(op + off + 1) = ImgClampU8F32(gArr[0])
+				*(op + off + 2) = ImgClampU8F32(bArr[0])
+				*(op + off + 3) = ImgClampU8F32(aArr[0])
+				*(op + off + 4) = ImgClampU8F32(rArr[1])
+				*(op + off + 5) = ImgClampU8F32(gArr[1])
+				*(op + off + 6) = ImgClampU8F32(bArr[1])
+				*(op + off + 7) = ImgClampU8F32(aArr[1])
+				*(op + off + 8) = ImgClampU8F32(rArr[2])
+				*(op + off + 9) = ImgClampU8F32(gArr[2])
+				*(op + off + 10) = ImgClampU8F32(bArr[2])
+				*(op + off + 11) = ImgClampU8F32(aArr[2])
+				*(op + off + 12) = ImgClampU8F32(rArr[3])
+				*(op + off + 13) = ImgClampU8F32(gArr[3])
+				*(op + off + 14) = ImgClampU8F32(bArr[3])
+				*(op + off + 15) = ImgClampU8F32(aArr[3])
+				idxV = idxV.Add(step4)
+				off += 16
+				rem -= 4
+			}
+			var px = x0 + (count - rem)
+			let srF = start.r as F32 + 0.5f32
+			let sgF = start.g as F32 + 0.5f32
+			let sbF = start.b as F32 + 0.5f32
+			let saF = start.a as F32 + 0.5f32
+			let drF = end.r as F32 - start.r as F32
+			let dgF = end.g as F32 - start.g as F32
+			let dbF = end.b as F32 - start.b as F32
+			let daF = end.a as F32 - start.a as F32
+			for rem > 0 {
+				var t = 0.0f32
+				if span > 1 {
+					t = ImgSafeSub(px, x) as F32 * invDenom
+					if t < 0.0f32 {
+						t = 0.0f32
+					}
+					if t > 1.0f32 {
+						t = 1.0f32
+					}
+				}
+				*(op + off) = ImgClampU8F32(srF + drF * t)
+				*(op + off + 1) = ImgClampU8F32(sgF + dgF * t)
+				*(op + off + 2) = ImgClampU8F32(sbF + dbF * t)
+				*(op + off + 3) = ImgClampU8F32(saF + daF * t)
+				off += 4
+				px += 1
+				rem -= 1
+			}
+		}
+	}
+	out
+}
+
+/// 256-bit `F32x8` horizontal gradient row builder (8 pixels per step, AVX2 x86_64 ONLY).
+fun ImgBuildGradRowSimd256(x: I64, x0: I64, x1: I64, span: I64, start: Color, end: Color) -> List[U8] {
+	let count = x1 - x0
+	if count < 8 { return ImgBuildGradRowSimd128(x, x0, x1, span, start, end) }
+	let byteLen = count * 4
+	var out = List[U8].WithCapacity(byteLen)
+	let invDenom: F32 = if span > 1 { 1.0f32 / (span - 1) as F32 } else { 0.0f32 }
+	let sr = simd.F32x8.Splat(start.r as F32 + 0.5f32)
+	let sg = simd.F32x8.Splat(start.g as F32 + 0.5f32)
+	let sb = simd.F32x8.Splat(start.b as F32 + 0.5f32)
+	let sa = simd.F32x8.Splat(start.a as F32 + 0.5f32)
+	let dr = simd.F32x8.Splat(end.r as F32 - start.r as F32)
+	let dg = simd.F32x8.Splat(end.g as F32 - start.g as F32)
+	let db = simd.F32x8.Splat(end.b as F32 - start.b as F32)
+	let da = simd.F32x8.Splat(end.a as F32 - start.a as F32)
+	let zero = simd.F32x8.Zero()
+	let one = simd.F32x8.Splat(1.0f32)
+	let step8 = simd.F32x8.Splat(8.0f32)
+	let invDenomV = simd.F32x8.Splat(invDenom)
+	let d0 = ImgSafeSub(x0, x) as F32
+	var idxArr: Array[F32, 8] = [d0, d0 + 1.0f32, d0 + 2.0f32, d0 + 3.0f32, d0 + 4.0f32, d0 + 5.0f32, d0 + 6.0f32, d0 + 7.0f32]
+	var rArr: Array[F32, 8] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var gArr: Array[F32, 8] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var bArr: Array[F32, 8] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var aArr: Array[F32, 8] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		out.SetLen(byteLen)
+	}
+	var tailOff: I64 = 0
+	var tailRem: I64 = count
+	fixed (out) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			var idxV = simd.F32x8.Load(idxArr.AsPtr())
+			let op = out.AsPtr()
+			var off: I64 = 0
+			var rem = count
+			for rem >= 8 {
+				let t = idxV.Mul(invDenomV).Max(zero).Min(one)
+				let vr = dr.Fma(t, sr)
+				let vg = dg.Fma(t, sg)
+				let vb = db.Fma(t, sb)
+				let va = da.Fma(t, sa)
+				vr.Store(rArr.AsPtr())
+				vg.Store(gArr.AsPtr())
+				vb.Store(bArr.AsPtr())
+				va.Store(aArr.AsPtr())
+				var k: I64 = 0
+				for k < 8 {
+					*(op + off + k * 4) = ImgClampU8F32(rArr[k])
+					*(op + off + k * 4 + 1) = ImgClampU8F32(gArr[k])
+					*(op + off + k * 4 + 2) = ImgClampU8F32(bArr[k])
+					*(op + off + k * 4 + 3) = ImgClampU8F32(aArr[k])
+					k += 1
+				}
+				idxV = idxV.Add(step8)
+				off += 32
+				rem -= 8
+			}
+			tailOff = off
+			tailRem = rem
+		}
+	}
+	if tailRem > 0 {
+		let tail = ImgBuildGradRowSimd128(x, x0 + (count - tailRem), x1, span, start, end)
+		ImgCopySpanSimd128(out, tailOff, tail, 0, tailRem * 4)
+	}
+	out
+}
+
+/// Dispatched horizontal gradient row builder (`F32x8` AVX2 / `F32x4` NEON+SSE4.2+WASM / scalar).
+fun ImgBuildGradRow(x: I64, x0: I64, x1: I64, span: I64, start: Color, end: Color) -> List[U8] {
+	if ImgUseSimd256() {
+		ImgBuildGradRowSimd256(x, x0, x1, span, start, end)
+	} else if ImgUseSimd128() {
+		ImgBuildGradRowSimd128(x, x0, x1, span, start, end)
+	} else {
+		ImgBuildGradRowScalar(x, x0, x1, span, start, end)
+	}
+}
+
+// --- Bilinear resize SIMD kernels ---
+
+/// Converts one row of `width` RGBA8 pixels (`nBytes` bytes) from `U8` to `F32`.
+unsafe fun ImgLoadRowAsF32Ptr(dp: *F32, sp: *U8, nBytes: I64) {
+	// SAFETY: pointer arithmetic stays within caller-verified pinned buffer bounds.
+	unsafe {
+		var i: I64 = 0
+		for i < nBytes {
+			*(dp + i) = *(sp + i) as F32
+			i += 1
+		}
+	}
+}
+
+/// 128-bit `F32x4` bilinear resize (1 RGBA pixel = 4 lanes per `Mul`/`Fma` chain).
+fun ImgResizeBilinearSimd128(img: Image, w: I64, h: I64) -> Image ! err.GroveError {
+	let srcW = img.width
+	let srcH = img.height
+	let maxX16 = (srcW - 1) * 65536
+	let maxY16 = (srcH - 1) * 65536
+	var i00Map = List[I64].WithCapacity(w)
+	var i10Map = List[I64].WithCapacity(w)
+	var fxMap = List[F32].WithCapacity(w)
+	var ifxMap = List[F32].WithCapacity(w)
+	let inv65536: F32 = 1.0f32 / 65536.0f32
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		i00Map.SetLen(w)
+		i10Map.SetLen(w)
+		fxMap.SetLen(w)
+		ifxMap.SetLen(w)
+	}
+	fixed (i00Map, i10Map, fxMap, ifxMap) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			let p00 = i00Map.AsPtr()
+			let p10 = i10Map.AsPtr()
+			let pfx = fxMap.AsPtr()
+			let pifx = ifxMap.AsPtr()
+			var dx: I64 = 0
+			for dx < w {
+				var sx16: I64 = 0
+				if srcW > 1 && w > 1 {
+					sx16 = (2 * dx + 1) * srcW * 32768 / w - 32768
+					sx16 = ImgClampI64(sx16, 0, maxX16)
+				}
+				let x0 = sx16 >> 16
+				let x1 = if x0 + 1 < srcW { x0 + 1 } else { x0 }
+				let fx = (sx16 & 0xFFFF) as F32 * inv65536
+				*(p00 + dx) = x0 * 4
+				*(p10 + dx) = x1 * 4
+				*(pfx + dx) = fx
+				*(pifx + dx) = 1.0f32 - fx
+				dx += 1
+			}
+		}
+	}
+	let rowBytes = srcW * 4
+	var rowAF = List[F32].WithCapacity(rowBytes)
+	var rowBF = List[F32].WithCapacity(rowBytes)
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		rowAF.SetLen(rowBytes)
+		rowBF.SetLen(rowBytes)
+	}
+	var cachedA: I64 = -1
+	var cachedB: I64 = -1
+	let outBytes = w * h * 4
+	var out = List[U8].WithCapacity(outBytes)
+	let halfVec = simd.F32x4.Splat(0.5f32)
+	var resArr: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	let srcPx = img.pixels
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		out.SetLen(outBytes)
+	}
+	fixed (out, i00Map, i10Map, fxMap, ifxMap, rowAF, rowBF, srcPx) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			let op = out.AsPtr()
+			let sp = srcPx.AsPtr()
+			let p00 = i00Map.AsPtr()
+			let p10 = i10Map.AsPtr()
+			let pfx = fxMap.AsPtr()
+			let pifx = ifxMap.AsPtr()
+			let ptrA = rowAF.AsPtr()
+			let ptrB = rowBF.AsPtr()
+			var outOff: I64 = 0
+			var dy: I64 = 0
+			for dy < h {
+				var sy16: I64 = 0
+				if srcH > 1 && h > 1 {
+					sy16 = (2 * dy + 1) * srcH * 32768 / h - 32768
+					sy16 = ImgClampI64(sy16, 0, maxY16)
+				}
+				let y0 = sy16 >> 16
+				let y1 = if y0 + 1 < srcH { y0 + 1 } else { y0 }
+				let fy = (sy16 & 0xFFFF) as F32 * inv65536
+				let ify = 1.0f32 - fy
+				var base0 = ptrA
+				if y0 == cachedA {
+					base0 = ptrA
+				} else if y0 == cachedB {
+					base0 = ptrB
+				} else if cachedA == y1 {
+					ImgLoadRowAsF32Ptr(ptrB, sp + y0 * rowBytes, rowBytes)
+					cachedB = y0
+					base0 = ptrB
+				} else {
+					ImgLoadRowAsF32Ptr(ptrA, sp + y0 * rowBytes, rowBytes)
+					cachedA = y0
+					base0 = ptrA
+				}
+				var base1 = base0
+				if y1 == y0 {
+					base1 = base0
+				} else if y1 == cachedA {
+					base1 = ptrA
+				} else if y1 == cachedB {
+					base1 = ptrB
+				} else if base0 == ptrA {
+					ImgLoadRowAsF32Ptr(ptrB, sp + y1 * rowBytes, rowBytes)
+					cachedB = y1
+					base1 = ptrB
+				} else {
+					ImgLoadRowAsF32Ptr(ptrA, sp + y1 * rowBytes, rowBytes)
+					cachedA = y1
+					base1 = ptrA
+				}
+				let fyV = simd.F32x4.Splat(fy)
+				let ifyV = simd.F32x4.Splat(ify)
+				var x: I64 = 0
+				for x < w {
+					let i00 = *(p00 + x)
+					let i10 = *(p10 + x)
+					let fxV = simd.F32x4.Splat(*(pfx + x))
+					let ifxV = simd.F32x4.Splat(*(pifx + x))
+					let c00 = simd.F32x4.Load(base0 + i00)
+					let c10 = simd.F32x4.Load(base0 + i10)
+					let c01 = simd.F32x4.Load(base1 + i00)
+					let c11 = simd.F32x4.Load(base1 + i10)
+					let top = c10.Fma(fxV, c00.Mul(ifxV))
+					let bot = c11.Fma(fxV, c01.Mul(ifxV))
+					let blended = bot.Fma(fyV, top.Fma(ifyV, halfVec))
+					blended.Store(resArr.AsPtr())
+					*(op + outOff) = ImgClampU8F32(resArr[0])
+					*(op + outOff + 1) = ImgClampU8F32(resArr[1])
+					*(op + outOff + 2) = ImgClampU8F32(resArr[2])
+					*(op + outOff + 3) = ImgClampU8F32(resArr[3])
+					outOff += 4
+					x += 1
+				}
+				dy += 1
+			}
+		}
+	}
+	.Ok(Image{ width: w; height: h; pixels: out })
+}
+
+/// 256-bit `F32x8` bilinear resize (2 RGBA pixels = 8 lanes per op, AVX2 x86_64 ONLY).
+fun ImgResizeBilinearSimd256(img: Image, w: I64, h: I64) -> Image ! err.GroveError {
+	if w < 2 { return ImgResizeBilinearSimd128(img, w, h) }
+	let srcW = img.width
+	let srcH = img.height
+	let maxX16 = (srcW - 1) * 65536
+	let maxY16 = (srcH - 1) * 65536
+	var i00Map = List[I64].WithCapacity(w)
+	var i10Map = List[I64].WithCapacity(w)
+	var fxMap = List[F32].WithCapacity(w)
+	var ifxMap = List[F32].WithCapacity(w)
+	let inv65536: F32 = 1.0f32 / 65536.0f32
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		i00Map.SetLen(w)
+		i10Map.SetLen(w)
+		fxMap.SetLen(w)
+		ifxMap.SetLen(w)
+	}
+	fixed (i00Map, i10Map, fxMap, ifxMap) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			let p00 = i00Map.AsPtr()
+			let p10 = i10Map.AsPtr()
+			let pfx = fxMap.AsPtr()
+			let pifx = ifxMap.AsPtr()
+			var dx: I64 = 0
+			for dx < w {
+				var sx16: I64 = 0
+				if srcW > 1 && w > 1 {
+					sx16 = (2 * dx + 1) * srcW * 32768 / w - 32768
+					sx16 = ImgClampI64(sx16, 0, maxX16)
+				}
+				let x0 = sx16 >> 16
+				let x1 = if x0 + 1 < srcW { x0 + 1 } else { x0 }
+				let fx = (sx16 & 0xFFFF) as F32 * inv65536
+				*(p00 + dx) = x0 * 4
+				*(p10 + dx) = x1 * 4
+				*(pfx + dx) = fx
+				*(pifx + dx) = 1.0f32 - fx
+				dx += 1
+			}
+		}
+	}
+	let rowBytes = srcW * 4
+	var rowAF = List[F32].WithCapacity(rowBytes)
+	var rowBF = List[F32].WithCapacity(rowBytes)
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		rowAF.SetLen(rowBytes)
+		rowBF.SetLen(rowBytes)
+	}
+	var cachedA: I64 = -1
+	var cachedB: I64 = -1
+	let outBytes = w * h * 4
+	var out = List[U8].WithCapacity(outBytes)
+	let halfVec8 = simd.F32x8.Splat(0.5f32)
+	let halfVec4 = simd.F32x4.Splat(0.5f32)
+	var res8: Array[F32, 8] = [0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	var res4: Array[F32, 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+	let srcPx = img.pixels
+	// SAFETY: buffer pre-allocated with matching WithCapacity and fully overwritten before read.
+	unsafe {
+		out.SetLen(outBytes)
+	}
+	fixed (out, i00Map, i10Map, fxMap, ifxMap, rowAF, rowBF, srcPx) {
+		// SAFETY: buffers are pinned by enclosing fixed(...) and all vector loads/stores stay within verified bounds.
+		unsafe {
+			let op = out.AsPtr()
+			let sp = srcPx.AsPtr()
+			let p00 = i00Map.AsPtr()
+			let p10 = i10Map.AsPtr()
+			let pfx = fxMap.AsPtr()
+			let pifx = ifxMap.AsPtr()
+			let ptrA = rowAF.AsPtr()
+			let ptrB = rowBF.AsPtr()
+			var outOff: I64 = 0
+			var dy: I64 = 0
+			for dy < h {
+				var sy16: I64 = 0
+				if srcH > 1 && h > 1 {
+					sy16 = (2 * dy + 1) * srcH * 32768 / h - 32768
+					sy16 = ImgClampI64(sy16, 0, maxY16)
+				}
+				let y0 = sy16 >> 16
+				let y1 = if y0 + 1 < srcH { y0 + 1 } else { y0 }
+				let fy = (sy16 & 0xFFFF) as F32 * inv65536
+				let ify = 1.0f32 - fy
+				var base0 = ptrA
+				if y0 == cachedA {
+					base0 = ptrA
+				} else if y0 == cachedB {
+					base0 = ptrB
+				} else {
+					ImgLoadRowAsF32Ptr(ptrA, sp + y0 * rowBytes, rowBytes)
+					cachedA = y0
+					base0 = ptrA
+				}
+				var base1 = base0
+				if y1 == y0 {
+					base1 = base0
+				} else if y1 == cachedA {
+					base1 = ptrA
+				} else if y1 == cachedB {
+					base1 = ptrB
+				} else if base0 == ptrA {
+					ImgLoadRowAsF32Ptr(ptrB, sp + y1 * rowBytes, rowBytes)
+					cachedB = y1
+					base1 = ptrB
+				} else {
+					ImgLoadRowAsF32Ptr(ptrA, sp + y1 * rowBytes, rowBytes)
+					cachedA = y1
+					base1 = ptrA
+				}
+				let fy8 = simd.F32x8.Splat(fy)
+				let ify8 = simd.F32x8.Splat(ify)
+				let fy4 = simd.F32x4.Splat(fy)
+				let ify4 = simd.F32x4.Splat(ify)
+				var x: I64 = 0
+				for x + 1 < w {
+					let i00a = *(p00 + x)
+					let i10a = *(p10 + x)
+					let i00b = *(p00 + x + 1)
+					let i10b = *(p10 + x + 1)
+					let fx8 = simd.F32x8.FromHalves(simd.F32x4.Splat(*(pfx + x)), simd.F32x4.Splat(*(pfx + x + 1)))
+					let ifx8 = simd.F32x8.FromHalves(simd.F32x4.Splat(*(pifx + x)), simd.F32x4.Splat(*(pifx + x + 1)))
+					let c00 = simd.F32x8.FromHalves(simd.F32x4.Load(base0 + i00a), simd.F32x4.Load(base0 + i00b))
+					let c10 = simd.F32x8.FromHalves(simd.F32x4.Load(base0 + i10a), simd.F32x4.Load(base0 + i10b))
+					let c01 = simd.F32x8.FromHalves(simd.F32x4.Load(base1 + i00a), simd.F32x4.Load(base1 + i00b))
+					let c11 = simd.F32x8.FromHalves(simd.F32x4.Load(base1 + i10a), simd.F32x4.Load(base1 + i10b))
+					let top = c10.Fma(fx8, c00.Mul(ifx8))
+					let bot = c11.Fma(fx8, c01.Mul(ifx8))
+					let blended = bot.Fma(fy8, top.Fma(ify8, halfVec8))
+					blended.Store(res8.AsPtr())
+					*(op + outOff) = ImgClampU8F32(res8[0])
+					*(op + outOff + 1) = ImgClampU8F32(res8[1])
+					*(op + outOff + 2) = ImgClampU8F32(res8[2])
+					*(op + outOff + 3) = ImgClampU8F32(res8[3])
+					*(op + outOff + 4) = ImgClampU8F32(res8[4])
+					*(op + outOff + 5) = ImgClampU8F32(res8[5])
+					*(op + outOff + 6) = ImgClampU8F32(res8[6])
+					*(op + outOff + 7) = ImgClampU8F32(res8[7])
+					outOff += 8
+					x += 2
+				}
+				if x < w {
+					let i00 = *(p00 + x)
+					let i10 = *(p10 + x)
+					let fxV = simd.F32x4.Splat(*(pfx + x))
+					let ifxV = simd.F32x4.Splat(*(pifx + x))
+					let c00 = simd.F32x4.Load(base0 + i00)
+					let c10 = simd.F32x4.Load(base0 + i10)
+					let c01 = simd.F32x4.Load(base1 + i00)
+					let c11 = simd.F32x4.Load(base1 + i10)
+					let top = c10.Fma(fxV, c00.Mul(ifxV))
+					let bot = c11.Fma(fxV, c01.Mul(ifxV))
+					let blended = bot.Fma(fy4, top.Fma(ify4, halfVec4))
+					blended.Store(res4.AsPtr())
+					*(op + outOff) = ImgClampU8F32(res4[0])
+					*(op + outOff + 1) = ImgClampU8F32(res4[1])
+					*(op + outOff + 2) = ImgClampU8F32(res4[2])
+					*(op + outOff + 3) = ImgClampU8F32(res4[3])
+					outOff += 4
+				}
+				dy += 1
+			}
+		}
+	}
+	.Ok(Image{ width: w; height: h; pixels: out })
+}

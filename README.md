@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.4.0` — **27 modules / exact 20/20 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`.
+> Status: `0.4.2` — **27 modules / exact 20/20 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `img`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `desktop`, `validate`, `regex`, `ws`, `tls`, `decimal`, `xml`, `xlsx`, `gm`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. `lin-community/crypto` & `lin-community/tls` migrated to `std.crypto` & `std.tls`. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Installation
 
@@ -12,7 +12,7 @@ Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-L
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.4.0"
+"lin-community/grove" = ">=0.4.2"
 ```
 
 ## Modules

@@ -1,0 +1,474 @@
+//! Config merging, env overlay, file loading, and typed accessors for `grove.config`.
+
+import grove.err
+import grove.limits
+import toml
+import yaml
+import dotenv
+import std.fs
+import std.json
+import std.os
+import std.path
+import std.strings
+
+fun MergeConfigValue(base: ConfigValue, overlay: ConfigValue) -> ConfigValue {
+	match base {
+		.Obj(baseMap) => {
+			match overlay {
+				.Obj(overlayMap) => {
+					var out: Map[String, ^ConfigValue] = [:]
+					let baseKeys = SortedConfigKeys(baseMap)
+					var i = 0
+					for i < baseKeys.Len() {
+						let k = baseKeys[i]
+						if let .Some(bv) = baseMap.Get(k) {
+							if let .Some(ov) = overlayMap.Get(k) {
+								let merged = MergeConfigValue(*bv, *ov)
+								out.Set(k, box merged)
+							} else {
+								out.Set(k, bv)
+							}
+						}
+						i += 1
+					}
+					let overlayKeys = SortedConfigKeys(overlayMap)
+					i = 0
+					for i < overlayKeys.Len() {
+						let k = overlayKeys[i]
+						if !baseMap.Has(k) {
+							if let .Some(ov) = overlayMap.Get(k) {
+								out.Set(k, ov)
+							}
+						}
+						i += 1
+					}
+					.Obj(out)
+				}
+				_ => overlay
+			}
+		}
+		_ => overlay
+	}
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun LookupEnvWithFallback(primary: String, fallback: String) -> ?String {
+	if let .Some(v) = os.LookupEnv(primary) {
+		return .Some(v)
+	}
+	os.LookupEnv(fallback)
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun ApplyEnvToLeaf(v: ConfigValue, path: List[String], prefix: String) -> ConfigValue {
+	if path.Len() == 0 { return v }
+	let preferred = EnvNameForPath(prefix, path, "__")
+	let fallback = EnvNameForPath(prefix, path, "_")
+	match LookupEnvWithFallback(preferred, fallback) {
+		.Some(raw) => ConvertEnvForExisting(v, raw)
+		.None => v
+	}
+}
+
+@When(BuildTarget.HAS_PROCESS)
+fun ApplyEnvToValue(v: ConfigValue, path: List[String], prefix: String) -> ConfigValue {
+	let original = v
+	match v {
+		.Obj(m) => {
+			var out: Map[String, ^ConfigValue] = [:]
+			let ks = SortedConfigKeys(m)
+			for k in ks {
+				if let .Some(child) = m.Get(k) {
+					let nextPath: List[String] = []
+					var j = 0
+					for j < path.Len() {
+						nextPath.Push(path[j])
+						j += 1
+					}
+					nextPath.Push(k)
+					let updated = ApplyEnvToValue(*child, nextPath, prefix)
+					out.Set(k, box updated)
+				}
+			}
+			.Obj(out)
+		}
+		_ => ApplyEnvToLeaf(original, path, prefix)
+	}
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadWithInternal(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
+	match lim.Validate() {
+		.Ok(_) => .()
+		.Err(e) => return .Err(e)
+	}
+	var resolved = format
+	if resolved == .Auto {
+		resolved = try FormatFromPath(filePath)
+	}
+	let bytes = match limits.ReadFileBounded(filePath, lim.maxBytes) {
+		.Ok(b) => b
+		.Err(e) => {
+			return .Err(err.GroveError.Wrap(e.kind, "config.load", "failed to read config file '" + filePath + "'", e.message))
+		}
+	}
+	let src = String.FromBytes(bytes)
+	ParseResolved(src, resolved, lim)
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadFilesInternal(paths: List[String]) -> Config ! err.GroveError {
+	var acc = Config.Empty()
+	var i = 0
+	for i < paths.Len() {
+		let part = try LoadWithInternal(paths[i], .Auto, limits.Limits.Default())
+		acc = acc.Merge(part)
+		i += 1
+	}
+	.Ok(acc)
+}
+
+@When(BuildTarget.HAS_FS)
+fun LoadOptionalInternal(filePath: String) -> Config ! err.GroveError {
+	if !fs.Exists(filePath) { return .Ok(Config.Empty()) }
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+def Config {
+	/// Returns an empty configuration object.
+	pub fun Empty() -> Config {
+		Config{ root: NewEmptyObjValue() }
+	}
+
+	/// Parses configuration text in an explicit format (`.Auto` is rejected for strings).
+	pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError {
+		ParseResolved(src, format, limits.Limits.Default())
+	}
+
+	/// Loads a configuration file, auto-detecting format from its extension.
+	@When(BuildTarget.HAS_FS)
+	pub fun Load(filePath: String) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+	}
+
+	/// Alias for `Load`: loads a configuration file with extension-based format detection.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadFile(filePath: String) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+	}
+
+	/// Loads and parses a configuration file with explicit format and safety limits.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadWith(filePath: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
+		LoadWithInternal(filePath, format, lim)
+	}
+
+	/// Loads multiple files in order, deep-merging later files over earlier ones.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadFiles(paths: List[String]) -> Config ! err.GroveError {
+		LoadFilesInternal(paths)
+	}
+
+	/// Loads a file if it exists; a missing file yields an empty config while parse errors still fail.
+	@When(BuildTarget.HAS_FS)
+	pub fun LoadOptional(filePath: String) -> Config ! err.GroveError {
+		LoadOptionalInternal(filePath)
+	}
+
+	/// Deep-merges `overlay` over `self` (objects merge recursively; other values replace).
+	pub fun Merge(self, overlay: Config) -> Config {
+		Config{ root: MergeConfigValue(self.root, overlay.root) }
+	}
+
+	/// Applies environment overrides from an explicit map using `prefix` and `__` nesting.
+	pub fun WithEnvMap(self, prefix: String, envMap: Map[String, String]) -> Config {
+		var root = self.root
+		var keys = envMap.Keys()
+		keys.Sort()
+		var i = 0
+		for i < keys.Len() {
+			let fullKey = keys[i]
+			if prefix.Len() == 0 || fullKey.StartsWith(prefix) {
+				if fullKey.Len() > prefix.Len() {
+					let rem = fullKey.Slice(prefix.Len(), fullKey.Len())
+					let rawSegs = rem.Split("__")
+					let segs: List[String] = []
+					var valid = true
+					var j = 0
+					for j < rawSegs.Len() {
+						let s = rawSegs[j]
+						if s.Len() == 0 {
+							valid = false
+						} else {
+							segs.Push(s.ToAsciiLower())
+						}
+						j += 1
+					}
+					if valid && segs.Len() > 0 {
+						if let .Some(rawVal) = envMap.Get(fullKey) {
+							let newVal = match LookupPathSegments(root, segs) {
+								.Some(existing) => ConvertEnvForExisting(existing, rawVal)
+								.None => InferEnvValue(rawVal)
+							}
+							root = SetPathValue(root, segs, 0, newVal)
+						}
+					}
+				}
+			}
+			i += 1
+		}
+		Config{ root: root }
+	}
+
+	/// Overrides existing leaf paths from process environment variables under `prefix`.
+	@When(BuildTarget.HAS_PROCESS)
+	pub fun WithEnv(self, prefix: String) -> Config {
+		let emptyPath: List[String] = []
+		Config{ root: ApplyEnvToValue(self.root, emptyPath, prefix) }
+	}
+
+	/// Injects or overrides explicitly listed dotted paths from process environment variables.
+	@When(BuildTarget.HAS_PROCESS)
+	pub fun WithEnvKeys(self, prefix: String, dottedPaths: List[String]) -> Config {
+		var root = self.root
+		var i = 0
+		for i < dottedPaths.Len() {
+			let rawPath = dottedPaths[i]
+			if rawPath.Len() > 0 {
+				let segs = rawPath.Split(".")
+				var valid = true
+				var j = 0
+				for j < segs.Len() {
+					if segs[j].Len() == 0 {
+						valid = false
+					}
+					j += 1
+				}
+				if valid && segs.Len() > 0 {
+					let preferred = EnvNameForPath(prefix, segs, "__")
+					let fallback = EnvNameForPath(prefix, segs, "_")
+					match LookupEnvWithFallback(preferred, fallback) {
+						.Some(rawVal) => {
+							let newVal = match LookupPathSegments(root, segs) {
+								.Some(existing) => ConvertEnvForExisting(existing, rawVal)
+								.None => InferEnvValue(rawVal)
+							}
+							root = SetPathValue(root, segs, 0, newVal)
+						}
+						.None => .()
+					}
+				}
+			}
+			i += 1
+		}
+		Config{ root: root }
+	}
+
+	/// Returns true when `path` resolves to a value.
+	pub fun Has(self, path: String) -> Bool {
+		match self.Get(path) {
+			.Some(_) => true
+			.None => false
+		}
+	}
+
+	/// Returns the value at dotted `path`, or `.None` when absent.
+	pub fun Get(self, path: String) -> ?ConfigValue {
+		LookupPath(self.root, path)
+	}
+
+	/// Returns the string value at `path`, converting scalars to string.
+	pub fun Str(self, path: String) -> String ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToString(v, path, "config.str")
+			.None => .Err(MissingConfigPath(path, "config.str"))
+		}
+	}
+
+	/// Returns the string value at `path` or `fallback` when missing or invalid.
+	pub fun StrOr(self, path: String, fallback: String) -> String {
+		match self.Str(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the integer value at `path`, parsing numeric strings.
+	pub fun Int(self, path: String) -> I64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToInt(v, path, "config.int")
+			.None => .Err(MissingConfigPath(path, "config.int"))
+		}
+	}
+
+	/// Strictly reads an optional integer at `path`.
+	///
+	/// Missing keys return `.Ok(.None)`. A present key that is not a valid integer
+	/// (wrong type, malformed text, or surrounding whitespace) returns `.Err(.InvalidConfig)`
+	/// instead of silently falling back to a default.
+	pub fun IntStrict(self, path: String) -> ?I64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match ScalarToInt(v, path, "config.int_strict") {
+					.Ok(n) => .Ok(.Some(n))
+					.Err(e) => .Err(e)
+				}
+			}
+			.None => .Ok(.None)
+		}
+	}
+
+	/// Returns the integer value at `path` or `fallback` when missing or invalid.
+	pub fun IntOr(self, path: String, fallback: I64) -> I64 {
+		match self.Int(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the floating-point value at `path`, parsing numeric strings.
+	pub fun Float(self, path: String) -> F64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToFloat(v, path, "config.float")
+			.None => .Err(MissingConfigPath(path, "config.float"))
+		}
+	}
+
+	/// Strictly reads an optional float at `path`.
+	///
+	/// Missing keys return `.Ok(.None)`; invalid values or surrounding whitespace
+	/// return `.Err(.InvalidConfig)`.
+	pub fun FloatStrict(self, path: String) -> ?F64 ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match ScalarToFloat(v, path, "config.float_strict") {
+					.Ok(f) => .Ok(.Some(f))
+					.Err(e) => .Err(e)
+				}
+			}
+			.None => .Ok(.None)
+		}
+	}
+
+	/// Returns the floating-point value at `path` or `fallback` when missing or invalid.
+	pub fun FloatOr(self, path: String, fallback: F64) -> F64 {
+		match self.Float(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the boolean value at `path`, parsing `true/false/1/0` strings.
+	pub fun Bool(self, path: String) -> Bool ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToBool(v, path, "config.bool")
+			.None => .Err(MissingConfigPath(path, "config.bool"))
+		}
+	}
+
+	/// Strictly reads an optional boolean at `path`.
+	///
+	/// Only native booleans and the exact strings `true`/`false`/`1`/`0` (no
+	/// surrounding whitespace) are accepted. Missing keys return `.Ok(.None)`;
+	/// invalid values return `.Err(.InvalidConfig)`.
+	pub fun BoolStrict(self, path: String) -> ?Bool ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => {
+				match v {
+					.Bool(b) => .Ok(.Some(b))
+					.Str(s) => {
+						if s == "true" || s == "1" { return .Ok(.Some(true)) }
+						if s == "false" || s == "0" { return .Ok(.Some(false)) }
+						.Err(InvalidConfigString(path, "config.bool_strict", "boolean", s))
+					}
+					_ => .Err(InvalidConfigValue(path, "config.bool_strict", "boolean", ConfigValueTypeName(v)))
+				}
+			}
+			.None => .Ok(.None)
+		}
+	}
+
+	/// Returns the boolean value at `path` or `fallback` when missing or invalid.
+	pub fun BoolOr(self, path: String, fallback: Bool) -> Bool {
+		match self.Bool(path) {
+			.Ok(v) => v
+			.Err(_) => fallback
+		}
+	}
+
+	/// Returns the string list at `path` (arrays or comma-separated strings).
+	pub fun StrList(self, path: String) -> List[String] ! err.GroveError {
+		match self.Get(path) {
+			.Some(v) => ScalarToStrList(v, path, "config.str_list")
+			.None => .Err(MissingConfigPath(path, "config.str_list"))
+		}
+	}
+
+	/// Returns the sub-config object at `path`.
+	pub fun Sub(self, path: String) -> Config ! err.GroveError {
+		match self.Get(path) {
+			.None => .Err(MissingConfigPath(path, "config.sub"))
+			.Some(v) => {
+				match v {
+					.Obj(m) => .Ok(Config{ root: .Obj(m) })
+					_ => .Err(InvalidConfigValue(path, "config.sub", "object", ConfigValueTypeName(v)))
+				}
+			}
+		}
+	}
+
+	/// Returns sorted top-level keys when the root is an object.
+	pub fun Keys(self) -> List[String] {
+		match self.root {
+			.Obj(m) => SortedConfigKeys(m)
+			_ => {
+				let empty: List[String] = []
+				empty
+			}
+		}
+	}
+
+	/// Validates that every dotted key in `keys` is present in the config.
+	///
+	/// Returns `.Err(.InvalidConfig)` naming the missing keys when any are absent.
+	pub fun ValidateRequired(self, keys: List[String]) -> Unit ! err.GroveError {
+		let missing: List[String] = []
+		var i: I64 = 0
+		for i < keys.Len() {
+			let k = keys[i]
+			if k.Len() == 0 || !self.Has(k) {
+				missing.Push(k)
+			}
+			i += 1
+		}
+		if missing.Len() == 0 { return .Ok(.()) }
+		let sb = StringBuilder.New()
+		sb.Append("missing required config keys: ")
+		i = 0
+		for i < missing.Len() {
+			if i > 0 {
+				sb.Append(", ")
+			}
+			sb.Append(missing[i])
+			i += 1
+		}
+		.Err(err.GroveError.New(.InvalidConfig, "config.validate_required", sb.Build()))
+	}
+}
+
+/// Loads a configuration file, auto-detecting format from its extension.
+@When(BuildTarget.HAS_FS)
+pub fun Load(filePath: String) -> Config ! err.GroveError {
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+/// Alias for `Load`: loads a configuration file with extension-based format detection.
+@When(BuildTarget.HAS_FS)
+pub fun LoadFile(filePath: String) -> Config ! err.GroveError {
+	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
+}
+
+/// Parses configuration text in an explicit format.
+pub fun Parse(src: String, format: ConfigFormat) -> Config ! err.GroveError {
+	ParseResolved(src, format, limits.Limits.Default())
+}

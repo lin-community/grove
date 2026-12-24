@@ -1,0 +1,322 @@
+//! `grove.web` — FastAPI/Flask-style pure-Lin web framework built on
+//! `lin-community/router`, `std.http.Server`, `grove.log`, and strict `std.json`.
+//!
+//! Design highlights:
+//! - Safe defaults: `exposeInternalErrors = false`, a 10 MiB request body hard cap
+//!   returning `413`, strict CORS configuration (wildcard `*` can never combine with
+//!   credentials), and static directory serving that rejects `..`, backslashes, NUL
+//!   bytes, encoded traversal, directory listings, and symlink escapes via `fs.Lstat`.
+//! - Zero-port testing: `App.Dispatch(TestRequest)` runs the complete route table,
+//!   middleware chain, error mapping, and recovery in memory without opening a socket.
+//! - Real server: `App.Start()` binds on `127.0.0.1:0` (or any address) and returns a
+//!   `RunningServer` whose `Close()` closes the official `std.http.Server` handle and
+//!   joins the accept loop in well under 500 ms — even with zero requests.
+//! - Pure Lin only: no FFI, no external packages beyond the pure registry dependency
+//!   `lin-community/router`, zero-copy `String` body storage, and no hard-coded logo assets.
+
+import grove.err
+import grove.limits
+import std.json
+import std.strings
+
+/// Options controlling a `grove.web` application and its built-in HTTP server.
+pub struct ServerOptions {
+	/// Listen address (`"host:port"`). Use port `0` for an ephemeral loopback port.
+	pub addr: String = "127.0.0.1:8080"
+	/// Conservative safety limits shared with the rest of Grove.
+	pub limits: limits.Limits = limits.Limits.Default()
+	/// Hard maximum request body size in bytes (default 10 MiB). Larger requests get `413`.
+	pub maxBodyBytes: I64 = 10_485_760
+	/// Per-connection read timeout in milliseconds.
+	pub readTimeoutMs: I64 = 15_000
+	/// Per-connection write timeout in milliseconds.
+	pub writeTimeoutMs: I64 = 15_000
+	/// When `false` (default) internal errors and panics are hidden from clients and
+	/// logged server-side; when `true` the error detail is included in the response body.
+	pub exposeInternalErrors: Bool = false
+}
+
+/// Strict cross-origin resource sharing configuration.
+///
+/// `allowOrigins` defaults to empty (no cross-origin access). Setting
+/// `allowCredentials = true` together with a wildcard `"*"` origin/method/header is
+/// rejected with `.Err(.InvalidConfig)`; wildcard responses never emit
+/// `Access-Control-Allow-Credentials`.
+pub struct CorsOptions {
+	/// Explicit allowed origins (for example `"https://app.example.com"`), or `["*"]`.
+	pub allowOrigins: List[String] = []
+	/// Allowed methods advertised on preflight responses.
+	pub allowMethods: List[String] = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+	/// Allowed request headers advertised on preflight responses.
+	pub allowHeaders: List[String] = ["Content-Type", "Authorization"]
+	/// Whether credentialed cross-origin requests are allowed. Never combined with `"*"`.
+	pub allowCredentials: Bool = false
+	/// Preflight cache lifetime in seconds (must be `>= 0`).
+	pub maxAgeSeconds: I64 = 600
+}
+
+/// Request handler type receiving a shared mutable `Context`.
+pub type Handler = (^Context) -> Unit ! err.GroveError
+
+/// Middleware type receiving the current `Context` and the downstream handler.
+pub type Middleware = (^Context, Handler) -> Unit ! err.GroveError
+
+/// In-memory request description used with `App.Dispatch` for zero-port tests.
+pub struct TestRequest {
+	/// HTTP method (for example `"GET"` or `"POST"`).
+	pub method: String = "GET"
+	/// Request target path and optional query string (for example `"/items/1?x=1"`).
+	pub path: String = "/"
+	/// Request headers (lookup is ASCII case-insensitive).
+	pub headers: Map[String, String] = [:]
+	/// Raw request body bytes.
+	pub body: List[U8] = []
+}
+
+/// In-memory response produced by `App.Dispatch`.
+
+def TestRequest {
+	/// Returns a copy of this request with `s` encoded as raw UTF-8 body bytes.
+	pub fun WithTextBody(self, s: String) -> TestRequest {
+		let src = s.Bytes()
+		let body = List[U8].WithCapacity(src.Len())
+		if src.Len() > 0 {
+			body.AppendSlice(src)
+		}
+		TestRequest{
+			method: self.method
+			path: self.path
+			headers: self.headers
+			body: body
+		}
+	}
+}
+
+pub struct TestResponse {
+	/// HTTP status code.
+	pub status: I64
+	/// Response headers.
+	pub headers: Map[String, String]
+	/// Raw response body bytes.
+	pub body: List[U8]
+	/// All `Set-Cookie` header values in emission order (never overwritten in `App.Dispatch`).
+	pub cookies: List[String] = []
+}
+
+def TestResponse {
+	/// Decodes the response body bytes as UTF-8/raw text.
+	pub fun Text(self) -> String {
+		String.FromBytes(self.body.AsSlice())
+	}
+
+	/// Looks up a response header ASCII case-insensitively.
+	pub fun Header(self, name: String) -> ?String {
+		HeaderGetCI(self.headers, name)
+	}
+}
+
+/// Per-request execution context shared between middleware and handlers.
+///
+/// `Context` is a managed handle to request/response state; copies refer to the same
+/// request, so middleware can store values with `Set`/`Get` and post-process status,
+/// headers, and body after calling the downstream handler.
+pub struct Context {
+	method: String
+	path: String
+	rawQuery: String
+	params: Map[String, String]
+	headers: Map[String, String]
+	body: String
+	bodyLimit: I64
+	vars: ?Map[String, String] = .None
+	status: I64 = 200
+	respHeaders: Map[String, String]
+	respBody: String = ""
+	respCookies: ?List[String] = .None
+}
+
+// --- Shared internal helpers (used by middleware.lin, static.lin, and app.lin) ---
+
+const WEB_MAX_STATUS: I64 = 599
+const WEB_MIN_STATUS: I64 = 100
+
+fun WebAsciiLower(s: String) -> String {
+	var hasUpper = false
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			hasUpper = true
+			break
+		}
+		i += 1
+	}
+	if !hasUpper { return s }
+	let sb = StringBuilder.WithCapacity(s.Len())
+	i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'A' && b <= b'Z' {
+			sb.AppendByte(b + 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun WebAsciiUpper(s: String) -> String {
+	var hasLower = false
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'a' && b <= b'z' {
+			hasLower = true
+			break
+		}
+		i += 1
+	}
+	if !hasLower { return s }
+	let sb = StringBuilder.WithCapacity(s.Len())
+	i = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b >= b'a' && b <= b'z' {
+			sb.AppendByte(b - 32u8)
+		} else {
+			sb.AppendByte(b)
+		}
+		i += 1
+	}
+	sb.Build()
+}
+
+fun WebAsciiEqualFold(a: String, b: String) -> Bool {
+	if a.Len() != b.Len() { return false }
+	var i: I64 = 0
+	for i < a.Len() {
+		var ca = a.ByteAt(i)
+		var cb = b.ByteAt(i)
+		if ca >= b'A' && ca <= b'Z' {
+			ca += 32u8
+		}
+		if cb >= b'A' && cb <= b'Z' {
+			cb += 32u8
+		}
+		if ca != cb { return false }
+		i += 1
+	}
+	true
+}
+
+fun WebTrimAscii(s: String) -> String {
+	var a: I64 = 0
+	var b: I64 = s.Len()
+	for a < b {
+		let c = s.ByteAt(a)
+		if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+			a += 1
+		} else {
+			break
+		}
+	}
+	for b > a {
+		let c = s.ByteAt(b - 1)
+		if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+			b -= 1
+		} else {
+			break
+		}
+	}
+	if a == 0 && b == s.Len() { return s }
+	s[a..b]
+}
+
+/// Returns `true` when `name` is a valid RFC 9110 HTTP token (non-empty header name).
+fun WebIsHeaderName(name: String) -> Bool {
+	let n = name.Len()
+	if n == 0 { return false }
+	var i: I64 = 0
+	for i < n {
+		let b = name.ByteAt(i)
+		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == b'`' || b == b'|' || b == b'~'
+		if !ok { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` when `value` is safe as an HTTP header value (no CR, LF, NUL, or controls).
+fun WebIsHeaderValue(value: String) -> Bool {
+	var i: I64 = 0
+	for i < value.Len() {
+		let b = value.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b == 0x7fu8 { return false }
+		if b < 0x20u8 && b != b'\t' { return false }
+		i += 1
+	}
+	true
+}
+
+fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
+	for k, v in headers {
+		if WebAsciiEqualFold(k, name) { return .Some(v) }
+	}
+	.None
+}
+
+fun HeaderSetCI(headers: Map[String, String], name: String, value: String) {
+	if headers.Len() == 0 {
+		headers.Set(name, value)
+		return
+	}
+	var hasStale = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) && k != name {
+			hasStale = true
+			break
+		}
+	}
+	if hasStale {
+		let stale: List[String] = []
+		for k, _ in headers {
+			if WebAsciiEqualFold(k, name) && k != name {
+				stale.Push(k)
+			}
+		}
+		for k in stale {
+			_ = headers.Delete(k)
+		}
+	}
+	headers.Set(name, value)
+}
+
+fun HeaderRemoveCI(headers: Map[String, String], name: String) {
+	if headers.Len() == 0 { return }
+	var hasMatch = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			hasMatch = true
+			break
+		}
+	}
+	if !hasMatch { return }
+	let stale: List[String] = []
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			stale.Push(k)
+		}
+	}
+	for k in stale {
+		_ = headers.Delete(k)
+	}
+}
+
+fun WebCopyBytes(src: Slice[U8]) -> List[U8] {
+	let out = List[U8].WithCapacity(src.Len())
+	if src.Len() > 0 {
+		out.AppendSlice(src)
+	}
+	out
+}

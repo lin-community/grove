@@ -236,16 +236,7 @@ fun ImgValidatePngHeader(data: List[U8], lim: limits.Limits) -> Unit ! err.Grove
 }
 
 fun ImgDecodePng(data: List[U8], lim: limits.Limits) -> Image ! err.GroveError {
-	try ImgValidatePngHeader(data, lim)
-	let decoded = match png.Decode(data) {
-		.Ok(img) => img
-		.Err(e) => return .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.decode", e.message))
-	}
-	let rgba = match decoded.ToRGBA() {
-		.Ok(img) => img
-		.Err(e) => return .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.decode", e.message))
-	}
-	ImgFromRgbaWithLimits(rgba.width, rgba.height, rgba.pixels, lim, "img.decode")
+	ImgDecodePngFast(data, lim)
 }
 
 /// Parses JPEG SOF markers to validate frame dimensions before `image.DecodeJpeg` allocates.
@@ -428,19 +419,7 @@ fun ImgToDependencyImage(img: Image) -> image.Image {
 }
 
 fun ImgEncodePng(img: Image) -> List[U8] ! err.GroveError {
-	let pimg = png.Image{
-		width: img.width
-		height: img.height
-		colorType: png.COLOR_RGBA
-		bitDepth: 8 as U8
-		pixels: ImgCopyBytes(img.pixels)
-		palette: []
-		trns: []
-	}
-	match png.Encode(pimg) {
-		.Ok(bytes) => .Ok(bytes)
-		.Err(e) => .Err(err.GroveError.New(ImgMapPngKind(e.kind), "img.encode", e.message))
-	}
+	ImgEncodePngFast(img)
 }
 
 fun ImgEncodeJpegDependency(img: Image, quality: I64) -> List[U8] ! err.GroveError {

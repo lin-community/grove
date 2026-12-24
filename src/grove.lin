@@ -29,8 +29,8 @@
 //! - `import grove.xlsx`
 //! - `import grove.gm`
 
-/// Package version aligned with `lin.toml` (`grove 0.4.1`).
-pub const VERSION: String = "0.4.1"
+/// Package version aligned with `lin.toml` (`grove 0.4.2`).
+pub const VERSION: String = "0.4.2"
 
 pub fun Version() -> String {
 	VERSION

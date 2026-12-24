@@ -83,20 +83,23 @@ fun ResolvePath(rootVal: Value, segs: List[String], path: String, strict: Bool) 
 }
 
 fun EvalPath(ctx: Context, locals: Map[String, Value], root: String, segs: List[String], strict: Bool) -> Value ! err.GroveError {
-	let path = PathDisplay(root, segs)
 	let localOpt = locals.Get(root)
 	match localOpt {
 		.Some(v) => {
+			if segs.Len() == 0 { return .Ok(v) }
+			let path = PathDisplay(root, segs)
 			return ResolvePath(v, segs, path, strict)
 		}
 		.None => {
 			let ctxOpt = ctx.vars.Get(root)
 			match ctxOpt {
 				.Some(v) => {
+					if segs.Len() == 0 { return .Ok(v) }
+					let path = PathDisplay(root, segs)
 					return ResolvePath(v, segs, path, strict)
 				}
 				.None => {
-					if strict { return .Err(TmplUndefinedError(path)) }
+					if strict { return .Err(TmplUndefinedError(PathDisplay(root, segs))) }
 					return .Ok(.Null)
 				}
 			}
@@ -382,6 +385,69 @@ fun AppendOutput(out: StringBuilder, text: String, maxBytes: I64) -> Unit ! err.
 	.Ok(.())
 }
 
+fun ExprUsesVar(expr: ^Expr, name: String) -> Bool {
+	match *expr {
+		.Lit(_) => false
+		.Path(root, _) => root == name
+		.Filter(base, _, args) => {
+			if ExprUsesVar(base, name) { return true }
+			var i: I64 = 0
+			for i < args.Len() {
+				if ExprUsesVar(args[i], name) { return true }
+				i += 1
+			}
+			false
+		}
+		.Binary(_, left, right) => ExprUsesVar(left, name) || ExprUsesVar(right, name)
+		.Unary(_, operand) => ExprUsesVar(operand, name)
+	}
+}
+
+fun NodesUseVar(nodes: List[^Node], name: String) -> Bool {
+	var i: I64 = 0
+	for i < nodes.Len() {
+		match *nodes[i] {
+			.Text(_) => {}
+			.Interp(expr) => if ExprUsesVar(expr, name) { return true }
+			.If(branches, elseBody) => {
+				var bi: I64 = 0
+				for bi < branches.Len() {
+					let br = *branches[bi]
+					if ExprUsesVar(br.cond, name) || NodesUseVar(br.body, name) { return true }
+					bi += 1
+				}
+				if NodesUseVar(elseBody, name) { return true }
+			}
+			.For(_, iterExpr, body, elseBody) => {
+				if ExprUsesVar(iterExpr, name) || NodesUseVar(body, name) || NodesUseVar(elseBody, name) {
+					return true
+				}
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+fun EstimateNodesCapacity(nodes: List[^Node], maxBytes: I64) -> I64 {
+	var est: I64 = 64
+	var i: I64 = 0
+	for i < nodes.Len() {
+		match *nodes[i] {
+			.Text(t) => est += t.Len()
+			.Interp(_) => est += 16
+			.If(_, _) => est += 32
+			.For(_, _, body, _) => est += 128 + body.Len() * 32
+		}
+		i += 1
+	}
+	if maxBytes > 0 && est > maxBytes {
+		maxBytes
+	} else {
+		est
+	}
+}
+
 fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], opts: RenderOptions, maxBytes: I64, out: StringBuilder) -> Unit ! err.GroveError {
 	var i: I64 = 0
 	for i < nodes.Len() {
@@ -431,26 +497,62 @@ fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], op
 					if items.Len() == 0 {
 						try RenderNodes(elseBody, ctx, locals, opts, maxBytes, out)
 					} else {
+						let needLoop = NodesUseVar(body, "loop")
+						let prevItem = locals.Get(varName)
+						let prevLoop = if needLoop { locals.Get("loop") } else { .None }
 						var idx: I64 = 0
 						for idx < items.Len() {
 							let itemVal = *items[idx]
-							let loopObj: Map[String, ^Value] = [:]
-							let vIndex = Value.Int(idx + 1)
-							let vIndex0 = Value.Int(idx)
-							let vFirst = Value.Bool(idx == 0)
-							let vLast = Value.Bool(idx + 1 == items.Len())
-							let vLen = Value.Int(items.Len())
-							loopObj.Set("index", box vIndex)
-							loopObj.Set("index0", box vIndex0)
-							loopObj.Set("first", box vFirst)
-							loopObj.Set("last", box vLast)
-							loopObj.Set("length", box vLen)
-							let loopVal = Value.Obj(loopObj)
-							let child = CopyLocals(locals)
-							child.Set(varName, itemVal)
-							child.Set("loop", loopVal)
-							try RenderNodes(body, ctx, child, opts, maxBytes, out)
+							locals.Set(varName, itemVal)
+							if needLoop {
+								let loopObj: Map[String, ^Value] = [:]
+								let vIndex = Value.Int(idx + 1)
+								let vIndex0 = Value.Int(idx)
+								let vFirst = Value.Bool(idx == 0)
+								let vLast = Value.Bool(idx + 1 == items.Len())
+								let vLen = Value.Int(items.Len())
+								loopObj.Set("index", box vIndex)
+								loopObj.Set("index0", box vIndex0)
+								loopObj.Set("first", box vFirst)
+								loopObj.Set("last", box vLast)
+								loopObj.Set("length", box vLen)
+								locals.Set("loop", Value.Obj(loopObj))
+							}
+							match RenderNodes(body, ctx, locals, opts, maxBytes, out) {
+								.Ok(_) => {}
+								.Err(e) => {
+									match prevItem {
+										.Some(v) => locals.Set(varName, v)
+										.None => {
+											_ = locals.Delete(varName)
+										}
+									}
+									if needLoop {
+										match prevLoop {
+											.Some(v) => locals.Set("loop", v)
+											.None => {
+												_ = locals.Delete("loop")
+											}
+										}
+									}
+									return .Err(e)
+								}
+							}
 							idx += 1
+						}
+						match prevItem {
+							.Some(v) => locals.Set(varName, v)
+							.None => {
+								_ = locals.Delete(varName)
+							}
+						}
+						if needLoop {
+							match prevLoop {
+								.Some(v) => locals.Set("loop", v)
+								.None => {
+									_ = locals.Delete("loop")
+								}
+							}
 						}
 					}
 				}
@@ -462,7 +564,7 @@ fun RenderNodes(nodes: List[^Node], ctx: Context, locals: Map[String, Value], op
 }
 
 fun RenderTemplate(nodes: List[^Node], ctx: Context, opts: RenderOptions, maxBytes: I64) -> String ! err.GroveError {
-	let out = StringBuilder.New()
+	let out = StringBuilder.WithCapacity(EstimateNodesCapacity(nodes, maxBytes))
 	let locals: Map[String, Value] = [:]
 	try RenderNodes(nodes, ctx, locals, opts, maxBytes, out)
 	.Ok(out.Build())

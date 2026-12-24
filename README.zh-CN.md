@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.4.0` — **27 模块 / 精确 20/20 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`。
+> 状态：`0.4.2` — **27 模块 / 精确 20/20 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`img`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`desktop`、`validate`、`regex`、`ws`、`tls`、`decimal`、`xml`、`xlsx`、`gm`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`lin-community/crypto` 与 `lin-community/tls` 已迁至官方 `std.crypto` 与 `std.tls`。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 安装
 
@@ -12,7 +12,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.4.0"
+"lin-community/grove" = ">=0.4.2"
 ```
 
 ## 模块

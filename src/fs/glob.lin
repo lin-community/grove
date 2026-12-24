@@ -104,6 +104,7 @@ fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
 	.Some(tokens)
 }
 
+@NoGC
 fun GlobMatchClass(pat: Slice[U8], start: I64, end: I64, neg: Bool, ch: U8) -> Bool {
 	if ch == b'/' { return false }
 	var matched = false
@@ -140,6 +141,141 @@ fun GlobMatchClass(pat: Slice[U8], start: I64, end: I64, neg: Bool, ch: U8) -> B
 	}
 }
 
+/// Zero-allocation bitmask DP fast path for texts of length `< 63`.
+/// Scans `pBytes` token-by-token without building a token `List`, guaranteeing
+/// O(m * n) polynomial time and zero heap allocations.
+@NoGC
+fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
+	let pLen = pBytes.Len()
+	let n = tBytes.Len()
+	var prev: U64 = 1u64
+	var i: I64 = 0
+	var tokCount: I64 = 0
+	for i < pLen {
+		if tokCount >= GLOB_MAX_TOKENS { return .Some(false) }
+		tokCount += 1
+		let b = pBytes[i]
+		var curr: U64 = 0u64
+		if b == b'*' {
+			if i + 1 < pLen && pBytes[i + 1] == b'*' {
+				for i < pLen && pBytes[i] == b'*' {
+					i += 1
+				}
+				let hasSlash = i < pLen && pBytes[i] == b'/'
+				if hasSlash {
+					i += 1
+					var anyPrev = prev & 1u64 != 0u64
+					if anyPrev {
+						curr = curr | 1u64
+					}
+					var j: I64 = 1
+					for j <= n {
+						let bit = 1u64 << j as U64
+						if prev & bit != 0u64 || tBytes[j - 1] == b'/' && anyPrev {
+							curr = curr | bit
+						}
+						if prev & bit != 0u64 {
+							anyPrev = true
+						}
+						j += 1
+					}
+				} else {
+					if prev != 0u64 {
+						let lowest = prev & 0u64 - prev
+						curr = 0u64 - lowest & (1u64 << (n + 1) as U64) - 1u64
+					}
+				}
+			} else {
+				i += 1
+				var prevHit = prev & 1u64 != 0u64
+				if prevHit {
+					curr = 1u64
+				}
+				var j: I64 = 1
+				for j <= n {
+					let bit = 1u64 << j as U64
+					let inPrev = prev & bit != 0u64
+					if tBytes[j - 1] == b'/' {
+						prevHit = inPrev
+					} else {
+						prevHit = prevHit || inPrev
+					}
+					if prevHit {
+						curr = curr | bit
+					}
+					j += 1
+				}
+			}
+		} else if b == b'?' {
+			var j: I64 = 1
+			for j <= n {
+				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] != b'/' {
+					curr = curr | 1u64 << j as U64
+				}
+				j += 1
+			}
+			i += 1
+		} else if b == b'[' {
+			let start = i + 1
+			if start >= pLen { return .Some(false) }
+			var neg = false
+			var k = start
+			if pBytes[k] == b'!' || pBytes[k] == b'^' {
+				neg = true
+				k += 1
+			}
+			let classStart = k
+			var closed = false
+			var first = true
+			for k < pLen {
+				let c = pBytes[k]
+				if c == b']' && !first {
+					closed = true
+					break
+				}
+				if c == b'\\' && k + 1 < pLen {
+					k += 2
+				} else {
+					k += 1
+				}
+				first = false
+			}
+			if !closed || k == classStart { return .Some(false) }
+			var j: I64 = 1
+			for j <= n {
+				if prev & 1u64 << (j - 1) as U64 != 0u64 && GlobMatchClass(pBytes, classStart, k, neg, tBytes[j - 1]) {
+					curr = curr | 1u64 << j as U64
+				}
+				j += 1
+			}
+			i = k + 1
+		} else if b == b'\\' {
+			if i + 1 >= pLen { return .Some(false) }
+			let lit = pBytes[i + 1]
+			var j: I64 = 1
+			for j <= n {
+				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] == lit {
+					curr = curr | 1u64 << j as U64
+				}
+				j += 1
+			}
+			i += 2
+		} else {
+			var j: I64 = 1
+			for j <= n {
+				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] == b {
+					curr = curr | 1u64 << j as U64
+				}
+				j += 1
+			}
+			i += 1
+		}
+		if curr == 0u64 { return .Some(false) }
+		prev = curr
+	}
+	.Some(prev & 1u64 << n as U64 != 0u64)
+}
+
 /// Matches `text` against glob `pattern` using non-recursive dynamic programming.
 ///
 /// Supports `*` (matches within a path segment, not `/`), `**` (matches across `/`),
@@ -151,6 +287,11 @@ pub fun GlobMatch(pattern: String, text: String) -> Bool {
 	let tBytes = text.Bytes()
 	if pBytes.Len() > GLOB_MAX_PATTERN_BYTES || tBytes.Len() > GLOB_MAX_TEXT_BYTES {
 		return false
+	}
+	if tBytes.Len() < 63 {
+		if let .Some(ok) = GlobMatchBitmask64(pBytes, tBytes) {
+			return ok
+		}
 	}
 	let tokens = match GlobParseTokens(pBytes) {
 		.Some(toks) => toks

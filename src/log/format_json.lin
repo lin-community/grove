@@ -1,0 +1,327 @@
+//! JSON record formatting, raw scalar validation, and UTF-8-safe truncation for `grove.log`.
+
+import grove.datetime
+import std.strings
+
+/// Returns `(start, end)` of `s` with ASCII whitespace trimmed, without allocating.
+@Inline
+fun LoggerTrimRange(s: String) -> struct(I64, I64) {
+	var start: I64 = 0
+	var end: I64 = s.Len()
+	for start < end && s.ByteAt(start).IsAsciiSpace() {
+		start += 1
+	}
+	for end > start && s.ByteAt(end - 1).IsAsciiSpace() {
+		end -= 1
+	}
+	.(start, end)
+}
+
+@Inline
+fun LoggerAsciiLowerByte(b: U8) -> U8 {
+	if b >= b'A' && b <= b'Z' {
+		b + 32u8
+	} else {
+		b
+	}
+}
+
+@Inline
+fun LoggerRangeEqualsAsciiLower(s: String, start: I64, end: I64, lit: String) -> Bool {
+	if end - start != lit.Len() { return false }
+	var i: I64 = 0
+	for i < lit.Len() {
+		if LoggerAsciiLowerByte(s.ByteAt(start + i)) != LoggerAsciiLowerByte(lit.ByteAt(i)) {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Inline
+fun LoggerRangeEqualsExact(s: String, start: I64, end: I64, lit: String) -> Bool {
+	if end - start != lit.Len() { return false }
+	var i: I64 = 0
+	for i < lit.Len() {
+		if s.ByteAt(start + i) != lit.ByteAt(i) { return false }
+		i += 1
+	}
+	true
+}
+
+/// Returns `true` for textual non-finite float tokens that must serialize as JSON `null`.
+@Inline
+fun IsNonFiniteTokenRange(s: String, start: I64, end: I64) -> Bool {
+	if LoggerRangeEqualsAsciiLower(s, start, end, "nan") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "+nan") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "-nan") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "inf") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "+inf") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "-inf") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "infinity") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "+infinity") { return true }
+	if LoggerRangeEqualsAsciiLower(s, start, end, "-infinity") { return true }
+	false
+}
+
+/// Validates a strict JSON number token range (no leading zeros, optional frac/exp).
+@Inline
+fun IsValidJsonNumberRange(s: String, start: I64, end: I64) -> Bool {
+	if start >= end { return false }
+	var i: I64 = start
+	if s.ByteAt(i) == b'-' {
+		i += 1
+		if i >= end { return false }
+	}
+	if s.ByteAt(i) == b'0' {
+		i += 1
+	} else if s.ByteAt(i) >= b'1' && s.ByteAt(i) <= b'9' {
+		i += 1
+		for i < end && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {
+			i += 1
+		}
+	} else {
+		return false
+	}
+	if i < end && s.ByteAt(i) == b'.' {
+		i += 1
+		let fracStart = i
+		for i < end && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {
+			i += 1
+		}
+		if i == fracStart { return false }
+	}
+	if i < end && (s.ByteAt(i) == b'e' || s.ByteAt(i) == b'E') {
+		i += 1
+		if i < end && (s.ByteAt(i) == b'+' || s.ByteAt(i) == b'-') {
+			i += 1
+		}
+		let expStart = i
+		for i < end && s.ByteAt(i) >= b'0' && s.ByteAt(i) <= b'9' {
+			i += 1
+		}
+		if i == expStart { return false }
+	}
+	i == end
+}
+
+/// Returns `true` when a trimmed range is a valid JSON scalar token accepted as raw output.
+@Inline
+fun IsValidJsonRawScalarRange(s: String, start: I64, end: I64) -> Bool {
+	if LoggerRangeEqualsExact(s, start, end, "true") { return true }
+	if LoggerRangeEqualsExact(s, start, end, "false") { return true }
+	if LoggerRangeEqualsExact(s, start, end, "null") { return true }
+	IsValidJsonNumberRange(s, start, end)
+}
+
+/// Appends the JSON representation of a field value, preserving strict JSON validity.
+@Inline
+fun AppendJsonFieldValue(sb: StringBuilder, value: String, isRawJson: Bool) {
+	if !isRawJson {
+		AppendJsonString(sb, value)
+		return
+	}
+	let len = value.Len()
+	var start: I64 = 0
+	var end: I64 = len
+	if len > 0 && (value.ByteAt(0).IsAsciiSpace() || value.ByteAt(len - 1).IsAsciiSpace()) {
+		let range = LoggerTrimRange(value)
+		start = range.0
+		end = range.1
+	}
+	if start == 0 && end == len {
+		if value == "true" || value == "false" || value == "null" {
+			sb.Append(value)
+			return
+		}
+		if value == "NaN" || value == "+Inf" || value == "-Inf" {
+			sb.Append("null")
+			return
+		}
+	}
+	if start < end {
+		let b0 = value.ByteAt(start)
+		if b0 >= b'0' && b0 <= b'9' || b0 == b'-' {
+			if IsValidJsonNumberRange(value, start, end) {
+				if start == 0 && end == len {
+					sb.Append(value)
+				} else {
+					sb.Append(value.Slice(start, end))
+				}
+				return
+			}
+		}
+	}
+	if IsNonFiniteTokenRange(value, start, end) {
+		sb.Append("null")
+		return
+	}
+	// Untrusted or malformed raw tokens never break the NDJSON stream.
+	AppendJsonString(sb, value)
+}
+
+/// Appends a JSON-quoted RFC 3339 timestamp directly into `sb` without intermediate strings.
+fun AppendJsonTimestamp(sb: StringBuilder, dt: datetime.DateTime) {
+	let offSec = dt.Offset().seconds as I64
+	let localSec = dt.UnixSeconds() + offSec
+	let days = LoggerFloorDiv(localSec, 86400)
+	let sod = localSec - days * 86400
+	let date = LoggerCivilFromDays(days)
+	sb.AppendByte(b'"')
+	Append4Digits(sb, date.year)
+	sb.AppendByte(b'-')
+	Append2Digits(sb, date.month)
+	sb.AppendByte(b'-')
+	Append2Digits(sb, date.day)
+	sb.AppendByte(b'T')
+	Append2Digits(sb, sod / 3600)
+	sb.AppendByte(b':')
+	Append2Digits(sb, sod % 3600 / 60)
+	sb.AppendByte(b':')
+	Append2Digits(sb, sod % 60)
+	let nanos = dt.Nanosecond() as I64
+	if nanos != 0 {
+		var digits: I64 = 9
+		var temp = nanos
+		for temp % 10 == 0 && digits > 1 {
+			temp /= 10
+			digits -= 1
+		}
+		sb.AppendByte(b'.')
+		var p: I64 = 100_000_000
+		var i: I64 = 0
+		for i < digits {
+			let d = nanos / p % 10
+			sb.AppendByte(DigitByte(d))
+			p /= 10
+			i += 1
+		}
+	}
+	if offSec == 0 {
+		sb.AppendByte(b'Z')
+	} else {
+		let abs = if offSec < 0 { -offSec } else { offSec }
+		if offSec < 0 {
+			sb.AppendByte(b'-')
+		} else {
+			sb.AppendByte(b'+')
+		}
+		Append2Digits(sb, abs / 3600)
+		sb.AppendByte(b':')
+		Append2Digits(sb, abs % 3600 / 60)
+	}
+	sb.AppendByte(b'"')
+}
+
+fun AppendJsonFieldsDedup(sb: StringBuilder, base: List[Field], extra: Slice[Field]) {
+	let total = base.Len() + extra.Len()
+	var i: I64 = 0
+	for i < total {
+		let field = LoggerFieldAt(base, extra, i)
+		if !LoggerHasEarlierSameKey(base, extra, i, field.key) {
+			let key = NormalizeLoggerKey(field.key)
+			let last = LoggerLastSameKeyIndex(base, extra, total, i, field.key)
+			let valueField = LoggerFieldAt(base, extra, last)
+			sb.AppendByte(b',')
+			AppendJsonString(sb, key)
+			sb.AppendByte(b':')
+			AppendJsonFieldValue(sb, valueField.value, valueField.isRawJson)
+		}
+		i += 1
+	}
+}
+
+/// Fast path for a logger with no derived context fields.
+fun FormatJsonDirect(dt: datetime.DateTime, level: Level, msg: String, extra: Slice[Field]) -> String {
+	let sb = StringBuilder.WithCapacity(192)
+	sb.Append("{\"time\":")
+	AppendJsonTimestamp(sb, dt)
+	sb.Append(",\"level\":")
+	AppendJsonLevel(sb, level)
+	sb.Append(",\"msg\":")
+	AppendJsonString(sb, msg)
+	if !SliceFieldsHaveCollision(extra) {
+		let total = extra.Len()
+		var i: I64 = 0
+		for i < total {
+			let key = NormalizeLoggerKey(extra[i].key)
+			sb.AppendByte(b',')
+			AppendJsonString(sb, key)
+			sb.AppendByte(b':')
+			AppendJsonFieldValue(sb, extra[i].value, extra[i].isRawJson)
+			i += 1
+		}
+	} else {
+		let empty: List[Field] = []
+		AppendJsonFieldsDedup(sb, empty, extra)
+	}
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Renders one strict single-line NDJSON record (including trailing newline).
+fun FormatJsonRecord(dt: datetime.DateTime, level: Level, msg: String, base: List[Field], extra: Slice[Field]) -> String {
+	if base.Len() == 0 { return FormatJsonDirect(dt, level, msg, extra) }
+	let sb = StringBuilder.WithCapacity(192)
+	sb.Append("{\"time\":")
+	AppendJsonTimestamp(sb, dt)
+	sb.Append(",\"level\":")
+	AppendJsonLevel(sb, level)
+	sb.Append(",\"msg\":")
+	AppendJsonString(sb, msg)
+	AppendJsonFieldsDedup(sb, base, extra)
+	sb.Append("}\n")
+	sb.Build()
+}
+
+/// Returns `true` for UTF-8 continuation bytes (`0x80..0xBF`).
+fun IsUtf8Continuation(b: U8) -> Bool {
+	b >= 0x80u8 && b <= 0xBFu8
+}
+
+/// Enforces `maxBytes` on a rendered record (including its trailing newline).
+///
+/// The truncated record ends with `\n`. When `maxBytes` can fit the marker, the result is
+/// `<<UTF-8-safe prefix>>...(truncated)\n` (plus an ANSI reset for colored Pretty records);
+/// caps too small for the marker emit a clipped marker prefix instead. The result length is
+/// always `<= maxBytes`.
+fun CapRecord(full: String, maxBytes: I64, colorEnabled: Bool) -> String {
+	if full.Len() <= maxBytes { return full }
+	if maxBytes <= 1 { return "\n" }
+	let contentBudget = maxBytes - 1
+	let markerLen = TRUNCATION_MARKER.Len()
+	let resetLen = ANSI_RESET.Len()
+	let useReset = colorEnabled && contentBudget >= markerLen + resetLen
+	let reserve = if useReset { markerLen + resetLen } else { markerLen }
+	let capHint = if maxBytes > 65_536 { 65_536 } else { maxBytes }
+	let sb = StringBuilder.WithCapacity(capHint)
+	if contentBudget < reserve {
+		let markerBudget = if contentBudget < markerLen { contentBudget } else { markerLen }
+		var i: I64 = 0
+		for i < markerBudget {
+			sb.AppendByte(TRUNCATION_MARKER.ByteAt(i))
+			i += 1
+		}
+		sb.AppendByte(b'\n')
+		return sb.Build()
+	}
+	let prefixBudget = contentBudget - reserve
+	let contentLen = if full.Len() > 0 { full.Len() - 1 } else { 0 }
+	var cut = prefixBudget
+	if cut > contentLen {
+		cut = contentLen
+	}
+	for cut > 0 && cut < contentLen && IsUtf8Continuation(full.ByteAt(cut)) {
+		cut -= 1
+	}
+	if cut > 0 {
+		sb.Append(full.Slice(0, cut))
+	}
+	if useReset {
+		sb.Append(ANSI_RESET)
+	}
+	sb.Append(TRUNCATION_MARKER)
+	sb.AppendByte(b'\n')
+	sb.Build()
+}

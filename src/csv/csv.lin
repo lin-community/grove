@@ -45,70 +45,108 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 	if n >= 3 && bs[0] == 0xEFu8 && bs[1] == 0xBBu8 && bs[2] == 0xBFu8 {
 		i = 3
 	}
-	let rows: List[List[String]] = []
+	let rowsCap = if n / 32 < opts.maxRows {
+		if n / 32 > 16 {
+			n / 32
+		} else {
+			16
+		}
+	} else {
+		16
+	}
+	let rows = List[List[String]].WithCapacity(rowsCap)
 	if i >= n { return .Ok(rows) }
 
 	let delim = opts.delimiter
-	var row: List[String] = []
-	var field = StringBuilder.New()
-	var inQuotes = false
-	var fieldStarted = false
-	var fieldClosed = false
-	var fieldBytes: I64 = 0
+	var expectedCols: I64 = 4
+	var row = List[String].WithCapacity(expectedCols)
 
 	for i < n {
 		let b = bs[i]
-		if inQuotes {
-			if b == b'"' {
-				if i + 1 < n && bs[i + 1] == b'"' {
+		if b == b'"' {
+			// Quoted field: slice directly when no `""` escape is present.
+			i += 1
+			let contentStart = i
+			var hasEscape = false
+			var closed = false
+			var fieldBytes: I64 = 0
+			for i < n {
+				let qb = bs[i]
+				if qb == b'"' {
+					if i + 1 < n && bs[i + 1] == b'"' {
+						fieldBytes += 1
+						if fieldBytes > opts.maxFieldBytes {
+							return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+						}
+						hasEscape = true
+						i += 2
+					} else {
+						closed = true
+						break
+					}
+				} else {
 					fieldBytes += 1
 					if fieldBytes > opts.maxFieldBytes {
 						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
 					}
-					field.AppendByte(b'"')
-					i += 2
-				} else {
-					inQuotes = false
-					fieldClosed = true
 					i += 1
 				}
-			} else {
-				fieldBytes += 1
-				if fieldBytes > opts.maxFieldBytes {
-					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
-				}
-				field.AppendByte(b)
-				i += 1
 			}
-			continue
-		}
-
-		if fieldClosed {
-			if b == delim {
-				if row.Len() >= opts.maxCols {
-					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+			if !closed {
+				return .Err(err.GroveError.New(.Parse, "csv.parse", "unterminated quoted field"))
+			}
+			let closePos = i
+			i += 1
+			let val: String = if !hasEscape {
+				input.Slice(contentStart, closePos)
+			} else {
+				let field = StringBuilder.WithCapacity(fieldBytes)
+				var j = contentStart
+				for j < closePos {
+					let qb = bs[j]
+					if qb == b'"' && j + 1 < closePos && bs[j + 1] == b'"' {
+						field.AppendByte(b'"')
+						j += 2
+					} else {
+						field.AppendByte(qb)
+						j += 1
+					}
 				}
-				row.Push(field.Build())
-				field = StringBuilder.New()
-				fieldBytes = 0
-				fieldStarted = false
-				fieldClosed = false
-				i += 1
-			} else if b == b'\r' || b == b'\n' {
-				if row.Len() >= opts.maxCols {
-					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
-				}
+				field.Build()
+			}
+			if row.Len() >= opts.maxCols {
+				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+			}
+			row.Push(val)
+			if i >= n {
 				if rows.Len() >= opts.maxRows {
 					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
 				}
-				row.Push(field.Build())
 				rows.Push(row)
-				row = []
-				field = StringBuilder.New()
-				fieldBytes = 0
-				fieldStarted = false
-				fieldClosed = false
-				if b == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
+				break
+			}
+			let next = bs[i]
+			if next == delim {
+				i += 1
+				if i >= n {
+					if row.Len() >= opts.maxCols {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+					}
+					if rows.Len() >= opts.maxRows {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+					}
+					row.Push("")
+					rows.Push(row)
+					break
+				}
+			} else if next == b'\r' || next == b'\n' {
+				if rows.Len() >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				expectedCols = row.Len()
+				rows.Push(row)
+				row = List[String].WithCapacity(expectedCols)
+				if next == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
 					i += 2
 				} else {
 					i += 1
@@ -116,66 +154,59 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 			} else {
 				return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected character after closing quote"))
 			}
-			continue
-		}
-
-		if b == b'"' {
-			if fieldStarted {
-				return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
-			}
-			inQuotes = true
-			fieldStarted = true
-			i += 1
-		} else if b == delim {
-			if row.Len() >= opts.maxCols {
-				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
-			}
-			row.Push(field.Build())
-			field = StringBuilder.New()
-			fieldBytes = 0
-			fieldStarted = false
-			i += 1
-		} else if b == b'\r' || b == b'\n' {
-			if row.Len() >= opts.maxCols {
-				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
-			}
-			if rows.Len() >= opts.maxRows {
-				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
-			}
-			row.Push(field.Build())
-			rows.Push(row)
-			row = []
-			field = StringBuilder.New()
-			fieldBytes = 0
-			fieldStarted = false
-			if b == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
-				i += 2
-			} else {
+		} else {
+			// Unquoted field: scan straight to delimiter, newline, or illegal quote.
+			let start = i
+			for i < n {
+				let ub = bs[i]
+				if ub == delim || ub == b'\r' || ub == b'\n' { break }
+				if ub == b'"' {
+					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
+				}
+				if i - start >= opts.maxFieldBytes {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+				}
 				i += 1
 			}
-		} else {
-			fieldBytes += 1
-			if fieldBytes > opts.maxFieldBytes {
-				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
+			if row.Len() >= opts.maxCols {
+				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
 			}
-			field.AppendByte(b)
-			fieldStarted = true
-			i += 1
+			row.Push(input.Slice(start, i))
+			if i >= n {
+				if rows.Len() >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				rows.Push(row)
+				break
+			}
+			let next = bs[i]
+			if next == delim {
+				i += 1
+				if i >= n {
+					if row.Len() >= opts.maxCols {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
+					}
+					if rows.Len() >= opts.maxRows {
+						return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+					}
+					row.Push("")
+					rows.Push(row)
+					break
+				}
+			} else {
+				if rows.Len() >= opts.maxRows {
+					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
+				}
+				expectedCols = row.Len()
+				rows.Push(row)
+				row = List[String].WithCapacity(expectedCols)
+				if next == b'\r' && i + 1 < n && bs[i + 1] == b'\n' {
+					i += 2
+				} else {
+					i += 1
+				}
+			}
 		}
-	}
-
-	if inQuotes {
-		return .Err(err.GroveError.New(.Parse, "csv.parse", "unterminated quoted field"))
-	}
-	if fieldStarted || fieldClosed || row.Len() > 0 {
-		if row.Len() >= opts.maxCols {
-			return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
-		}
-		if rows.Len() >= opts.maxRows {
-			return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "row count exceeds maxRows"))
-		}
-		row.Push(field.Build())
-		rows.Push(row)
 	}
 	.Ok(rows)
 }

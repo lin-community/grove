@@ -42,3 +42,22 @@ fun TestWebWsSseAndTlsConfigRegistration(t: ^testing.Test) {
 	t.Equal(resp.status, 200)
 	t.Equal(resp.Text(), "ok")
 }
+
+@Test
+fun TestRequestWithTextBody(t: ^testing.Test) {
+	var app = App.New()
+	app.Post("/echo", (ctx: ^Context) => {
+		let text = try ctx.BodyText()
+		ctx.Text(200, text)
+		.Ok(.())
+	})
+	let req = TestRequest{ method: "POST"; path: "/echo" }.WithTextBody("hello grove 0.4.2")
+	let resp = app.Dispatch(req)
+	t.Equal(resp.status, 200)
+	t.Equal(resp.Text(), "hello grove 0.4.2")
+
+	// Empty text body produces empty byte list without panicking.
+	let emptyResp = app.Dispatch(TestRequest{ method: "POST"; path: "/echo" }.WithTextBody(""))
+	t.Equal(emptyResp.status, 200)
+	t.Equal(emptyResp.Text(), "")
+}
