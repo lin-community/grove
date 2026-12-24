@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.6.0` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.6.1` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -383,7 +383,7 @@ lin bench ./src/... --time 200ms --samples 5
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
-全部 **26 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`、`lin test --no-cache -v`、并发/IO 模块 `--race` 以及 `lin-audit@0.3.1` 零债核验（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。示例（`01`–`07`）在 `--deny-warnings` 下全部通过类型检查。
+全部 **26 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`、`lin test --no-cache -v`、并发/IO 模块 `--race` 以及 `lin-audit@0.3.2` 零债核验（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。示例（`01`–`07`）在 `--deny-warnings` 下全部通过类型检查。
 
 ## 性能基线
 

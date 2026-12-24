@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.6.0` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.6.1` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.6.1` adds multiplexed SSE per `windowId` with exponential backoff (`200ms → 5000ms`). Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Migration (`0.4.x` → `0.5.0`)
 
@@ -383,7 +383,7 @@ lin bench ./src/... --time 200ms --samples 5
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
-All **26 modules** pass `lin fmt --check`, `lin check --deny-warnings`, `lin test --no-cache -v`, `--race` (on concurrent/IO modules), and `lin-audit@0.3.1` with zero debt (`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`). Examples (`01`–`07`) type-check cleanly under `--deny-warnings`.
+All **26 modules** pass `lin fmt --check`, `lin check --deny-warnings`, `lin test --no-cache -v`, `--race` (on concurrent/IO modules), and `lin-audit@0.3.2` with zero debt (`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`). Examples (`01`–`07`) type-check cleanly under `--deny-warnings`.
 
 ## Performance Baselines
 
