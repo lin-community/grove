@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.5.0` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. In `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron` (`lin-community/cron`) and `grove.schema` (`lin-community/json-schema`), zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), zero-dep `FindFreePort`/`WaitPortReady` (`grove.testing`), and `grove.ws` timeout/header fixes + pre-encoded broadcast APIs were added. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.6.0` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Migration (`0.4.x` → `0.5.0`)
 
@@ -23,7 +23,7 @@ Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-L
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.5.0"
+"lin-community/grove" = ">=0.6.0"
 ```
 
 ## Modules
@@ -354,8 +354,8 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 
 ## Known Limitations
 
-- **HTTP/1.1 scope only.** No HTTP/2, HTTP/3, proxy support, chunked request uploads, or persistent/on-disk cookies. Cookies are opt-in in-memory (`ClientOptions.enableCookies`). Redirects are capped by `maxRedirects`; cross-origin redirects drop `Authorization` and `Cookie`. The Keep-Alive pool reuses only known-framing HTTP/1.1 responses, never `close-delimited` or `Connection: close` connections, and never replays non-idempotent methods. JSON decoding is strict `std.json` (duplicate keys, trailing commas, raw control bytes, and trailing garbage rejected); `grove.http` has no YAML dependency.
-- **`grove.web` scope.** No ORM, session store, OpenAPI generation, HTTP/2, WebSocket, or ACME; responses are fully buffered in memory and capped by `maxBodyBytes` (default 10 MiB → `413`). `SseResponse` emits batch SSE frames (for long-lived streaming, use `std.http.OpenStream` / `TlsStream` + `io.BufReader`). `Static`, `StaticSpa`, and `SendFile` support weak `ETag`/`If-None-Match` (`304`) and single-byte `Range` (`206`/`416`), while multi-range `multipart/byteranges` falls back to `200 OK` per RFC 9110 §14.2. Because `std.http.Response.headers` in Lin `0.20.2` is a single-valued `Map[String, String]` (and rejects CR/LF), the real `std.http.Server` wire path emits only the last `Set-Cookie` header when `SetCookie` is called multiple times (never comma-joined or CRLF-smuggled); `App.Dispatch` preserves every `Set-Cookie` value in `TestResponse.cookies`. Static serving and `StaticSpa` never list directories and reject traversal, encoded traversal, backslashes, NUL/control bytes, drive colons, and symbolic links (including symlinked roots). CORS rejects `allowCredentials=true` combined with `"*"`. Internal errors and panics are hidden unless `exposeInternalErrors=true`. `RunningServer.Close()` closes the official `std.http.Server` handle and joins the accept loop.
+- **HTTP/1.1 scope only.** No HTTP/2, HTTP/3, chunked request uploads, or persistent/on-disk cookies (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` and HTTPS `CONNECT` tunneling are supported via `ClientOptions.proxyUrl`/`useEnvProxy`). Cookies are opt-in in-memory (`ClientOptions.enableCookies`). Redirects are capped by `maxRedirects`; cross-origin redirects drop `Authorization` and `Cookie`. The Keep-Alive pool reuses only known-framing HTTP/1.1 responses, never `close-delimited` or `Connection: close` connections, and never replays non-idempotent methods. JSON decoding is strict `std.json` (duplicate keys, trailing commas, raw control bytes, and trailing garbage rejected); `grove.http` has no YAML dependency.
+- **`grove.web` scope.** No ORM, session store, OpenAPI generation, HTTP/2, or ACME (WebSocket upgrade is provided via `grove.ws` + `ctx.Hijack()`); responses are fully buffered in memory and capped by `maxBodyBytes` (default 10 MiB → `413`). `SseResponse` emits batch SSE frames (for long-lived streaming, use `std.http.OpenStream` / `TlsStream` + `io.BufReader`). `Static`, `StaticSpa`, and `SendFile` support weak `ETag`/`If-None-Match` (`304`) and single-byte `Range` (`206`/`416`), while multi-range `multipart/byteranges` falls back to `200 OK` per RFC 9110 §14.2. Because `std.http.Response.headers` is a single-valued `Map[String, String]` (and rejects CR/LF), the real `std.http.Server` wire path emits only the last `Set-Cookie` header when `SetCookie` is called multiple times (never comma-joined or CRLF-smuggled); `App.Dispatch` preserves every `Set-Cookie` value in `TestResponse.cookies`. Static serving and `StaticSpa` never list directories and reject traversal, encoded traversal, backslashes, NUL/control bytes, drive colons, and symbolic links (including symlinked roots). CORS rejects `allowCredentials=true` combined with `"*"`. Internal errors and panics are hidden unless `exposeInternalErrors=true`. `RunningServer.Close()` closes the official `std.http.Server` handle and joins the accept loop.
 - **`grove.log` scope.** Zero external dependencies; `Pretty` and strict single-line `Json` (NDJSON) only. `Field` is a flat key/value record (raw JSON scalars for `Int`/`Float`/`Bool`), not nested structured values. `maxRecordBytes` (default 64 KiB, must be `> 0`) truncates on a UTF-8 boundary with `...(truncated)`; write failures are ignored because the logging API is non-fallible. Global helpers are gated by `HAS_PROCESS && HAS_THREADS`; use `Logger.NewWithWriter` on restricted targets. `RotatingFileWriter` boxes mutable state in `^RotatingState` with a `Channel[Bool]` write lock and calls `Sync()` → `Close()` → `fs.Rename` on rotation; note **C17 (`#ISSUE-065`)**: on Linux `0.20.2`, `std.fs.File.Sync()` only calls `fflush` (no FFI `fsync`), so power-loss durability is not guaranteed on Linux. No sampling or async sink.
 - **HTML parser is tolerant, not a full HTML5 tree builder.** It handles comments, doctype, void/raw-text tags (`script`/`style`), RCDATA `<title>`/`<textarea>` (entities decoded, internal markup kept as text, no child elements), attributes, and common entities (`amp`, `lt`, `gt`, `quot`, `apos`, `nbsp`, plus numeric references); it does not implement implicit tag insertion, foster parenting, or the adoption agency algorithm.
 - **`grove.datetime` uses fixed offsets only.** Supported range is `0001-01-01` through `9999-12-31`; there is no IANA timezone database or DST handling. `Offset` is a fixed `-86400..+86400` seconds value.
@@ -365,12 +365,12 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 - **`grove.testing` diagnostics.** `Eq` requires `T: Eq` (Lin primitives lack `ToString` trait impls, see `LIN_ISSUES.md#ISSUE-042`); use `EqFormatted` with a custom formatter for structs, while primitive values are formatted via dynamic downcasts. `LoopbackServer` is gated by `HAS_NET && HAS_THREADS` and serves `MockRequest`/`MockResponse` over `127.0.0.1:0`.
 - **`grove.crypto` scope.** Ed25519 only; AEAD requires 32-byte keys and uses fresh random nonces (24-byte for XChaCha20-Poly1305, 12-byte for AES-256-GCM). Decryption failures intentionally return a uniform `.InvalidInput` message; PBKDF2 rejects fewer than 10,000 iterations. `HexDecode` is strict (even length, hex digits only, no whitespace trimming).
 - **Lin test discovery.** `lin test --no-cache .` does not recursively discover tests in submodule directories; run checks/tests per `src/<mod>`. `lin bench .` similarly reports zero benchmarks in this package layout — invoke `lin bench src/<mod>`.
-- **Target baseline.** This release targets Lin `>=0.20.0` (verified on official `0.20.2`); no Lin `0.21`-dev-only APIs are used.
+- **Target baseline.** This release targets Lin `>=0.21.0` (verified on official `0.21.0`).
 
 ## Development Gates
 
 ```bash
-lin --version   # verified on official 0.20.2
+lin --version   # verified on official 0.21.0
 lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
@@ -379,79 +379,57 @@ for m in err limits http config cli datetime html tmpl testing crypto archive lo
   lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
 done
 for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
-for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
+lin bench ./src/... --time 200ms --samples 5
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
-Current suite expectations (Lin 0.20.2, 2026-12-23): **217 tests** across 14 modules — `err` 4, `limits` 7, `http` 27, `config` 16, `cli` 23, `img` 26, `datetime` 14, `html` 11, `tmpl` 17, `testing` 11, `crypto` 12, `archive` 13, `log` 8, `web` 28. Race gate covers **8 modules** (**148 tests**): `http` 27, `img` 26, `crypto` 12, `testing` 11, `archive` 13, `cli` 23, `log` 8, `web` 28. Seven examples (`01`–`07`) type-check under `--deny-warnings`.
+All **26 modules** pass `lin fmt --check`, `lin check --deny-warnings`, `lin test --no-cache -v`, `--race` (on concurrent/IO modules), and `lin-audit@0.3.1` with zero debt (`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`). Examples (`01`–`07`) type-check cleanly under `--deny-warnings`.
 
 ## Performance Baselines
 
-Measured on 2026-12-23 with isolated official **Lin 0.20.2** (`aarch64-macos`), `--samples 5`, `--time 200ms`, per module (`lin bench src/<mod>`). Ranges below combine the C-0/C-1/C-2 verification runs; those runs overlapped with other concurrent workspace jobs, so wall times (especially memory-bandwidth-heavy `img` and TLS handshakes) vary noticeably with host load. Re-run the same command on a quiet target host to refresh baselines; treat alloc metrics as the stable regression signal.
+Measured on 2026-12-24 with isolated official **Lin 0.21.0** (`aarch64-macos`, Apple M6, quiet solo run) on `grove@0.6.0` (`f9b4ffb`), `--samples 5`, `--time 200ms` via `lin bench ./src/... --time 200ms --samples 5` (all **39** `@Bench` entries, unfiltered; compared against `Lin 0.20.2` baseline where matched):
 
-```bash
-for m in img html tmpl crypto archive cli log http web; do
-  lin bench src/$m --time 200ms --samples 5
-done
-```
-
-| Benchmark | Module | Median | B/op | allocs/op | Notes |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| `BenchLogDisabledLevelFastPath` | `log` | 27.6–31.4 ns | 0 B | 0 | disabled level short-circuit (<50 ns target) |
-| `BenchLogPrettyStructured` | `log` | 5.3 us | 223–225 B | 2 | Pretty, color on, 5 fields |
-| `BenchLogJsonStructured` | `log` | 4.3–5.1 us | 224 B | 2 | NDJSON, prebuilt fields (borderline <5 us target) |
-| `BenchLogJsonStructuredWithFieldBuild` | `log` | 5.7 us | 304 B | 5 | NDJSON including per-call field constructors |
-| `BenchHttpKeepAliveReuseGet` | `http` | 216–249 us | 40.4 KB | 244 | loopback HTTP GET, reused connection |
-| `BenchHttpNewConnectionGet` | `http` | 270–319 us | 40.6 KB | 240 | fresh connection per request |
-| `BenchHttpsKeepAliveReuseGet` | `http` | 0.48–0.66 ms | 46.5 KB | 403 | loopback TLS 1.3 GET, reused connection |
-| `BenchHttpsNewConnectionGet` | `http` | 16.7–22.5 ms | 1.1 MB | ~5300 | fresh TLS handshake per request (~30× slower) |
-| `BenchCanvas200Shapes512` | `img` | 8.6–10.2 ms | 0 B | 0 | in-place Canvas batch drawing (zero-copy hot path) |
-| `BenchFillLinearGradient512` | `img` | 10.7–22.2 ms | 0 B | 0 | host-load sensitive, still zero-alloc |
-| `BenchDrawAsciiText512` | `img` | 1.9–3.4 ms | 0 B | 0 | two ASCII lines (scale 2/3) + fill |
-| `BenchDrawTextTrueType512` | `img` | 10.5–12.4 ms | 361.2 KB | 2548–2565 | two smooth-AA TrueType lines |
-| `BenchResizeBilinear256To128` | `img` | 2.1–2.3 ms | 67.2 KB | 8 | bilinear resize |
-| `BenchPngRoundTrip256` | `img` | 107–160 ms | 15.5 MB | 13344 | encode + decode round-trip |
-| `BenchHtmlParseDocument` | `html` | 632–719 us | — | 891 | document parse (B/op not recorded in C-1 run) |
-| `BenchHtmlSelectDescendant` | `html` | 495 us | — | — | descendant selector |
-| `BenchTmplRenderList100` | `tmpl` | 877–879 us | 168.4 KB | 1916 | list render |
-| `BenchSha256_64KiB` | `crypto` | 4.4–4.5 ms | 0 B | 0 | see dependency-publication caveat below |
-| `BenchXChaCha20EncryptDecrypt_4KiB` | `crypto` | 1.1 ms | 106.5 KB | 168 | encrypt + decrypt |
-| `BenchZipRoundTrip` | `archive` | 10.3–11.6 ms | — | 384 | built-in ZIP + published `gzip` (see caveat) |
-| `BenchTarGzRoundTrip` | `archive` | 4.4 ms | — | — | tar + gzip round-trip |
-| `BenchCliParseAndRenderPanelTable` | `cli` | 8.6–9.1 us | 1.9 KB | 17–18 | parse + Panel/Table render |
-| `BenchWebDispatchJsonRoute` | `web` | 14.0 us | 2.3 KB | 20 | zero-port `App.Dispatch` JSON route |
-| `BenchWebDispatchParamRoute` | `web` | 14.3 us | 2.7 KB | 23 | `:id` + query param route |
-| `BenchWebMiddlewareChain` | `web` | 27.2 us | 3.2 KB | 35 | RequestId + SecurityHeaders + AccessLog (NDJSON) |
-| `BenchWebStaticFileServe` | `web` | 54.1 us | 68.9 KB | 37 | 512-byte file, `Lstat` walk + bounded read (9.0 MB/s) |
-| `BenchWebDispatchNotFound` | `web` | 11.8 us | 2.2 KB | 19 | synthesized JSON 404 |
-| `BenchParseMultipart64KB` | `web` | 809.8 us | 65.8 KB | 25 | 64 KiB multipart parse (77.5 MB/s) |
-| `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 SSE events format + `http.ParseSseStream` |
-| `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | locked write + `Sync()` + 64 KiB C13 rotation |
-| `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB streaming SHA-256 (O(1) 32 KiB buffer) |
-
-### `0.3.2` Ergonomics & Perf Before vs After (same-host Lin 0.20.2, `aarch64-macos`, `--samples 5 --time 200ms`)
-
-| Benchmark | Module | Before (Median / B/op / allocs) | After (Median / B/op / allocs) | Delta |
-| :--- | :--- | ---: | ---: | :--- |
-| `BenchWebStaticFileServe` | `web` | 187.1 us / 70.3 KB / 51 | **84.3 us / 6.0 KB / 43** | **2.2× faster, 11.7× less B/op** (`ReadFileBounded` + zero-split path check) |
-| `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **5.7× faster, 3.9× less B/op, 9.2× fewer allocs** (`AppendSseEvent` + byte-cursor `ParseSseStream`) |
-| `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **1.85× faster (-46%), 78 fewer allocs** (call-local `Map[U32, CachedGlyph]`, pixel-exact) |
-| `BenchWebRangeAndEtag304` | `web` | — (new in 0.3.2) | **271.2 us / 18.5 KB / 102** | 4 KiB static `304 Not Modified` + `206 Partial Content` round-trip |
-
-### `0.3.3` New Submodule Benchmarks (Lin 0.20.2, `aarch64-macos`, `--samples 5 --time 200ms`)
-
-| Benchmark | Module | Median | B/op | allocs/op | Notes |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| `BenchFsGlobMatch1k` | `fs` | 11.3 ms | 804.6 KB | 7500 | 1,000 non-recursive DP glob matches |
-| `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG monotonic RFC 9562 UUIDv7 |
-| `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 quoted RFC 4180 rows (4.1 MB/s) |
-| `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | Monotonic `TtlCache.Get` hit |
-| `BenchWebViewInvokeDispatch` | `webview` | 2.4 us | **0 B** | **0** | Constant-time token + Host/Origin + P8 fast path |
-| `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 sanitize + snake/camel conversions |
-
-The zero-copy `Canvas`, gradient, and ASCII-text benchmarks report **0 B/op and 0 allocs/op**, confirming in-place drawing reuses the single pixel buffer.
-
-**Dependency-publication caveat:** `BenchSha256_64KiB` (4.4–4.5 ms) and `BenchZipRoundTrip` (10.3–11.6 ms) are slower than the 0.2.1 baselines (1.9 ms and 1.8 ms) because the published `crypto 0.1.7` wraps `hmac` and the built-in ZIP codec now uses published `gzip 0.2.3`; the Stage 0 dependency performance commits were not yet published to the registry at measurement time. `TarGzRoundTrip` is ~4.4 ms vs the 4.3 ms 0.2.1 baseline. These are dependency-publication timing effects, not Grove logic regressions.
+| Benchmark | `0.20.2` Median | `0.21.0` Median | +/- | Throughput | `0.21.0` B/op | allocs/op | Speedup |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `src.archive.BenchZipRoundTrip` | 10.76 ms | 722.5 us | 2.0% | 21.6 MB/s | 455.0 KB | 151.94 | 14.89× |
+| `src.archive.BenchTarGzRoundTrip` | 1.50 ms | 447.0 us | 0.8% | 35.0 MB/s | 695.3 KB | 103 | 3.36× |
+| `src.archive.BenchZipPack` | 6.10 ms | 592.1 us | 1.2% | 26.4 MB/s | 407.5 KB | 96 | 10.30× |
+| `src.archive.BenchZipUnpack` | 4.55 ms | 132.1 us | 1.4% | 118.3 MB/s | 47.6 KB | 56.06 | 34.45× |
+| `src.cli.BenchCliParseAndRenderPanelTable` | 13.48 us | 7.85 us | 2.2% | 2.4 MB/s | 1.9 KB | 17.01 | 1.72× |
+| `src.crypto.BenchSha256_64KiB` | 3.41 ms | 223.2 us | 3.4% | 280.1 MB/s | 68 B | 1.41 | 15.28× |
+| `src.crypto.BenchXChaCha20EncryptDecrypt_4KiB` | 852.3 us | 257.0 us | 8.8% | 15.2 MB/s | 12.3 KB | 7.96 | 3.32× |
+| `src.crypto.BenchSha256File1MB` | 163.0 ms | 3.02 ms | 2.1% | 331.3 MB/s | 32.1 KB | 3 | 54.00× |
+| `src.csv.BenchCsvParse1kRows` | 7.83 ms | 997.9 us | 1.2% | 36.1 MB/s | 119.0 KB | 2008.89 | 7.85× |
+| `src.csv.BenchCsvParseEach1kRows` | - | 204.2 us | 1.0% | 176.5 MB/s | 271 B | 6.06 | new |
+| `src.fs.BenchFsGlobMatch1k` | 11.24 ms | 276.8 us | 1.2% | - | 0 B | 0 | 40.60× |
+| `src.html.BenchHtmlParseDocument` | 1.02 ms | 474.0 us | 1.9% | 8.4 MB/s | 154.0 KB | 891 | 2.15× |
+| `src.html.BenchHtmlSelectDescendant` | 804.8 us | 405.1 us | 15.6% | - | 42.9 KB | 646.39 | 1.99× |
+| `src.http.BenchHttpKeepAliveReuseGet` | - | 58.55 us | 2.4% | - | 17.9 KB | 32.99 | new |
+| `src.http.BenchHttpNewConnectionGet` | 356.9 us | 110.2 us | 104.3% | - | 35.0 KB | 35 | 3.24× |
+| `src.http.BenchHttpsKeepAliveReuseGet` | - | 104.4 us | 2.2% | - | 4.4 KB | 70.52 | new |
+| `src.http.BenchHttpsNewConnectionGet` | 25.03 ms | 14.68 ms | 1.2% | - | 60.6 KB | 817 | 1.71× |
+| `src.id.BenchIdUuidV7Generate` | 4.00 us | 2.27 us | 2.3% | - | 144 B | 4.01 | 1.76× |
+| `src.log.BenchLogDisabledLevelFastPath` | 37.63 ns | 22.90 ns | 6.2% | - | 0 B | 0 | 1.64× |
+| `src.log.BenchLogJsonStructured` | 6.02 us | 2.34 us | 1.7% | - | 224 B | 2 | 2.58× |
+| `src.log.BenchLogJsonStructuredWithFieldBuild` | 8.58 us | 4.17 us | 0.6% | - | 352 B | 6 | 2.06× |
+| `src.log.BenchLogPrettyStructured` | 6.13 us | 2.22 us | 0.7% | - | 224 B | 2 | 2.76× |
+| `src.log.BenchRotatingLogWrite` | 546.3 us | 241.2 us | 1.9% | 0.3 MB/s | 1.4 KB | 22.03 | 2.27× |
+| `src.task.BenchTaskTtlCacheHit` | 1.04 us | 265.31 ns | 1.8% | - | 0 B | 0 | 3.92× |
+| `src.tmpl.BenchTmplRenderList100` | 1.58 ms | 129.6 us | 1.3% | - | 12.4 KB | 211.45 | 12.19× |
+| `src.validate.BenchValidateSanitizeAndCase1k` | 5.16 ms | 492.1 us | 2.7% | - | 23.7 KB | 1009.49 | 10.49× |
+| `src.web.BenchWebDispatchJsonRoute` | 30.09 us | 6.34 us | 8.3% | - | 1.1 KB | 11 | 4.74× |
+| `src.web.BenchWebDispatchParamRoute` | 31.72 us | 14.98 us | 0.7% | - | 3.4 KB | 28.98 | 2.12× |
+| `src.web.BenchWebMiddlewareChain` | 48.51 us | 18.07 us | 5.0% | - | 2.5 KB | 32.02 | 2.68× |
+| `src.web.BenchWebStaticFileServe` | 89.95 us | 21.52 us | 1.9% | 22.7 MB/s | 1.9 KB | 13.99 | 4.18× |
+| `src.web.BenchWebDispatchNotFound` | 41.92 us | 12.99 us | 0.8% | - | 2.9 KB | 24.98 | 3.23× |
+| `src.web.BenchParseMultipart64KB` | 489.4 us | 134.7 us | 0.8% | 465.8 MB/s | 65.8 KB | 25 | 3.63× |
+| `src.web.BenchFormatParseSse100` | 430.6 us | 116.0 us | 1.7% | - | 25.8 KB | 109.90 | 3.71× |
+| `src.web.BenchWebRangeAndEtag304` | 382.4 us | 59.22 us | 6.0% | - | 11.1 KB | 35.13 | 6.46× |
+| `src.webview.BenchWebViewInvokeDispatch` | - | 1.58 us | 5.2% | - | 0 B | 0 | new |
+| `src.webview.BenchDispatchBinary64K` | - | 7.61 us | 1.6% | - | 64.0 KB | 2 | new |
+| `src.webview.BenchEmitNoSub` | - | 78.95 ns | 0.8% | - | 0 B | 0 | new |
+| `src.webview.BenchMetricsSnapshot` | - | 12.78 ns | 0.4% | - | 0 B | 0 | new |
+| `src.webview.BenchEmbeddedAssetHit` | - | 6.49 us | 1.3% | - | 574 B | 12.96 | new |
 
 ## License
 

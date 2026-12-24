@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.5.0` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）回归独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`（`lin-community/cron`）与 `grove.schema`（`lin-community/json-schema`），零依赖新增 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`），并合入 `grove.ws` 超时/请求头修复与预编码广播 API。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.6.0` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -23,7 +23,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.5.0"
+"lin-community/grove" = ">=0.6.0"
 ```
 
 ## 模块
@@ -354,8 +354,8 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 
 ## 已知限制
 
-- **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、代理、分块上传或持久化/磁盘 Cookie；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
-- **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2、WebSocket 或 ACME；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）。`Static`、`StaticSpa` 与 `SendFile` 支持弱 `ETag`/`If-None-Match`（`304`）与单段 `Range`（`206`/`416`），多段 `multipart/byteranges` 按 RFC 9110 §14.2 回退完整 `200 OK`。由于 Lin `0.20.2` 的 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
+- **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、分块上传或持久化/磁盘 Cookie（通过 `ClientOptions.proxyUrl`/`useEnvProxy` 支持 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` 与 HTTPS `CONNECT` 隧道）；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
+- **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2 或 ACME（WebSocket 升级由 `grove.ws` + `ctx.Hijack()` 提供）；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）。`Static`、`StaticSpa` 与 `SendFile` 支持弱 `ETag`/`If-None-Match`（`304`）与单段 `Range`（`206`/`416`），多段 `multipart/byteranges` 按 RFC 9110 §14.2 回退完整 `200 OK`。由于 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
 - **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。`RotatingFileWriter` 将可变状态装箱于 `^RotatingState` 并持 `Channel[Bool]` 写锁，按 `Sync()` → `Close()` → `fs.Rename` 轮转；注意 **C17（`#ISSUE-065`）**：Linux `0.20.2` 下 `std.fs.File.Sync()` 仅调用 `fflush`（零 FFI `fsync`），不保证掉电强持久化。不含采样或异步 sink。
 - **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签（`script`/`style`）、RCDATA `<title>`/`<textarea>`（实体解码、内部标记按文本处理、不生成子元素）、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
@@ -365,12 +365,12 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 - **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 基元类型未实现 `ToString` trait，见 `LIN_ISSUES.md#ISSUE-042`）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。`LoopbackServer` 受 `HAS_NET && HAS_THREADS` 门控，在 `127.0.0.1:0` 上服务 `MockRequest`/`MockResponse`。
 - **`grove.crypto` 范围。** 仅支持 Ed25519 签名；AEAD 要求 32 字节密钥并自动使用全新随机 nonce（XChaCha20-Poly1305 为 24 字节，AES-256-GCM 为 12 字节）。解密失败统一返回模糊 `.InvalidInput`；PBKDF2 拒绝低于 10,000 次迭代。`HexDecode` 严格校验（偶数长度、仅十六进制字符、不裁剪空白）。
 - **Lin 测试发现。** `lin test --no-cache .` 不会递归发现子目录测试，需按 `src/<mod>` 显式执行 check/test。`lin bench .` 在本包布局同样报告 0 个基准，需调用 `lin bench src/<mod>`。
-- **目标基线。** 本版本面向 Lin `>=0.20.0`（已在官方 `0.20.2` 验证），不使用 Lin `0.21`-dev 专属 API。
+- **目标基线。** 本版本面向 Lin `>=0.21.0`（已在官方 `0.21.0` 验证）。
 
 ## 开发门禁
 
 ```bash
-lin --version   # 已在官方 0.20.2 验证
+lin --version   # 已在官方 0.21.0 验证
 lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
@@ -379,79 +379,57 @@ for m in err limits http config cli datetime html tmpl testing crypto archive lo
   lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
 done
 for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
-for m in img html tmpl crypto archive cli log http web; do lin bench src/$m --time 200ms --samples 5 || exit 1; done
+lin bench ./src/... --time 200ms --samples 5
 for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 ```
 
-当前测试期望（Lin 0.20.2，2026-12-23）：14 模块共 **217 tests** — `err` 4、`limits` 7、`http` 27、`config` 16、`cli` 23、`img` 26、`datetime` 14、`html` 11、`tmpl` 17、`testing` 11、`crypto` 12、`archive` 13、`log` 8、`web` 28。竞态门禁覆盖 **8 模块（148 tests）**：`http` 27、`img` 26、`crypto` 12、`testing` 11、`archive` 13、`cli` 23、`log` 8、`web` 28。7 个示例（`01`–`07`）在 `--deny-warnings` 下通过类型检查。
+全部 **26 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`、`lin test --no-cache -v`、并发/IO 模块 `--race` 以及 `lin-audit@0.3.1` 零债核验（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。示例（`01`–`07`）在 `--deny-warnings` 下全部通过类型检查。
 
 ## 性能基线
 
-2026-12-23 使用隔离官方 **Lin 0.20.2**（`aarch64-macos`）、`--samples 5`、`--time 200ms`、按模块执行（`lin bench src/<mod>`）实测。下表区间合并 C-0/C-1/C-2 验证运行结果；这些运行与工作区其他并发任务重叠，因此墙钟时间（尤其内存带宽密集的 `img` 与 TLS 握手）随主机负载明显波动。请在目标主机安静环境下运行同一命令刷新基线；回归判断以分配指标为主。
+2026-12-24 使用隔离官方 **Lin 0.21.0**（`aarch64-macos`、Apple M6、静默独跑）在 `grove@0.6.0`（`f9b4ffb`）上通过 `lin bench ./src/... --time 200ms --samples 5` 实测（全部 **39** 项 `@Bench` 未筛选；对比 `Lin 0.20.2` 基线）：
 
-```bash
-for m in img html tmpl crypto archive cli log http web; do
-  lin bench src/$m --time 200ms --samples 5
-done
-```
-
-| 基准 | 模块 | 中位数 | B/op | allocs/op | 说明 |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| `BenchLogDisabledLevelFastPath` | `log` | 27.6–31.4 ns | 0 B | 0 | 禁用级别短路（目标 <50 ns） |
-| `BenchLogPrettyStructured` | `log` | 5.3 us | 223–225 B | 2 | Pretty、彩色开启、5 字段 |
-| `BenchLogJsonStructured` | `log` | 4.3–5.1 us | 224 B | 2 | NDJSON 预构造字段（<5 us 目标边缘） |
-| `BenchLogJsonStructuredWithFieldBuild` | `log` | 5.7 us | 304 B | 5 | NDJSON 含每次字段构造 |
-| `BenchHttpKeepAliveReuseGet` | `http` | 216–249 us | 40.4 KB | 244 | 环回 HTTP GET，复用连接 |
-| `BenchHttpNewConnectionGet` | `http` | 270–319 us | 40.6 KB | 240 | 每次新建连接 |
-| `BenchHttpsKeepAliveReuseGet` | `http` | 0.48–0.66 ms | 46.5 KB | 403 | 环回 TLS 1.3 GET，复用连接 |
-| `BenchHttpsNewConnectionGet` | `http` | 16.7–22.5 ms | 1.1 MB | ~5300 | 每次新建 TLS 握手（慢约 30×） |
-| `BenchCanvas200Shapes512` | `img` | 8.6–10.2 ms | 0 B | 0 | 原地 Canvas 批量绘制（零拷贝热路径） |
-| `BenchFillLinearGradient512` | `img` | 10.7–22.2 ms | 0 B | 0 | 受主机负载影响，仍零分配 |
-| `BenchDrawAsciiText512` | `img` | 1.9–3.4 ms | 0 B | 0 | 两行 ASCII（scale 2/3）+ 填充 |
-| `BenchDrawTextTrueType512` | `img` | 10.5–12.4 ms | 361.2 KB | 2548–2565 | 两行平滑抗锯齿 TrueType |
-| `BenchResizeBilinear256To128` | `img` | 2.1–2.3 ms | 67.2 KB | 8 | 双线性缩放 |
-| `BenchPngRoundTrip256` | `img` | 107–160 ms | 15.5 MB | 13344 | 编解码往返 |
-| `BenchHtmlParseDocument` | `html` | 632–719 us | — | 891 | 文档解析（C-1 运行未记录 B/op） |
-| `BenchHtmlSelectDescendant` | `html` | 495 us | — | — | 后代选择器 |
-| `BenchTmplRenderList100` | `tmpl` | 877–879 us | 168.4 KB | 1916 | 列表渲染 |
-| `BenchSha256_64KiB` | `crypto` | 4.4–4.5 ms | 0 B | 0 | 见下方依赖发布说明 |
-| `BenchXChaCha20EncryptDecrypt_4KiB` | `crypto` | 1.1 ms | 106.5 KB | 168 | 加密 + 解密 |
-| `BenchZipRoundTrip` | `archive` | 10.3–11.6 ms | — | 384 | 内置 ZIP + 已发布 `gzip`（见说明） |
-| `BenchTarGzRoundTrip` | `archive` | 4.4 ms | — | — | tar + gzip 往返 |
-| `BenchCliParseAndRenderPanelTable` | `cli` | 8.6–9.1 us | 1.9 KB | 17–18 | 解析 + Panel/Table 渲染 |
-| `BenchWebDispatchJsonRoute` | `web` | 14.0 us | 2.3 KB | 20 | 零端口 `App.Dispatch` JSON 路由 |
-| `BenchWebDispatchParamRoute` | `web` | 14.3 us | 2.7 KB | 23 | `:id` + 查询参数路由 |
-| `BenchWebMiddlewareChain` | `web` | 27.2 us | 3.2 KB | 35 | RequestId + SecurityHeaders + AccessLog（NDJSON） |
-| `BenchWebStaticFileServe` | `web` | 54.1 us | 68.9 KB | 37 | 512 字节文件，`Lstat` 遍历 + 受限读取（9.0 MB/s） |
-| `BenchWebDispatchNotFound` | `web` | 11.8 us | 2.2 KB | 19 | 合成 JSON 404 |
-| `BenchParseMultipart64KB` | `web` | 809.8 us | 65.8 KB | 25 | 64 KiB multipart 解析（77.5 MB/s） |
-| `BenchFormatParseSse100` | `web` | 2.1 ms | 99.9 KB | 1020 | 100 条 SSE 格式化 + `http.ParseSseStream` 往返 |
-| `BenchRotatingLogWrite` | `log` | 896.0 us | 1.1 KB | 17 | 加锁写入 + `Sync()` + 64 KiB C13 轮转 |
-| `BenchSha256File1MB` | `crypto` | 311.9 ms | 32.1 KB | 3 | 1 MiB 流式 SHA-256（O(1) 32 KiB 缓冲） |
-
-### `0.3.2` 人体工学与性能 Before vs After 实测对比（同机 Lin 0.20.2，`aarch64-macos`，`--samples 5 --time 200ms`）
-
-| 基准 | 模块 | Before（中位数 / B/op / allocs） | After（中位数 / B/op / allocs） | 变化说明 |
-| :--- | :--- | ---: | ---: | :--- |
-| `BenchWebStaticFileServe` | `web` | 187.1 us / 70.3 KB / 51 | **84.3 us / 6.0 KB / 43** | **提速 2.2×，B/op 降 11.7×**（`ReadFileBounded` 预分配直读 + 零拆分路径校验） |
-| `BenchFormatParseSse100` | `web` | 1.8 ms / 99.9 KB / 1020 | **317.7 us / 25.8 KB / 111** | **提速 5.7×，B/op 降 3.9×，allocs 降 9.2×**（`AppendSseEvent` + 单遍字节游标 `ParseSseStream`） |
-| `BenchDrawTextTrueType512` | `img` | 13.5 ms / 184.8 KB / 1031 | **7.3 ms / 173.8 KB / 953** | **提速 1.85×（-46%），减少 78 次分配**（调用局部 `Map[U32, CachedGlyph]`，逐像素一致） |
-| `BenchWebRangeAndEtag304` | `web` | —（0.3.2 新增） | **271.2 us / 18.5 KB / 102** | 4 KiB 静态文件 `304 Not Modified` + `206 Partial Content` 往返 |
-
-### `0.3.3` 新增子模块基准实测（Lin 0.20.2，`aarch64-macos`，`--samples 5 --time 200ms`）
-
-| 基准 | 模块 | 中位数 | B/op | allocs/op | 说明 |
-| :--- | :--- | ---: | ---: | ---: | :--- |
-| `BenchFsGlobMatch1k` | `fs` | 11.3 ms | 804.6 KB | 7500 | 1,000 次非递归 DP Glob 匹配 |
-| `BenchIdUuidV7Generate` | `id` | 5.3 us | 145 B | 4 | OS CSPRNG 单调 RFC 9562 UUIDv7 |
-| `BenchCsvParse1kRows` | `csv` | 8.7 ms | 379.0 KB | 10111 | 1,000 行带引号 RFC 4180 解析（4.1 MB/s） |
-| `BenchTaskTtlCacheHit` | `task` | 847.5 ns | **0 B** | **0** | 单调时钟 `TtlCache.Get` 命中 |
-| `BenchWebViewInvokeDispatch` | `webview` | 2.4 us | **0 B** | **0** | 常量时间令牌 + Host/Origin + P8 零分配快路径 |
-| `BenchValidateSanitizeAndCase1k` | `validate` | 4.6 ms | 113.8 KB | 4521 | 1,000 次文件名清洗 + 命名转换 |
-
-零拷贝 `Canvas`、渐变与 ASCII 文字基准均报告 **0 B/op 与 0 allocs/op**，印证原地绘制复用同一像素缓冲。
-
-**依赖发布说明：** `BenchSha256_64KiB`（4.4–4.5 ms）与 `BenchZipRoundTrip`（10.3–11.6 ms）高于 0.2.1 基线（1.9 ms 与 1.8 ms），原因是已发布 `crypto 0.1.7` 内部封装 `hmac`，且内置 ZIP 现使用已发布 `gzip 0.2.3`；测量时 Stage 0 依赖性能提交尚未发布到 registry。`TarGzRoundTrip` 约 4.4 ms，对比 0.2.1 基线 4.3 ms。这些属于依赖发布时序差异，并非 Grove 逻辑退化。
+| 基准 | `0.20.2` 中位数 | `0.21.0` 中位数 | +/- | 吞吐 | `0.21.0` B/op | allocs/op | 提速 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `src.archive.BenchZipRoundTrip` | 10.76 ms | 722.5 us | 2.0% | 21.6 MB/s | 455.0 KB | 151.94 | 14.89× |
+| `src.archive.BenchTarGzRoundTrip` | 1.50 ms | 447.0 us | 0.8% | 35.0 MB/s | 695.3 KB | 103 | 3.36× |
+| `src.archive.BenchZipPack` | 6.10 ms | 592.1 us | 1.2% | 26.4 MB/s | 407.5 KB | 96 | 10.30× |
+| `src.archive.BenchZipUnpack` | 4.55 ms | 132.1 us | 1.4% | 118.3 MB/s | 47.6 KB | 56.06 | 34.45× |
+| `src.cli.BenchCliParseAndRenderPanelTable` | 13.48 us | 7.85 us | 2.2% | 2.4 MB/s | 1.9 KB | 17.01 | 1.72× |
+| `src.crypto.BenchSha256_64KiB` | 3.41 ms | 223.2 us | 3.4% | 280.1 MB/s | 68 B | 1.41 | 15.28× |
+| `src.crypto.BenchXChaCha20EncryptDecrypt_4KiB` | 852.3 us | 257.0 us | 8.8% | 15.2 MB/s | 12.3 KB | 7.96 | 3.32× |
+| `src.crypto.BenchSha256File1MB` | 163.0 ms | 3.02 ms | 2.1% | 331.3 MB/s | 32.1 KB | 3 | 54.00× |
+| `src.csv.BenchCsvParse1kRows` | 7.83 ms | 997.9 us | 1.2% | 36.1 MB/s | 119.0 KB | 2008.89 | 7.85× |
+| `src.csv.BenchCsvParseEach1kRows` | - | 204.2 us | 1.0% | 176.5 MB/s | 271 B | 6.06 | new |
+| `src.fs.BenchFsGlobMatch1k` | 11.24 ms | 276.8 us | 1.2% | - | 0 B | 0 | 40.60× |
+| `src.html.BenchHtmlParseDocument` | 1.02 ms | 474.0 us | 1.9% | 8.4 MB/s | 154.0 KB | 891 | 2.15× |
+| `src.html.BenchHtmlSelectDescendant` | 804.8 us | 405.1 us | 15.6% | - | 42.9 KB | 646.39 | 1.99× |
+| `src.http.BenchHttpKeepAliveReuseGet` | - | 58.55 us | 2.4% | - | 17.9 KB | 32.99 | new |
+| `src.http.BenchHttpNewConnectionGet` | 356.9 us | 110.2 us | 104.3% | - | 35.0 KB | 35 | 3.24× |
+| `src.http.BenchHttpsKeepAliveReuseGet` | - | 104.4 us | 2.2% | - | 4.4 KB | 70.52 | new |
+| `src.http.BenchHttpsNewConnectionGet` | 25.03 ms | 14.68 ms | 1.2% | - | 60.6 KB | 817 | 1.71× |
+| `src.id.BenchIdUuidV7Generate` | 4.00 us | 2.27 us | 2.3% | - | 144 B | 4.01 | 1.76× |
+| `src.log.BenchLogDisabledLevelFastPath` | 37.63 ns | 22.90 ns | 6.2% | - | 0 B | 0 | 1.64× |
+| `src.log.BenchLogJsonStructured` | 6.02 us | 2.34 us | 1.7% | - | 224 B | 2 | 2.58× |
+| `src.log.BenchLogJsonStructuredWithFieldBuild` | 8.58 us | 4.17 us | 0.6% | - | 352 B | 6 | 2.06× |
+| `src.log.BenchLogPrettyStructured` | 6.13 us | 2.22 us | 0.7% | - | 224 B | 2 | 2.76× |
+| `src.log.BenchRotatingLogWrite` | 546.3 us | 241.2 us | 1.9% | 0.3 MB/s | 1.4 KB | 22.03 | 2.27× |
+| `src.task.BenchTaskTtlCacheHit` | 1.04 us | 265.31 ns | 1.8% | - | 0 B | 0 | 3.92× |
+| `src.tmpl.BenchTmplRenderList100` | 1.58 ms | 129.6 us | 1.3% | - | 12.4 KB | 211.45 | 12.19× |
+| `src.validate.BenchValidateSanitizeAndCase1k` | 5.16 ms | 492.1 us | 2.7% | - | 23.7 KB | 1009.49 | 10.49× |
+| `src.web.BenchWebDispatchJsonRoute` | 30.09 us | 6.34 us | 8.3% | - | 1.1 KB | 11 | 4.74× |
+| `src.web.BenchWebDispatchParamRoute` | 31.72 us | 14.98 us | 0.7% | - | 3.4 KB | 28.98 | 2.12× |
+| `src.web.BenchWebMiddlewareChain` | 48.51 us | 18.07 us | 5.0% | - | 2.5 KB | 32.02 | 2.68× |
+| `src.web.BenchWebStaticFileServe` | 89.95 us | 21.52 us | 1.9% | 22.7 MB/s | 1.9 KB | 13.99 | 4.18× |
+| `src.web.BenchWebDispatchNotFound` | 41.92 us | 12.99 us | 0.8% | - | 2.9 KB | 24.98 | 3.23× |
+| `src.web.BenchParseMultipart64KB` | 489.4 us | 134.7 us | 0.8% | 465.8 MB/s | 65.8 KB | 25 | 3.63× |
+| `src.web.BenchFormatParseSse100` | 430.6 us | 116.0 us | 1.7% | - | 25.8 KB | 109.90 | 3.71× |
+| `src.web.BenchWebRangeAndEtag304` | 382.4 us | 59.22 us | 6.0% | - | 11.1 KB | 35.13 | 6.46× |
+| `src.webview.BenchWebViewInvokeDispatch` | - | 1.58 us | 5.2% | - | 0 B | 0 | new |
+| `src.webview.BenchDispatchBinary64K` | - | 7.61 us | 1.6% | - | 64.0 KB | 2 | new |
+| `src.webview.BenchEmitNoSub` | - | 78.95 ns | 0.8% | - | 0 B | 0 | new |
+| `src.webview.BenchMetricsSnapshot` | - | 12.78 ns | 0.4% | - | 0 B | 0 | new |
+| `src.webview.BenchEmbeddedAssetHit` | - | 6.49 us | 1.3% | - | 574 B | 12.96 | new |
 
 ## 许可证
 
