@@ -15,7 +15,9 @@ fun FindCrlf(buf: List[U8], from: I64) -> I64 {
 	let n = buf.Len() - 1
 	var i = if from < 0 { 0 } else { from }
 	for i < n {
-		if buf[i] == b'\r' && buf[i + 1] == b'\n' { return i }
+		if buf[i] == b'\r' && buf[i + 1] == b'\n' {
+			return i
+		}
 		i += 1
 	}
 	-1
@@ -34,8 +36,18 @@ fun FindHeaderDelim(buf: List[U8], from: I64) -> I64 {
 }
 
 /// Incrementally decodes an RFC 9112 chunked body from `initial` plus on-demand connection reads.
-fun ReadChunkedBody(conn: ^HttpConn, initial: Slice[U8], maxBytes: I64, maxTrailerBytes: I64, extraBytes: ^Bool) -> List[U8] ! err.GroveError {
-	let buf: List[U8] = List[U8].WithCapacity(if initial.Len() > 16384 { initial.Len() } else { 16384 })
+fun ReadChunkedBody(
+	conn: ^HttpConn,
+	initial: Slice[U8],
+	maxBytes: I64,
+	maxTrailerBytes: I64,
+	extraBytes: ^Bool
+) -> List[U8] ! err.GroveError {
+	let buf: List[U8] = List[U8].WithCapacity(if initial.Len() > 16384 {
+		initial.Len()
+	} else {
+		16384
+	})
 	if initial.Len() > 0 {
 		buf.AppendSlice(initial)
 	}
@@ -96,7 +108,9 @@ fun ReadChunkedBody(conn: ^HttpConn, initial: Slice[U8], maxBytes: I64, maxTrail
 					return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "chunked trailers exceed header limit"))
 				}
 				pos = tEnd + 2
-				if lineLen == 0 { break }
+				if lineLen == 0 {
+					break
+				}
 			}
 			if pos < buf.Len() {
 				*extraBytes = true
@@ -189,7 +203,14 @@ struct HttpReadMeta {
 /// On success `meta.reusable` reports whether the connection framing and headers permit
 /// keep-alive reuse. Transport failures/EOF before complete headers set `meta.staleFailure`
 /// so the caller may safely reconnect an idempotent request that borrowed a stale socket.
-fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, maxBodyBytes: I64, autoDecompress: Bool, meta: ^HttpReadMeta) -> Response ! err.GroveError {
+fun ReadHttpResponseMeta(
+	conn: ^HttpConn,
+	method: String,
+	maxHeaderBytes: I64,
+	maxBodyBytes: I64,
+	autoDecompress: Bool,
+	meta: ^HttpReadMeta
+) -> Response ! err.GroveError {
 	let buf = (*conn).readBuf
 	buf.Clear()
 	var headerEnd: I64 = -1
@@ -229,7 +250,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 	if hlen == 0 || firstLineEnd == 0 {
 		return .Err(err.GroveError.New(.Http, "http.response", "missing status line"))
 	}
-	let statusLine = if firstLineEnd == hlen { headerText } else { headerText.Slice(0, firstLineEnd) }
+	let statusLine = if firstLineEnd == hlen {
+		headerText
+	} else {
+		headerText.Slice(0, firstLineEnd)
+	}
 	let sp1 = statusLine.IndexOf(" ") ?? -1
 	if sp1 <= 0 {
 		return .Err(err.GroveError.New(.Http, "http.response", "malformed status line"))
@@ -267,7 +292,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 	}
 
 	var headers = Headers.WithCapacity(8)
-	var lineStart = if firstLineEnd < hlen { firstLineEnd + 2 } else { hlen }
+	var lineStart = if firstLineEnd < hlen {
+		firstLineEnd + 2
+	} else {
+		hlen
+	}
 	for lineStart < hlen {
 		var lineEnd = lineStart
 		for lineEnd + 1 < hlen && !(headerText.ByteAt(lineEnd) == b'\r' && headerText.ByteAt(lineEnd + 1) == b'\n') {
@@ -305,7 +334,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 			for vEnd > vStart && (headerText.ByteAt(vEnd - 1) == b' ' || headerText.ByteAt(vEnd - 1) == b'\t') {
 				vEnd -= 1
 			}
-			let value = if vStart == vEnd { "" } else { headerText.Slice(vStart, vEnd) }
+			let value = if vStart == vEnd {
+				""
+			} else {
+				headerText.Slice(vStart, vEnd)
+			}
 			if !ValidateHeaderValue(value) {
 				return .Err(err.GroveError.New(.Http, "http.response", "invalid response header value"))
 			}
@@ -317,7 +350,7 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 	let initialStart = headerEnd + 4
 	let initialLen = buf.Len() - initialStart
 	let isHead = method == "HEAD" || HeaderAsciiEqFold(method, "HEAD")
-	let noBodyStatus = status == 204 || status == 304 || status >= 100 && status < 200
+	let noBodyStatus = status == 204 || status == 304 || (status >= 100 && status < 200)
 	let responseClose = HeadersHaveToken(headers, "Connection", "close")
 	let responseKeepAlive = HeadersHaveToken(headers, "Connection", "keep-alive")
 	var framingKnown = true
@@ -356,7 +389,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 			match clOpt {
 				.Some(cl) => {
 					if cl > maxBodyBytes {
-						return .Err(err.GroveError.New(.LimitExceeded, "http.response", "Content-Length exceeds maxResponseBytes limit"))
+						return .Err(err.GroveError.New(
+							.LimitExceeded,
+							"http.response",
+							"Content-Length exceeds maxResponseBytes limit"
+						))
 					}
 					if initialLen > cl {
 						framingKnown = false
@@ -383,30 +420,50 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 					// Close-delimited body: EOF is the body terminator, so the connection is never reusable.
 					framingKnown = false
 					if initialLen > maxBodyBytes {
-						return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response body exceeds maxResponseBytes limit"))
+						return .Err(err.GroveError.New(
+							.LimitExceeded,
+							"http.response",
+							"response body exceeds maxResponseBytes limit"
+						))
 					}
 					if initialLen > 0 {
 						body.AppendSlice(buf.AsSlice()[initialStart..buf.Len()])
 					}
 					for true {
 						let remaining = maxBodyBytes - body.Len()
-						let want = if remaining >= 16384 { 16384 } else { remaining + 1 }
+						let want = if remaining >= 16384 {
+							16384
+						} else {
+							remaining + 1
+						}
 						let beforeLen = body.Len()
 						let nread = match ConnReadInto(conn, body, want) {
 							.Ok(n) => n
 							.Err(e) => return .Err(e)
 						}
-						if nread == 0 { break }
-						if body.Len() > maxBodyBytes {
-							return .Err(err.GroveError.New(.LimitExceeded, "http.response", "response body exceeds maxResponseBytes limit"))
+						if nread == 0 {
+							break
 						}
-						if body.Len() == beforeLen { break }
+						if body.Len() > maxBodyBytes {
+							return .Err(err.GroveError.New(
+								.LimitExceeded,
+								"http.response",
+								"response body exceeds maxResponseBytes limit"
+							))
+						}
+						if body.Len() == beforeLen {
+							break
+						}
 					}
 				}
 			}
 		}
 	}
-	let protocolAllows = if isHttp10 { responseKeepAlive && !responseClose } else { !responseClose }
+	let protocolAllows = if isHttp10 {
+		responseKeepAlive && !responseClose
+	} else {
+		!responseClose
+	}
 	(*meta).reusable = framingKnown && !extraBytes && protocolAllows
 
 	var finalBody = body
@@ -420,7 +477,11 @@ fun ReadHttpResponseMeta(conn: ^HttpConn, method: String, maxHeaderBytes: I64, m
 					}
 					.Err(e) => {
 						if e.kind == .LimitExceeded {
-							return .Err(err.GroveError.New(.LimitExceeded, "http.decompress", "decompressed response exceeds maxResponseBytes limit"))
+							return .Err(err.GroveError.New(
+								.LimitExceeded,
+								"http.decompress",
+								"decompressed response exceeds maxResponseBytes limit"
+							))
 						}
 						return .Err(err.GroveError.New(.Http, "http.decompress", e.ToString()))
 					}

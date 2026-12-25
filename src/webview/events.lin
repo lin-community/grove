@@ -58,16 +58,14 @@ def WebViewWake {
 		WebViewWake{ dummy: false }
 	}
 
-	fun Signal(self) {
-	}
+	fun Signal(self) {}
 
 	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
 		_ = timeoutMs
 		.Closed
 	}
 
-	fun Close(self) {
-	}
+	fun Close(self) {}
 }
 
 struct WebViewSseSub {
@@ -119,7 +117,14 @@ fun WebViewRemoveSubAt(subs: List[WebViewSseSub], idx: I64) -> List[WebViewSseSu
 	next
 }
 
-fun WebViewPushCoalesced(sub: WebViewSseSub, event: String, payloadJson: String, maxPayloadBytes: I64, nowNs: I64, state: ^WebViewAppState) -> WebViewSseSub {
+fun WebViewPushCoalesced(
+	sub: WebViewSseSub,
+	event: String,
+	payloadJson: String,
+	maxPayloadBytes: I64,
+	nowNs: I64,
+	state: ^WebViewAppState
+) -> WebViewSseSub {
 	var cur = sub
 	let qLen = cur.queue.Len()
 	if cur.coalesceMs > 0 && qLen > 0 {

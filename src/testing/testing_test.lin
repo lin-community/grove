@@ -24,7 +24,7 @@ fun TestAssertEqNeNormalPaths(t: ^testing.Test) {
 	EqFormatted(t, a, b, "formatted eq", (v: SampleValue) => v.name + ":" + v.id.ToString())
 
 	t.Equal(FormatValue(42), "42")
-	t.Equal(FormatValue("a\nb"), "\"a\\nb\"")
+	t.Equal(FormatValue("a\nb"), #""a\nb""#)
 	t.Equal(FormatValue(true), "true")
 	t.Equal(FormatValue(a), "<value>")
 	t.Equal(HexByte(0 as U8), "00")
@@ -112,20 +112,20 @@ fun TestDiagnosticFormattingHelpers(t: ^testing.Test) {
 	let diff = FormatStringDiff("line1\nline2\nline3\n", "line1\nLINE2\nline3\n")
 	Contains(t, diff, "first difference at line 2", "diagnostic")
 	Contains(t, diff, "(expected 4 lines, actual 4 lines)", "diagnostic")
-	Contains(t, diff, "> 2 expected | \"line2\"", "diagnostic")
-	Contains(t, diff, "> 2 actual   | \"LINE2\"", "diagnostic")
-	Contains(t, diff, "  1 | \"line1\"", "diagnostic")
+	Contains(t, diff, #"> 2 expected | "line2""#, "diagnostic")
+	Contains(t, diff, #"> 2 actual   | "LINE2""#, "diagnostic")
+	Contains(t, diff, #"  1 | "line1""#, "diagnostic")
 
 	let eofDiff = FormatStringDiff("a\nb\n", "a")
 	Contains(t, eofDiff, "first difference at line 2", "diagnostic")
 	Contains(t, eofDiff, "expected 3 lines, actual 1 lines", "diagnostic")
-	Contains(t, eofDiff, "> 2 expected | \"b\"", "diagnostic")
+	Contains(t, eofDiff, #"> 2 expected | "b""#, "diagnostic")
 	Contains(t, eofDiff, "> 2 actual   | <EOF>", "diagnostic")
 
 	t.Equal(FormatStringDiff("same", "same"), "no differences")
-	t.Equal(QuoteText("a\tb"), "\"a\\tb\"")
-	t.Equal(QuoteText("x\ny"), "\"x\\ny\"")
-	t.Equal(QuoteText("a\"b\\c"), "\"a\\\"b\\\\c\"")
+	t.Equal(QuoteText("a\tb"), #""a\tb""#)
+	t.Equal(QuoteText("x\ny"), #""x\ny""#)
+	t.Equal(QuoteText(#"a"b\c"#), #""a\"b\\c""#)
 
 	let bytes: List[U8] = []
 	var i: I64 = 0
@@ -202,7 +202,10 @@ fun TestTempWorkspaceNestedReadWrite(t: ^testing.Test) {
 fun TestTempWorkspaceRejectsPathTraversalAndAbsolute(t: ^testing.Test) {
 	let ws = TempWorkspace.New(t)
 	let nulByte = String.FromBytes([0 as U8])
-	let escapes: List[String] = ["../escape.txt", "a/../../escape.txt", "..\\escape.txt", "/etc/passwd", "C:\\Windows\\temp\\x.txt", "", "a/" + nulByte + "b"]
+	let escapes: List[String] = [
+		"../escape.txt", "a/../../escape.txt", "..\\escape.txt", "/etc/passwd",
+		#"C:\Windows\temp\x.txt"#, "", "a/" + nulByte + "b"
+	]
 	var i: I64 = 0
 	for i < escapes.Len() {
 		let label = "path[" + i.ToString() + "]"
@@ -262,8 +265,8 @@ fun TestAssertSnapshotCreateCompareAndRegression(t: ^testing.Test) {
 
 	let diff = FormatStringDiff(updated, "alpha\nbeta\ngamma\n")
 	Contains(t, diff, "first difference at line 2", "diagnostic")
-	Contains(t, diff, "> 2 expected | \"BETA\"", "diagnostic")
-	Contains(t, diff, "> 2 actual   | \"beta\"", "diagnostic")
+	Contains(t, diff, #"> 2 expected | "BETA""#, "diagnostic")
+	Contains(t, diff, #"> 2 actual   | "beta""#, "diagnostic")
 
 	let missing = ReadSnapshotFile(snapPath + ".missing")
 	ErrKind(t, missing, err.GroveErrorKind.NotFound, "missing snapshot")

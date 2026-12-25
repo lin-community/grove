@@ -76,7 +76,9 @@ fun HasCrlfOrNul(s: String) -> Bool {
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b == b'\r' || b == b'\n' || b == 0u8 { return true }
+		if b == b'\r' || b == b'\n' || b == 0u8 {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -100,7 +102,9 @@ fun AsciiLowerWs(s: String) -> String {
 fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
 	let target = AsciiLowerWs(name)
 	for k, v in headers {
-		if AsciiLowerWs(k) == target { return .Some(v) }
+		if AsciiLowerWs(k) == target {
+			return .Some(v)
+		}
 	}
 	.None
 }
@@ -182,7 +186,9 @@ pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> Strin
 						break
 					}
 				}
-				if negotiated.Len() > 0 { break }
+				if negotiated.Len() > 0 {
+					break
+				}
 			}
 		}
 		.None => {}
@@ -215,7 +221,12 @@ pub fun PreEncodeServerBinary(payload: Slice[U8]) -> List[U8] ! err.GroveError {
 ///
 /// After the upgrade handshake completes, only `limits.readTimeoutMs` and `limits.writeTimeoutMs`
 /// are applied when `> 0`; `handshakeTimeoutMs` is never pinned onto the live connection.
-pub fun AcceptHijacked(conn: http.Conn, req: http.Request, leftover: List[U8], opts: UpgradeOptions) -> WsConn ! err.GroveError {
+pub fun AcceptHijacked(
+	conn: http.Conn,
+	req: http.Request,
+	leftover: List[U8],
+	opts: UpgradeOptions
+) -> WsConn ! err.GroveError {
 	let subproto = try ValidateUpgradeRequest(req, opts)
 	match wscore.AcceptHijackedWithProtocol(conn, req, leftover, subproto) {
 		.Ok(c0) => {
@@ -247,7 +258,11 @@ pub fun Dial(url: String, opts: DialOptions) -> WsConn ! err.GroveError {
 			return .Err(err.GroveError.New(.InvalidInput, "ws.dial", "CRLF/NUL rejected in dial header"))
 		}
 	}
-	let subproto = if opts.subprotocols.Len() > 0 { opts.subprotocols[0] } else { "" }
+	let subproto = if opts.subprotocols.Len() > 0 {
+		opts.subprotocols[0]
+	} else {
+		""
+	}
 	var rootCaPem = ""
 	var insecureSkip = false
 	if let .Some(policy) = opts.tlsPolicy {

@@ -63,20 +63,12 @@ pub fun Info(msg: String) -> String {
 
 /// Formats `msg` in dim/muted style.
 pub fun Muted(msg: String) -> String {
-	if ColorEnabled() {
-		AnsiDim(msg)
-	} else {
-		msg
-	}
+	if ColorEnabled() { AnsiDim(msg) } else { msg }
 }
 
 /// Formats `msg` in bold.
 pub fun Bold(msg: String) -> String {
-	if ColorEnabled() {
-		AnsiBold(msg)
-	} else {
-		msg
-	}
+	if ColorEnabled() { AnsiBold(msg) } else { msg }
 }
 
 /// A single key/value row rendered by `KeyValue`.
@@ -93,8 +85,12 @@ pub struct PanelOptions {
 }
 
 fun CliClampPadding(padding: I64) -> I64 {
-	if padding < 0 { return 0 }
-	if padding > 8 { return 8 }
+	if padding < 0 {
+		return 0
+	}
+	if padding > 8 {
+		return 8
+	}
 	padding
 }
 
@@ -199,7 +195,9 @@ pub fun PanelWith(title: String, body: String, opts: PanelOptions) -> String {
 
 /// Renders an aligned key/value detail list (keys padded to the widest key display width).
 pub fun KeyValue(pairs: List[KeyVal]) -> String {
-	if pairs.Len() == 0 { return "" }
+	if pairs.Len() == 0 {
+		return ""
+	}
 	var maxKey: I64 = 0
 	var i: I64 = 0
 	for i < pairs.Len() {
@@ -231,7 +229,9 @@ pub fun Divider(label: String, width: I64) -> String {
 	if w <= 0 {
 		w = 60
 	}
-	if label.Len() == 0 || w <= 4 { return "─".Repeat(w) }
+	if label.Len() == 0 || w <= 4 {
+		return "─".Repeat(w)
+	}
 	let budget = w - 4
 	var lab = label
 	if table.DisplayWidth(lab) > budget {
@@ -294,18 +294,29 @@ fun UiReadLine[R](var r: R) -> String ! err.GroveError where R: io.Reader {
 		let n = match r.Read(buf, 1) {
 			.Ok(got) => got
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(err.GroveError.New(.Io, "cli.read", e.ToString()))
 			}
 		}
-		if n == 0 { break }
+		if n == 0 {
+			break
+		}
 		if n < 0 {
 			return .Err(err.GroveError.New(.Io, "cli.read", "reader returned negative byte count"))
 		}
 		let b = buf[0]
-		if b == b'\n' { break }
-		if sb.Len() >= limits.DEFAULT_MAX_HEADER_BYTES && !(b == b'\r' && sb.Len() == limits.DEFAULT_MAX_HEADER_BYTES) {
-			return .Err(err.GroveError.New(.LimitExceeded, "cli.read", "line exceeds max length of " + limits.DEFAULT_MAX_HEADER_BYTES.ToString() + " bytes"))
+		if b == b'\n' {
+			break
+		}
+		if sb.Len() >= limits.DEFAULT_MAX_HEADER_BYTES &&
+				!(b == b'\r' && sb.Len() == limits.DEFAULT_MAX_HEADER_BYTES) {
+			return .Err(err.GroveError.New(
+				.LimitExceeded,
+				"cli.read",
+				"line exceeds max length of " + limits.DEFAULT_MAX_HEADER_BYTES.ToString() + " bytes"
+			))
 		}
 		sb.AppendByte(b)
 	}
@@ -339,8 +350,17 @@ def FlushingStdout: io.Writer {
 
 /// Writes `question` (with the default hint when non-empty), reads one line from `r`, and
 /// returns the trimmed answer or `defaultVal` on an empty line / EOF.
-pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) -> String ! err.GroveError where R: io.Reader, W: io.Writer {
-	let prompt = if defaultVal.Len() > 0 { question + " [" + defaultVal + "]: " } else { question + ": " }
+pub fun AskWith[R, W](
+	question: String,
+	defaultVal: String,
+	var r: R,
+	var w: W
+) -> String ! err.GroveError where R: io.Reader, W: io.Writer {
+	let prompt = if defaultVal.Len() > 0 {
+		question + " [" + defaultVal + "]: "
+	} else {
+		question + ": "
+	}
 	match UiWrite(var w, prompt) {
 		.Ok(_) => .()
 		.Err(e) => return .Err(e)
@@ -350,13 +370,20 @@ pub fun AskWith[R, W](question: String, defaultVal: String, var r: R, var w: W) 
 		.Err(e) => return .Err(e)
 	}
 	let answer = raw.Trim()
-	if answer.Len() == 0 { return .Ok(defaultVal) }
+	if answer.Len() == 0 {
+		return .Ok(defaultVal)
+	}
 	.Ok(answer)
 }
 
 /// Writes a yes/no question, reads one line from `r`, and returns the parsed answer or
 /// `defaultYes` on an empty line / EOF.
-pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer {
+pub fun ConfirmWith[R, W](
+	question: String,
+	defaultYes: Bool,
+	var r: R,
+	var w: W
+) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer {
 	let hint = if defaultYes { "[Y/n]" } else { "[y/N]" }
 	let prompt = question + " " + hint + ": "
 	match UiWrite(var w, prompt) {
@@ -368,7 +395,9 @@ pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W
 		.Err(e) => return .Err(e)
 	}
 	let answer = raw.Trim().ToAsciiLower()
-	if answer.Len() == 0 { return .Ok(defaultYes) }
+	if answer.Len() == 0 {
+		return .Ok(defaultYes)
+	}
 	if answer == "y" || answer == "yes" || answer == "true" || answer == "1" || answer == "on" {
 		return .Ok(true)
 	}
@@ -380,7 +409,12 @@ pub fun ConfirmWith[R, W](question: String, defaultYes: Bool, var r: R, var w: W
 
 /// Writes a numbered list menu, reads a 1-based selection from `r`, and returns the
 /// selected 0-based item index.
-pub fun SelectWith[R, W](question: String, items: List[String], var r: R, var w: W) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer {
+pub fun SelectWith[R, W](
+	question: String,
+	items: List[String],
+	var r: R,
+	var w: W
+) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer {
 	if items.Len() == 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "select prompt requires at least one item"))
 	}

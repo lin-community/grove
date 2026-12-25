@@ -20,7 +20,9 @@ fun WebViewHasControlOrCrlf(s: String) -> Bool {
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		if b < 0x20u8 || b == 0x7Fu8 {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -28,12 +30,17 @@ fun WebViewHasControlOrCrlf(s: String) -> Bool {
 
 fun WebViewIsValidCommandName(name: String, maxBytes: I64) -> Bool {
 	let bs = name.Bytes()
-	if bs.Len() == 0 || bs.Len() > maxBytes { return false }
+	if bs.Len() == 0 || bs.Len() > maxBytes {
+		return false
+	}
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'_' || b == b'-' || b == b'.' || b == b':' || b == b'/'
-		if !ok { return false }
+		let ok = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+			b == b'_' || b == b'-' || b == b'.' || b == b':' || b == b'/'
+		if !ok {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -41,23 +48,33 @@ fun WebViewIsValidCommandName(name: String, maxBytes: I64) -> Bool {
 
 fun WebViewIsValidRequestId(reqId: String) -> Bool {
 	let bs = reqId.Bytes()
-	if bs.Len() == 0 || bs.Len() > 128 { return false }
+	if bs.Len() == 0 || bs.Len() > 128 {
+		return false
+	}
 	!WebViewHasControlOrCrlf(reqId)
 }
 
 fun WebViewIsHexDigit(b: U8) -> Bool {
-	b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+	(b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
 }
 
 /// Validates optional CSS hex background color (`""`, `#RRGGBB`, or `#RRGGBBAA`).
 fun WebViewIsValidHexColor(hex: String) -> Bool {
-	if hex.Len() == 0 { return true }
+	if hex.Len() == 0 {
+		return true
+	}
 	let bs = hex.Bytes()
-	if bs.Len() != 7 && bs.Len() != 9 { return false }
-	if bs[0] != b'#' { return false }
+	if bs.Len() != 7 && bs.Len() != 9 {
+		return false
+	}
+	if bs[0] != b'#' {
+		return false
+	}
 	var i: I64 = 1
 	for i < bs.Len() {
-		if !WebViewIsHexDigit(bs[i]) { return false }
+		if !WebViewIsHexDigit(bs[i]) {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -65,7 +82,9 @@ fun WebViewIsValidHexColor(hex: String) -> Bool {
 
 /// Validates user `preloadScript`: rejects NUL bytes and case-insensitive `</script`.
 fun WebViewValidatePreloadScript(script: String) -> Unit ! err.GroveError {
-	if script.Len() == 0 { return .Ok(.()) }
+	if script.Len() == 0 {
+		return .Ok(.())
+	}
 	let bs = script.Bytes()
 	var i: I64 = 0
 	for i < bs.Len() {
@@ -83,16 +102,22 @@ fun WebViewValidatePreloadScript(script: String) -> Unit ! err.GroveError {
 
 fun WebViewParsePort(s: String) -> ?I64 {
 	let bs = s.Bytes()
-	if bs.Len() == 0 || bs.Len() > 5 { return .None }
+	if bs.Len() == 0 || bs.Len() > 5 {
+		return .None
+	}
 	var acc: I64 = 0
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		if b < b'0' || b > b'9' { return .None }
+		if b < b'0' || b > b'9' {
+			return .None
+		}
 		acc = acc * 10 + (b - b'0') as I64
 		i += 1
 	}
-	if acc < 1 || acc > 65535 { return .None }
+	if acc < 1 || acc > 65535 {
+		return .None
+	}
 	.Some(acc)
 }
 
@@ -110,7 +135,9 @@ fun WebViewIsLoopbackHostPort(rawHostPort: String, expectedPort: I64) -> Bool {
 		}
 		host = lower.Slice(0, close + 1)
 		if close + 1 < lower.Len() {
-			if lower.ByteAt(close + 1) != b':' { return false }
+			if lower.ByteAt(close + 1) != b':' {
+				return false
+			}
 			port = match WebViewParsePort(lower.Slice(close + 2, lower.Len())) {
 				.Some(p) => p
 				.None => return false
@@ -120,7 +147,9 @@ fun WebViewIsLoopbackHostPort(rawHostPort: String, expectedPort: I64) -> Bool {
 		match lower.IndexOf(":") {
 			.Some(colon) => {
 				let rest = lower.Slice(colon + 1, lower.Len())
-				if rest.Contains(":") { return false }
+				if rest.Contains(":") {
+					return false
+				}
 				host = lower.Slice(0, colon)
 				port = match WebViewParsePort(rest) {
 					.Some(p) => p
@@ -133,13 +162,19 @@ fun WebViewIsLoopbackHostPort(rawHostPort: String, expectedPort: I64) -> Bool {
 		}
 	}
 	let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "[::1]"
-	if !isLoopback { return false }
-	if expectedPort > 0 && port != expectedPort { return false }
+	if !isLoopback {
+		return false
+	}
+	if expectedPort > 0 && port != expectedPort {
+		return false
+	}
 	true
 }
 
 fun WebViewIsAllowedOrigin(origin: String, expectedPort: I64) -> Bool {
-	if origin.Len() == 0 || WebViewHasControlOrCrlf(origin) { return false }
+	if origin.Len() == 0 || WebViewHasControlOrCrlf(origin) {
+		return false
+	}
 	let lower = origin.ToAsciiLower()
 	let rest = if lower.StartsWith("http://") {
 		lower.Slice(7, lower.Len())
@@ -238,7 +273,7 @@ fun BuildWebViewBridgeScript(tok: String) -> String {
 	sb.Append("        if (part.done) break;\n")
 	sb.Append("        buf += dec.decode(part.value, { stream: true });\n")
 	sb.Append("        let sep;\n")
-	sb.Append("        while ((sep = buf.indexOf('\\n\\n')) >= 0) {\n")
+	sb.Append(#"        while ((sep = buf.indexOf('\n\n')) >= 0) {\#n"#)
 	sb.Append("          const frame = buf.slice(0, sep); buf = buf.slice(sep + 2);\n")
 	sb.Append("          let ev = 'message'; let data = ''; let hasData = false;\n")
 	sb.Append("          for (const line of frame.split('\\n')) {\n")
@@ -325,7 +360,9 @@ fun WebViewEvalApproval(hook: ApprovalHook, command: String, summary: String, ca
 fun WebViewCheckCaps(granted: Map[String, Bool], required: List[Capability]) -> Bool {
 	var i: I64 = 0
 	for i < required.Len() {
-		if !granted.GetOr(CapabilityKey(required[i]), false) { return false }
+		if !granted.GetOr(CapabilityKey(required[i]), false) {
+			return false
+		}
 		i += 1
 	}
 	true

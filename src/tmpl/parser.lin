@@ -47,7 +47,9 @@ struct EParser {
 }
 
 fun EPIsOpAt(toks: List[ETok], pos: I64, op: String) -> Bool {
-	if pos >= toks.Len() { return false }
+	if pos >= toks.Len() {
+		return false
+	}
 	match toks[pos] {
 		.Op(s) => s == op
 		_ => false
@@ -55,7 +57,9 @@ fun EPIsOpAt(toks: List[ETok], pos: I64, op: String) -> Bool {
 }
 
 fun EPIsIdentAt(toks: List[ETok], pos: I64, word: String) -> Bool {
-	if pos >= toks.Len() { return false }
+	if pos >= toks.Len() {
+		return false
+	}
 	match toks[pos] {
 		.Ident(s) => s == word
 		_ => false
@@ -63,7 +67,9 @@ fun EPIsIdentAt(toks: List[ETok], pos: I64, word: String) -> Bool {
 }
 
 fun EPIsPipeAt(toks: List[ETok], pos: I64) -> Bool {
-	if pos >= toks.Len() { return false }
+	if pos >= toks.Len() {
+		return false
+	}
 	match toks[pos] {
 		.Pipe => true
 		_ => false
@@ -71,7 +77,9 @@ fun EPIsPipeAt(toks: List[ETok], pos: I64) -> Bool {
 }
 
 fun EPIsDotAt(toks: List[ETok], pos: I64) -> Bool {
-	if pos >= toks.Len() { return false }
+	if pos >= toks.Len() {
+		return false
+	}
 	match toks[pos] {
 		.Dot => true
 		_ => false
@@ -79,32 +87,53 @@ fun EPIsDotAt(toks: List[ETok], pos: I64) -> Bool {
 }
 
 fun FilterArity(name: String) -> ?I64 {
-	if name == "upper" || name == "lower" || name == "trim" || name == "length" || name == "escape" || name == "safe" {
+	if name == "upper" || name == "lower" || name == "trim" || name == "length" ||
+			name == "escape" || name == "safe" {
 		return .Some(0)
 	}
-	if name == "default" || name == "join" { return .Some(1) }
-	if name == "replace" { return .Some(2) }
+	if name == "default" || name == "join" {
+		return .Some(1)
+	}
+	if name == "replace" {
+		return .Some(2)
+	}
 	.None
 }
 
 fun BinOpFromString(op: String) -> ?BinOp {
-	if op == "==" { return .Some(.Eq) }
-	if op == "!=" { return .Some(.Ne) }
-	if op == "<" { return .Some(.Lt) }
-	if op == "<=" { return .Some(.Le) }
-	if op == ">" { return .Some(.Gt) }
-	if op == ">=" { return .Some(.Ge) }
+	if op == "==" {
+		return .Some(.Eq)
+	}
+	if op == "!=" {
+		return .Some(.Ne)
+	}
+	if op == "<" {
+		return .Some(.Lt)
+	}
+	if op == "<=" {
+		return .Some(.Le)
+	}
+	if op == ">" {
+		return .Some(.Gt)
+	}
+	if op == ">=" {
+		return .Some(.Ge)
+	}
 	.None
 }
 
 fun ParseFilterArgs(var ep: EParser) -> List[^Expr] ! err.GroveError {
 	let args: List[^Expr] = []
-	if ep.pos >= ep.toks.Len() { return .Ok(args) }
+	if ep.pos >= ep.toks.Len() {
+		return .Ok(args)
+	}
 	let isParen = match ep.toks[ep.pos] {
 		.LParen => true
 		_ => false
 	}
-	if !isParen { return .Ok(args) }
+	if !isParen {
+		return .Ok(args)
+	}
 	ep.pos += 1
 	ep.depth += 1
 	if ep.depth > ep.maxDepth {
@@ -122,7 +151,9 @@ fun ParseFilterArgs(var ep: EParser) -> List[^Expr] ! err.GroveError {
 	} else {
 		var done = false
 		for true {
-			if done { break }
+			if done {
+				break
+			}
 			let arg = try ParseOr(var ep)
 			args.Push(box arg)
 			if ep.pos >= ep.toks.Len() {
@@ -166,12 +197,20 @@ fun ParsePrimary(var ep: EParser) -> Expr ! err.GroveError {
 		}
 		.Ident(id) => {
 			ep.pos += 1
-			if id == "true" { return .Ok(Expr.Lit(.Bool(true))) }
-			if id == "false" { return .Ok(Expr.Lit(.Bool(false))) }
-			if id == "null" { return .Ok(Expr.Lit(.Null)) }
+			if id == "true" {
+				return .Ok(Expr.Lit(.Bool(true)))
+			}
+			if id == "false" {
+				return .Ok(Expr.Lit(.Bool(false)))
+			}
+			if id == "null" {
+				return .Ok(Expr.Lit(.Null))
+			}
 			let segs: List[String] = []
 			for true {
-				if !(ep.pos < ep.toks.Len() && EPIsDotAt(ep.toks, ep.pos)) { break }
+				if !(ep.pos < ep.toks.Len() && EPIsDotAt(ep.toks, ep.pos)) {
+					break
+				}
 				ep.pos += 1
 				if ep.pos >= ep.toks.Len() {
 					return .Err(TmplParseError("expected field name after '.'"))
@@ -207,7 +246,9 @@ fun ParsePrimary(var ep: EParser) -> Expr ! err.GroveError {
 				.RParen => true
 				_ => false
 			}
-			if !closed { return .Err(TmplParseError("missing ')' in expression")) }
+			if !closed {
+				return .Err(TmplParseError("missing ')' in expression"))
+			}
 			ep.pos += 1
 			ep.depth -= 1
 			.Ok(inner)
@@ -234,7 +275,9 @@ fun ParseFilterExpr(var ep: EParser) -> Expr ! err.GroveError {
 	var base = try ParsePrimary(var ep)
 	var chainLen: I64 = 0
 	for true {
-		if !EPIsPipeAt(ep.toks, ep.pos) { break }
+		if !EPIsPipeAt(ep.toks, ep.pos) {
+			break
+		}
 		chainLen += 1
 		if chainLen > ep.maxDepth {
 			return .Err(TmplLimitError("filter chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
@@ -267,7 +310,9 @@ fun ParseFilterExpr(var ep: EParser) -> Expr ! err.GroveError {
 
 fun ParseComparison(var ep: EParser) -> Expr ! err.GroveError {
 	let left = try ParseFilterExpr(var ep)
-	if ep.pos >= ep.toks.Len() { return .Ok(left) }
+	if ep.pos >= ep.toks.Len() {
+		return .Ok(left)
+	}
 	let op = match ep.toks[ep.pos] {
 		.Op(s) => s
 		_ => ""
@@ -282,7 +327,9 @@ fun ParseComparison(var ep: EParser) -> Expr ! err.GroveError {
 
 fun ParseNot(var ep: EParser) -> Expr ! err.GroveError {
 	let isNot = EPIsOpAt(ep.toks, ep.pos, "!") || EPIsIdentAt(ep.toks, ep.pos, "not")
-	if !isNot { return ParseComparison(var ep) }
+	if !isNot {
+		return ParseComparison(var ep)
+	}
 	ep.pos += 1
 	ep.depth += 1
 	if ep.depth > ep.maxDepth {
@@ -298,7 +345,9 @@ fun ParseAnd(var ep: EParser) -> Expr ! err.GroveError {
 	var chainLen: I64 = 0
 	for true {
 		let isAnd = EPIsOpAt(ep.toks, ep.pos, "&&") || EPIsIdentAt(ep.toks, ep.pos, "and")
-		if !isAnd { break }
+		if !isAnd {
+			break
+		}
 		chainLen += 1
 		if chainLen > ep.maxDepth {
 			return .Err(TmplLimitError("logical 'and' chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
@@ -316,7 +365,9 @@ fun ParseOr(var ep: EParser) -> Expr ! err.GroveError {
 	var chainLen: I64 = 0
 	for true {
 		let isOr = EPIsOpAt(ep.toks, ep.pos, "||") || EPIsIdentAt(ep.toks, ep.pos, "or")
-		if !isOr { break }
+		if !isOr {
+			break
+		}
 		chainLen += 1
 		if chainLen > ep.maxDepth {
 			return .Err(TmplLimitError("logical 'or' chain exceeds maxDepth limit of " + ep.maxDepth.ToString()))
@@ -330,7 +381,9 @@ fun ParseOr(var ep: EParser) -> Expr ! err.GroveError {
 }
 
 fun ParseExprRange(toks: List[ETok], start: I64, maxDepth: I64) -> Expr ! err.GroveError {
-	if start >= toks.Len() { return .Err(TmplParseError("empty expression")) }
+	if start >= toks.Len() {
+		return .Err(TmplParseError("empty expression"))
+	}
 	var ep = EParser{
 		toks: toks
 		pos: start
@@ -357,7 +410,9 @@ struct BlockResult {
 fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! err.GroveError {
 	let nodes: List[^Node] = []
 	for true {
-		if p.pos >= p.tokens.Len() { return .Ok(BlockResult{ nodes: nodes; term: "" }) }
+		if p.pos >= p.tokens.Len() {
+			return .Ok(BlockResult{ nodes: nodes; term: "" })
+		}
 		let tok = p.tokens[p.pos]
 		match tok.kind {
 			.Text => {
@@ -376,7 +431,9 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 			}
 			.Block => {
 				let etoks = try LexExpr(tok.text)
-				if etoks.Len() == 0 { return .Err(TmplParseError("empty block tag")) }
+				if etoks.Len() == 0 {
+					return .Err(TmplParseError("empty block tag"))
+				}
 				let kw = match etoks[0] {
 					.Ident(s) => s
 					_ => return .Err(TmplParseError("block tag must start with a keyword"))
@@ -401,7 +458,9 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 					var elseBody: List[^Node] = []
 					var finished = false
 					for true {
-						if finished { break }
+						if finished {
+							break
+						}
 						if term == "elif" {
 							let elifTok = p.tokens[p.pos]
 							let elifToks = try LexExpr(elifTok.text)
@@ -459,7 +518,9 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 						.Ident(s) => s
 						_ => ""
 					}
-					if inKw != "in" { return .Err(TmplParseError("'for' loop expects 'in'")) }
+					if inKw != "in" {
+						return .Err(TmplParseError("'for' loop expects 'in'"))
+					}
 					let iterExpr = try ParseExprRange(etoks, 3, lim.maxDepth)
 					p.pos += 1
 					let bodyRes = try ParseNodes(var p, depth + 1, lim)
@@ -544,7 +605,11 @@ def Template {
 			.Ok(_) => .()
 			.Err(e) => return .Err(e)
 		}
-		let maxBytes = if self.lim.maxBytes < opts.limits.maxBytes { self.lim.maxBytes } else { opts.limits.maxBytes }
+		let maxBytes = if self.lim.maxBytes < opts.limits.maxBytes {
+			self.lim.maxBytes
+		} else {
+			opts.limits.maxBytes
+		}
 		RenderTemplate(self.nodes, ctx, opts, maxBytes)
 	}
 }

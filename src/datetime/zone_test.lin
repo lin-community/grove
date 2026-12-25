@@ -33,7 +33,9 @@ fun ZT_ExpectErr(t: ^testing.Test, r: DateTime ! err.GroveError, expected: err.G
 
 fun ZT_ListContains(xs: List[String], target: String) -> Bool {
 	for x in xs {
-		if x == target { return true }
+		if x == target {
+			return true
+		}
 	}
 	false
 }
@@ -124,13 +126,28 @@ fun TestDateTimeNewYorkDstGapAndOverlap(t: ^testing.Test) {
 	t.Equal(ovLater.UnixSeconds() - ovEarlier.UnixSeconds(), 3600, "overlap instants differ by 1 hour")
 
 	// Invalid Date/Time returns InvalidInput.
-	ZT_ExpectErr(t, ResolveLocalInZone(ny, Date{ year: 2026; month: 13; day: 1 }, ovTime, .Earlier), .InvalidInput, "invalid date")
-	ZT_ExpectErr(t, ResolveLocalInZone(ny, ovDate, Time{
-		hour: 25
-		minute: 0
-		second: 0
-		nanos: 0
-	}, .Earlier), .InvalidInput, "invalid time")
+	ZT_ExpectErr(
+		t,
+		ResolveLocalInZone(ny, Date{ year: 2026; month: 13; day: 1 }, ovTime, .Earlier),
+		.InvalidInput,
+		"invalid date"
+	)
+	ZT_ExpectErr(
+		t,
+		ResolveLocalInZone(
+			ny,
+			ovDate,
+			Time{
+				hour: 25
+				minute: 0
+				second: 0
+				nanos: 0
+			},
+			.Earlier
+		),
+		.InvalidInput,
+		"invalid time"
+	)
 }
 
 @Test

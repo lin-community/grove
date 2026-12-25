@@ -50,7 +50,30 @@ fun TestWebStrictParamAndQueryParsers(t: ^testing.Test) {
 	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/missing-param" }).status, 400)
 
 	// Adversarial strict int / bool rejections (no silent trim, no fallback on bad input).
-	let badPaths: List[String] = ["/items/abc", "/items/%2012%20", "/items/9223372036854775808", "/items/-9223372036854775809", "/items/99999999999999999999999", "/items/-", "/items/+", "/items/1?page=", "/items/1?page", "/items/1?page=%2012%20", "/items/1?page=12+", "/items/1?page=99999999999999999999999", "/items/1?limit=", "/items/1?limit=%205%20", "/items/1?limit=1.5", "/items/1?limit=99999999999999999999999", "/items/1?active=", "/items/1?active=TRUE", "/items/1?active=True", "/items/1?active=%20true%20", "/items/1?active=yes", "/items/1?active=2"]
+	let badPaths: List[String] = [
+		"/items/abc",
+		"/items/%2012%20",
+		"/items/9223372036854775808",
+		"/items/-9223372036854775809",
+		"/items/99999999999999999999999",
+		"/items/-",
+		"/items/+",
+		"/items/1?page=",
+		"/items/1?page",
+		"/items/1?page=%2012%20",
+		"/items/1?page=12+",
+		"/items/1?page=99999999999999999999999",
+		"/items/1?limit=",
+		"/items/1?limit=%205%20",
+		"/items/1?limit=1.5",
+		"/items/1?limit=99999999999999999999999",
+		"/items/1?active=",
+		"/items/1?active=TRUE",
+		"/items/1?active=True",
+		"/items/1?active=%20true%20",
+		"/items/1?active=yes",
+		"/items/1?active=2"
+	]
 	var i: I64 = 0
 	for i < badPaths.Len() {
 		let resp = app.Dispatch(TestRequest{ method: "GET"; path: badPaths[i] })
@@ -127,7 +150,21 @@ fun TestWebParseSingleByteRangeUnitAndAdversarial(t: ^testing.Test) {
 	}
 
 	// Malformed / multi-range / non-bytes / overflow / CRLF -> .Ignore.
-	let ignoreHeaders: List[String] = ["bytes=0-1, 2-3", "items=0-5", "bytes=-", "bytes=5-2", "bytes=abc", "bytes=0-abc", "bytes=0-1-2", "bytes=123", "bytes=99999999999999999999999-", "bytes=-99999999999999999999999", "bytes=0-99999999999999999999999", "bytes=0-9\r\nX-Injected: 1", "bytes=0-9\0"]
+	let ignoreHeaders: List[String] = [
+		"bytes=0-1, 2-3",
+		"items=0-5",
+		"bytes=-",
+		"bytes=5-2",
+		"bytes=abc",
+		"bytes=0-abc",
+		"bytes=0-1-2",
+		"bytes=123",
+		"bytes=99999999999999999999999-",
+		"bytes=-99999999999999999999999",
+		"bytes=0-99999999999999999999999",
+		"bytes=0-9\r\nX-Injected: 1",
+		"bytes=0-9\0"
+	]
 	i = 0
 	for i < ignoreHeaders.Len() {
 		match ParseSingleByteRange(ignoreHeaders[i], 100) {
@@ -171,7 +208,7 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 	t.Equal(r200Again.Header("ETag"), .Some(etag), "ETag deterministic")
 
 	// 2. If-None-Match: exact, multi-value list, and * -> 304 Not Modified.
-	let inmCases: List[String] = [etag, "W/\"1-0000000000000000\", " + etag + ", \"other\"", "*"]
+	let inmCases: List[String] = [etag, #"W/"1-0000000000000000", "# + etag + #", "other""#, "*"]
 	var i: I64 = 0
 	for i < inmCases.Len() {
 		let r304 = app.Dispatch(TestRequest{
@@ -189,7 +226,7 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 	let rMiss = app.Dispatch(TestRequest{
 		method: "GET"
 		path: "/assets/data.txt"
-		headers: ["If-None-Match": "W/\"99-deadbeefdeadbeef\""]
+		headers: ["If-None-Match": #"W/"99-deadbeefdeadbeef""#]
 	})
 	t.Equal(rMiss.status, 200)
 	t.Equal(rMiss.Text(), payload)
@@ -244,7 +281,9 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 	t.Equal(r416Empty.body.Len(), 0)
 
 	// 5. Multi-range & malformed Range -> 200 OK fallback.
-	let fallbackRanges: List[String] = ["bytes=0-1, 3-4", "bytes=-", "bytes=5-2", "bytes=abc", "items=0-4", "bytes=0-5\r\nX-Bad: 1"]
+	let fallbackRanges: List[String] = [
+		"bytes=0-1, 3-4", "bytes=-", "bytes=5-2", "bytes=abc", "items=0-4", "bytes=0-5\r\nX-Bad: 1"
+	]
 	i = 0
 	for i < fallbackRanges.Len() {
 		let rf = app.Dispatch(TestRequest{
@@ -283,7 +322,7 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 	t.Equal(dl206.status, 206)
 	t.Equal(dl206.Text(), "2345")
 	t.Equal(dl206.Header("Content-Range"), .Some("bytes 2-5/20"))
-	t.Equal(dl206.Header("Content-Disposition"), .Some("attachment; filename=\"data.txt\""))
+	t.Equal(dl206.Header("Content-Disposition"), .Some(#"attachment; filename="data.txt""#))
 	let dl304 = app.Dispatch(TestRequest{ method: "GET"; path: "/dl"; headers: ["If-None-Match": etag] })
 	t.Equal(dl304.status, 304)
 	t.Equal(dl304.body.Len(), 0)
@@ -330,17 +369,22 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 
 @Test
 fun TestWebAppendSseEventParityAndAtomicity(t: ^testing.Test) {
-	let events: List[SseEvent] = [SseEvent{ data: "" }, SseEvent{
-		event: "ping"
-		id: "1"
-		data: "hello"
-		retryMs: 500
-	}, SseEvent{
-		event: "multi"
-		id: "2"
-		data: "a\nb\r\nc\rd\n"
-		retryMs: 0
-	}, SseEvent{ data: "plain" }]
+	let events: List[SseEvent] = [
+		SseEvent{ data: "" },
+		SseEvent{
+			event: "ping"
+			id: "1"
+			data: "hello"
+			retryMs: 500
+		},
+		SseEvent{
+			event: "multi"
+			id: "2"
+			data: "a\nb\r\nc\rd\n"
+			retryMs: 0
+		},
+		SseEvent{ data: "plain" }
+	]
 	var combined = StringBuilder.New()
 	var expected = StringBuilder.New()
 	var i: I64 = 0
@@ -371,7 +415,11 @@ fun TestWebAppendSseEventParityAndAtomicity(t: ^testing.Test) {
 	// Atomicity: invalid event must leave sb completely untouched.
 	var sb = StringBuilder.New()
 	sb.Append("prefix:")
-	let badEvents: List[SseEvent] = [SseEvent{ event: "bad\r\nev"; data: "x" }, SseEvent{ id: "bad\0id"; data: "x" }, SseEvent{ data: "x"; retryMs: -1 }]
+	let badEvents: List[SseEvent] = [
+		SseEvent{ event: "bad\r\nev"; data: "x" },
+		SseEvent{ id: "bad\0id"; data: "x" },
+		SseEvent{ data: "x"; retryMs: -1 }
+	]
 	i = 0
 	for i < badEvents.Len() {
 		match AppendSseEvent(var sb, badEvents[i]) {

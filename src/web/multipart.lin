@@ -49,17 +49,23 @@ fun MpHasControl(s: String) -> Bool {
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b < 0x20u8 || b == 0x7fu8 || b == 0u8 { return true }
+		if b < 0x20u8 || b == 0x7fu8 || b == 0u8 {
+			return true
+		}
 		i += 1
 	}
 	false
 }
 
 fun MpStartsWithAt(body: Slice[U8], pos: I64, needle: Slice[U8]) -> Bool {
-	if pos < 0 || pos + needle.Len() > body.Len() { return false }
+	if pos < 0 || pos + needle.Len() > body.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < needle.Len() {
-		if body[pos + i] != needle[i] { return false }
+		if body[pos + i] != needle[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -85,7 +91,9 @@ fun MpFindPartEnd(body: Slice[U8], start: I64, openToken: Slice[U8]) -> I64 {
 					j += 1
 				}
 				if ok {
-					if i > start && body[i - 1] == b'\r' { return i - 1 }
+					if i > start && body[i - 1] == b'\r' {
+						return i - 1
+					}
 					return i
 				}
 			}
@@ -96,8 +104,12 @@ fun MpFindPartEnd(body: Slice[U8], start: I64, openToken: Slice[U8]) -> I64 {
 }
 
 fun MpSafeFilename(filename: String) -> Bool {
-	if filename.Len() == 0 { return true }
-	if filename.Contains("..") { return false }
+	if filename.Len() == 0 {
+		return true
+	}
+	if filename.Contains("..") {
+		return false
+	}
 	var i: I64 = 0
 	for i < filename.Len() {
 		let b = filename.ByteAt(i)
@@ -110,7 +122,9 @@ fun MpSafeFilename(filename: String) -> Bool {
 }
 
 fun MpSafeName(name: String) -> Bool {
-	if name.Len() == 0 { return false }
+	if name.Len() == 0 {
+		return false
+	}
 	!MpHasControl(name)
 }
 
@@ -137,7 +151,9 @@ fun MpParseDisposition(value: String) -> MpDisposition ! err.GroveError {
 		for pos < n && (value.ByteAt(pos) == b' ' || value.ByteAt(pos) == b'\t' || value.ByteAt(pos) == b';') {
 			pos += 1
 		}
-		if pos >= n { break }
+		if pos >= n {
+			break
+		}
 		let keyStart = pos
 		for pos < n && value.ByteAt(pos) != b'=' && value.ByteAt(pos) != b';' {
 			pos += 1
@@ -191,7 +207,8 @@ fun MpParseDisposition(value: String) -> MpDisposition ! err.GroveError {
 			}
 			paramValue = value.Slice(valStart, pos).Trim()
 		}
-		if MpHasControl(paramValue) || paramValue.Contains("\r") || paramValue.Contains("\n") || paramValue.Contains("\0") {
+		if MpHasControl(paramValue) || paramValue.Contains("\r") ||
+				paramValue.Contains("\n") || paramValue.Contains("\0") {
 			return .Err(MpError(.InvalidInput, "web.multipart", "invalid control byte in Content-Disposition parameter"))
 		}
 		if WebAsciiEqualFold(key, "name") {
@@ -226,10 +243,13 @@ fun MpParseBoundary(contentType: String) -> String ! err.GroveError {
 	var found = false
 	pos = semi
 	for pos < n {
-		for pos < n && (contentType.ByteAt(pos) == b' ' || contentType.ByteAt(pos) == b'\t' || contentType.ByteAt(pos) == b';') {
+		for pos < n &&
+				(contentType.ByteAt(pos) == b' ' || contentType.ByteAt(pos) == b'\t' || contentType.ByteAt(pos) == b';') {
 			pos += 1
 		}
-		if pos >= n { break }
+		if pos >= n {
+			break
+		}
 		let keyStart = pos
 		for pos < n && contentType.ByteAt(pos) != b'=' && contentType.ByteAt(pos) != b';' {
 			pos += 1
@@ -361,7 +381,11 @@ fun ParseMultipartBody(body: Slice[U8], contentType: String, opts: MultipartOpti
 			if lineEnd < 0 {
 				return .Err(MpError(.Parse, "web.multipart", "truncated multipart headers"))
 			}
-			let contentEnd = if lineEnd > pos && body[lineEnd - 1] == b'\r' { lineEnd - 1 } else { lineEnd }
+			let contentEnd = if lineEnd > pos && body[lineEnd - 1] == b'\r' {
+				lineEnd - 1
+			} else {
+				lineEnd
+			}
 			headerBytes += lineEnd - pos + 1
 			if headerBytes > 16384 {
 				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart headers exceed 16 KiB"))
@@ -448,7 +472,11 @@ fun ParseMultipartBody(body: Slice[U8], contentType: String, opts: MultipartOpti
 			if partLen > opts.maxFieldBytes {
 				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart field exceeds maxFieldBytes"))
 			}
-			let value = if partLen == 0 { "" } else { String.FromBytes(body[bodyStart..partEnd]) }
+			let value = if partLen == 0 {
+				""
+			} else {
+				String.FromBytes(body[bodyStart..partEnd])
+			}
 			let list = match fieldMap.Get(disp.name) {
 				.Some(existing) => existing
 				.None => {

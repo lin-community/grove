@@ -42,7 +42,13 @@ fun AppendAsciiLower(var sb: StringBuilder, s: String) {
 }
 
 /// Strict pool isolation key including normalized proxy URL (with hashed credentials).
-fun PoolKeyForProxy(parsed: url.Url, opts: ClientOptions, proxyNorm: String, ioTimeoutMs: I64, connectTimeoutMs: I64) -> String {
+fun PoolKeyForProxy(
+	parsed: url.Url,
+	opts: ClientOptions,
+	proxyNorm: String,
+	ioTimeoutMs: I64,
+	connectTimeoutMs: I64
+) -> String {
 	var sb = StringBuilder.WithCapacity(parsed.scheme.Len() + parsed.host.Len() + proxyNorm.Len() + 48)
 	AppendAsciiLower(var sb, parsed.scheme)
 	sb.AppendByte(b'|')
@@ -68,7 +74,15 @@ fun PoolKeyForProxy(parsed: url.Url, opts: ClientOptions, proxyNorm: String, ioT
 	sb.Build()
 }
 
-fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Headers, body: List[U8], ioTimeoutMs: I64, connectTimeoutMs: I64) -> Response ! err.GroveError {
+fun ExecuteOnce(
+	client: Client,
+	method: String,
+	parsed: url.Url,
+	outgoing: Headers,
+	body: List[U8],
+	ioTimeoutMs: I64,
+	connectTimeoutMs: I64
+) -> Response ! err.GroveError {
 	let proxyOpt = try ResolveProxyForTarget(parsed, client.opts)
 	let proxyNorm = match proxyOpt {
 		.Some(px) => px.rawNormalized
@@ -102,12 +116,20 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 	let allowPool = poolEnabled && !requestClose
 	let key = PoolKeyForProxy(parsed, client.opts, proxyNorm, ioTimeoutMs, connectTimeoutMs)
 	let safeRetry = IsIdempotentMethod(method)
-	let target = if usePlainProxy { parsed.ToString() } else { parsed.RequestUri() }
+	let target = if usePlainProxy {
+		parsed.ToString()
+	} else {
+		parsed.RequestUri()
+	}
 	var staleRetries: I64 = 0
 	var forceFresh = false
 	for true {
 		var reused = false
-		let borrowed = if allowPool && !forceFresh { PoolBorrow(client.pool, key) } else { .None }
+		let borrowed = if allowPool && !forceFresh {
+			PoolBorrow(client.pool, key)
+		} else {
+			.None
+		}
 		let conn = match borrowed {
 			.Some(c) => {
 				reused = true
@@ -152,7 +174,14 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 			}
 		}
 		let meta = box HttpReadMeta{}
-		let result = ReadHttpResponseMeta(conn, method, client.opts.maxHeaderBytes, client.opts.maxResponseBytes, client.opts.autoDecompress, meta)
+		let result = ReadHttpResponseMeta(
+			conn,
+			method,
+			client.opts.maxHeaderBytes,
+			client.opts.maxResponseBytes,
+			client.opts.autoDecompress,
+			meta
+		)
 		match result {
 			.Ok(resp) => {
 				if allowPool && (*meta).reusable {
@@ -164,7 +193,8 @@ fun ExecuteOnce(client: Client, method: String, parsed: url.Url, outgoing: Heade
 			}
 			.Err(e) => {
 				ConnClose(conn)
-				if reused && safeRetry && !forceFresh && staleRetries < 1 && (*meta).staleFailure && e.kind != .Timeout {
+				if reused && safeRetry && !forceFresh && staleRetries < 1 &&
+						(*meta).staleFailure && e.kind != .Timeout {
 					staleRetries += 1
 					forceFresh = true
 					continue
@@ -215,15 +245,27 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 
 	var currentMethod = builder.method
 	var carried = builder.headers
-	var body: List[U8] = if builder.body.Len() == 0 { [] } else { byteutil.CloneBytes(builder.body) }
+	var body: List[U8] = if builder.body.Len() == 0 {
+		[]
+	} else {
+		byteutil.CloneBytes(builder.body)
+	}
 	var hasBody = builder.hasBody
 	var redirects: I64 = 0
 	let reqTimeout = builder.timeoutMs
 	if reqTimeout < 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "http.request", "timeoutMs must be >= 0"))
 	}
-	let ioTimeoutMs = if reqTimeout > 0 { reqTimeout } else { client.opts.ioTimeoutMs }
-	let connectTimeoutMs = if reqTimeout > 0 && reqTimeout < client.opts.connectTimeoutMs { reqTimeout } else { client.opts.connectTimeoutMs }
+	let ioTimeoutMs = if reqTimeout > 0 {
+		reqTimeout
+	} else {
+		client.opts.ioTimeoutMs
+	}
+	let connectTimeoutMs = if reqTimeout > 0 && reqTimeout < client.opts.connectTimeoutMs {
+		reqTimeout
+	} else {
+		client.opts.connectTimeoutMs
+	}
 
 	for true {
 		let targetUri = currentUrl.RequestUri()
@@ -233,7 +275,14 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 		if !ValidateRequestTarget(targetUri) {
 			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid request target"))
 		}
-		let outgoing = match PrepareOutgoingHeaders(client, currentMethod, currentUrl, carried, if hasBody { body.Len() } else { 0 }, hasBody) {
+		let outgoing = match PrepareOutgoingHeaders(
+			client,
+			currentMethod,
+			currentUrl,
+			carried,
+			if hasBody { body.Len() } else { 0 },
+			hasBody
+		) {
 			.Ok(h) => h
 			.Err(e) => return .Err(e)
 		}
@@ -274,7 +323,11 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 		let locOpt = outcome.headers.Get("Location")
 		if client.opts.followRedirects && IsRedirectStatus(outcome.status) && locOpt != .None {
 			if redirects >= client.opts.maxRedirects {
-				return .Err(err.GroveError.New(.Http, "http.redirect", "maximum redirects exceeded (" + client.opts.maxRedirects.ToString() + ")"))
+				return .Err(err.GroveError.New(
+					.Http,
+					"http.redirect",
+					"maximum redirects exceeded (" + client.opts.maxRedirects.ToString() + ")"
+				))
 			}
 			let location = locOpt ?? ""
 			let ref = match url.Parse(location) {
@@ -292,7 +345,11 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 			var nextMethod = currentMethod
 			var nextHasBody = hasBody
 			if outcome.status == 303 {
-				nextMethod = if currentMethod == "HEAD" { "HEAD" } else { "GET" }
+				nextMethod = if currentMethod == "HEAD" {
+					"HEAD"
+				} else {
+					"GET"
+				}
 				nextHasBody = false
 			} else if outcome.status == 301 || outcome.status == 302 {
 				if currentMethod != "GET" && currentMethod != "HEAD" {

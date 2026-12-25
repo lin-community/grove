@@ -55,19 +55,21 @@ fun SleepMs(ms: I64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun SleepMs(ms: I64) {
-	if ms < 0 { return }
+	if ms < 0 {
+		return
+	}
 }
 
 fun RetryDelayMs(baseMs: I64, attempt: I64) -> I64 {
-	if baseMs <= 0 { return 0 }
-	let mult = attempt + 1
-	if mult > 100 { return 10_000 }
-	let d = baseMs * mult
-	if d > 10_000 {
-		10_000
-	} else {
-		d
+	if baseMs <= 0 {
+		return 0
 	}
+	let mult = attempt + 1
+	if mult > 100 {
+		return 10_000
+	}
+	let d = baseMs * mult
+	if d > 10_000 { 10_000 } else { d }
 }
 
 fun ValidateClientOptions(opts: ClientOptions) -> Unit ! err.GroveError {
@@ -193,7 +195,12 @@ def Client {
 	}
 
 	/// Performs an HTTP(S) POST with `multipart/form-data` text fields and file parts.
-	pub fun PostMultipart(self, rawUrl: String, fields: Map[String, String], files: List[MultipartPart]) -> Response ! err.GroveError {
+	pub fun PostMultipart(
+		self,
+		rawUrl: String,
+		fields: Map[String, String],
+		files: List[MultipartPart]
+	) -> Response ! err.GroveError {
 		let parts: List[MultipartPart] = []
 		var keys = fields.Keys()
 		keys.Sort()
@@ -259,14 +266,18 @@ fun IsSafeMultipartField(s: String) -> Bool {
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b == b'\r' || b == b'\n' || b == 0 as U8 || b == b'"' { return false }
+		if b == b'\r' || b == b'\n' || b == 0 as U8 || b == b'"' {
+			return false
+		}
 		i += 1
 	}
 	true
 }
 
 fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) ! String {
-	if parts.Len() == 0 { return .Err("multipart requires at least one part") }
+	if parts.Len() == 0 {
+		return .Err("multipart requires at least one part")
+	}
 	let rawBoundary = match rand.RandomBytes(16) {
 		.Ok(b) => b
 		.Err(e) => return .Err("failed to generate multipart boundary: " + e.ToString())
@@ -301,7 +312,9 @@ fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) 
 		}
 		tries += 1
 	}
-	if !unique { return .Err("multipart boundary collides with part data") }
+	if !unique {
+		return .Err("multipart boundary collides with part data")
+	}
 	let out: List[U8] = []
 	for p in parts {
 		let head = StringBuilder.New()

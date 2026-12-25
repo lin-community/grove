@@ -21,7 +21,9 @@ fun TestRawLoopbackHttp(port: I64, rawReq: String) -> String {
 	for off < reqBytes.Len() {
 		match s.Write(reqBytes[off..reqBytes.Len()]) {
 			.Ok(n) => {
-				if n <= 0 { return "" }
+				if n <= 0 {
+					return ""
+				}
 				off += n
 			}
 			.Err(_) => return ""
@@ -33,7 +35,9 @@ fun TestRawLoopbackHttp(port: I64, rawReq: String) -> String {
 		chunk.Clear()
 		match s.Read(chunk, 4096) {
 			.Ok(n) => {
-				if n == 0 { break }
+				if n == 0 {
+					break
+				}
 				respBuf.AppendSlice(chunk.AsSlice())
 			}
 			.Err(_) => break
@@ -110,7 +114,7 @@ fun TestWebViewConcurrentStressRace(t: ^testing.Test) {
 				let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", InvokeRequest{
 					id: reqId
 					command: "echo"
-					argsJson: "{\"w\":" + wid.ToString() + "}"
+					argsJson: #"{"w":"# + wid.ToString() + "}"
 				})
 				if !resp.ok {
 					ok = false
@@ -210,7 +214,7 @@ fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
 			return
 		}
 	}
-	_ = match app2.CommandWithCaps("readSecret", [.FsRead], (args: String) => .Ok("{\"ok\":" + args + "}")) {
+	_ = match app2.CommandWithCaps("readSecret", [.FsRead], (args: String) => .Ok(#"{"ok":"# + args + "}")) {
 		.Ok(a) => a
 		.Err(e) => {
 			t.Fail("CommandWithCaps failed: " + e.ToString())
@@ -241,21 +245,46 @@ fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
 	t.Equal(app2.BridgeScript(), bridge)
 
 	// Missing capability rejected.
-	let deniedCap = app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000", InvokeRequest{ id: "c1"; command: "readSecret"; argsJson: "true" })
+	let deniedCap = app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"http://127.0.0.1:5000",
+		InvokeRequest{ id: "c1"; command: "readSecret"; argsJson: "true" }
+	)
 	t.Assert(!deniedCap.ok)
 	t.Assert(deniedCap.error.StartsWith("forbidden:"))
 
 	_ = app2.AllowCapability(.FsRead)
-	let okResp = app2.DispatchInvoke(tok, "127.0.0.1:5000", "http://127.0.0.1:5000", InvokeRequest{ id: "1"; command: "readSecret"; argsJson: "true" })
+	let okResp = app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"http://127.0.0.1:5000",
+		InvokeRequest{ id: "1"; command: "readSecret"; argsJson: "true" }
+	)
 	t.Assert(okResp.ok)
-	t.Equal(okResp.dataJson, "{\"ok\":true}")
+	t.Equal(okResp.dataJson, #"{"ok":true}"#)
 
 	// Forged token / DNS rebinding / malicious Origin / oversized payload.
 	t.Assert(!app2.DispatchInvoke("", "127.0.0.1:5000", "", InvokeRequest{ id: "2"; command: "readSecret"; argsJson: "true" }).ok)
-	t.Assert(!app2.DispatchInvoke("wrong-token", "127.0.0.1:5000", "", InvokeRequest{ id: "3"; command: "readSecret"; argsJson: "true" }).ok)
+	t.Assert(!app2.DispatchInvoke(
+		"wrong-token",
+		"127.0.0.1:5000",
+		"",
+		InvokeRequest{ id: "3"; command: "readSecret"; argsJson: "true" }
+	).ok)
 	t.Assert(!app2.DispatchInvoke(tok, "evil.com:5000", "", InvokeRequest{ id: "4"; command: "readSecret"; argsJson: "true" }).ok)
-	t.Assert(!app2.DispatchInvoke(tok, "127.0.0.1:5000", "https://evil.com", InvokeRequest{ id: "5"; command: "readSecret"; argsJson: "true" }).ok)
-	t.Assert(!app2.DispatchInvoke(tok, "[::1]:5000", "http://[::1]:5000", InvokeRequest{ id: "9"; command: "readSecret"; argsJson: "x".Repeat(33) }).ok)
+	t.Assert(!app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"https://evil.com",
+		InvokeRequest{ id: "5"; command: "readSecret"; argsJson: "true" }
+	).ok)
+	t.Assert(!app2.DispatchInvoke(
+		tok,
+		"[::1]:5000",
+		"http://[::1]:5000",
+		InvokeRequest{ id: "9"; command: "readSecret"; argsJson: "x".Repeat(33) }
+	).ok)
 
 	// #11 & #15: CancelCommand lifecycle + maxActiveRequests flood protection.
 	t.Assert(app2.CancelCommand("req-a"))
@@ -263,14 +292,24 @@ fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
 	t.Assert(app2.CancelCommand("req-b"))
 	t.Assert(!app2.CancelCommand("req-c")) // exceeds maxActiveRequests=2
 	t.Assert(!app2.CancelCommand("bad\r\nid"))
-	let canceledResp = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "req-a"; command: "readSecret"; argsJson: "true" })
+	let canceledResp = app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"",
+		InvokeRequest{ id: "req-a"; command: "readSecret"; argsJson: "true" }
+	)
 	t.Assert(!canceledResp.ok)
 	t.Assert(!app2.IsCanceled("req-a")) // cleaned up by defer/clear
 
 	// #12: ApprovalHook denies with 403 error prefix.
 	_ = app2.SetApprovalHook((cmd: String, _sum: String, _caps: List[Capability]) => cmd != "readSecret")
 	let errsBeforeDeny = app2.Metrics().invokeErrors
-	let hookDenied = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "h1"; command: "readSecret"; argsJson: "true" })
+	let hookDenied = app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"",
+		InvokeRequest{ id: "h1"; command: "readSecret"; argsJson: "true" }
+	)
 	t.Assert(!hookDenied.ok)
 	t.Assert(hookDenied.error.StartsWith("forbidden:"))
 	t.Equal(app2.Metrics().invokeErrors, errsBeforeDeny + 1)
@@ -283,7 +322,12 @@ fun TestWebViewSecurityCapsLimitsAndBridgeIdempotent(t: ^testing.Test) {
 		false
 	})
 	let errsBeforePanic = app2.Metrics().invokeErrors
-	let hookPanic = app2.DispatchInvoke(tok, "127.0.0.1:5000", "", InvokeRequest{ id: "h2"; command: "readSecret"; argsJson: "true" })
+	let hookPanic = app2.DispatchInvoke(
+		tok,
+		"127.0.0.1:5000",
+		"",
+		InvokeRequest{ id: "h2"; command: "readSecret"; argsJson: "true" }
+	)
 	t.Assert(!hookPanic.ok)
 	t.Assert(hookPanic.error.StartsWith("forbidden:"))
 	t.Equal(app2.Metrics().invokeErrors, errsBeforePanic + 1)
@@ -431,29 +475,55 @@ def FullProbeDriver: WebViewDriver {
 		let port = TestExtractPortFromUrl(url)
 		let host = "127.0.0.1:" + port.ToString()
 		// #1: missing token on /__lin/events -> 403 before SSE headers
-		let r1 = TestRawLoopbackHttp(port, "GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		let r1 = TestRawLoopbackHttp(
+			port,
+			"GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
+		)
 		(*self.state).statusEventsNoTok = r1
 		// #16: query-only ?token=<valid> MUST be rejected with 403!
-		let r2 = TestRawLoopbackHttp(port, "GET /__lin/events?token=" + self.tok + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		let r2 = TestRawLoopbackHttp(
+			port,
+			"GET /__lin/events?token=" + self.tok + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
+		)
 		(*self.state).statusEventsQueryTok = r2
 		// #3: fill subscriber slot then probe -> 503 BEFORE SSE headers
 		let sid = try self.app.SubscribeEvents("")
-		let r3 = TestRawLoopbackHttp(port, "GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nConnection: close\r\n\r\n")
+		let r3 = TestRawLoopbackHttp(
+			port,
+			"GET /__lin/events HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok +
+				"\r\nConnection: close\r\n\r\n"
+		)
 		(*self.state).statusEventsSubLimit = r3
 		self.app.UnsubscribeEvents(sid)
 		// #1: cancel without token -> 403
-		let r4 = TestRawLoopbackHttp(port, "POST /__lin/cancel/abc HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		let r4 = TestRawLoopbackHttp(
+			port,
+			"POST /__lin/cancel/abc HTTP/1.1\r\nHost: " + host + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+		)
 		(*self.state).statusCancelNoTok = r4
 		// #2: binary > maxBinaryBodyBytes (1_200_001) -> 413 pre-reject via Content-Length
 		let overBody = "b".Repeat(1200001)
-		let r5 = TestRawLoopbackHttp(port, "POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nContent-Type: application/octet-stream\r\nContent-Length: 1200001\r\nConnection: close\r\n\r\n" + overBody)
+		let r5 = TestRawLoopbackHttp(
+			port,
+			"POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok +
+				"\r\nContent-Type: application/octet-stream\r\nContent-Length: 1200001\r\nConnection: close\r\n\r\n" +
+				overBody
+		)
 		(*self.state).statusBinaryOverLimit = r5
 		// #2: legal binary > 1 MiB (1_100_000) NOT killed by default 1 MiB server cap!
 		let bigBody = "a".Repeat(1100000)
-		let r6 = TestRawLoopbackHttp(port, "POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok + "\r\nContent-Type: application/octet-stream\r\nContent-Length: 1100000\r\nConnection: close\r\n\r\n" + bigBody)
+		let r6 = TestRawLoopbackHttp(
+			port,
+			"POST /__lin/binary/up HTTP/1.1\r\nHost: " + host + "\r\nX-Lin-Token: " + self.tok +
+				"\r\nContent-Type: application/octet-stream\r\nContent-Length: 1100000\r\nConnection: close\r\n\r\n" +
+				bigBody
+		)
 		(*self.state).statusBinaryOver1MiB = r6
 		// No unauthenticated /__lin/bridge.js
-		let r7 = TestRawLoopbackHttp(port, "GET /__lin/bridge.js HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n")
+		let r7 = TestRawLoopbackHttp(
+			port,
+			"GET /__lin/bridge.js HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n"
+		)
 		(*self.state).statusBridge404 = r7
 		(*self.state).bridgeBody = r7
 		.Ok(.())
@@ -463,8 +533,7 @@ def FullProbeDriver: WebViewDriver {
 		.Ok(.())
 	}
 
-	pub fun Close(self) {
-	}
+	pub fun Close(self) {}
 }
 
 @Test
@@ -542,7 +611,9 @@ fun TestWebViewRunWithHttpAdversarial(t: ^testing.Test) {
 	let lines = trace.Split("\n")
 	var validLines: I64 = 0
 	for line in lines {
-		if line.Len() == 0 { continue }
+		if line.Len() == 0 {
+			continue
+		}
 		match json.JsonValue.Parse(line) {
 			.Ok(_) => {
 				validLines += 1
@@ -584,14 +655,14 @@ fun TestWebViewEventCoalescingProducesValidJsonArray(t: ^testing.Test) {
 	defer {
 		app2.UnsubscribeEvents(sid)
 	}
-	_ = app2.Emit("token", "{\"t\":\"a\"}")
-	_ = app2.Emit("token", "{\"t\":\"b\"}")
-	_ = app2.Emit("token", "{\"t\":\"c\"}")
+	_ = app2.Emit("token", #"{"t":"a"}"#)
+	_ = app2.Emit("token", #"{"t":"b"}"#)
+	_ = app2.Emit("token", #"{"t":"c"}"#)
 	match app2.PollEvent(sid) {
 		.Some(ev) => {
 			t.Equal(ev.event, "token")
 			t.Assert(ev.coalesced)
-			t.Equal(ev.payloadJson, "[{\"t\":\"a\"},{\"t\":\"b\"},{\"t\":\"c\"}]")
+			t.Equal(ev.payloadJson, #"[{"t":"a"},{"t":"b"},{"t":"c"}]"#)
 			match json.JsonValue.Parse(ev.payloadJson) {
 				.Ok(val) => match val {
 					.Arr(arr) => t.Equal(arr.Len(), 3)
@@ -657,7 +728,7 @@ fun TestWebViewEventWakeAndShutdownSignal(t: ^testing.Test) {
 	let emitStart = time.NowNanos()
 	let emitter = spawn {
 		time.SleepMillis(20)
-		_ = app.EmitToWindow("w1", "ping", "{\"n\":1}")
+		_ = app.EmitToWindow("w1", "ping", #"{"n":1}"#)
 	}
 	match app.WaitEvent(subId, 15_000) {
 		.Signaled => {}
@@ -670,7 +741,7 @@ fun TestWebViewEventWakeAndShutdownSignal(t: ^testing.Test) {
 	match app.PollEvent(subId) {
 		.Some(ev) => {
 			t.Equal(ev.event, "ping")
-			t.Equal(ev.payloadJson, "{\"n\":1}")
+			t.Equal(ev.payloadJson, #"{"n":1}"#)
 		}
 		.None => t.Fail("expected ping event after wake")
 	}

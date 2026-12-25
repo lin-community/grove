@@ -16,10 +16,14 @@ import url
 // --- Test helpers ---
 
 fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
-		if a[i] != b[i] { return false }
+		if a[i] != b[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -43,7 +47,9 @@ fun T_SendAll(stream: net.TcpStream, data: List[U8]) -> Unit ! String {
 			.Ok(w) => w
 			.Err(e) => return .Err(e.ToString())
 		}
-		if n <= 0 { return .Err("test: short write") }
+		if n <= 0 {
+			return .Err("test: short write")
+		}
 		off += n
 	}
 	.Ok(.())
@@ -59,13 +65,17 @@ fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! Str
 			.Ok(k) => k
 			.Err(e) => return .Err(e.ToString())
 		}
-		if n == 0 { return .Err("test: eof while reading request headers") }
+		if n == 0 {
+			return .Err("test: eof while reading request headers")
+		}
 		let idx = byteutil.FindBytes(buf, delim)
 		if idx >= 0 {
 			headerEnd = idx
 			break
 		}
-		if buf.Len() > 65536 { return .Err("test: request headers too large") }
+		if buf.Len() > 65536 {
+			return .Err("test: request headers too large")
+		}
 	}
 	let head = byteutil.ToStringBytesRange(buf, 0, headerEnd)
 	var contentLength: I64 = 0
@@ -89,7 +99,9 @@ fun T_ReadRequestStream(stream: net.TcpStream) -> struct(String, List[U8]) ! Str
 			.Ok(k) => k
 			.Err(e) => return .Err(e.ToString())
 		}
-		if n == 0 { return .Err("test: eof while reading request body") }
+		if n == 0 {
+			return .Err("test: eof while reading request body")
+		}
 	}
 	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
 	.Ok(.(head, body))
@@ -116,7 +128,12 @@ fun T_RequestHeader(head: String, name: String) -> ?String {
 	.None
 }
 
-fun T_BuildResponseBytes(status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> List[U8] {
+fun T_BuildResponseBytes(
+	status: I64,
+	reason: String,
+	headers: List[struct(String, String)],
+	body: List[U8]
+) -> List[U8] {
 	let sb = StringBuilder.New()
 	sb.Append("HTTP/1.1 ")
 	sb.AppendI64(status)
@@ -136,7 +153,13 @@ fun T_BuildResponseBytes(status: I64, reason: String, headers: List[struct(Strin
 	out
 }
 
-fun T_SendResponse(stream: net.TcpStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
+fun T_SendResponse(
+	stream: net.TcpStream,
+	status: I64,
+	reason: String,
+	headers: List[struct(String, String)],
+	body: List[U8]
+) -> Unit ! String {
 	let raw = T_BuildResponseBytes(status, reason, headers, body)
 	T_SendAll(stream, raw)
 }
@@ -151,14 +174,18 @@ fun T_ReadRequestTls(var stream: stdtls.TlsStream) -> struct(String, List[U8]) !
 			.Ok(got) => got
 			.Err(e) => return .Err(e.ToString())
 		}
-		if n == 0 { return .Err("test: tls eof while reading request headers") }
+		if n == 0 {
+			return .Err("test: tls eof while reading request headers")
+		}
 		buf.AppendAll(chunk)
 		let idx = byteutil.FindBytes(buf, delim)
 		if idx >= 0 {
 			headerEnd = idx
 			break
 		}
-		if buf.Len() > 65536 { return .Err("test: tls request headers too large") }
+		if buf.Len() > 65536 {
+			return .Err("test: tls request headers too large")
+		}
 	}
 	let head = byteutil.ToStringBytesRange(buf, 0, headerEnd)
 	var contentLength: I64 = 0
@@ -183,14 +210,22 @@ fun T_ReadRequestTls(var stream: stdtls.TlsStream) -> struct(String, List[U8]) !
 			.Ok(got) => got
 			.Err(e) => return .Err(e.ToString())
 		}
-		if n == 0 { return .Err("test: tls eof while reading request body") }
+		if n == 0 {
+			return .Err("test: tls eof while reading request body")
+		}
 		buf.AppendAll(chunk)
 	}
 	let body = byteutil.SliceBytes(buf, headerEnd + 4, total)
 	.Ok(.(head, body))
 }
 
-fun T_SendResponseTls(var stream: stdtls.TlsStream, status: I64, reason: String, headers: List[struct(String, String)], body: List[U8]) -> Unit ! String {
+fun T_SendResponseTls(
+	var stream: stdtls.TlsStream,
+	status: I64,
+	reason: String,
+	headers: List[struct(String, String)],
+	body: List[U8]
+) -> Unit ! String {
 	let raw = T_BuildResponseBytes(status, reason, headers, body)
 	match io.WriteAll[stdtls.TlsStream](var stream, raw.AsSlice()) {
 		.Ok(_) => .Ok(.())
@@ -198,7 +233,12 @@ fun T_SendResponseTls(var stream: stdtls.TlsStream, status: I64, reason: String,
 	}
 }
 
-fun T_HandleTlsExpectRejectLoop(listener: net.TcpListener, srvCfg: stdtls.TlsServerConfig, accepts: Mutex[I64], expected: I64) -> Bool {
+fun T_HandleTlsExpectRejectLoop(
+	listener: net.TcpListener,
+	srvCfg: stdtls.TlsServerConfig,
+	accepts: Mutex[I64],
+	expected: I64
+) -> Bool {
 	var handled: I64 = 0
 	for handled < expected {
 		let tcp = match listener.Accept() {
@@ -315,7 +355,7 @@ fun TestWireChunkedDecodeAndEmbeddedZeroChunk(t: ^testing.Test) {
 	let expected = byteutil.FromStringBytes("hello\r\n0\r\n\r\nworldfi")
 	match DecodeChunkedBody(raw, 1024) {
 		.Ok(decoded) => {
-			t.Assert(T_BytesEqual(decoded, expected), "embedded 0\\r\\n\\r\\n must not truncate chunk payload")
+			t.Assert(T_BytesEqual(decoded, expected), #"embedded 0\r\n\r\n must not truncate chunk payload"#)
 		}
 		.Err(e) => t.Fail("valid chunked decode failed: " + e.ToString())
 	}
@@ -339,7 +379,10 @@ fun TestWireChunkedDecodeAndEmbeddedZeroChunk(t: ^testing.Test) {
 @Test
 fun TestMultipartEncodingBoundaryAndHeaders(t: ^testing.Test) {
 	let binary: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
-	let parts: List[MultipartPart] = [MultipartPart{ name: "field1"; data: byteutil.FromStringBytes("value1") }, MultipartPart{ name: "file"; filename: "a.bin"; data: binary }]
+	let parts: List[MultipartPart] = [
+		MultipartPart{ name: "field1"; data: byteutil.FromStringBytes("value1") },
+		MultipartPart{ name: "file"; filename: "a.bin"; data: binary }
+	]
 	let rb = Client.Default().Request("POST", "http://127.0.0.1:1/upload").Multipart(parts)
 	t.Equal(rb.invalid, .None)
 	let ct = match rb.headers.Get("Content-Type") {
@@ -355,7 +398,10 @@ fun TestMultipartEncodingBoundaryAndHeaders(t: ^testing.Test) {
 	t.Assert(text.Contains("--" + boundary + "\r\n"), "missing opening boundary")
 	t.Assert(text.Contains("Content-Disposition: form-data; name=\"field1\"\r\n"), "missing field1 disposition")
 	t.Assert(text.Contains("Content-Type: application/octet-stream\r\n\r\nvalue1\r\n"), "missing field1 part")
-	t.Assert(text.Contains("Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n"), "missing file disposition")
+	t.Assert(
+		text.Contains("Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n"),
+		"missing file disposition"
+	)
 	t.Assert(text.Contains("--" + boundary + "--\r\n"), "missing closing boundary")
 	let marker: List[U8] = [0 as U8, 1 as U8, 2 as U8, 255 as U8]
 	t.Assert(byteutil.FindBytes(body, marker) >= 0, "binary part bytes must be preserved")
@@ -397,7 +443,10 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 			let reqLine = T_RequestLine(req.0)
 			if reqLine.StartsWith("GET /hello?x=1 ") {
 				let b = byteutil.FromStringBytes("hello world")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Type", "text/plain"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("POST /json ") {
 				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
@@ -406,7 +455,10 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", req.1.Len().ToString())]
+					let hs: List[struct(String, String)] = [
+						T_H("Content-Type", "application/json"),
+						T_H("Content-Length", req.1.Len().ToString())
+					]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("POST /form ") {
@@ -416,7 +468,10 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", req.1.Len().ToString())]
+					let hs: List[struct(String, String)] = [
+						T_H("Content-Type", "text/plain"),
+						T_H("Content-Length", req.1.Len().ToString())
+					]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("GET /gzip ") {
@@ -426,7 +481,11 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Encoding", "gzip"), T_H("Content-Length", gzPayload.Len().ToString())]
+					let hs: List[struct(String, String)] = [
+						T_H("Content-Type", "text/plain"),
+						T_H("Content-Encoding", "gzip"),
+						T_H("Content-Length", gzPayload.Len().ToString())
+					]
 					_ = T_SendResponse(stream, 200, "OK", hs, gzPayload)
 				}
 			} else {
@@ -457,7 +516,7 @@ fun TestLoopbackHttpGetPostJsonFormAndGzip(t: ^testing.Test) {
 	}
 
 	if failMsg.Len() == 0 {
-		let jsonBody = "{\"name\":\"lin\"}"
+		let jsonBody = #"{"name":"lin"}"#
 		match PostJson(base + "/json", jsonBody) {
 			.Ok(resp) => {
 				t.Equal(resp.status, 200)
@@ -563,10 +622,18 @@ fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
 				let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 				_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 			} else if line.StartsWith("GET /start ") {
-				let hs: List[struct(String, String)] = [T_H("Location", "/step2"), T_H("Content-Length", "0")]
+				let hs: List[struct(String, String)] = [
+					T_H("Location", "/step2"), T_H("Content-Length", "0")
+				]
 				_ = T_SendResponse(stream, 302, "Found", hs, [])
 			} else if line.StartsWith("GET /step2 ") {
-				let hs: List[struct(String, String)] = [T_H("Location", "http://localhost:" + portB.ToString() + "/final"), T_H("Content-Length", "0")]
+				let hs: List[struct(String, String)] = [
+					T_H(
+						"Location",
+						"http://localhost:" + portB.ToString() + "/final"
+					),
+					T_H("Content-Length", "0")
+				]
 				_ = T_SendResponse(stream, 302, "Found", hs, [])
 			} else {
 				let b = byteutil.FromStringBytes("unexpected " + line)
@@ -601,14 +668,20 @@ fun TestLoopbackRedirectRelativeAndStripAuthCrossHost(t: ^testing.Test) {
 			"bad path"
 		}
 		let b = byteutil.FromStringBytes(bodyText)
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
+		let hs: List[struct(String, String)] = [
+			T_H("Content-Type", "text/plain"),
+			T_H("Content-Length", b.Len().ToString())
+		]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		T_CloseTcp(stream)
 		true
 	}
 
 	let client = Client.Default()
-	let req = client.Request("GET", "http://127.0.0.1:" + portA.ToString() + "/start").BearerAuth("secret-token").Header("Cookie", "sid=topsecret")
+	let req = client.Request("GET", "http://127.0.0.1:" + portA.ToString() + "/start").BearerAuth("secret-token").Header(
+		"Cookie",
+		"sid=topsecret"
+	)
 	var failMsg = ""
 	match req.Send() {
 		.Ok(resp) => {
@@ -669,7 +742,10 @@ fun TestLoopbackResponseMaxBytesRejected(t: ^testing.Test) {
 				let hs: List[struct(String, String)] = [T_H("Transfer-Encoding", "chunked")]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /gzip ") {
-				let hs: List[struct(String, String)] = [T_H("Content-Encoding", "gzip"), T_H("Content-Length", gzBig.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Encoding", "gzip"),
+					T_H("Content-Length", gzBig.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, gzBig)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected")
@@ -814,7 +890,10 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 			return false
 		}
 		let b = byteutil.FromStringBytes("hello over tls")
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
+		let hs: List[struct(String, String)] = [
+			T_H("Content-Type", "text/plain"),
+			T_H("Content-Length", b.Len().ToString())
+		]
 		let raw = T_BuildResponseBytes(200, "OK", hs, b)
 		match io.WriteAll[stdtls.TlsStream](var conn, raw.AsSlice()) {
 			.Ok(_) => .()
@@ -864,7 +943,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
 	let valid = Response{
 		status: 200
-		body: byteutil.FromStringBytes("{\"name\":\"lin\",\"n\":2}")
+		body: byteutil.FromStringBytes(#"{"name":"lin","n":2}"#)
 	}
 	match valid.Json() {
 		.Ok(j) => {
@@ -877,18 +956,18 @@ fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
 	}
 	let trailing = Response{
 		status: 200
-		body: byteutil.FromStringBytes("{\"name\":\"lin\"} trailing")
+		body: byteutil.FromStringBytes(#"{"name":"lin"} trailing"#)
 	}
 	match trailing.Json() {
 		.Ok(_) => t.Fail("trailing JSON garbage accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
 	}
-	let duplicate = Response{ status: 200; body: byteutil.FromStringBytes("{\"a\":1,\"a\":2}") }
+	let duplicate = Response{ status: 200; body: byteutil.FromStringBytes(#"{"a":1,"a":2}"#) }
 	match duplicate.Json() {
 		.Ok(_) => t.Fail("duplicate JSON key accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
 	}
-	let trailingComma = Response{ status: 200; body: byteutil.FromStringBytes("{\"a\":1,}") }
+	let trailingComma = Response{ status: 200; body: byteutil.FromStringBytes(#"{"a":1,}"#) }
 	match trailingComma.Json() {
 		.Ok(_) => t.Fail("trailing JSON comma accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
@@ -900,13 +979,13 @@ fun TestResponseJsonStrictAndEnsureOk(t: ^testing.Test) {
 	}
 	let rawControl = Response{
 		status: 200
-		body: byteutil.FromStringBytes("{\"a\":\"line\nbreak\"}")
+		body: byteutil.FromStringBytes(#"{"a":"line\#nbreak"}"#)
 	}
 	match rawControl.Json() {
 		.Ok(_) => t.Fail("raw control byte in JSON accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
 	}
-	let truncated = Response{ status: 200; body: byteutil.FromStringBytes("{\"name\":") }
+	let truncated = Response{ status: 200; body: byteutil.FromStringBytes(#"{"name":"#) }
 	match truncated.Json() {
 		.Ok(_) => t.Fail("truncated JSON accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse)
@@ -998,7 +1077,10 @@ fun TestLoopbackRetryAndCookieJar(t: ^testing.Test) {
 				}
 			} else if line.StartsWith("GET /setcookie ") {
 				let b = byteutil.FromStringBytes("set")
-				let hs: List[struct(String, String)] = [T_H("Set-Cookie", "session=abc; Path=/"), T_H("Content-Length", b.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Set-Cookie", "session=abc; Path=/"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /echo-cookie ") {
 				let ck = T_RequestHeader(req.0, "Cookie") ?? "none"
@@ -1206,11 +1288,17 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 			let reqLine = T_RequestLine(req.0)
 			if reqLine.StartsWith("GET /text ") {
 				let b = byteutil.FromStringBytes("one liner text")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Type", "text/plain"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("GET /json ") {
-				let b = byteutil.FromStringBytes("{\"name\":\"lin\",\"n\":7}")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
+				let b = byteutil.FromStringBytes(#"{"name":"lin","n":7}"#)
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Type", "application/json"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("POST /echo-json ") {
 				let ct = T_RequestHeader(req.0, "Content-Type") ?? ""
@@ -1219,16 +1307,25 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 					let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 					_ = T_SendResponse(stream, 400, "Bad Request", hs, b)
 				} else {
-					let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", req.1.Len().ToString())]
+					let hs: List[struct(String, String)] = [
+						T_H("Content-Type", "application/json"),
+						T_H("Content-Length", req.1.Len().ToString())
+					]
 					_ = T_SendResponse(stream, 200, "OK", hs, req.1)
 				}
 			} else if reqLine.StartsWith("GET /bad-json ") || reqLine.StartsWith("POST /bad-json ") {
 				let b = byteutil.FromStringBytes("not valid json")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Type", "application/json"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if reqLine.StartsWith("GET /missing ") || reqLine.StartsWith("POST /missing ") {
 				let b = byteutil.FromStringBytes("not found")
-				let hs: List[struct(String, String)] = [T_H("Content-Type", "text/plain"), T_H("Content-Length", b.Len().ToString())]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Type", "text/plain"),
+					T_H("Content-Length", b.Len().ToString())
+				]
 				_ = T_SendResponse(stream, 404, "Not Found", hs, b)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected " + reqLine)
@@ -1269,7 +1366,7 @@ fun TestLoopbackOneLinerGetTextGetJsonPostJsonDecode(t: ^testing.Test) {
 	}
 
 	if failMsg.Len() == 0 {
-		match PostJsonDecode(base + "/echo-json", "{\"hello\":\"world\"}") {
+		match PostJsonDecode(base + "/echo-json", #"{"hello":"world"}"#) {
 			.Ok(j) => {
 				match j.Get("hello") {
 					.Some(.Str(s)) => t.Equal(s, "world")
@@ -1348,8 +1445,11 @@ fun TestLoopbackIpv6HttpGetJson(t: ^testing.Test) {
 			T_CloseTcp(stream)
 			return false
 		}
-		let b = byteutil.FromStringBytes("{\"ipv6\":true}")
-		let hs: List[struct(String, String)] = [T_H("Content-Type", "application/json"), T_H("Content-Length", b.Len().ToString())]
+		let b = byteutil.FromStringBytes(#"{"ipv6":true}"#)
+		let hs: List[struct(String, String)] = [
+			T_H("Content-Type", "application/json"),
+			T_H("Content-Length", b.Len().ToString())
+		]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		T_CloseTcp(stream)
 		true
@@ -1409,7 +1509,9 @@ fun TestKeepAliveReusesSingleConnectionAcrossRequests(t: ^testing.Test) {
 				match T_ReadRequestStream(s) {
 					.Ok(_req) => {
 						let b = byteutil.FromStringBytes("ok")
-						let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "keep-alive")]
+						let hs: List[struct(String, String)] = [
+							T_H("Content-Length", "2"), T_H("Connection", "keep-alive")
+						]
 						match T_SendResponse(s, 200, "OK", hs, b) {
 							.Ok(_) => {
 								httpRequests.With((n) => {
@@ -1660,7 +1762,9 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 	}
 	let port = listener.Port()
 	let accepts = Mutex[I64].New(0)
-	let server = spawn { T_HandleTlsExpectRejectLoop(listener, cfgLocal, accepts, 2) }
+	let server = spawn {
+		T_HandleTlsExpectRejectLoop(listener, cfgLocal, accepts, 2)
+	}
 	let noCaClient = Client.Default()
 	match noCaClient.Get("https://localhost:" + port.ToString() + "/x") {
 		.Ok(_) => t.Fail("untrusted self-signed cert was accepted")
@@ -1710,7 +1814,9 @@ fun TestKeepAlivePoolKeyIsolatesTlsConfig(t: ^testing.Test) {
 	}
 	let port2 = listener2.Port()
 	let accepts2 = Mutex[I64].New(0)
-	let server2 = spawn { T_HandleTlsExpectRejectLoop(listener2, cfgMismatch, accepts2, 1) }
+	let server2 = spawn {
+		T_HandleTlsExpectRejectLoop(listener2, cfgMismatch, accepts2, 1)
+	}
 	let mismatchClient = match Client.New(ClientOptions{ customRootCasPem: mismatchPem }) {
 		.Ok(c) => c
 		.Err(e) => {
@@ -1762,7 +1868,9 @@ fun TestKeepAliveDoesNotReuseCloseDelimitedOrConnectionClose(t: ^testing.Test) {
 			let line = T_RequestLine(req.0)
 			if line.StartsWith("GET /conn-close ") {
 				let b = byteutil.FromStringBytes("ok")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "close")]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Length", "2"), T_H("Connection", "close")
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else if line.StartsWith("GET /http10 ") {
 				_ = T_SendAll(stream, byteutil.FromStringBytes("HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nok"))
@@ -1770,7 +1878,9 @@ fun TestKeepAliveDoesNotReuseCloseDelimitedOrConnectionClose(t: ^testing.Test) {
 				_ = T_SendAll(stream, byteutil.FromStringBytes("HTTP/1.1 200 OK\r\n\r\nbye"))
 			} else if line.StartsWith("GET /req-close ") {
 				let b = byteutil.FromStringBytes("ok")
-				let hs: List[struct(String, String)] = [T_H("Content-Length", "2"), T_H("Connection", "keep-alive")]
+				let hs: List[struct(String, String)] = [
+					T_H("Content-Length", "2"), T_H("Connection", "keep-alive")
+				]
 				_ = T_SendResponse(stream, 200, "OK", hs, b)
 			} else {
 				let b = byteutil.FromStringBytes("unexpected")
@@ -2146,7 +2256,11 @@ fun TestPoolOptionsValidationOldLiteralAndIdleTimeout(t: ^testing.Test) {
 			}
 		}
 		let line = T_RequestLine(req.0)
-		let b = if line.StartsWith("GET /idle ") { byteutil.FromStringBytes("ok") } else { byteutil.FromStringBytes("bad") }
+		let b = if line.StartsWith("GET /idle ") {
+			byteutil.FromStringBytes("ok")
+		} else {
+			byteutil.FromStringBytes("bad")
+		}
 		let hs: List[struct(String, String)] = [T_H("Content-Length", b.Len().ToString())]
 		_ = T_SendResponse(stream, 200, "OK", hs, b)
 		// Keep the connection open until the client's idle eviction closes it.

@@ -38,7 +38,16 @@ fun BenchLogJsonStructured(b: ^testing.Bench) {
 @Bench
 fun BenchLogJsonStructuredWithFieldBuild(b: ^testing.Bench) {
 	let logger = T_BenchLogger(LogOptions{ level: .Info; format: .Json; color: false })
-	b.Iter(() => { logger.Info("request completed", Str("method", "GET"), Str("path", "/api/items"), Int("status", 200), Float("latency_ms", 1.25), Bool("cached", false)) })
+	b.Iter(() => {
+		logger.Info(
+			"request completed",
+			Str("method", "GET"),
+			Str("path", "/api/items"),
+			Int("status", 200),
+			Float("latency_ms", 1.25),
+			Bool("cached", false)
+		)
+	})
 }
 
 @Bench

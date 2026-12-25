@@ -30,7 +30,9 @@ fun WriteSliceAllToFile(var file: fs.File, data: Slice[U8]) -> Unit ! err.GroveE
 				off += w
 			}
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(err.GroveError.New(.Io, "http.download", e.ToString()))
 			}
 		}
@@ -71,7 +73,11 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 			outgoing.Set("User-Agent", client.opts.userAgent)
 		}
 		outgoing.Set("Connection", "close")
-		let targetUri = if usePlainProxy { currentUrl.ToString() } else { currentUrl.RequestUri() }
+		let targetUri = if usePlainProxy {
+			currentUrl.ToString()
+		} else {
+			currentUrl.RequestUri()
+		}
 		match proxyOpt {
 			.Some(px) => {
 				if usePlainProxy && px.authHeader.Len() > 0 {
@@ -180,7 +186,7 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 				.Err(e) => return .Err(err.GroveError.New(.Http, "http.redirect", "invalid Location: " + e.ToString()))
 			}
 			let nextUrl = currentUrl.Resolve(ref)
-			if nextUrl.scheme != "http" && nextUrl.scheme != "https" || nextUrl.host.Len() == 0 {
+			if (nextUrl.scheme != "http" && nextUrl.scheme != "https") || nextUrl.host.Len() == 0 {
 				return .Err(err.GroveError.New(.Http, "http.redirect", "invalid redirect target"))
 			}
 			currentUrl = nextUrl
@@ -218,7 +224,11 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 				return .Err(e)
 			}
 		}
-		let tmpPath = if dir.Len() == 0 || dir == "." { "." + base + ".tmp." + suffix } else { path.Path.New(dir).Join("." + base + ".tmp." + suffix).AsString() }
+		let tmpPath = if dir.Len() == 0 || dir == "." {
+			"." + base + ".tmp." + suffix
+		} else {
+			path.Path.New(dir).Join("." + base + ".tmp." + suffix).AsString()
+		}
 		var tmpFile = match fs.File.Create(tmpPath) {
 			.Ok(f) => f
 			.Err(e) => {
@@ -256,7 +266,11 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 			.None => {
 				if initial.Len() > 0 {
 					let take = match clOpt {
-						.Some(cl) => if initial.Len() > cl { cl } else { initial.Len() }
+						.Some(cl) => if initial.Len() > cl {
+							cl
+						} else {
+							initial.Len()
+						}
 						.None => initial.Len()
 					}
 					if take > maxBytes {
@@ -276,26 +290,20 @@ fun DownloadUrlToFile(client: Client, rawUrl: String, destPath: String, maxBytes
 					for true {
 						match clOpt {
 							.Some(cl) => {
-								if totalWritten >= cl { break }
+								if totalWritten >= cl {
+									break
+								}
 							}
 							.None => {}
 						}
 						let remaining = match clOpt {
 							.Some(cl) => {
 								let r = cl - totalWritten
-								if r > 32768 {
-									32768
-								} else {
-									r
-								}
+								if r > 32768 { 32768 } else { r }
 							}
 							.None => {
 								let r = maxBytes - totalWritten
-								if r >= 32768 {
-									32768
-								} else {
-									r + 1
-								}
+								if r >= 32768 { 32768 } else { r + 1 }
 							}
 						}
 						let chunk = match ConnReadChunk(conn, remaining) {

@@ -68,15 +68,13 @@ fun FsBaseName(p: String) -> String {
 
 fun FsDirName(p: String) -> String {
 	let d = path.Path.New(p).Dir().AsString()
-	if d.Len() == 0 {
-		"."
-	} else {
-		d
-	}
+	if d.Len() == 0 { "." } else { d }
 }
 
 fun FsJoin(dir: String, name: String) -> String {
-	if dir == "." { return name }
+	if dir == "." {
+		return name
+	}
 	path.Path.New(dir).Join(name).AsString()
 }
 
@@ -90,7 +88,9 @@ fun FsHasInvalidPrefix(prefix: String) -> Bool {
 		}
 		i += 1
 	}
-	if prefix.Contains("..") { return true }
+	if prefix.Contains("..") {
+		return true
+	}
 	false
 }
 
@@ -140,8 +140,12 @@ fun FsNormalizeAbsForPrefixCheck(raw: String) -> String {
 fun FsIsSameOrInside(parent: String, candidate: String) -> Bool {
 	let p = FsNormalizeAbsForPrefixCheck(parent)
 	let c = FsNormalizeAbsForPrefixCheck(candidate)
-	if c == p { return true }
-	if p == "/" { return c.StartsWith("/") }
+	if c == p {
+		return true
+	}
+	if p == "/" {
+		return c.StartsWith("/")
+	}
 	c.StartsWith(p + "/")
 }
 
@@ -177,7 +181,9 @@ pub fun WriteAtomic(targetPath: String, data: Slice[U8]) -> Unit ! err.GroveErro
 				off += n
 			}
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				writeErr = .Some(FsMapIoErr("fs.write_atomic", e.ToString()))
 				break
 			}
@@ -233,7 +239,11 @@ pub fun WalkDir(root: String, opts: WalkOptions) -> List[WalkEntry] ! err.GroveE
 	if opts.maxEntries <= 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, "fs.walk_dir", "maxEntries must be > 0"))
 	}
-	let rootMeta = match if opts.followSymlinks { fs.Stat(root) } else { fs.Lstat(root) } {
+	let rootMeta = match if opts.followSymlinks {
+		fs.Stat(root)
+	} else {
+		fs.Lstat(root)
+	} {
 		.Ok(m) => m
 		.Err(e) => {
 			let kind: err.GroveErrorKind = match e.kind {
@@ -255,7 +265,9 @@ pub fun WalkDir(root: String, opts: WalkOptions) -> List[WalkEntry] ! err.GroveE
 			.Some(f) => f
 			.None => break
 		}
-		if frame.depth >= opts.maxDepth { continue }
+		if frame.depth >= opts.maxDepth {
+			continue
+		}
 		var names = match fs.ListEntries(frame.dir) {
 			.Ok(ns) => ns
 			.Err(e) => return .Err(FsMapIoErr("fs.walk_dir", e.ToString()))
@@ -316,7 +328,12 @@ pub fun WalkDir(root: String, opts: WalkOptions) -> List[WalkEntry] ! err.GroveE
 	.Ok(entries)
 }
 
-fun CopySingleFileBounded(srcPath: String, dstPath: String, remainingBytes: I64, overwrite: Bool) -> I64 ! err.GroveError {
+fun CopySingleFileBounded(
+	srcPath: String,
+	dstPath: String,
+	remainingBytes: I64,
+	overwrite: Bool
+) -> I64 ! err.GroveError {
 	if fs.Exists(dstPath) && !overwrite {
 		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "destination file already exists: " + dstPath))
 	}
@@ -341,12 +358,16 @@ fun CopySingleFileBounded(srcPath: String, dstPath: String, remainingBytes: I64,
 		let n = match srcFile.Read(buf, 32768) {
 			.Ok(got) => got
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				failed = .Some(FsMapIoErr("fs.copy_dir", e.ToString()))
 				break
 			}
 		}
-		if n == 0 { break }
+		if n == 0 {
+			break
+		}
 		if n < 0 {
 			failed = .Some(err.GroveError.New(.Io, "fs.copy_dir", "negative read count"))
 			break
@@ -368,13 +389,17 @@ fun CopySingleFileBounded(srcPath: String, dstPath: String, remainingBytes: I64,
 					off += w
 				}
 				.Err(e) => {
-					if e.kind == .Interrupted { continue }
+					if e.kind == .Interrupted {
+						continue
+					}
 					failed = .Some(FsMapIoErr("fs.copy_dir", e.ToString()))
 					break
 				}
 			}
 		}
-		if failed != .None { break }
+		if failed != .None {
+			break
+		}
 		copied += chunkLen
 	}
 	if failed == .None {
@@ -418,7 +443,11 @@ pub fun CopyDir(src: String, dst: String, opts: CopyOptions) -> Unit ! err.Grove
 	if FsIsSameOrInside(src, dst) {
 		return .Err(err.GroveError.New(.InvalidInput, "fs.copy_dir", "cannot copy directory into itself or a subdirectory"))
 	}
-	let srcMeta = match if opts.followSymlinks { fs.Stat(src) } else { fs.Lstat(src) } {
+	let srcMeta = match if opts.followSymlinks {
+		fs.Stat(src)
+	} else {
+		fs.Lstat(src)
+	} {
 		.Ok(m) => m
 		.Err(e) => return .Err(FsMapIoErr("fs.copy_dir", e.ToString()))
 	}
@@ -502,7 +531,9 @@ def TempDir {
 
 	/// Recursively removes this temporary directory. Safe to call multiple times.
 	pub fun Cleanup(self) -> Unit ! err.GroveError {
-		if (*self.state).cleaned { return .Ok(.()) }
+		if (*self.state).cleaned {
+			return .Ok(.())
+		}
 		let dir = (*self.state).dir
 		if fs.Exists(dir) {
 			match fs.RemoveAll(dir) {

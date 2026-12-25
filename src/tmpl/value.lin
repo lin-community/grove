@@ -236,7 +236,9 @@ fun ValueLen(v: Value) -> I64 {
 }
 
 fun ValueToStringDepth(v: Value, depth: I64) -> String {
-	if depth > 8 { return "..." }
+	if depth > 8 {
+		return "..."
+	}
 	match v {
 		.Null => ""
 		.Bool(b) => b.ToString()
@@ -287,7 +289,9 @@ fun ValueToString(v: Value) -> String {
 }
 
 fun ValueEqualDepth(a: Value, b: Value, depth: I64) -> Bool {
-	if depth > 16 { return false }
+	if depth > 16 {
+		return false
+	}
 	match a {
 		.Null => match b {
 			.Null => true
@@ -313,10 +317,14 @@ fun ValueEqualDepth(a: Value, b: Value, depth: I64) -> Bool {
 		}
 		.Arr(xs) => match b {
 			.Arr(ys) => {
-				if xs.Len() != ys.Len() { return false }
+				if xs.Len() != ys.Len() {
+					return false
+				}
 				var i: I64 = 0
 				for i < xs.Len() {
-					if !ValueEqualDepth(*xs[i], *ys[i], depth + 1) { return false }
+					if !ValueEqualDepth(*xs[i], *ys[i], depth + 1) {
+						return false
+					}
 					i += 1
 				}
 				true
@@ -325,7 +333,9 @@ fun ValueEqualDepth(a: Value, b: Value, depth: I64) -> Bool {
 		}
 		.Obj(xm) => match b {
 			.Obj(ym) => {
-				if xm.Len() != ym.Len() { return false }
+				if xm.Len() != ym.Len() {
+					return false
+				}
 				let ks = xm.Keys()
 				var i: I64 = 0
 				for i < ks.Len() {
@@ -338,7 +348,9 @@ fun ValueEqualDepth(a: Value, b: Value, depth: I64) -> Bool {
 						.Some(y) => *y
 						.None => return false
 					}
-					if !ValueEqualDepth(xv, yv, depth + 1) { return false }
+					if !ValueEqualDepth(xv, yv, depth + 1) {
+						return false
+					}
 					i += 1
 				}
 				true
@@ -384,11 +396,19 @@ fun StringCompare(a: String, b: String) -> I64 {
 	for i < n {
 		let x = a.ByteAt(i) as I64
 		let y = b.ByteAt(i) as I64
-		if x < y { return -1 }
-		if x > y { return 1 }
+		if x < y {
+			return -1
+		}
+		if x > y {
+			return 1
+		}
 		i += 1
 	}
-	if a.Len() < b.Len() { return -1 }
-	if a.Len() > b.Len() { return 1 }
+	if a.Len() < b.Len() {
+		return -1
+	}
+	if a.Len() > b.Len() {
+		return 1
+	}
 	0
 }

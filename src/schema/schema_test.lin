@@ -6,7 +6,7 @@ import std.testing
 
 @Test
 fun TestSchemaCompileValidateAndErrors(t: ^testing.Test) {
-	let schemaText = "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\",\"code\"],\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":2},\"code\":{\"type\":\"string\",\"pattern\":\"^[A-Z]{2}-[0-9]{2}$\"}}}"
+	let schemaText = #"{"type":"object","additionalProperties":false,"required":["name","code"],"properties":{"name":{"type":"string","minLength":2},"code":{"type":"string","pattern":"^[A-Z]{2}-[0-9]{2}$"}}}"#
 	let compiled = match Compile(schemaText) {
 		.Ok(c) => c
 		.Err(e) => {
@@ -16,7 +16,7 @@ fun TestSchemaCompileValidateAndErrors(t: ^testing.Test) {
 	}
 
 	// Valid instance passes.
-	match ValidateJson(compiled, "{\"name\":\"grove\",\"code\":\"AB-12\"}") {
+	match ValidateJson(compiled, #"{"name":"grove","code":"AB-12"}"#) {
 		.Ok(res) => {
 			t.Assert(res.IsValid(), "valid instance must pass")
 			t.Equal(res.ErrorCount(), 0)
@@ -25,7 +25,7 @@ fun TestSchemaCompileValidateAndErrors(t: ^testing.Test) {
 	}
 
 	// Missing required field & pattern mismatch return structured ValidationResult.
-	match ValidateJson(compiled, "{\"code\":\"bad\"}") {
+	match ValidateJson(compiled, #"{"code":"bad"}"#) {
 		.Ok(res) => {
 			t.Assert(!res.IsValid(), "invalid instance must fail")
 			t.Assert(res.ErrorCount() >= 2, "expected required + pattern errors")
@@ -46,7 +46,7 @@ fun TestSchemaCompileValidateAndErrors(t: ^testing.Test) {
 	}
 
 	// ValidateText one-liner & malformed JSON error mapping.
-	match ValidateText("{\"type\":\"integer\",\"minimum\":1}", "42") {
+	match ValidateText(#"{"type":"integer","minimum":1}"#, "42") {
 		.Ok(res) => t.Assert(res.IsValid(), "ValidateText valid")
 		.Err(e) => t.Fail("ValidateText failed: " + e.ToString())
 	}
@@ -54,13 +54,13 @@ fun TestSchemaCompileValidateAndErrors(t: ^testing.Test) {
 		.Ok(_) => t.Fail("invalid schema JSON must fail")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "invalid JSON maps to Parse")
 	}
-	match Compile("{\"$ref\":\"https://evil.example/schema.json\"}") {
+	match Compile(#"{"$ref":"https://evil.example/schema.json"}"#) {
 		.Ok(_) => t.Fail("unregistered remote ref must fail")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.NotFound, "unresolved ref maps to NotFound")
 	}
 
 	// Validate on parsed JsonValue & ResolvePointer.
-	let doc = match json.Parse("{\"user\":{\"role\":\"admin\"}}") {
+	let doc = match json.Parse(#"{"user":{"role":"admin"}}"#) {
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail("json.Parse failed: " + e.ToString())

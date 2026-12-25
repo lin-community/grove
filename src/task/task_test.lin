@@ -120,19 +120,22 @@ fun TestTaskTtlCacheExpiryLruAndSemaphore(t: ^testing.Test) {
 @Test
 fun TestTaskRetryAndAdversarialOptions(t: ^testing.Test) {
 	let attempts = box 0
-	let val = match Retry(RetryOptions{
-		maxAttempts: 3
-		baseDelayMs: 0
-		maxDelayMs: 10
-		jitterRatio: 0.0
-	}, () => {
-		*attempts = *attempts + 1
-		if *attempts < 3 {
-			.Err(err.GroveError.New(.Network, "test", "transient"))
-		} else {
-			.Ok(42)
+	let val = match Retry(
+		RetryOptions{
+			maxAttempts: 3
+			baseDelayMs: 0
+			maxDelayMs: 10
+			jitterRatio: 0.0
+		},
+		() => {
+			*attempts = *attempts + 1
+			if *attempts < 3 {
+				.Err(err.GroveError.New(.Network, "test", "transient"))
+			} else {
+				.Ok(42)
+			}
 		}
-	}) {
+	) {
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail("Retry failed: " + e.ToString())

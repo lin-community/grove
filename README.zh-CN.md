@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.6.1` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.6.2` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -387,49 +387,67 @@ for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
 
 ## 性能基线
 
-2026-12-24 使用隔离官方 **Lin 0.21.0**（`aarch64-macos`、Apple M6、静默独跑）在 `grove@0.6.0`（`f9b4ffb`）上通过 `lin bench ./src/... --time 200ms --samples 5` 实测（全部 **39** 项 `@Bench` 未筛选；对比 `Lin 0.20.2` 基线）：
+2026-12-25 使用隔离官方 **Lin 0.21.3**（`aarch64-macos`、Apple M6、静默独跑）在 `grove@0.6.2` 上通过 `lin bench ./src/... --time 200ms --samples 5` 实测（全部 **57** 项 `@Bench`、覆盖 **23** 个模块，未筛选；对比 `Lin 0.21.0` 基线）：
 
-| 基准 | `0.20.2` 中位数 | `0.21.0` 中位数 | +/- | 吞吐 | `0.21.0` B/op | allocs/op | 提速 |
+| 基准 | `0.21.0` 中位数 | `0.21.3` 中位数 | +/- | 吞吐 | `0.21.3` B/op | allocs/op | 提速 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `src.archive.BenchZipRoundTrip` | 10.76 ms | 722.5 us | 2.0% | 21.6 MB/s | 455.0 KB | 151.94 | 14.89× |
-| `src.archive.BenchTarGzRoundTrip` | 1.50 ms | 447.0 us | 0.8% | 35.0 MB/s | 695.3 KB | 103 | 3.36× |
-| `src.archive.BenchZipPack` | 6.10 ms | 592.1 us | 1.2% | 26.4 MB/s | 407.5 KB | 96 | 10.30× |
-| `src.archive.BenchZipUnpack` | 4.55 ms | 132.1 us | 1.4% | 118.3 MB/s | 47.6 KB | 56.06 | 34.45× |
-| `src.cli.BenchCliParseAndRenderPanelTable` | 13.48 us | 7.85 us | 2.2% | 2.4 MB/s | 1.9 KB | 17.01 | 1.72× |
-| `src.crypto.BenchSha256_64KiB` | 3.41 ms | 223.2 us | 3.4% | 280.1 MB/s | 68 B | 1.41 | 15.28× |
-| `src.crypto.BenchXChaCha20EncryptDecrypt_4KiB` | 852.3 us | 257.0 us | 8.8% | 15.2 MB/s | 12.3 KB | 7.96 | 3.32× |
-| `src.crypto.BenchSha256File1MB` | 163.0 ms | 3.02 ms | 2.1% | 331.3 MB/s | 32.1 KB | 3 | 54.00× |
-| `src.csv.BenchCsvParse1kRows` | 7.83 ms | 997.9 us | 1.2% | 36.1 MB/s | 119.0 KB | 2008.89 | 7.85× |
-| `src.csv.BenchCsvParseEach1kRows` | - | 204.2 us | 1.0% | 176.5 MB/s | 271 B | 6.06 | new |
-| `src.fs.BenchFsGlobMatch1k` | 11.24 ms | 276.8 us | 1.2% | - | 0 B | 0 | 40.60× |
-| `src.html.BenchHtmlParseDocument` | 1.02 ms | 474.0 us | 1.9% | 8.4 MB/s | 154.0 KB | 891 | 2.15× |
-| `src.html.BenchHtmlSelectDescendant` | 804.8 us | 405.1 us | 15.6% | - | 42.9 KB | 646.39 | 1.99× |
-| `src.http.BenchHttpKeepAliveReuseGet` | - | 58.55 us | 2.4% | - | 17.9 KB | 32.99 | new |
-| `src.http.BenchHttpNewConnectionGet` | 356.9 us | 110.2 us | 104.3% | - | 35.0 KB | 35 | 3.24× |
-| `src.http.BenchHttpsKeepAliveReuseGet` | - | 104.4 us | 2.2% | - | 4.4 KB | 70.52 | new |
-| `src.http.BenchHttpsNewConnectionGet` | 25.03 ms | 14.68 ms | 1.2% | - | 60.6 KB | 817 | 1.71× |
-| `src.id.BenchIdUuidV7Generate` | 4.00 us | 2.27 us | 2.3% | - | 144 B | 4.01 | 1.76× |
-| `src.log.BenchLogDisabledLevelFastPath` | 37.63 ns | 22.90 ns | 6.2% | - | 0 B | 0 | 1.64× |
-| `src.log.BenchLogJsonStructured` | 6.02 us | 2.34 us | 1.7% | - | 224 B | 2 | 2.58× |
-| `src.log.BenchLogJsonStructuredWithFieldBuild` | 8.58 us | 4.17 us | 0.6% | - | 352 B | 6 | 2.06× |
-| `src.log.BenchLogPrettyStructured` | 6.13 us | 2.22 us | 0.7% | - | 224 B | 2 | 2.76× |
-| `src.log.BenchRotatingLogWrite` | 546.3 us | 241.2 us | 1.9% | 0.3 MB/s | 1.4 KB | 22.03 | 2.27× |
-| `src.task.BenchTaskTtlCacheHit` | 1.04 us | 265.31 ns | 1.8% | - | 0 B | 0 | 3.92× |
-| `src.tmpl.BenchTmplRenderList100` | 1.58 ms | 129.6 us | 1.3% | - | 12.4 KB | 211.45 | 12.19× |
-| `src.validate.BenchValidateSanitizeAndCase1k` | 5.16 ms | 492.1 us | 2.7% | - | 23.7 KB | 1009.49 | 10.49× |
-| `src.web.BenchWebDispatchJsonRoute` | 30.09 us | 6.34 us | 8.3% | - | 1.1 KB | 11 | 4.74× |
-| `src.web.BenchWebDispatchParamRoute` | 31.72 us | 14.98 us | 0.7% | - | 3.4 KB | 28.98 | 2.12× |
-| `src.web.BenchWebMiddlewareChain` | 48.51 us | 18.07 us | 5.0% | - | 2.5 KB | 32.02 | 2.68× |
-| `src.web.BenchWebStaticFileServe` | 89.95 us | 21.52 us | 1.9% | 22.7 MB/s | 1.9 KB | 13.99 | 4.18× |
-| `src.web.BenchWebDispatchNotFound` | 41.92 us | 12.99 us | 0.8% | - | 2.9 KB | 24.98 | 3.23× |
-| `src.web.BenchParseMultipart64KB` | 489.4 us | 134.7 us | 0.8% | 465.8 MB/s | 65.8 KB | 25 | 3.63× |
-| `src.web.BenchFormatParseSse100` | 430.6 us | 116.0 us | 1.7% | - | 25.8 KB | 109.90 | 3.71× |
-| `src.web.BenchWebRangeAndEtag304` | 382.4 us | 59.22 us | 6.0% | - | 11.1 KB | 35.13 | 6.46× |
-| `src.webview.BenchWebViewInvokeDispatch` | - | 1.58 us | 5.2% | - | 0 B | 0 | new |
-| `src.webview.BenchDispatchBinary64K` | - | 7.61 us | 1.6% | - | 64.0 KB | 2 | new |
-| `src.webview.BenchEmitNoSub` | - | 78.95 ns | 0.8% | - | 0 B | 0 | new |
-| `src.webview.BenchMetricsSnapshot` | - | 12.78 ns | 0.4% | - | 0 B | 0 | new |
-| `src.webview.BenchEmbeddedAssetHit` | - | 6.49 us | 1.3% | - | 574 B | 12.96 | new |
+| `src.archive.BenchZipRoundTrip` | 722.5 us | 784.0 us | 11.1% | 19.9 MB/s | 455.1 KB | 152 | 0.92× |
+| `src.archive.BenchTarGzRoundTrip` | 447.0 us | 469.1 us | 1.7% | 33.3 MB/s | 695.2 KB | 103 | 0.95× |
+| `src.archive.BenchZipPack` | 592.1 us | 599.7 us | 0.9% | 26.1 MB/s | 407.5 KB | 96 | 0.99× |
+| `src.archive.BenchZipUnpack` | 132.1 us | 142.7 us | 3.5% | 109.5 MB/s | 47.6 KB | 56 | 0.93× |
+| `src.cli.BenchCliParseAndRenderPanelTable` | 7.85 us | 13.0 us | 11.1% | 1.5 MB/s | 1.9 KB | 17 | 0.60× |
+| `src.config.BenchConfigParseMergeAndGet` | - | 228.3 us | 7.9% | 1.3 MB/s | 27.9 KB | 309 | new |
+| `src.config.BenchConfigLookupHotPath` | - | 10.0 us | 0.2% | - | 670 B | 12 | new |
+| `src.cron.BenchCronParseAndNextN` | - | 7.4 us | 7.4% | - | 449 B | 10 | new |
+| `src.cron.BenchCronScheduleNextN` | - | 2.8 us | 0.1% | - | 128 B | 2 | new |
+| `src.crypto.BenchSha256_64KiB` | 223.2 us | 186.4 us | 7.8% | 335.4 MB/s | 102 B | 2 | 1.20× |
+| `src.crypto.BenchXChaCha20EncryptDecrypt_4KiB` | 257.0 us | 118.0 us | 0.3% | 33.1 MB/s | 12.3 KB | 8 | 2.18× |
+| `src.crypto.BenchSha256File1MB` | 3.02 ms | 3.0 ms | 0.3% | 335.9 MB/s | 32.1 KB | 3 | 1.01× |
+| `src.csv.BenchCsvParse1kRows` | 997.9 us | 1.4 ms | 0.9% | 25.9 MB/s | 119.0 KB | 2009 | 0.71× |
+| `src.csv.BenchCsvParseEach1kRows` | 204.2 us | 204.8 us | 46.8% | 176.0 MB/s | 267 B | 6 | 1.00× |
+| `src.datetime.BenchDatetimeParseAndZoneConvert` | - | 22.3 us | 0.6% | 1.0 MB/s | 1.5 KB | 48 | new |
+| `src.datetime.BenchDatetimeResolveLocalDst` | - | 2.7 us | 0.8% | - | 0 B | 0 | new |
+| `src.decimal.BenchDecimalCalcAndFormat` | - | 12.8 us | 9.3% | - | 658 B | 22 | new |
+| `src.decimal.BenchDecimalArithmeticRound` | - | 6.2 us | 0.3% | - | 352 B | 12 | new |
+| `src.fs.BenchFsGlobMatch1k` | 276.8 us | 273.7 us | 15.7% | - | 0 B | 0 | 1.01× |
+| `src.html.BenchHtmlParseDocument` | 474.0 us | 711.9 us | 12.5% | 5.6 MB/s | 154.0 KB | 891 | 0.67× |
+| `src.html.BenchHtmlSelectDescendant` | 405.1 us | 551.7 us | 0.4% | - | 43.0 KB | 647 | 0.73× |
+| `src.http.BenchHttpKeepAliveReuseGet` | 58.55 us | 71.3 us | 4.0% | - | 17.9 KB | 33 | 0.82× |
+| `src.http.BenchHttpNewConnectionGet` | 110.2 us | 128.6 us | 15.1% | - | 35.0 KB | 35 | 0.86× |
+| `src.http.BenchHttpsKeepAliveReuseGet` | 104.4 us | 91.4 us | 7.6% | - | 2.7 KB | 60 | 1.14× |
+| `src.http.BenchHttpsNewConnectionGet` | 14.68 ms | 5.3 ms | 6.1% | - | 50.1 KB | 671 | 2.77× |
+| `src.id.BenchIdUuidV7Generate` | 2.27 us | 3.3 us | 0.8% | - | 145 B | 4 | 0.69× |
+| `src.kv.BenchKvPut256B` | - | 2.5 us | 3.6% | 97.8 MB/s | 368 B | 2 | new |
+| `src.kv.BenchKvGet256B` | - | 2.8 us | 2.1% | 88.4 MB/s | 304 B | 2 | new |
+| `src.log.BenchLogDisabledLevelFastPath` | 22.90 ns | 23.4 ns | 10.6% | - | 0 B | 0 | 0.98× |
+| `src.log.BenchLogJsonStructured` | 2.34 us | 2.7 us | 0.7% | - | 224 B | 2 | 0.87× |
+| `src.log.BenchLogJsonStructuredWithFieldBuild` | 4.17 us | 5.0 us | 1.1% | - | 351 B | 6 | 0.83× |
+| `src.log.BenchLogPrettyStructured` | 2.22 us | 2.6 us | 0.2% | - | 224 B | 2 | 0.85× |
+| `src.log.BenchRotatingLogWrite` | 241.2 us | 235.2 us | 0.9% | 0.3 MB/s | 1.3 KB | 21 | 1.03× |
+| `src.regex.BenchRegexCompileAndMatch` | - | 235.7 us | 0.6% | 0.3 MB/s | 17.5 KB | 314 | new |
+| `src.regex.BenchRegexFindAllPrecompiled` | - | 4.8 ms | 5.0% | 0.2 MB/s | 319.9 KB | 6487 | new |
+| `src.schema.BenchSchemaCompile` | - | 291.6 us | 4.3% | 1.8 MB/s | 32.2 KB | 295 | new |
+| `src.schema.BenchSchemaValidateJson` | - | 58.2 us | 0.3% | 2.4 MB/s | 4.4 KB | 58 | new |
+| `src.task.BenchTaskTtlCacheHit` | 265.31 ns | 282.2 ns | 4.9% | - | 0 B | 0 | 0.94× |
+| `src.tls.BenchTlsVerifyPeerPinning` | - | 2.6 us | 0.7% | 101.5 MB/s | 96 B | 2 | new |
+| `src.tls.BenchTlsCertStoreResolve` | - | 2.6 us | 0.9% | - | 84 B | 4 | new |
+| `src.tmpl.BenchTmplRenderList100` | 129.6 us | 135.5 us | 5.2% | - | 12.4 KB | 211 | 0.96× |
+| `src.validate.BenchValidateSanitizeAndCase1k` | 492.1 us | 507.9 us | 9.3% | - | 23.6 KB | 1007 | 0.97× |
+| `src.web.BenchWebDispatchJsonRoute` | 6.34 us | 9.2 us | 2.3% | - | 1.1 KB | 11 | 0.69× |
+| `src.web.BenchWebDispatchParamRoute` | 14.98 us | 21.5 us | 2.3% | - | 3.4 KB | 29 | 0.70× |
+| `src.web.BenchWebMiddlewareChain` | 18.07 us | 23.4 us | 1.1% | - | 2.5 KB | 32 | 0.77× |
+| `src.web.BenchWebStaticFileServe` | 21.52 us | 24.4 us | 7.1% | 20.0 MB/s | 1.9 KB | 14 | 0.88× |
+| `src.web.BenchWebDispatchNotFound` | 12.99 us | 18.3 us | 0.5% | - | 2.9 KB | 25 | 0.71× |
+| `src.web.BenchParseMultipart64KB` | 134.7 us | 137.3 us | 1.5% | 457.0 MB/s | 65.8 KB | 25 | 0.98× |
+| `src.web.BenchFormatParseSse100` | 116.0 us | 117.9 us | 1.0% | - | 25.8 KB | 110 | 0.98× |
+| `src.web.BenchWebRangeAndEtag304` | 59.22 us | 66.2 us | 6.3% | - | 11.1 KB | 35 | 0.89× |
+| `src.webview.BenchWebViewInvokeDispatch` | 1.58 us | 2.1 us | 8.5% | - | 0 B | 0 | 0.75× |
+| `src.webview.BenchDispatchBinary64K` | 7.61 us | 8.0 us | 1.6% | - | 64.0 KB | 2 | 0.95× |
+| `src.webview.BenchEmitNoSub` | 78.95 ns | 78.9 ns | 0.2% | - | 0 B | 0 | 1.00× |
+| `src.webview.BenchMetricsSnapshot` | 12.78 ns | 13.0 ns | 21.6% | - | 0 B | 0 | 0.98× |
+| `src.webview.BenchEmbeddedAssetHit` | 6.49 us | 7.0 us | 0.4% | - | 577 B | 13 | 0.93× |
+| `src.ws.BenchWsPreEncodeDecodeText1KiB` | - | 4.6 us | 0.5% | 211.0 MB/s | 2.3 KB | 4 | new |
+| `src.ws.BenchWsValidateUpgradeRequest` | - | 23.7 us | 0.2% | - | 1.0 KB | 34 | new |
 
 ## 许可证
 

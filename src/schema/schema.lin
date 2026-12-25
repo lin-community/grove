@@ -70,7 +70,11 @@ pub fun Validate(compiled: CompiledSchema, value: json.JsonValue) -> ValidationR
 }
 
 /// Validates a parsed `std.json.JsonValue` against a compiled schema with explicit options.
-pub fun ValidateWith(compiled: CompiledSchema, value: json.JsonValue, opts: ValidateOptions) -> ValidationResult ! err.GroveError {
+pub fun ValidateWith(
+	compiled: CompiledSchema,
+	value: json.JsonValue,
+	opts: ValidateOptions
+) -> ValidationResult ! err.GroveError {
 	match jscore.ValidateWith(compiled, value, opts) {
 		.Ok(r) => .Ok(r)
 		.Err(e) => .Err(MapSchemaError("schema.validate_with", e))
@@ -86,7 +90,11 @@ pub fun ValidateJson(compiled: CompiledSchema, jsonText: String) -> ValidationRe
 }
 
 /// Parses a strict JSON instance string and validates it with explicit options.
-pub fun ValidateJsonWith(compiled: CompiledSchema, jsonText: String, opts: ValidateOptions) -> ValidationResult ! err.GroveError {
+pub fun ValidateJsonWith(
+	compiled: CompiledSchema,
+	jsonText: String,
+	opts: ValidateOptions
+) -> ValidationResult ! err.GroveError {
 	match jscore.ValidateJsonWith(compiled, jsonText, opts) {
 		.Ok(r) => .Ok(r)
 		.Err(e) => .Err(MapSchemaError("schema.validate_json_with", e))

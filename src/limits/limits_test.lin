@@ -5,10 +5,14 @@ import std.fs
 import std.testing
 
 fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
-		if a[i] != b[i] { return false }
+		if a[i] != b[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -73,13 +77,31 @@ fun TestLimitsValidateRejectsInvalidValues(t: ^testing.Test) {
 	t.Equal(eMaxBytes.op, "limits.validate")
 
 	t.Equal(T_ExpectUnitErr(t, Limits{ maxBytes: -1 }.Validate(), "maxBytes<0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ maxHeaderBytes: 0 }.Validate(), "maxHeaderBytes=0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ maxHeaderBytes: 0 }.Validate(), "maxHeaderBytes=0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
 	t.Equal(T_ExpectUnitErr(t, Limits{ maxDepth: 0 }.Validate(), "maxDepth=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ maxImageDim: 0 }.Validate(), "maxImageDim=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ maxImagePixels: -5 }.Validate(), "maxImagePixels<0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ connectTimeoutMs: 0 }.Validate(), "connectTimeoutMs=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ ioTimeoutMs: 0 }.Validate(), "ioTimeoutMs=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectUnitErr(t, Limits{ maxRedirects: -1 }.Validate(), "maxRedirects<0").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ maxImageDim: 0 }.Validate(), "maxImageDim=0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ maxImagePixels: -5 }.Validate(), "maxImagePixels<0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ connectTimeoutMs: 0 }.Validate(), "connectTimeoutMs=0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ ioTimeoutMs: 0 }.Validate(), "ioTimeoutMs=0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectUnitErr(t, Limits{ maxRedirects: -1 }.Validate(), "maxRedirects<0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
 
 	// Zero redirects disables redirects and is a valid configuration.
 	let zeroRedirects = Limits{ maxRedirects: 0 }

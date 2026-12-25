@@ -1,0 +1,112 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchConfigParseMergeAndGet(b: ^testing.Bench) {
+	let tomlSrc = """
+		[server]
+		host = "0.0.0.0"
+		port = 8080
+		tls = false
+		workers = 8
+
+		[database]
+		host = "db.internal"
+		port = 5432
+		name = "grove_prod"
+		max_conns = 32
+		timeout_sec = 5.5
+
+		[logging]
+		level = "info"
+		format = "json"
+		tags = ["api", "v1", "prod"]
+		"""
+	let jsonSrc = #"{"server":{"port":8443,"tls":true},"database":{"max_conns":64},"logging":{"level":"warn"}}"#
+	let envMap: Map[String, String] = [:]
+	envMap.Set("APP_SERVER__HOST", "127.0.0.1")
+	envMap.Set("APP_DATABASE__MAX_CONNS", "128")
+	envMap.Set("APP_LOGGING__LEVEL", "debug")
+
+	b.SetBytes(tomlSrc.Bytes().Len() + jsonSrc.Bytes().Len())
+	b.Iter(() => {
+		let base = match Config.Parse(tomlSrc, .Toml) {
+			.Ok(c) => c
+			.Err(_) => panic "config bench: TOML parse failed"
+		}
+		let overlay = match Config.Parse(jsonSrc, .Json) {
+			.Ok(c) => c
+			.Err(_) => panic "config bench: JSON parse failed"
+		}
+		let cfg = base.Merge(overlay).WithEnvMap("APP_", envMap)
+		let host = match cfg.Str("server.host") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.host missing"
+		}
+		let port = match cfg.Int("server.port") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.port missing"
+		}
+		let tls = match cfg.Bool("server.tls") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.tls missing"
+		}
+		let conns = match cfg.Int("database.max_conns") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: database.max_conns missing"
+		}
+		let level = match cfg.Str("logging.level") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: logging.level missing"
+		}
+		let tlsBit: I64 = if tls { 1 } else { 0 }
+		b.Keep(host.Len() + port + conns + level.Len() + tlsBit)
+	})
+}
+
+@Bench
+fun BenchConfigLookupHotPath(b: ^testing.Bench) {
+	let tomlSrc = """
+		[server]
+		host = "127.0.0.1"
+		port = 8443
+		tls = true
+
+		[database]
+		max_conns = 64
+		timeout_sec = 2.5
+
+		[logging]
+		level = "info"
+		tags = ["api", "v1", "prod"]
+		"""
+	let cfg = match Config.Parse(tomlSrc, .Toml) {
+		.Ok(c) => c
+		.Err(_) => panic "config bench: setup parse failed"
+	}
+	b.Iter(() => {
+		let host = match cfg.Str("server.host") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.host failed"
+		}
+		let port = match cfg.Int("server.port") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.port failed"
+		}
+		let tls = match cfg.Bool("server.tls") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: server.tls failed"
+		}
+		let conns = match cfg.Int("database.max_conns") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: database.max_conns failed"
+		}
+		let tags = match cfg.StrList("logging.tags") {
+			.Ok(v) => v
+			.Err(_) => panic "config bench: logging.tags failed"
+		}
+		let tlsBit: I64 = if tls { 1 } else { 0 }
+		b.Keep(host.Len() + port + conns + tags.Len() + tlsBit)
+	})
+}

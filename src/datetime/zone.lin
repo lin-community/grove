@@ -56,7 +56,10 @@ pub fun ResolveLocalInZone(tz: tzdb.TimeZone, d: Date, t: Time, policy: tzdb.Dst
 		return .Err(DateTimeInvalidError("datetime.resolve_local", "invalid calendar date " + DateText(d.year, d.month, d.day)))
 	}
 	if !t.IsValid() {
-		return .Err(DateTimeInvalidError("datetime.resolve_local", "invalid time of day " + TimeText(t.hour, t.minute, t.second, t.nanos)))
+		return .Err(DateTimeInvalidError(
+			"datetime.resolve_local",
+			"invalid time of day " + TimeText(t.hour, t.minute, t.second, t.nanos)
+		))
 	}
 	let zdt = match tz.ResolveLocal(d.year, d.month, d.day, t.hour, t.minute, t.second, policy) {
 		.Ok(v) => v

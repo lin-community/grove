@@ -209,7 +209,10 @@ fun T_ParseJsonLine(t: ^testing.Test, line: String, label: String) -> json.JsonV
 
 @Test
 fun TestLogLevelFilterAndParse(t: ^testing.Test) {
-	let levels: List[struct(String, Level)] = [.("trace", .Trace), .("DEBUG", .Debug), .("  Info  ", .Info), .("warn", .Warn), .("WARNING", .Warn), .("error", .Error)]
+	let levels: List[struct(String, Level)] = [
+		.("trace", .Trace), .("DEBUG", .Debug), .("  Info  ", .Info), .("warn", .Warn),
+		.("WARNING", .Warn), .("error", .Error)
+	]
 	var i: I64 = 0
 	for i < levels.Len() {
 		match Level.Parse(levels[i].0) {
@@ -274,7 +277,7 @@ fun TestLogLevelFilterAndParse(t: ^testing.Test) {
 @Test
 fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 	let pretty = T_NewCapture(t, LogOptions{ level: .Trace; format: .Pretty; color: false })
-	pretty.logger.Info("ok\r\nFAKE", Str("q", "\"x\"\\y"), Str("ctl", "a\x1B[31mb"), Str("cjk", "你好"))
+	pretty.logger.Info("ok\r\nFAKE", Str("q", #""x"\y"#), Str("ctl", "a\x1B[31mb"), Str("cjk", "你好"))
 	let prettyText = T_Text(pretty)
 	t.Equal(T_CountByte(prettyText, b'\n'), 1, "pretty escapes newlines into one physical line")
 	t.Equal(T_CountByte(prettyText, 0x1Bu8), 0, "pretty escapes ESC control byte")
@@ -282,8 +285,8 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 	t.Equal(prettyText.ByteAt(12), b' ', "space after timestamp")
 	t.Equal(prettyText.Slice(13, 18), "INFO ", "5-byte level badge")
 	t.Equal(prettyText.ByteAt(18), b' ', "space after badge")
-	t.Assert(prettyText.Contains("ok\\r\\nFAKE"), "injection newline escaped")
-	t.Assert(prettyText.Contains("q=\"x\"\\\\y"), "quote/backslash in pretty")
+	t.Assert(prettyText.Contains(#"ok\r\nFAKE"#), "injection newline escaped")
+	t.Assert(prettyText.Contains(#"q="x"\\y"#), "quote/backslash in pretty")
 	t.Assert(prettyText.Contains("ctl=a\\x1b[31mb"), "control byte escaped in pretty")
 	t.Assert(prettyText.Contains("cjk=你好"), "UTF-8 preserved in pretty")
 
@@ -310,7 +313,7 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 	t.Assert(emptyText.Contains("empty="), "empty value rendered")
 	t.Assert(emptyText.Contains("cjk=你好"), "CJK value rendered")
 	t.Assert(emptyText.Contains("\"\"=val"), "empty key quoted")
-	t.Assert(emptyText.Contains("\"a b\"=space"), "spaced key quoted")
+	t.Assert(emptyText.Contains(#""a b"=space"#), "spaced key quoted")
 
 	// JSON with reserved key conflicts, duplicates, native scalar types, NaN/Inf, and control chars.
 	let nan = T_F64(t, "NaN")
@@ -319,7 +322,21 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 	let jsonCap = T_NewCapture(t, LogOptions{ level: .Trace; format: .Json; color: true })
 	let derived = jsonCap.logger.With(Str("k", "1"))
 	let originalMsg = "line1\nline2\r\x1B\"quote\"\\back"
-	derived.Info(originalMsg, Str("k", "2"), Str("msg", "override"), Str("time", "tval"), Str("level", "lval"), Int("status", 200), Bool("ok", true), Float("ratio", 1.25), Float("nan", nan), Float("posinf", posInf), Float("neginf", negInf), Str("ctl", "\0\x01\x1F\t"), Str("cjk", "你好"))
+	derived.Info(
+		originalMsg,
+		Str("k", "2"),
+		Str("msg", "override"),
+		Str("time", "tval"),
+		Str("level", "lval"),
+		Int("status", 200),
+		Bool("ok", true),
+		Float("ratio", 1.25),
+		Float("nan", nan),
+		Float("posinf", posInf),
+		Float("neginf", negInf),
+		Str("ctl", "\0\x01\x1F\t"),
+		Str("cjk", "你好")
+	)
 	let jsonText = T_Text(jsonCap)
 	t.Equal(T_CountByte(jsonText, b'\n'), 1, "single-line NDJSON")
 	t.Equal(T_CountByte(jsonText, 0x1Bu8), 0, "JSON escapes ESC byte")
@@ -346,7 +363,13 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 
 	// Untrusted raw tokens must never break JSON validity.
 	T_Reset(jsonCap)
-	jsonCap.logger.Info("raw", Field{ key: "rawok"; value: "true"; isRawJson: true }, Field{ key: "rawbad"; value: "oops\"x"; isRawJson: true }, Field{ key: "rawleadzero"; value: "01"; isRawJson: true }, Field{ key: "rawplus"; value: "+1"; isRawJson: true })
+	jsonCap.logger.Info(
+		"raw",
+		Field{ key: "rawok"; value: "true"; isRawJson: true },
+		Field{ key: "rawbad"; value: "oops\"x"; isRawJson: true },
+		Field{ key: "rawleadzero"; value: "01"; isRawJson: true },
+		Field{ key: "rawplus"; value: "+1"; isRawJson: true }
+	)
 	let rawText = T_Text(jsonCap)
 	let rawLine = rawText.Slice(0, rawText.Len() - 1)
 	let rv = T_ParseJsonLine(t, rawLine, "raw tokens")
@@ -525,10 +548,34 @@ fun TestLogNoColorAndRecordTruncationCap(t: ^testing.Test) {
 	t.Equal(T_CountByte(cappedJsonText, b'\n'), 1)
 
 	// Invalid configuration is rejected explicitly.
-	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ maxRecordBytes: 0 }, T_CaptureWriter{ buf: box List[U8].New() }), "max=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ maxRecordBytes: -1 }, T_CaptureWriter{ buf: box List[U8].New() }), "max=-1").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectLoggerErr(t, Logger.New(LogOptions{ maxRecordBytes: 0 }), "New max=0").kind, err.GroveErrorKind.InvalidConfig)
-	t.Equal(T_ExpectLoggerErr(t, Logger.NewWithWriter(LogOptions{ offsetSec: 90000 }, T_CaptureWriter{ buf: box List[U8].New() }), "bad offset").kind, err.GroveErrorKind.InvalidConfig)
+	t.Equal(
+		T_ExpectLoggerErr(
+			t,
+			Logger.NewWithWriter(LogOptions{ maxRecordBytes: 0 }, T_CaptureWriter{ buf: box List[U8].New() }),
+			"max=0"
+		).kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectLoggerErr(
+			t,
+			Logger.NewWithWriter(LogOptions{ maxRecordBytes: -1 }, T_CaptureWriter{ buf: box List[U8].New() }),
+			"max=-1"
+		).kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectLoggerErr(t, Logger.New(LogOptions{ maxRecordBytes: 0 }), "New max=0").kind,
+		err.GroveErrorKind.InvalidConfig
+	)
+	t.Equal(
+		T_ExpectLoggerErr(
+			t,
+			Logger.NewWithWriter(LogOptions{ offsetSec: 90000 }, T_CaptureWriter{ buf: box List[U8].New() }),
+			"bad offset"
+		).kind,
+		err.GroveErrorKind.InvalidConfig
+	)
 }
 
 // --- Concurrent multi-coroutine logging (run under --race) ---
@@ -561,7 +608,9 @@ fun TestLogConcurrentMultiCoroutineNoInterleave(t: ^testing.Test) {
 	var count: I64 = 0
 	let seen: Map[String, Bool] = [:]
 	for line in lines {
-		if line.Len() == 0 { continue }
+		if line.Len() == 0 {
+			continue
+		}
 		count += 1
 		let v = T_ParseJsonLine(t, line, "concurrent line " + count.ToString())
 		let w = T_JsonInt(t, v, "worker")

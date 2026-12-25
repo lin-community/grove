@@ -27,8 +27,12 @@ def CliTestReader {
 
 def CliTestReader: io.Reader {
 	pub fun Read(var self, buf: List[U8], max: I64) -> I64 ! io.IoError {
-		if max < 0 { return .Err(io.IoError.New(.InvalidInput, "negative max")) }
-		if max == 0 || self.pos >= self.data.Len() { return .Ok(0) }
+		if max < 0 {
+			return .Err(io.IoError.New(.InvalidInput, "negative max"))
+		}
+		if max == 0 || self.pos >= self.data.Len() {
+			return .Ok(0)
+		}
 		var take = self.data.Len() - self.pos
 		if take > self.chunk {
 			take = self.chunk
@@ -549,7 +553,11 @@ fun TestCliRenderTableAndStyledMessages(t: ^testing.Test) {
 	t.Equal(AnsiStrip(Bold("bold")), "bold")
 
 	let headers: List[String] = ["名称", "说明", "值"]
-	let rows: List[List[String]] = [["苹果", "红色水果", "1"], ["香蕉", "黄色水果", "22"], ["中文宽字符测试", "mix 中英 text", "333"]]
+	let rows: List[List[String]] = [
+		["苹果", "红色水果", "1"],
+		["香蕉", "黄色水果", "22"],
+		["中文宽字符测试", "mix 中英 text", "333"]
+	]
 	let rendered = RenderTable(headers, rows)
 	t.Assert(rendered.Contains("名称"))
 	t.Assert(rendered.Contains("苹果"))
@@ -652,24 +660,39 @@ fun TestCliHeadlessPrompts(t: ^testing.Test) {
 
 	var sr0 = CliTestReader.FromString("0\n", 1)
 	var sw0 = CliTestWriter.New()
-	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var sr0, var sw0), "select zero").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(
+		CliExpectSelectErr(t, SelectWith("Pick", items, var sr0, var sw0), "select zero").kind,
+		err.GroveErrorKind.InvalidInput
+	)
 
 	var sr4 = CliTestReader.FromString("4\n", 1)
 	var sw4 = CliTestWriter.New()
-	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var sr4, var sw4), "select oob").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(
+		CliExpectSelectErr(t, SelectWith("Pick", items, var sr4, var sw4), "select oob").kind,
+		err.GroveErrorKind.InvalidInput
+	)
 
 	var srabc = CliTestReader.FromString("abc\n", 1)
 	var swabc = CliTestWriter.New()
-	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var srabc, var swabc), "select nan").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(
+		CliExpectSelectErr(t, SelectWith("Pick", items, var srabc, var swabc), "select nan").kind,
+		err.GroveErrorKind.InvalidInput
+	)
 
 	var srempty = CliTestReader.FromString("\n", 1)
 	var swempty = CliTestWriter.New()
-	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", items, var srempty, var swempty), "select empty").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(
+		CliExpectSelectErr(t, SelectWith("Pick", items, var srempty, var swempty), "select empty").kind,
+		err.GroveErrorKind.InvalidInput
+	)
 
 	let noItems: List[String] = []
 	var srnone = CliTestReader.FromString("1\n", 1)
 	var swnone = CliTestWriter.New()
-	t.Equal(CliExpectSelectErr(t, SelectWith("Pick", noItems, var srnone, var swnone), "select no items").kind, err.GroveErrorKind.InvalidInput)
+	t.Equal(
+		CliExpectSelectErr(t, SelectWith("Pick", noItems, var srnone, var swnone), "select no items").kind,
+		err.GroveErrorKind.InvalidInput
+	)
 }
 
 @Test
@@ -1089,7 +1112,11 @@ fun TestCliPanelCjkAnsiAndAutoWidthCap(t: ^testing.Test) {
 fun TestCliKeyValueAlignment(t: ^testing.Test) {
 	let empty: List[KeyVal] = []
 	t.Equal(KeyValue(empty), "")
-	let pairs: List[KeyVal] = [KeyVal{ key: "name"; value: "grove" }, KeyVal{ key: "中文键"; value: "值" }, KeyVal{ key: "version"; value: "0.2.0" }]
+	let pairs: List[KeyVal] = [
+		KeyVal{ key: "name"; value: "grove" },
+		KeyVal{ key: "中文键"; value: "值" },
+		KeyVal{ key: "version"; value: "0.2.0" }
+	]
 	let rendered = KeyValue(pairs)
 	let lines = rendered.Split("\n")
 	t.Equal(lines.Len(), 3)

@@ -44,9 +44,9 @@ pub fun DeriveKeyPbkdf2(password: String, salt: List[U8], iterations: I64, lengt
 	for b <= blocks {
 		saltBlock.Clear()
 		saltBlock.AppendSlice(saltSlice)
-		saltBlock.Push((b >> 24 & 0xff) as U8)
-		saltBlock.Push((b >> 16 & 0xff) as U8)
-		saltBlock.Push((b >> 8 & 0xff) as U8)
+		saltBlock.Push(((b >> 24) & 0xff) as U8)
+		saltBlock.Push(((b >> 16) & 0xff) as U8)
+		saltBlock.Push(((b >> 8) & 0xff) as U8)
 		saltBlock.Push((b & 0xff) as U8)
 		var u = stdcrypto.HmacSha256(pw, saltBlock.AsSlice())
 		var t = u
@@ -117,11 +117,17 @@ pub fun Sign(seed: List[U8], message: List[U8]) -> List[U8] ! err.GroveError {
 /// Rejects malformed key/signature lengths, small-order public keys or `R` points,
 /// and invalid signatures.
 pub fun Verify(publicKey: List[U8], message: List[U8], signature: List[U8]) -> Bool {
-	if publicKey.Len() != 32 || signature.Len() != 64 { return false }
+	if publicKey.Len() != 32 || signature.Len() != 64 {
+		return false
+	}
 	let pkSlice = publicKey.AsSlice()
 	let sigSlice = signature.AsSlice()
-	if IsEd25519SmallOrderPoint(pkSlice) { return false }
-	if IsEd25519SmallOrderPoint(sigSlice[0..32]) { return false }
+	if IsEd25519SmallOrderPoint(pkSlice) {
+		return false
+	}
+	if IsEd25519SmallOrderPoint(sigSlice[0..32]) {
+		return false
+	}
 	var pkArr: Array[U8, 32] = Array.Zero()
 	var i: I64 = 0
 	for i < 32 {
@@ -173,7 +179,9 @@ pub fun VerifyHex(publicKeyHex: String, message: List[U8], signatureHex: String)
 		.Ok(bs) => bs
 		.Err(_) => return false
 	}
-	if publicKey.Len() != 32 || signature.Len() != 64 { return false }
+	if publicKey.Len() != 32 || signature.Len() != 64 {
+		return false
+	}
 	Verify(publicKey, message, signature)
 }
 

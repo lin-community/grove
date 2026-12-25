@@ -32,7 +32,11 @@ fun ParseError(msg: String) -> err.GroveError {
 }
 
 fun DepthLimitError(maxDepth: I64) -> err.GroveError {
-	err.GroveError.New(.LimitExceeded, "config.parse", "config nesting exceeds maxDepth limit of " + maxDepth.ToString())
+	err.GroveError.New(
+		.LimitExceeded,
+		"config.parse",
+		"config nesting exceeds maxDepth limit of " + maxDepth.ToString()
+	)
 }
 
 fun FormatName(format: ConfigFormat) -> String {
@@ -46,7 +50,7 @@ fun FormatName(format: ConfigFormat) -> String {
 }
 
 fun IsAsciiAlphaByte(b: U8) -> Bool {
-	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z'
+	(b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
 }
 
 fun IsAsciiDigitByte(b: U8) -> Bool {
@@ -54,13 +58,19 @@ fun IsAsciiDigitByte(b: U8) -> Bool {
 }
 
 fun IsValidEnvKey(key: String) -> Bool {
-	if key.Len() == 0 { return false }
+	if key.Len() == 0 {
+		return false
+	}
 	let first = key.ByteAt(0)
-	if !(IsAsciiAlphaByte(first) || first == b'_') { return false }
+	if !(IsAsciiAlphaByte(first) || first == b'_') {
+		return false
+	}
 	var i = 1
 	for i < key.Len() {
 		let b = key.ByteAt(i)
-		if !(IsAsciiAlphaByte(b) || IsAsciiDigitByte(b) || b == b'_') { return false }
+		if !(IsAsciiAlphaByte(b) || IsAsciiDigitByte(b) || b == b'_') {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -156,7 +166,9 @@ fun NormalizeAndValidateDotenv(input: String) -> DotenvNormalized ! err.GroveErr
 				p += 1
 			}
 		}
-		if hadExport && (p >= n || src.ByteAt(p) == b'\n' || src.ByteAt(p) == b'\r' && (p + 1 >= n || src.ByteAt(p + 1) == b'\n')) {
+		if hadExport &&
+				(p >= n || src.ByteAt(p) == b'\n' ||
+				(src.ByteAt(p) == b'\r' && (p + 1 >= n || src.ByteAt(p + 1) == b'\n'))) {
 			return .Err(ParseError("dotenv: line " + lineNum.ToString() + ": empty export line"))
 		}
 
@@ -168,7 +180,9 @@ fun NormalizeAndValidateDotenv(input: String) -> DotenvNormalized ! err.GroveErr
 				eq = p
 				break
 			}
-			if b == b'\n' { break }
+			if b == b'\n' {
+				break
+			}
 			p += 1
 		}
 		if eq < 0 {
@@ -183,7 +197,8 @@ fun NormalizeAndValidateDotenv(input: String) -> DotenvNormalized ! err.GroveErr
 		for vpos < n && IsHorizontalWsByte(src.ByteAt(vpos)) {
 			vpos += 1
 		}
-		if vpos >= n || src.ByteAt(vpos) == b'\n' || src.ByteAt(vpos) == b'\r' && (vpos + 1 >= n || src.ByteAt(vpos + 1) == b'\n') {
+		if vpos >= n || src.ByteAt(vpos) == b'\n' ||
+				(src.ByteAt(vpos) == b'\r' && (vpos + 1 >= n || src.ByteAt(vpos + 1) == b'\n')) {
 			let end = FindLineEndIncludingNewline(src, vpos)
 			sb.Append(src.Slice(assignStart, end))
 			if end > assignStart && src.ByteAt(end - 1) == b'\n' {
@@ -320,7 +335,9 @@ fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 		.Bool(b) => .Ok(.Bool(b))
 		.Datetime(s) => .Ok(.Str(s))
 		.Array(items) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			let out: List[^ConfigValue] = []
 			var i = 0
 			for i < items.Len() {
@@ -331,7 +348,9 @@ fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 			.Ok(.Arr(out))
 		}
 		.Table(m) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			let ks = SortedConfigKeysFromToml(m)
 			var out: Map[String, ^ConfigValue] = [:]
 			for k in ks {
@@ -365,7 +384,9 @@ fun YamlToConfigValue(v: yaml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 		.Float(f) => .Ok(.Float(f))
 		.Str(s) => .Ok(.Str(s))
 		.Seq(items) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			let out: List[^ConfigValue] = []
 			var i = 0
 			for i < items.Len() {
@@ -376,7 +397,9 @@ fun YamlToConfigValue(v: yaml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 			.Ok(.Arr(out))
 		}
 		.Map(m) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			let ks = SortedConfigKeysFromYaml(m)
 			var out: Map[String, ^ConfigValue] = [:]
 			for k in ks {
@@ -398,7 +421,9 @@ fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigVal
 		.Float(f) => .Ok(.Float(f))
 		.Str(s) => .Ok(.Str(s))
 		.Arr(items) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			let out: List[^ConfigValue] = []
 			var i = 0
 			for i < items.Len() {
@@ -409,7 +434,9 @@ fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigVal
 			.Ok(.Arr(out))
 		}
 		.Obj(m) => {
-			if depth > maxDepth { return .Err(DepthLimitError(maxDepth)) }
+			if depth > maxDepth {
+				return .Err(DepthLimitError(maxDepth))
+			}
 			var ks = m.Keys()
 			ks.Sort()
 			var out: Map[String, ^ConfigValue] = [:]
@@ -468,7 +495,11 @@ fun ParseDotenvConfig(src: String) -> ConfigValue ! err.GroveError {
 
 fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Config ! err.GroveError {
 	if src.Len() > lim.maxBytes {
-		return .Err(err.GroveError.New(.LimitExceeded, "config.parse", "config source exceeds maxBytes limit of " + lim.maxBytes.ToString()))
+		return .Err(err.GroveError.New(
+			.LimitExceeded,
+			"config.parse",
+			"config source exceeds maxBytes limit of " + lim.maxBytes.ToString()
+		))
 	}
 	var root: ConfigValue = .Null
 	match format {
@@ -485,7 +516,11 @@ fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Conf
 			root = try ParseDotenvConfig(src)
 		}
 		.Auto => {
-			return .Err(err.GroveError.New(.InvalidInput, "config.parse", "ConfigFormat.Auto requires a file path with a known extension"))
+			return .Err(err.GroveError.New(
+				.InvalidInput,
+				"config.parse",
+				"ConfigFormat.Auto requires a file path with a known extension"
+			))
 		}
 	}
 	.Ok(Config{ root: root })
@@ -495,9 +530,17 @@ fun FormatFromPath(filePath: String) -> ConfigFormat ! err.GroveError {
 	let p = path.Path.New(filePath)
 	let ext = p.Ext().ToAsciiLower()
 	let base = p.Base().ToAsciiLower()
-	if ext == ".toml" { return .Ok(.Toml) }
-	if ext == ".yaml" || ext == ".yml" { return .Ok(.Yaml) }
-	if ext == ".json" { return .Ok(.Json) }
-	if ext == ".env" || base == ".env" { return .Ok(.Dotenv) }
+	if ext == ".toml" {
+		return .Ok(.Toml)
+	}
+	if ext == ".yaml" || ext == ".yml" {
+		return .Ok(.Yaml)
+	}
+	if ext == ".json" {
+		return .Ok(.Json)
+	}
+	if ext == ".env" || base == ".env" {
+		return .Ok(.Dotenv)
+	}
 	.Err(err.GroveError.New(.Unsupported, "config.load", "unsupported config file extension: '" + ext + "'"))
 }

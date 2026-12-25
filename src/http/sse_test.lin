@@ -6,14 +6,20 @@ import std.testing
 
 fun T_RefSseParseRetry(raw: String) -> ?I64 {
 	let s = raw.Trim()
-	if s.Len() == 0 { return .None }
+	if s.Len() == 0 {
+		return .None
+	}
 	var acc: I64 = 0
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b < b'0' || b > b'9' { return .None }
+		if b < b'0' || b > b'9' {
+			return .None
+		}
 		let d = (b - b'0') as I64
-		if acc > (9223372036854775807 - d) / 10 { return .None }
+		if acc > (9223372036854775807 - d) / 10 {
+			return .None
+		}
 		acc = acc * 10 + d
 		i += 1
 	}
@@ -92,7 +98,9 @@ fun T_RefParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err
 			}
 			continue
 		}
-		if line.ByteAt(0) == b':' { continue }
+		if line.ByteAt(0) == b':' {
+			continue
+		}
 		eventBytes += line.Len() + 1
 		if eventBytes > maxEventBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "http.sse", "SSE event exceeds maxEventBytes"))
@@ -141,7 +149,8 @@ fun T_LcgNext(state: I64) -> I64 {
 
 @Test
 fun TestHttpParseSseStreamRoundTripAndLimits(t: ^testing.Test) {
-	let raw = ": comment line\r\n" + "event: message\r\n" + "id: 1\r\n" + "retry: 1500\r\n" + "data: hello\r\n" + "data: world\r\n\r\n" + "id: 2\n" + "data: second\n\n"
+	let raw = ": comment line\r\n" + "event: message\r\n" + "id: 1\r\n" + "retry: 1500\r\n" +
+		"data: hello\r\n" + "data: world\r\n\r\n" + "id: 2\n" + "data: second\n\n"
 	let events = match ParseSseStream(raw, 4096) {
 		.Ok(es) => es
 		.Err(e) => {

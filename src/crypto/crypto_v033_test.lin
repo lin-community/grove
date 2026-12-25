@@ -36,7 +36,7 @@ fun TestCryptoPasswordBase64AndJwt(t: ^testing.Test) {
 
 	// JWT HS256 sign/verify + adversarial cases.
 	let secret = b"super-secret-hs256-key-32-bytes!"
-	let payload = "{\"sub\":\"u1\",\"exp\":2000,\"nbf\":1000}"
+	let payload = #"{"sub":"u1","exp":2000,"nbf":1000}"#
 	let hsTok = match JwtSignHs256(secret, payload) {
 		.Ok(tok) => tok
 		.Err(e) => {

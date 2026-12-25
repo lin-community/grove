@@ -36,7 +36,9 @@ fun WebHeaderHasToken(value: String, token: String) -> Bool {
 					}
 					j += 1
 				}
-				if !rejected { return true }
+				if !rejected {
+					return true
+				}
 			} else {
 				return true
 			}
@@ -59,7 +61,9 @@ fun WebVaryAddToken(ctx: ^Context, token: String) {
 }
 
 fun WebIsCompressedContentType(ct: String) -> Bool {
-	if ct.Len() == 0 { return false }
+	if ct.Len() == 0 {
+		return false
+	}
 	var mime = WebAsciiLower(WebTrimAscii(ct))
 	match mime.IndexOf(";") {
 		.Some(semi) => {
@@ -89,22 +93,32 @@ pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
 			.Ok(_) => {}
 			.Err(e) => return .Err(e)
 		}
-		if ctx.Method() == "HEAD" { return res }
+		if ctx.Method() == "HEAD" {
+			return res
+		}
 		let status = ctx.CurrentStatus()
-		if status >= 100 && status < 200 || status == 204 || status == 304 {
+		if (status >= 100 && status < 200) || status == 204 || status == 304 {
 			return res
 		}
 		let accept = ctx.HeaderValue("Accept-Encoding")
-		if !WebHeaderHasToken(accept, "gzip") { return res }
-		if RespHeaderGet(ctx, "Content-Encoding") != .None { return res }
+		if !WebHeaderHasToken(accept, "gzip") {
+			return res
+		}
+		if RespHeaderGet(ctx, "Content-Encoding") != .None {
+			return res
+		}
 		let ct = match RespHeaderGet(ctx, WEB_HEADER_CONTENT_TYPE) {
 			.Some(v) => v
 			.None => ""
 		}
-		if WebIsCompressedContentType(ct) { return res }
+		if WebIsCompressedContentType(ct) {
+			return res
+		}
 		let rawBody = ctx.ResponseBody()
 		let rawBytes = rawBody.Bytes()
-		if rawBytes.Len() < minBytes { return res }
+		if rawBytes.Len() < minBytes {
+			return res
+		}
 
 		let inList = List[U8].WithCapacity(rawBytes.Len())
 		inList.AppendSlice(rawBytes)
@@ -156,7 +170,9 @@ pub fun BearerAuthMiddleware(verifyFn: (String) -> Bool) -> Middleware {
 }
 
 fun WebSanitizeRealm(realm: String) -> String {
-	if realm.Len() == 0 { return "Restricted" }
+	if realm.Len() == 0 {
+		return "Restricted"
+	}
 	let bs = realm.Bytes()
 	let sb = StringBuilder.WithCapacity(bs.Len())
 	var i: I64 = 0
@@ -168,11 +184,7 @@ fun WebSanitizeRealm(realm: String) -> String {
 		i += 1
 	}
 	let out = sb.Build()
-	if out.Len() == 0 {
-		"Restricted"
-	} else {
-		out
-	}
+	if out.Len() == 0 { "Restricted" } else { out }
 }
 
 /// Returns HTTP Basic authentication middleware.
@@ -258,26 +270,20 @@ fun WebRateLimitKey(ctx: ^Context, opts: RateLimitOptions) -> String {
 	match opts.keyFn {
 		.Some(fn) => {
 			let k = fn(ctx)
-			if k.Len() > 0 {
-				k
-			} else {
-				"default"
-			}
+			if k.Len() > 0 { k } else { "default" }
 		}
 		.None => {
 			if opts.trustProxyHeaders {
 				let xff = ctx.HeaderValue("X-Forwarded-For")
 				if xff.Len() > 0 {
 					let ip = WebFirstForwardedIp(xff)
-					if ip.Len() > 0 { return ip }
+					if ip.Len() > 0 {
+						return ip
+					}
 				}
 			}
 			let real = WebTrimAscii(ctx.HeaderValue("X-Real-Client"))
-			if real.Len() > 0 {
-				real
-			} else {
-				"default"
-			}
+			if real.Len() > 0 { real } else { "default" }
 		}
 	}
 }
@@ -327,7 +333,11 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 		let allowed = mu.With((st) => {
 			let cur = match (*st).buckets.Get(key) {
 				.Some(b) => {
-					let dtNs = if nowNs > b.lastRefillNanos { nowNs - b.lastRefillNanos } else { 0 }
+					let dtNs = if nowNs > b.lastRefillNanos {
+						nowNs - b.lastRefillNanos
+					} else {
+						0
+					}
 					let added = dtNs as F64 / 1000000000.0 * (*st).rps
 					var toks = b.tokens + added
 					if toks > (*st).burst {

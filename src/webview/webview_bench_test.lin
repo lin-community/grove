@@ -13,7 +13,7 @@ fun BenchWebViewInvokeDispatch(b: ^testing.Bench) {
 		.Err(_) => panic "webview bench: Command failed"
 	}
 	let tok = app.LaunchToken()
-	let req = InvokeRequest{ id: "1"; command: "echo"; argsJson: "{\"n\":1}" }
+	let req = InvokeRequest{ id: "1"; command: "echo"; argsJson: #"{"n":1}"# }
 	b.Iter(() => {
 		let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", req)
 		b.Keep(resp.ok)
@@ -59,7 +59,7 @@ fun BenchEmitNoSub(b: ^testing.Bench) {
 		.Err(_) => panic "webview bench: New failed"
 	}
 	b.Iter(() => {
-		match app.Emit("token", "{\"t\":\"hi\"}") {
+		match app.Emit("token", #"{"t":"hi"}"#) {
 			.Ok(n) => b.Keep(n)
 			.Err(_) => b.Keep(-1)
 		}

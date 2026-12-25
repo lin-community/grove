@@ -60,7 +60,9 @@ fun LookupEnvWithFallback(primary: String, fallback: String) -> ?String {
 
 @When(BuildTarget.HAS_PROCESS)
 fun ApplyEnvToLeaf(v: ConfigValue, path: List[String], prefix: String) -> ConfigValue {
-	if path.Len() == 0 { return v }
+	if path.Len() == 0 {
+		return v
+	}
 	let preferred = EnvNameForPath(prefix, path, "__")
 	let fallback = EnvNameForPath(prefix, path, "_")
 	match LookupEnvWithFallback(preferred, fallback) {
@@ -129,7 +131,9 @@ fun LoadFilesInternal(paths: List[String]) -> Config ! err.GroveError {
 
 @When(BuildTarget.HAS_FS)
 fun LoadOptionalInternal(filePath: String) -> Config ! err.GroveError {
-	if !fs.Exists(filePath) { return .Ok(Config.Empty()) }
+	if !fs.Exists(filePath) {
+		return .Ok(Config.Empty())
+	}
 	LoadWithInternal(filePath, .Auto, limits.Limits.Default())
 }
 
@@ -376,8 +380,12 @@ def Config {
 				match v {
 					.Bool(b) => .Ok(.Some(b))
 					.Str(s) => {
-						if s == "true" || s == "1" { return .Ok(.Some(true)) }
-						if s == "false" || s == "0" { return .Ok(.Some(false)) }
+						if s == "true" || s == "1" {
+							return .Ok(.Some(true))
+						}
+						if s == "false" || s == "0" {
+							return .Ok(.Some(false))
+						}
 						.Err(InvalidConfigString(path, "config.bool_strict", "boolean", s))
 					}
 					_ => .Err(InvalidConfigValue(path, "config.bool_strict", "boolean", ConfigValueTypeName(v)))
@@ -440,7 +448,9 @@ def Config {
 			}
 			i += 1
 		}
-		if missing.Len() == 0 { return .Ok(.()) }
+		if missing.Len() == 0 {
+			return .Ok(.())
+		}
 		let sb = StringBuilder.New()
 		sb.Append("missing required config keys: ")
 		i = 0

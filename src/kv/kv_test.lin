@@ -24,7 +24,9 @@ fun KT_ExpectErr[T](t: ^testing.Test, r: T ! err.GroveError, kind: err.GroveErro
 
 fun KT_ListContains(xs: List[String], target: String) -> Bool {
 	for x in xs {
-		if x == target { return true }
+		if x == target {
+			return true
+		}
 	}
 	false
 }
@@ -129,7 +131,10 @@ fun TestKvErrorMappingAndCorruptFile(t: ^testing.Test) {
 	}
 
 	let corruptPath = dir + "/corrupt.kv"
-	let garbage: List[U8] = [0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8, 0x08u8, 0x09u8, 0x0Au8, 0x0Bu8, 0x0Cu8]
+	let garbage: List[U8] = [
+		0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8,
+		0x08u8, 0x09u8, 0x0Au8, 0x0Bu8, 0x0Cu8
+	]
 	match fs.WriteBytes(corruptPath, garbage.AsSlice()) {
 		.Ok(_) => .()
 		.Err(e) => t.Fail("write corrupt fixture failed: " + e.ToString())
@@ -137,7 +142,12 @@ fun TestKvErrorMappingAndCorruptFile(t: ^testing.Test) {
 	KT_ExpectErr(t, Store.Open(corruptPath), .Parse, "corrupt file maps to Parse")
 
 	let path = dir + "/opts.kv"
-	KT_ExpectErr(t, Store.OpenWith(path, kvcore.KvOptions{ maxKeyBytes: 0; maxValueBytes: 100; readOnly: false }), .InvalidConfig, "invalid options")
+	KT_ExpectErr(
+		t,
+		Store.OpenWith(path, kvcore.KvOptions{ maxKeyBytes: 0; maxValueBytes: 100; readOnly: false }),
+		.InvalidConfig,
+		"invalid options"
+	)
 
 	let smallOpts = kvcore.KvOptions{ maxKeyBytes: 4; maxValueBytes: 4; readOnly: false }
 	let small = match Store.OpenWith(path, smallOpts) {

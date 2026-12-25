@@ -169,17 +169,29 @@ fun ParseOrResolveUrl(opts: ClientOptions, rawUrl: String) -> url.Url ! err.Grov
 fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Headers) {
 	let host = byteutil.AsciiLower(requestUrl.host)
 	let https = requestUrl.scheme == "https"
-	let reqPath = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	let reqPath = if requestUrl.path.Len() == 0 {
+		"/"
+	} else {
+		requestUrl.path
+	}
 	for setCookie in headers.GetAll("Set-Cookie") {
 		let parts = setCookie.Split(";")
-		if parts.Len() == 0 { continue }
+		if parts.Len() == 0 {
+			continue
+		}
 		let first = parts[0].Trim()
 		let eq = first.IndexOf("=") ?? -1
-		if eq <= 0 { continue }
+		if eq <= 0 {
+			continue
+		}
 		let name = first.Slice(0, eq).Trim()
 		let value = first.Slice(eq + 1, first.Len()).Trim()
-		if name.Len() == 0 { continue }
-		if !ValidateHeaderValue(name) || !ValidateHeaderValue(value) { continue }
+		if name.Len() == 0 {
+			continue
+		}
+		if !ValidateHeaderValue(name) || !ValidateHeaderValue(value) {
+			continue
+		}
 
 		var domain = host
 		var hostOnly = true
@@ -193,8 +205,12 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 			if attrLower.StartsWith("domain=") {
 				let d = attr.Slice(7, attr.Len()).Trim()
 				let dl = byteutil.AsciiLower(d)
-				let cleaned = if dl.StartsWith(".") { dl.Slice(1, dl.Len()) } else { dl }
-				if cleaned.Len() == 0 || host != cleaned && !host.EndsWith("." + cleaned) {
+				let cleaned = if dl.StartsWith(".") {
+					dl.Slice(1, dl.Len())
+				} else {
+					dl
+				}
+				if cleaned.Len() == 0 || (host != cleaned && !host.EndsWith("." + cleaned)) {
 					expired = true
 				} else {
 					domain = cleaned
@@ -231,7 +247,9 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 			// Delete any matching stored cookie.
 			let kept: List[Cookie] = []
 			for c in jar {
-				if c.name == name && c.domain == domain && c.path == cookiePath { continue }
+				if c.name == name && c.domain == domain && c.path == cookiePath {
+					continue
+				}
 				kept.Push(c)
 			}
 			jar.Clear()
@@ -264,20 +282,34 @@ fun StoreResponseCookies(jar: List[Cookie], requestUrl: url.Url, headers: Header
 
 fun BuildCookieHeader(jar: List[Cookie], requestUrl: url.Url) -> String {
 	let host = byteutil.AsciiLower(requestUrl.host)
-	let path = if requestUrl.path.Len() == 0 { "/" } else { requestUrl.path }
+	let path = if requestUrl.path.Len() == 0 {
+		"/"
+	} else {
+		requestUrl.path
+	}
 	let https = requestUrl.scheme == "https"
 	let sb = StringBuilder.New()
 	for c in jar {
-		if c.secure && !https { continue }
-		let domainOk = if c.hostOnly { host == c.domain } else { host == c.domain || host.EndsWith("." + c.domain) }
-		if !domainOk { continue }
+		if c.secure && !https {
+			continue
+		}
+		let domainOk = if c.hostOnly {
+			host == c.domain
+		} else {
+			host == c.domain || host.EndsWith("." + c.domain)
+		}
+		if !domainOk {
+			continue
+		}
 		var pathOk = path == c.path
 		if !pathOk && path.StartsWith(c.path) {
-			if c.path.EndsWith("/") || path.Len() > c.path.Len() && path.ByteAt(c.path.Len()) == b'/' {
+			if c.path.EndsWith("/") || (path.Len() > c.path.Len() && path.ByteAt(c.path.Len()) == b'/') {
 				pathOk = true
 			}
 		}
-		if !pathOk { continue }
+		if !pathOk {
+			continue
+		}
 		if sb.Len() > 0 {
 			sb.Append("; ")
 		}
@@ -288,7 +320,14 @@ fun BuildCookieHeader(jar: List[Cookie], requestUrl: url.Url) -> String {
 	sb.Build()
 }
 
-fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, baseHeaders: Headers, bodyLen: I64, hasBody: Bool) -> Headers ! err.GroveError {
+fun PrepareOutgoingHeaders(
+	client: Client,
+	method: String,
+	target: url.Url,
+	baseHeaders: Headers,
+	bodyLen: I64,
+	hasBody: Bool
+) -> Headers ! err.GroveError {
 	var h = CloneHeaders(baseHeaders)
 	if !h.Has("Host") {
 		h.Set("Host", target.HostPort())
@@ -342,7 +381,12 @@ fun PrepareOutgoingHeaders(client: Client, method: String, target: url.Url, base
 	.Ok(h)
 }
 
-fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> HttpConn ! err.GroveError {
+fun ConnectHttp(
+	parsed: url.Url,
+	opts: ClientOptions,
+	ioTimeoutMs: I64,
+	connectTimeoutMs: I64
+) -> HttpConn ! err.GroveError {
 	let host = parsed.host
 	let port = parsed.EffectivePort()
 	if port <= 0 || port > 65535 {
@@ -366,7 +410,9 @@ fun ConnectHttp(parsed: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectT
 	_ = tcp.SetNoDelay(true)
 	tcp.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))
 	tcp.SetWriteTimeout(time.Duration.FromMillis(ioTimeoutMs))
-	if parsed.scheme == "http" { return .Ok(HttpConn.Plain(tcp)) }
+	if parsed.scheme == "http" {
+		return .Ok(HttpConn.Plain(tcp))
+	}
 	if parsed.scheme == "https" {
 		let roots: List[stdcrypto.X509Cert] = if opts.customRootCasPem.Len() > 0 {
 			match gtls.ParseRootCasPem(opts.customRootCasPem) {

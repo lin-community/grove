@@ -99,7 +99,9 @@ def DateTime {
 /// Formats a duration in milliseconds as a concise human-readable string
 /// (for example `"420ms"`, `"5s"`, `"2h 15m 3s"`, `"1d 2h"`).
 pub fun FormatDurationHuman(ms: I64) -> String {
-	if ms == 0 { return "0ms" }
+	if ms == 0 {
+		return "0ms"
+	}
 	let neg = ms < 0
 	var rem: U64 = if neg {
 		if ms == -9223372036854775808 {

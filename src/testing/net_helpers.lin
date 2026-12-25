@@ -72,7 +72,11 @@ pub fun WaitPortReady(host: String, port: I64, timeoutMs: I64) -> Unit ! err.Gro
 			.Err(_) => {
 				let after = time.Instant.Now().DurationSince(start).AsMillis()
 				if after >= timeoutMs {
-					return .Err(err.GroveError.New(.Timeout, "testing.wait_port_ready", "timed out waiting for " + host + ":" + port.ToString()))
+					return .Err(err.GroveError.New(
+						.Timeout,
+						"testing.wait_port_ready",
+						"timed out waiting for " + host + ":" + port.ToString()
+					))
 				}
 				time.SleepMillis(10)
 			}

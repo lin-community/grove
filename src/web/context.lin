@@ -7,37 +7,99 @@ import std.strings
 
 /// Canonical reason phrase for common HTTP status codes.
 fun WebStatusText(code: I64) -> String {
-	if code == 200 { return "OK" }
-	if code == 201 { return "Created" }
-	if code == 202 { return "Accepted" }
-	if code == 204 { return "No Content" }
-	if code == 206 { return "Partial Content" }
-	if code == 301 { return "Moved Permanently" }
-	if code == 302 { return "Found" }
-	if code == 303 { return "See Other" }
-	if code == 304 { return "Not Modified" }
-	if code == 307 { return "Temporary Redirect" }
-	if code == 308 { return "Permanent Redirect" }
-	if code == 400 { return "Bad Request" }
-	if code == 401 { return "Unauthorized" }
-	if code == 403 { return "Forbidden" }
-	if code == 404 { return "Not Found" }
-	if code == 405 { return "Method Not Allowed" }
-	if code == 409 { return "Conflict" }
-	if code == 413 { return "Payload Too Large" }
-	if code == 415 { return "Unsupported Media Type" }
-	if code == 416 { return "Range Not Satisfiable" }
-	if code == 422 { return "Unprocessable Entity" }
-	if code == 429 { return "Too Many Requests" }
-	if code == 431 { return "Request Header Fields Too Large" }
-	if code == 500 { return "Internal Server Error" }
-	if code == 501 { return "Not Implemented" }
-	if code == 502 { return "Bad Gateway" }
-	if code == 503 { return "Service Unavailable" }
-	if code == 504 { return "Gateway Timeout" }
-	if code >= 200 && code < 300 { return "OK" }
-	if code >= 300 && code < 400 { return "Redirect" }
-	if code >= 400 && code < 500 { return "Client Error" }
+	if code == 200 {
+		return "OK"
+	}
+	if code == 201 {
+		return "Created"
+	}
+	if code == 202 {
+		return "Accepted"
+	}
+	if code == 204 {
+		return "No Content"
+	}
+	if code == 206 {
+		return "Partial Content"
+	}
+	if code == 301 {
+		return "Moved Permanently"
+	}
+	if code == 302 {
+		return "Found"
+	}
+	if code == 303 {
+		return "See Other"
+	}
+	if code == 304 {
+		return "Not Modified"
+	}
+	if code == 307 {
+		return "Temporary Redirect"
+	}
+	if code == 308 {
+		return "Permanent Redirect"
+	}
+	if code == 400 {
+		return "Bad Request"
+	}
+	if code == 401 {
+		return "Unauthorized"
+	}
+	if code == 403 {
+		return "Forbidden"
+	}
+	if code == 404 {
+		return "Not Found"
+	}
+	if code == 405 {
+		return "Method Not Allowed"
+	}
+	if code == 409 {
+		return "Conflict"
+	}
+	if code == 413 {
+		return "Payload Too Large"
+	}
+	if code == 415 {
+		return "Unsupported Media Type"
+	}
+	if code == 416 {
+		return "Range Not Satisfiable"
+	}
+	if code == 422 {
+		return "Unprocessable Entity"
+	}
+	if code == 429 {
+		return "Too Many Requests"
+	}
+	if code == 431 {
+		return "Request Header Fields Too Large"
+	}
+	if code == 500 {
+		return "Internal Server Error"
+	}
+	if code == 501 {
+		return "Not Implemented"
+	}
+	if code == 502 {
+		return "Bad Gateway"
+	}
+	if code == 503 {
+		return "Service Unavailable"
+	}
+	if code == 504 {
+		return "Gateway Timeout"
+	}
+	if code >= 200 && code < 300 {
+		return "OK"
+	}
+	if code >= 300 && code < 400 {
+		return "Redirect"
+	}
+	if code >= 400 && code < 500 {
+		return "Client Error"
+	}
 	"Server Error"
 }
 
@@ -61,30 +123,48 @@ fun WebStatusForError(e: err.GroveError) -> I64 {
 
 /// Returns the default, information-safe message for an HTTP status code.
 fun WebDefaultErrorMessage(status: I64) -> String {
-	if status == 400 { return "bad request" }
-	if status == 401 { return "unauthorized" }
-	if status == 403 { return "forbidden" }
-	if status == 404 { return "not found" }
-	if status == 405 { return "method not allowed" }
-	if status == 413 { return "payload too large" }
-	if status == 415 { return "unsupported media type" }
-	if status == 429 { return "too many requests" }
-	if status == 504 { return "gateway timeout" }
+	if status == 400 {
+		return "bad request"
+	}
+	if status == 401 {
+		return "unauthorized"
+	}
+	if status == 403 {
+		return "forbidden"
+	}
+	if status == 404 {
+		return "not found"
+	}
+	if status == 405 {
+		return "method not allowed"
+	}
+	if status == 413 {
+		return "payload too large"
+	}
+	if status == 415 {
+		return "unsupported media type"
+	}
+	if status == 429 {
+		return "too many requests"
+	}
+	if status == 504 {
+		return "gateway timeout"
+	}
 	"internal server error"
 }
 
 /// Serializes a single-field JSON error object directly without building a `Map` or `JsonValue`.
 fun WebJsonErrorBody(message: String) -> String {
 	let sb = StringBuilder.WithCapacity(message.Len() + 16)
-	sb.Append("{\"error\":\"")
+	sb.Append(#"{"error":""#)
 	let n = message.Len()
 	var i: I64 = 0
 	for i < n {
 		let b = message.ByteAt(i)
 		if b == b'"' {
-			sb.Append("\\\"")
+			sb.Append(#"\""#)
 		} else if b == b'\\' {
-			sb.Append("\\\\")
+			sb.Append(#"\\"#)
 		} else if b == 8u8 {
 			sb.Append("\\b")
 		} else if b == 12u8 {
@@ -112,18 +192,34 @@ fun WebJsonErrorBody(message: String) -> String {
 /// Builds an escaped JSON error body; uses a precomputed literal for safe default messages.
 fun WebDefaultErrorBody(status: I64) -> String {
 	let msg = WebDefaultErrorMessage(status)
-	if msg == "bad request" { return "{\"error\":\"bad request\"}" }
-	if msg == "unauthorized" { return "{\"error\":\"unauthorized\"}" }
-	if msg == "forbidden" { return "{\"error\":\"forbidden\"}" }
-	if msg == "not found" { return "{\"error\":\"not found\"}" }
-	if msg == "method not allowed" { return "{\"error\":\"method not allowed\"}" }
-	if msg == "payload too large" { return "{\"error\":\"payload too large\"}" }
-	if msg == "unsupported media type" {
-		return "{\"error\":\"unsupported media type\"}"
+	if msg == "bad request" {
+		return #"{"error":"bad request"}"#
 	}
-	if msg == "too many requests" { return "{\"error\":\"too many requests\"}" }
-	if msg == "gateway timeout" { return "{\"error\":\"gateway timeout\"}" }
-	"{\"error\":\"internal server error\"}"
+	if msg == "unauthorized" {
+		return #"{"error":"unauthorized"}"#
+	}
+	if msg == "forbidden" {
+		return #"{"error":"forbidden"}"#
+	}
+	if msg == "not found" {
+		return #"{"error":"not found"}"#
+	}
+	if msg == "method not allowed" {
+		return #"{"error":"method not allowed"}"#
+	}
+	if msg == "payload too large" {
+		return #"{"error":"payload too large"}"#
+	}
+	if msg == "unsupported media type" {
+		return #"{"error":"unsupported media type"}"#
+	}
+	if msg == "too many requests" {
+		return #"{"error":"too many requests"}"#
+	}
+	if msg == "gateway timeout" {
+		return #"{"error":"gateway timeout"}"#
+	}
+	#"{"error":"internal server error"}"#
 }
 
 fun WebDecodeQueryComponent(s: String) -> String {
@@ -137,7 +233,9 @@ fun WebDecodeQueryComponent(s: String) -> String {
 		}
 		i += 1
 	}
-	if !needsWork { return s }
+	if !needsWork {
+		return s
+	}
 	let sb = StringBuilder.WithCapacity(s.Len())
 	i = 0
 	for i < s.Len() {
@@ -149,7 +247,7 @@ fun WebDecodeQueryComponent(s: String) -> String {
 			let hi = WebHexVal(s.ByteAt(i + 1))
 			let lo = WebHexVal(s.ByteAt(i + 2))
 			if hi >= 0 && lo >= 0 {
-				sb.AppendByte((hi << 4 | lo) as U8)
+				sb.AppendByte(((hi << 4) | lo) as U8)
 				i += 3
 			} else {
 				sb.AppendByte(b)
@@ -164,15 +262,23 @@ fun WebDecodeQueryComponent(s: String) -> String {
 }
 
 fun WebHexVal(b: U8) -> I64 {
-	if b >= b'0' && b <= b'9' { return (b - b'0') as I64 }
-	if b >= b'a' && b <= b'f' { return 10 + (b - b'a') as I64 }
-	if b >= b'A' && b <= b'F' { return 10 + (b - b'A') as I64 }
+	if b >= b'0' && b <= b'9' {
+		return (b - b'0') as I64
+	}
+	if b >= b'a' && b <= b'f' {
+		return 10 + (b - b'a') as I64
+	}
+	if b >= b'A' && b <= b'F' {
+		return 10 + (b - b'A') as I64
+	}
 	-1
 }
 
 /// Looks up the first decoded query value for `name` without allocating a map.
 fun LookupWebQuery(rawQuery: String, name: String) -> ?String {
-	if rawQuery.Len() == 0 { return .None }
+	if rawQuery.Len() == 0 {
+		return .None
+	}
 	var i: I64 = 0
 	let n = rawQuery.Len()
 	for i < n {
@@ -205,7 +311,15 @@ fun LookupWebQuery(rawQuery: String, name: String) -> ?String {
 	.None
 }
 
-fun NewWebContext(method: String, path: String, rawQuery: String, params: ?Map[String, String], headers: ?Map[String, String], body: String, bodyLimit: I64) -> ^Context {
+fun NewWebContext(
+	method: String,
+	path: String,
+	rawQuery: String,
+	params: ?Map[String, String],
+	headers: ?Map[String, String],
+	body: String,
+	bodyLimit: I64
+) -> ^Context {
 	box Context{
 		method: method
 		path: path
@@ -222,9 +336,9 @@ fun ApplyErrorToContext(ctx: ^Context, e: err.GroveError, exposeInternal: Bool) 
 	let body: String = if status >= 500 && !exposeInternal {
 		LogWebInternalError(ctx.method, ctx.path, e.ToString())
 		if status == 504 {
-			"{\"error\":\"gateway timeout\"}"
+			#"{"error":"gateway timeout"}"#
 		} else {
-			"{\"error\":\"internal server error\"}"
+			#"{"error":"internal server error"}"#
 		}
 	} else if exposeInternal {
 		let detail = e.ToString()
@@ -244,7 +358,11 @@ fun ApplyErrorToContext(ctx: ^Context, e: err.GroveError, exposeInternal: Bool) 
 fun ApplyPanicToContext(ctx: ^Context, panicMsg: String, exposeInternal: Bool) {
 	let detail = "panic: " + panicMsg
 	LogWebInternalError(ctx.method, ctx.path, detail)
-	let body: String = if exposeInternal { WebJsonErrorBody(detail) } else { "{\"error\":\"internal server error\"}" }
+	let body: String = if exposeInternal {
+		WebJsonErrorBody(detail)
+	} else {
+		#"{"error":"internal server error"}"#
+	}
 	(*ctx).status = 500
 	(*ctx).respContentType = WEB_CT_JSON
 	(*ctx).respBodyBytes = .None
@@ -254,7 +372,9 @@ fun ApplyPanicToContext(ctx: ^Context, panicMsg: String, exposeInternal: Bool) {
 /// Strictly parses a base-10 signed 64-bit integer without trimming whitespace.
 fun WebParseStrictI64(s: String) -> ?I64 {
 	let n = s.Len()
-	if n == 0 { return .None }
+	if n == 0 {
+		return .None
+	}
 	var neg = false
 	var i: I64 = 0
 	let first = s.ByteAt(0)
@@ -264,14 +384,18 @@ fun WebParseStrictI64(s: String) -> ?I64 {
 	} else if first == b'+' {
 		i = 1
 	}
-	if i >= n { return .None }
+	if i >= n {
+		return .None
+	}
 	var acc: I64 = 0
 	if neg {
 		for i < n {
 			let b = s.ByteAt(i)
-			if b < b'0' || b > b'9' { return .None }
+			if b < b'0' || b > b'9' {
+				return .None
+			}
 			let d = (b - b'0') as I64
-			if acc < -922337203685477580 || acc == -922337203685477580 && d > 8 {
+			if acc < -922337203685477580 || (acc == -922337203685477580 && d > 8) {
 				return .None
 			}
 			acc = acc * 10 - d
@@ -280,9 +404,13 @@ fun WebParseStrictI64(s: String) -> ?I64 {
 	} else {
 		for i < n {
 			let b = s.ByteAt(i)
-			if b < b'0' || b > b'9' { return .None }
+			if b < b'0' || b > b'9' {
+				return .None
+			}
 			let d = (b - b'0') as I64
-			if acc > (9223372036854775807 - d) / 10 { return .None }
+			if acc > (9223372036854775807 - d) / 10 {
+				return .None
+			}
 			acc = acc * 10 + d
 			i += 1
 		}
@@ -307,7 +435,11 @@ def Context {
 	pub fun Param(self, name: String) -> String {
 		match self.params {
 			.Some(p) => p.GetOr(name, "")
-			.None => if self.staticRest.Len() > 0 && name == "rest" { self.staticRest } else { "" }
+			.None => if self.staticRest.Len() > 0 && name == "rest" {
+				self.staticRest
+			} else {
+				""
+			}
 		}
 	}
 
@@ -371,8 +503,12 @@ def Context {
 		match self.Query(name) {
 			.None => .Ok(fallback)
 			.Some(raw) => {
-				if raw == "true" || raw == "1" { return .Ok(true) }
-				if raw == "false" || raw == "0" { return .Ok(false) }
+				if raw == "true" || raw == "1" {
+					return .Ok(true)
+				}
+				if raw == "false" || raw == "0" {
+					return .Ok(false)
+				}
 				.Err(err.GroveError.New(.InvalidInput, "web.query_bool", "invalid boolean query parameter: " + name))
 			}
 		}
@@ -397,7 +533,11 @@ def Context {
 	/// (`ServerOptions.maxBodyBytes` or a tighter `BodyLimitMiddleware`).
 	pub fun BodyBytes(self) -> List[U8] ! err.GroveError {
 		if self.body.Len() > self.bodyLimit {
-			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"))
+			return .Err(err.GroveError.New(
+				.LimitExceeded,
+				"web.body",
+				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"
+			))
 		}
 		.Ok(WebCopyBytes(self.body.Bytes()))
 	}
@@ -405,7 +545,11 @@ def Context {
 	/// Returns the request body decoded as text.
 	pub fun BodyText(self) -> String ! err.GroveError {
 		if self.body.Len() > self.bodyLimit {
-			return .Err(err.GroveError.New(.LimitExceeded, "web.body", "request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"))
+			return .Err(err.GroveError.New(
+				.LimitExceeded,
+				"web.body",
+				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"
+			))
 		}
 		.Ok(self.body)
 	}
@@ -578,7 +722,11 @@ def Context {
 
 	fun ResponseBody(self) -> String {
 		match self.respBodyBytes {
-			.Some(bs) => if bs.Len() == 0 { "" } else { String.FromBytes(bs.AsSlice()) }
+			.Some(bs) => if bs.Len() == 0 {
+				""
+			} else {
+				String.FromBytes(bs.AsSlice())
+			}
 			.None => self.respBody
 		}
 	}

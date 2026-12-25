@@ -139,7 +139,9 @@ fun CliWriteOut[W](var out: W, text: String) -> Unit where W: io.Writer {
 }
 
 fun CliVersionLine(app: App) -> String {
-	if app.version.Len() > 0 { return app.name + " " + app.version }
+	if app.version.Len() > 0 {
+		return app.name + " " + app.version
+	}
 	app.name
 }
 

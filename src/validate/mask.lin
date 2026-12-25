@@ -8,7 +8,9 @@ pub fun MaskSecret(s: String, keepPrefix: I64, keepSuffix: I64) -> String {
 	let n = bs.Len()
 	let pre = if keepPrefix < 0 { 0 } else { keepPrefix }
 	let suf = if keepSuffix < 0 { 0 } else { keepSuffix }
-	if n == 0 { return "" }
+	if n == 0 {
+		return ""
+	}
 	if pre + suf >= n {
 		let sb = StringBuilder.WithCapacity(n)
 		var i: I64 = 0
@@ -47,7 +49,9 @@ pub fun MaskEmail(s: String) -> String {
 		.Some(idx) => idx
 		.None => return MaskSecret(s, 1, 0)
 	}
-	if at <= 0 { return "***" + s }
+	if at <= 0 {
+		return "***" + s
+	}
 	let bs = s.Bytes()
 	let keep: I64 = if at > 2 { 1 } else { 0 }
 	let sb = StringBuilder.WithCapacity(bs.Len())
@@ -63,7 +67,9 @@ pub fun MaskEmail(s: String) -> String {
 pub fun MaskPhone(s: String) -> String {
 	let bs = s.Bytes()
 	let n = bs.Len()
-	if n <= 4 { return "****" }
+	if n <= 4 {
+		return "****"
+	}
 	let sb = StringBuilder.WithCapacity(n)
 	var digitsSeen: I64 = 0
 	var i = n - 1
@@ -78,7 +84,9 @@ pub fun MaskPhone(s: String) -> String {
 		}
 		i -= 1
 	}
-	if keepFrom == n { return "****" }
+	if keepFrom == n {
+		return "****"
+	}
 	i = 0
 	for i < keepFrom {
 		if ValIsAsciiDigit(bs[i]) {

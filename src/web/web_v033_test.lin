@@ -77,7 +77,7 @@ fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
 
 	let hr = app.Dispatch(TestRequest{ method: "GET"; path: "/health" })
 	t.Equal(hr.status, 200)
-	t.Equal(hr.Text(), "{\"status\":\"ok\",\"version\":\"0.3.3\"}")
+	t.Equal(hr.Text(), #"{"status":"ok","version":"0.3.3"}"#)
 
 	// GzipMiddleware: compresses >= minBytes, weakens strong ETag, adds Vary, skips image/.
 	let gzMw = match GzipMiddleware(16) {
@@ -90,12 +90,15 @@ fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
 	var gzApp = App.New()
 	gzApp.Use(gzMw)
 	gzApp.Get("/text", (ctx: ^Context) => {
-		_ = ctx.SetHeader("ETag", "\"abc123\"")
+		_ = ctx.SetHeader("ETag", #""abc123""#)
 		ctx.Text(200, "hello grove gzip compression ".Repeat(10))
 		.Ok(.())
 	})
 	gzApp.Get("/img", (ctx: ^Context) => {
-		ctx.Bytes(200, "image/png", [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8, 18u8])
+		ctx.Bytes(200, "image/png", [
+			1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
+			17u8, 18u8
+		])
 		.Ok(.())
 	})
 	let gzHdrs: Map[String, String] = [:]
@@ -104,7 +107,7 @@ fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
 	t.Equal(gzResp.status, 200)
 	t.Equal(gzResp.Header("Content-Encoding") ?? "", "gzip")
 	t.Assert((gzResp.Header("Vary") ?? "").Contains("Accept-Encoding"))
-	t.Equal(gzResp.Header("ETag") ?? "", "W/\"abc123\"")
+	t.Equal(gzResp.Header("ETag") ?? "", #"W/"abc123""#)
 	match gzip.GzipDecompressWithLimit(gzResp.body, 4096) {
 		.Ok(dec) => t.Equal(String.FromBytes(dec.AsSlice()), "hello grove gzip compression ".Repeat(10))
 		.Err(e) => t.Fail("gzip decompress failed: " + e.ToString())

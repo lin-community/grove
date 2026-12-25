@@ -128,17 +128,23 @@ fun CliPlaceholder(kind: FlagKind) -> String {
 fun CliFindFlagByName(flags: List[FlagSpec], name: String) -> ?FlagSpec {
 	var i: I64 = 0
 	for i < flags.Len() {
-		if flags[i].name == name { return .Some(flags[i]) }
+		if flags[i].name == name {
+			return .Some(flags[i])
+		}
 		i += 1
 	}
 	.None
 }
 
 fun CliFindFlagByShort(flags: List[FlagSpec], short: String) -> ?FlagSpec {
-	if short.Len() == 0 { return .None }
+	if short.Len() == 0 {
+		return .None
+	}
 	var i: I64 = 0
 	for i < flags.Len() {
-		if flags[i].short == short { return .Some(flags[i]) }
+		if flags[i].short == short {
+			return .Some(flags[i])
+		}
 		i += 1
 	}
 	.None
@@ -147,7 +153,9 @@ fun CliFindFlagByShort(flags: List[FlagSpec], short: String) -> ?FlagSpec {
 fun CliFindCommand(commands: List[Command], name: String) -> ?Command {
 	var i: I64 = 0
 	for i < commands.Len() {
-		if commands[i].name == name { return .Some(commands[i]) }
+		if commands[i].name == name {
+			return .Some(commands[i])
+		}
 		i += 1
 	}
 	.None
@@ -155,8 +163,12 @@ fun CliFindCommand(commands: List[Command], name: String) -> ?Command {
 
 fun CliParseBoolLiteral(raw: String) -> ?Bool {
 	let v = raw.Trim().ToAsciiLower()
-	if v == "true" || v == "1" || v == "yes" || v == "on" { return .Some(true) }
-	if v == "false" || v == "0" || v == "no" || v == "off" { return .Some(false) }
+	if v == "true" || v == "1" || v == "yes" || v == "on" {
+		return .Some(true)
+	}
+	if v == "false" || v == "0" || v == "no" || v == "off" {
+		return .Some(false)
+	}
 	.None
 }
 
@@ -185,11 +197,19 @@ fun CliValidateFlagValue(spec: FlagSpec, raw: String) -> Unit ! err.GroveError {
 	match spec.kind {
 		.Bool => match CliParseBoolLiteral(raw) {
 			.Some(_) => .Ok(.())
-			.None => .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid boolean value for --" + spec.name + ": '" + raw + "'"))
+			.None => .Err(err.GroveError.New(
+				.InvalidInput,
+				"cli.parse",
+				"invalid boolean value for --" + spec.name + ": '" + raw + "'"
+			))
 		}
 		.Int => match I64.Parse(raw) {
 			.Some(_) => .Ok(.())
-			.None => .Err(err.GroveError.New(.InvalidInput, "cli.parse", "invalid integer value for --" + spec.name + ": '" + raw + "'"))
+			.None => .Err(err.GroveError.New(
+				.InvalidInput,
+				"cli.parse",
+				"invalid integer value for --" + spec.name + ": '" + raw + "'"
+			))
 		}
 		.Float => match F64.Parse(raw) {
 			.Some(_) => .Ok(.())
@@ -365,7 +385,11 @@ def Matches {
 		match self.flagValues.Get(name) {
 			.Some(v) => match I64.Parse(v) {
 				.Some(n) => .Ok(n)
-				.None => .Err(err.GroveError.New(.InvalidInput, "cli.matches", "invalid integer value for --" + name + ": '" + v + "'"))
+				.None => .Err(err.GroveError.New(
+					.InvalidInput,
+					"cli.matches",
+					"invalid integer value for --" + name + ": '" + v + "'"
+				))
 			}
 			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown flag: " + name))
 		}

@@ -135,7 +135,9 @@ def Span {
 
 	/// Returns the absolute value of this span.
 	pub fun Abs(self) -> Span {
-		if self.seconds >= 0 { return self }
+		if self.seconds >= 0 {
+			return self
+		}
 		if self.nanos == 0 {
 			Span{ seconds: -self.seconds; nanos: 0 }
 		} else {
@@ -170,18 +172,32 @@ pub fun DaysInMonth(year: I64, month: I64) -> I64 {
 
 /// Returns `true` when `(year, month, day)` is a valid supported calendar date.
 pub fun IsValidDate(year: I64, month: I64, day: I64) -> Bool {
-	if year < 1 || year > 9999 { return false }
-	if month < 1 || month > 12 { return false }
-	if day < 1 || day > DaysInMonth(year, month) { return false }
+	if year < 1 || year > 9999 {
+		return false
+	}
+	if month < 1 || month > 12 {
+		return false
+	}
+	if day < 1 || day > DaysInMonth(year, month) {
+		return false
+	}
 	true
 }
 
 /// Returns `true` when `(hour, minute, second, nanos)` is a valid time of day.
 pub fun IsValidTime(hour: I64, minute: I64, second: I64, nanos: I32) -> Bool {
-	if hour < 0 || hour > 23 { return false }
-	if minute < 0 || minute > 59 { return false }
-	if second < 0 || second > 59 { return false }
-	if nanos < 0 || nanos > 999_999_999 { return false }
+	if hour < 0 || hour > 23 {
+		return false
+	}
+	if minute < 0 || minute > 59 {
+		return false
+	}
+	if second < 0 || second > 59 {
+		return false
+	}
+	if nanos < 0 || nanos > 999_999_999 {
+		return false
+	}
 	true
 }
 
@@ -189,21 +205,13 @@ pub fun IsValidTime(hour: I64, minute: I64, second: I64, nanos: I32) -> Bool {
 fun FloorDiv(a: I64, b: I64) -> I64 {
 	let q = a / b
 	let r = a % b
-	if r != 0 && a < 0 != b < 0 {
-		q - 1
-	} else {
-		q
-	}
+	if r != 0 && a < 0 != b < 0 { q - 1 } else { q }
 }
 
 /// Integer floor modulus (result has the sign of `b`; `b` must be non-zero).
 fun FloorMod(a: I64, b: I64) -> I64 {
 	let r = a % b
-	if r != 0 && r < 0 != b < 0 {
-		r + b
-	} else {
-		r
-	}
+	if r != 0 && r < 0 != b < 0 { r + b } else { r }
 }
 
 /// Converts a proleptic Gregorian date to days since `1970-01-01` (Howard Hinnant).
@@ -413,31 +421,41 @@ fun FormatOffsetCompact(seconds: I64) -> String {
 
 /// Formats an offset in seconds as `Z` (UTC) or `+HH:MM` / `-HH:MM`.
 fun FormatOffsetSign(seconds: I64) -> String {
-	if seconds == 0 { return "Z" }
+	if seconds == 0 {
+		return "Z"
+	}
 	FormatOffsetColon(seconds)
 }
 
 /// Formats an offset in seconds as `UTC` or `UTC+HH:MM` / `UTC-HH:MM`.
 fun FormatOffsetZone(seconds: I64) -> String {
-	if seconds == 0 { return "UTC" }
+	if seconds == 0 {
+		return "UTC"
+	}
 	"UTC" + FormatOffsetColon(seconds)
 }
 
 /// Parses `minDigits..maxDigits` ASCII digits at `start`, returning `(value, nextIndex)`.
 fun ParseDigits(s: String, start: I64, minDigits: I64, maxDigits: I64) -> ?struct(I64, I64) {
-	if start < 0 || start >= s.Len() { return .None }
+	if start < 0 || start >= s.Len() {
+		return .None
+	}
 	var value: I64 = 0
 	var count: I64 = 0
 	var i: I64 = start
 	for i < s.Len() && count < maxDigits {
 		let b = s.ByteAt(i)
-		if b < b'0' || b > b'9' { break }
+		if b < b'0' || b > b'9' {
+			break
+		}
 		let digit = (b - b'0') as I64
 		value = value * 10 + digit
 		count += 1
 		i += 1
 	}
-	if count < minDigits { return .None }
+	if count < minDigits {
+		return .None
+	}
 	.Some(.(value, i))
 }
 
@@ -451,12 +469,16 @@ fun ParseFixedDigits(s: String, start: I64, count: I64) -> ?I64 {
 
 /// Case-insensitive prefix check at byte `start`.
 fun StartsWithAtFold(s: String, start: I64, literal: String) -> Bool {
-	if start < 0 || start + literal.Len() > s.Len() { return false }
+	if start < 0 || start + literal.Len() > s.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < literal.Len() {
 		let a = s.ByteAt(start + i).ToAsciiLower()
 		let b = literal.ByteAt(i).ToAsciiLower()
-		if a != b { return false }
+		if a != b {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -464,10 +486,16 @@ fun StartsWithAtFold(s: String, start: I64, literal: String) -> Bool {
 
 /// Parses a timezone offset token (`Z`, `±HH:MM`, or `±HHMM`) at `start`.
 fun ParseOffsetToken(s: String, start: I64) -> ?struct(I64, I64) {
-	if start < 0 || start >= s.Len() { return .None }
+	if start < 0 || start >= s.Len() {
+		return .None
+	}
 	let marker = s.ByteAt(start)
-	if marker == b'Z' || marker == b'z' { return .Some(.(0, start + 1)) }
-	if marker != b'+' && marker != b'-' { return .None }
+	if marker == b'Z' || marker == b'z' {
+		return .Some(.(0, start + 1))
+	}
+	if marker != b'+' && marker != b'-' {
+		return .None
+	}
 	let sign: I64 = if marker == b'-' { -1 } else { 1 }
 	var hourVal: I64 = 0
 	var idx: I64 = 0
@@ -489,7 +517,9 @@ fun ParseOffsetToken(s: String, start: I64) -> ?struct(I64, I64) {
 		}
 		.None => return .None
 	}
-	if hourVal > 23 || minuteVal > 59 { return .None }
+	if hourVal > 23 || minuteVal > 59 {
+		return .None
+	}
 	.Some(.(sign * (hourVal * 3600 + minuteVal * 60), idx))
 }
 
@@ -514,7 +544,9 @@ fun ParseZoneToken(s: String, start: I64) -> ?struct(I64, I64) {
 	let idx = start + 3
 	if idx < s.Len() {
 		let marker = s.ByteAt(idx)
-		if marker == b'+' || marker == b'-' { return ParseOffsetToken(s, idx) }
+		if marker == b'+' || marker == b'-' {
+			return ParseOffsetToken(s, idx)
+		}
 	}
 	.Some(.(0, idx))
 }
@@ -524,8 +556,14 @@ fun MatchWeekdayName(s: String, start: I64, long: Bool) -> ?I64 {
 	var idx: I64 = 0
 	for idx < 7 {
 		let day = WeekdayFromIndex(idx)
-		let name = if long { WeekdayLongName(day) } else { WeekdayShortName(day) }
-		if StartsWithAtFold(s, start, name) { return .Some(start + name.Len()) }
+		let name = if long {
+			WeekdayLongName(day)
+		} else {
+			WeekdayShortName(day)
+		}
+		if StartsWithAtFold(s, start, name) {
+			return .Some(start + name.Len())
+		}
 		idx += 1
 	}
 	.None
@@ -535,7 +573,11 @@ fun MatchWeekdayName(s: String, start: I64, long: Bool) -> ?I64 {
 fun MatchMonthName(s: String, start: I64, long: Bool) -> ?struct(I64, I64) {
 	var month: I64 = 1
 	for month <= 12 {
-		let name = if long { MonthLongName(month) } else { MonthShortName(month) }
+		let name = if long {
+			MonthLongName(month)
+		} else {
+			MonthShortName(month)
+		}
 		if StartsWithAtFold(s, start, name) {
 			return .Some(.(month, start + name.Len()))
 		}

@@ -1,0 +1,54 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchDatetimeParseAndZoneConvert(b: ^testing.Bench) {
+	let ny = match LoadZone("America/New_York") {
+		.Ok(z) => z
+		.Err(_) => panic "datetime bench: LoadZone America/New_York failed"
+	}
+	let sh = match LoadZone("Asia/Shanghai") {
+		.Ok(z) => z
+		.Err(_) => panic "datetime bench: LoadZone Asia/Shanghai failed"
+	}
+	let input = "2026-07-15T14:30:45.123Z"
+	b.SetBytes(input.Bytes().Len())
+	b.Iter(() => {
+		let dt = match DateTime.ParseRfc3339(input) {
+			.Ok(v) => v
+			.Err(_) => panic "datetime bench: ParseRfc3339 failed"
+		}
+		let nyFmt = dt.InZone(ny).FormatRfc3339()
+		let shFmt = dt.InZone(sh).FormatRfc3339()
+		b.Keep(nyFmt.Len() + shFmt.Len())
+	})
+}
+
+@Bench
+fun BenchDatetimeResolveLocalDst(b: ^testing.Bench) {
+	let ny = match LoadZone("America/New_York") {
+		.Ok(z) => z
+		.Err(_) => panic "datetime bench: LoadZone America/New_York failed"
+	}
+	// 2026-11-01 01:30:00 falls inside the fall-back DST overlap in America/New_York.
+	let ovDate = match Date.New(2026, 11, 1) {
+		.Ok(d) => d
+		.Err(_) => panic "datetime bench: Date.New failed"
+	}
+	let ovTime = match Time.New(1, 30, 0, 0) {
+		.Ok(t) => t
+		.Err(_) => panic "datetime bench: Time.New failed"
+	}
+	b.Iter(() => {
+		let earlier = match ResolveLocalInZone(ny, ovDate, ovTime, .Earlier) {
+			.Ok(dt) => dt
+			.Err(_) => panic "datetime bench: ResolveLocalInZone Earlier failed"
+		}
+		let later = match ResolveLocalInZone(ny, ovDate, ovTime, .Later) {
+			.Ok(dt) => dt
+			.Err(_) => panic "datetime bench: ResolveLocalInZone Later failed"
+		}
+		b.Keep(later.UnixSeconds() - earlier.UnixSeconds())
+	})
+}

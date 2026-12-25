@@ -42,28 +42,48 @@ fun IsTimeoutMessage(msg: String) -> Bool {
 }
 
 fun MapNetError(op: String, msg: String) -> err.GroveError {
-	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) { .Timeout } else { .Network }
+	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) {
+		.Timeout
+	} else {
+		.Network
+	}
 	err.GroveError.New(kind, op, msg)
 }
 
 fun MapIoError(op: String, msg: String) -> err.GroveError {
-	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) { .Timeout } else { .Network }
+	let kind: err.GroveErrorKind = if IsTimeoutMessage(msg) {
+		.Timeout
+	} else {
+		.Network
+	}
 	err.GroveError.New(kind, op, msg)
 }
 
 fun IsTokenChar(b: U8) -> Bool {
-	if b >= b'a' && b <= b'z' { return true }
-	if b >= b'A' && b <= b'Z' { return true }
-	if b >= b'0' && b <= b'9' { return true }
-	b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == 96 as U8 || b == b'|' || b == b'~'
+	if b >= b'a' && b <= b'z' {
+		return true
+	}
+	if b >= b'A' && b <= b'Z' {
+		return true
+	}
+	if b >= b'0' && b <= b'9' {
+		return true
+	}
+	b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' ||
+		b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == 96 as U8 ||
+		b == b'|' || b == b'~'
 }
 
 /// Returns `true` iff `name` is a non-empty RFC 9110 token.
 fun ValidateHeaderName(name: String) -> Bool {
-	if name.Len() == 0 { return false }
+	if name.Len() == 0 {
+		return false
+	}
 	var i: I64 = 0
 	for i < name.Len() {
-		if !IsTokenChar(name.ByteAt(i)) { return false }
+		if !IsTokenChar(name.ByteAt(i)) {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -107,7 +127,9 @@ fun HeadersHaveToken(headers: Headers, name: String, token: String) -> Bool {
 							}
 							k += 1
 						}
-						if matchOk { return true }
+						if matchOk {
+							return true
+						}
 					}
 					start = j + 1
 				}
@@ -124,18 +146,24 @@ fun ValidateHeaderValue(value: String) -> Bool {
 	var i: I64 = 0
 	for i < value.Len() {
 		let b = value.ByteAt(i)
-		if b == b'\r' || b == b'\n' || b == 0 as U8 { return false }
+		if b == b'\r' || b == b'\n' || b == 0 as U8 {
+			return false
+		}
 		i += 1
 	}
 	true
 }
 
 fun ValidateRequestTarget(target: String) -> Bool {
-	if target.Len() == 0 { return false }
+	if target.Len() == 0 {
+		return false
+	}
 	var i: I64 = 0
 	for i < target.Len() {
 		let b = target.ByteAt(i)
-		if b <= 0x20 as U8 || b == 0x7F as U8 { return false }
+		if b <= 0x20 as U8 || b == 0x7F as U8 {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -232,7 +260,9 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 }
 
 fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
-	if data.Len() == 0 { return .Ok(.()) }
+	if data.Len() == 0 {
+		return .Ok(.())
+	}
 	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
@@ -254,7 +284,9 @@ fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 
 /// Appends up to `maxBytes` directly from `conn` into `dst`, avoiding per-call chunk allocation.
 fun ConnReadInto(conn: ^HttpConn, dst: List[U8], maxBytes: I64) -> I64 ! err.GroveError {
-	if maxBytes <= 0 { return .Ok(0) }
+	if maxBytes <= 0 {
+		return .Ok(0)
+	}
 	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
@@ -321,7 +353,13 @@ fun ConnClose(conn: ^HttpConn) {
 }
 
 /// Sends a complete request head followed by the binary body (if any).
-fun SendHttpRequest(conn: ^HttpConn, method: String, target: String, headers: Headers, body: List[U8]) -> Unit ! err.GroveError {
+fun SendHttpRequest(
+	conn: ^HttpConn,
+	method: String,
+	target: String,
+	headers: Headers,
+	body: List[U8]
+) -> Unit ! err.GroveError {
 	let head = match EncodeRequestHead(method, target, headers) {
 		.Ok(h) => h
 		.Err(e) => return .Err(e)
@@ -362,7 +400,9 @@ fun ParseChunkSize(line: String) -> ?I64 {
 		end = semi
 	}
 	let trimmed = line.Slice(0, end).Trim()
-	if trimmed.Len() == 0 { return .None }
+	if trimmed.Len() == 0 {
+		return .None
+	}
 	var v: I64 = 0
 	var digits: I64 = 0
 	var i: I64 = 0
@@ -376,13 +416,19 @@ fun ParseChunkSize(line: String) -> ?I64 {
 		} else if b >= b'A' && b <= b'F' {
 			d = 10 + (b - b'A') as I64
 		}
-		if d < 0 { return .None }
-		if v > 576460752303423487 { return .None }
+		if d < 0 {
+			return .None
+		}
+		if v > 576460752303423487 {
+			return .None
+		}
 		v = v * 16 + d
 		digits += 1
 		i += 1
 	}
-	if digits == 0 { return .None }
+	if digits == 0 {
+		return .None
+	}
 	.Some(v)
 }
 
@@ -418,7 +464,9 @@ pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveE
 					return .Err(err.GroveError.New(.LimitExceeded, "http.chunked", "chunked trailers exceed header limit"))
 				}
 				pos = tEnd + 2
-				if lineLen == 0 { break }
+				if lineLen == 0 {
+					break
+				}
 			}
 			break
 		}

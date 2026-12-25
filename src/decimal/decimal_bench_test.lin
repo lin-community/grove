@@ -1,0 +1,73 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchDecimalCalcAndFormat(b: ^testing.Bench) {
+	b.Iter(() => {
+		let unitPrice = match ParseDecimal("199.95") {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: ParseDecimal unitPrice failed"
+		}
+		let qty = match ParseDecimal("17") {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: ParseDecimal qty failed"
+		}
+		let taxRate = match ParseDecimal("0.0825") {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: ParseDecimal taxRate failed"
+		}
+		let subtotal = match unitPrice.Mul(qty) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: subtotal Mul failed"
+		}
+		let tax = match subtotal.Mul(taxRate) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: tax Mul failed"
+		}
+		let total = match subtotal.Add(tax) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: total Add failed"
+		}
+		let rounded = match RoundHalfEven(total, 2) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: RoundHalfEven failed"
+		}
+		let formatted = match FormatMoney(rounded, "$", 2) {
+			.Ok(s) => s
+			.Err(_) => panic "decimal bench: FormatMoney failed"
+		}
+		b.Keep(formatted.Len())
+	})
+}
+
+@Bench
+fun BenchDecimalArithmeticRound(b: ^testing.Bench) {
+	let price = match ParseDecimal("12345.6789") {
+		.Ok(v) => v
+		.Err(_) => panic "decimal bench: setup price failed"
+	}
+	let mult = match ParseDecimal("1.0825") {
+		.Ok(v) => v
+		.Err(_) => panic "decimal bench: setup mult failed"
+	}
+	let fee = match ParseDecimal("99.995") {
+		.Ok(v) => v
+		.Err(_) => panic "decimal bench: setup fee failed"
+	}
+	b.Iter(() => {
+		let prod = match price.Mul(mult) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: Mul failed"
+		}
+		let sum = match prod.Add(fee) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: Add failed"
+		}
+		let rounded = match RoundHalfEven(sum, 2) {
+			.Ok(v) => v
+			.Err(_) => panic "decimal bench: RoundHalfEven failed"
+		}
+		b.Keep(rounded.ToString().Len())
+	})
+}

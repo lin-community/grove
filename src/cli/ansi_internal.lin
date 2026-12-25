@@ -43,7 +43,9 @@ fun AnsiStrip(s: String) -> String {
 			for i < s.Len() {
 				let b = s.ByteAt(i)
 				i += 1
-				if b >= 0x40 as U8 && b <= 0x7E as U8 { break }
+				if b >= 0x40 as U8 && b <= 0x7E as U8 {
+					break
+				}
 			}
 		} else {
 			sb.Append(s.Slice(i, i + 1))

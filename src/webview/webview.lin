@@ -146,11 +146,9 @@ def WebViewLock {
 		WebViewLock{ dummy: false }
 	}
 
-	fun Lock(self) {
-	}
+	fun Lock(self) {}
 
-	fun Unlock(self) {
-	}
+	fun Unlock(self) {}
 }
 
 struct WebViewCommandEntry {
@@ -292,7 +290,12 @@ def WebViewApp {
 	}
 
 	/// Registers a named IPC command handler guarded by `requiredCaps` (fail-closed).
-	pub fun CommandWithCaps(self, name: String, requiredCaps: List[Capability], handler: CommandHandler) -> WebViewApp ! err.GroveError {
+	pub fun CommandWithCaps(
+		self,
+		name: String,
+		requiredCaps: List[Capability],
+		handler: CommandHandler
+	) -> WebViewApp ! err.GroveError {
 		self.lock.Lock()
 		let lim = (*self.state).limits
 		if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
@@ -304,7 +307,10 @@ def WebViewApp {
 			self.lock.Unlock()
 			return .Err(err.GroveError.New(.LimitExceeded, "webview.command", "command count exceeds maxCommands"))
 		}
-		(*self.state).commands.Set(name, WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) })
+		(*self.state).commands.Set(
+			name,
+			WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) }
+		)
 		self.lock.Unlock()
 		.Ok(self)
 	}
@@ -319,7 +325,8 @@ def WebViewApp {
 
 	/// Registers a static directory mount served when `RunWith` starts the loopback server.
 	pub fun StaticDir(self, urlPrefix: String, dir: String) -> WebViewApp ! err.GroveError {
-		if urlPrefix.Len() == 0 || dir.Len() == 0 || WebViewHasControlOrCrlf(urlPrefix) || WebViewHasControlOrCrlf(dir) {
+		if urlPrefix.Len() == 0 || dir.Len() == 0 || WebViewHasControlOrCrlf(urlPrefix) ||
+				WebViewHasControlOrCrlf(dir) {
 			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_dir", "invalid static prefix or directory"))
 		}
 		if !urlPrefix.StartsWith("/") {
@@ -357,7 +364,9 @@ def WebViewApp {
 
 	/// Marks `reqId` as canceled (bounded by `maxActiveRequests`). Returns `false` if invalid or full.
 	pub fun CancelCommand(self, reqId: String) -> Bool {
-		if !WebViewIsValidRequestId(reqId) { return false }
+		if !WebViewIsValidRequestId(reqId) {
+			return false
+		}
 		self.lock.Lock()
 		let lim = (*self.state).limits
 		let exists = (*self.state).canceledIds.Has(reqId)
@@ -380,7 +389,9 @@ def WebViewApp {
 
 	/// Returns `true` if `reqId` has been marked canceled (0 lock / 0 alloc fast path when none active).
 	pub fun IsCanceled(self, reqId: String) -> Bool {
-		if (*self.state).canceledIdsCount.Load() == 0 { return false }
+		if (*self.state).canceledIdsCount.Load() == 0 {
+			return false
+		}
 		self.lock.Lock()
 		let c = (*self.state).canceledIds.GetOr(reqId, false)
 		self.lock.Unlock()
@@ -401,7 +412,9 @@ def WebViewApp {
 	}
 
 	fun ClearCanceledIfAny(self, reqId: String) {
-		if (*self.state).canceledIdsCount.Load() == 0 || reqId.Len() == 0 { return }
+		if (*self.state).canceledIdsCount.Load() == 0 || reqId.Len() == 0 {
+			return
+		}
 		self.lock.Lock()
 		if (*self.state).canceledIds.Has(reqId) {
 			_ = (*self.state).canceledIds.Delete(reqId)

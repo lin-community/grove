@@ -1,0 +1,38 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+const BENCH_SCHEMA_JSON: String = #"{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","additionalProperties":false,"required":["id","name","role","score","tags"],"properties":{"id":{"type":"string","pattern":"^[A-Z]{3}-[0-9]{4}$"},"name":{"type":"string","minLength":2,"maxLength":64},"role":{"type":"string","enum":["admin","editor","viewer"]},"score":{"type":"number","minimum":0,"maximum":100},"tags":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string","minLength":1}},"meta":{"type":"object","additionalProperties":{"type":"string"}}}}"#
+
+const BENCH_PAYLOAD_JSON: String = #"{"id":"GRV-2026","name":"Grove Bench User","role":"editor","score":98.5,"tags":["lin","schema","bench"],"meta":{"region":"ap-east","tier":"pro"}}"#
+
+@Bench
+fun BenchSchemaCompile(b: ^testing.Bench) {
+	b.SetBytes(BENCH_SCHEMA_JSON.Bytes().Len())
+	b.Iter(() => {
+		match Compile(BENCH_SCHEMA_JSON) {
+			.Ok(compiled) => b.Keep(compiled)
+			.Err(_) => panic "schema bench: Compile failed"
+		}
+	})
+}
+
+@Bench
+fun BenchSchemaValidateJson(b: ^testing.Bench) {
+	let compiled = match Compile(BENCH_SCHEMA_JSON) {
+		.Ok(c) => c
+		.Err(_) => panic "schema bench: Compile failed"
+	}
+	b.SetBytes(BENCH_PAYLOAD_JSON.Bytes().Len())
+	b.Iter(() => {
+		match ValidateJson(compiled, BENCH_PAYLOAD_JSON) {
+			.Ok(res) => {
+				if !res.IsValid() {
+					panic "schema bench: expected valid payload"
+				}
+				b.Keep(res.ErrorCount())
+			}
+			.Err(_) => panic "schema bench: ValidateJson failed"
+		}
+	})
+}

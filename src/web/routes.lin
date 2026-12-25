@@ -87,7 +87,20 @@ def App {
 
 	/// Registers a `GET` route handler.
 	pub fun Get(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"GET",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("GET", pattern), h)
 		} else {
@@ -97,7 +110,20 @@ def App {
 
 	/// Registers a `POST` route handler.
 	pub fun Post(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "POST", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"POST",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("POST", pattern), h)
 		} else {
@@ -107,7 +133,20 @@ def App {
 
 	/// Registers a `PUT` route handler.
 	pub fun Put(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "PUT", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"PUT",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("PUT", pattern), h)
 		} else {
@@ -117,7 +156,20 @@ def App {
 
 	/// Registers a `PATCH` route handler.
 	pub fun Patch(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "PATCH", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"PATCH",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("PATCH", pattern), h)
 		} else {
@@ -127,7 +179,20 @@ def App {
 
 	/// Registers a `DELETE` route handler.
 	pub fun Delete(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "DELETE", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"DELETE",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("DELETE", pattern), h)
 		} else {
@@ -137,7 +202,20 @@ def App {
 
 	/// Registers a `HEAD` route handler.
 	pub fun Head(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "HEAD", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"HEAD",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("HEAD", pattern), h)
 		} else {
@@ -147,7 +225,20 @@ def App {
 
 	/// Registers an `OPTIONS` route handler.
 	pub fun Options(var self, pattern: String, h: Handler) {
-		RegisterWebRoute(var self.r, "/", pattern, "OPTIONS", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"OPTIONS",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("OPTIONS", pattern), h)
 		} else {
@@ -165,7 +256,20 @@ def App {
 		let pattern = try StaticPrefixPattern(urlPrefix)
 		let root = try ValidateStaticRoot(rootDir)
 		let handler = StaticServeHandler(root)
-		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, handler)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"GET",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			handler
+		)
 		let normPrefix = router.CleanPath(urlPrefix)
 		if normPrefix != "/" {
 			self.fastStaticMounts.Push(StaticMountFast{ urlPrefix: normPrefix; handler: handler })
@@ -184,16 +288,31 @@ def App {
 			return .Err(err.GroveError.New(.InvalidConfig, "web.static_spa", "invalid SPA index file path"))
 		}
 		let handler = StaticSpaServeHandler(root, indexFile)
-		RegisterWebRoute(var self.r, "/", pattern, "GET", [], self.mws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, handler)
+		RegisterWebRoute(
+			var self.r,
+			"/",
+			pattern,
+			"GET",
+			[],
+			self.mws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			handler
+		)
 		self.hasNonStaticRoutes.Store(true)
 		.Ok(.())
 	}
 
 	fun MatchFastStaticMount(self, method: String, rawPath: String) -> ?struct(Handler, String) {
-		if self.fastStaticMounts.Len() == 0 || method != "GET" && method != "HEAD" {
+		if self.fastStaticMounts.Len() == 0 || (method != "GET" && method != "HEAD") {
 			return .None
 		}
-		if !WebIsCleanExactPath(rawPath) { return .None }
+		if !WebIsCleanExactPath(rawPath) {
+			return .None
+		}
 		var i: I64 = 0
 		for i < self.fastStaticMounts.Len() {
 			let mount = self.fastStaticMounts[i]
@@ -219,11 +338,23 @@ def App {
 		if self.fastExactRoutes.Len() > 0 && WebIsCleanExactPath(rawPath) {
 			let directOpt: ?Handler = match self.fastExactRoutes.Get(WebFastExactKey(method, rawPath)) {
 				.Some(h) => .Some(h)
-				.None => if method == "HEAD" { self.fastExactRoutes.Get(rawPath) } else { .None }
+				.None => if method == "HEAD" {
+					self.fastExactRoutes.Get(rawPath)
+				} else {
+					.None
+				}
 			}
 			if let .Some(handler) = directOpt {
-				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 { .None } else { .Some(req.headers) }
-				let bodyStr = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
+				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 {
+					.None
+				} else {
+					.Some(req.headers)
+				}
+				let bodyStr = if req.body.Len() == 0 {
+					""
+				} else {
+					String.FromBytes(req.body.AsSlice())
+				}
 				let ctx = NewWebContext(method, rawPath, "", .None, headersOpt, bodyStr, self.opts.maxBodyBytes)
 				ExecuteWebPipelineOnContext(ctx, self.mws, [], handler, self.opts)
 				let outCookies: List[String] = match ctx.ResponseCookies() {
@@ -234,7 +365,11 @@ def App {
 					}
 				}
 				let respBody = ctx.ResponseBody()
-				let outBody: List[U8] = if method == "HEAD" || respBody.Len() == 0 { [] } else { WebCopyBytes(respBody.Bytes()) }
+				let outBody: List[U8] = if method == "HEAD" || respBody.Len() == 0 {
+					[]
+				} else {
+					WebCopyBytes(respBody.Bytes())
+				}
 				return TestResponse{
 					status: ctx.CurrentStatus()
 					headers: BuildRespHeadersMap(ctx)
@@ -245,8 +380,16 @@ def App {
 		}
 		if self.fastStaticMounts.Len() > 0 && self.fastExactRoutes.Len() == 0 && !self.hasNonStaticRoutes.Load() {
 			if let .Some(staticMatch) = self.MatchFastStaticMount(method, rawPath) {
-				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 { .None } else { .Some(req.headers) }
-				let bodyStr = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
+				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 {
+					.None
+				} else {
+					.Some(req.headers)
+				}
+				let bodyStr = if req.body.Len() == 0 {
+					""
+				} else {
+					String.FromBytes(req.body.AsSlice())
+				}
 				let ctx = NewWebContext(method, rawPath, "", .None, headersOpt, bodyStr, self.opts.maxBodyBytes)
 				(*ctx).staticRest = staticMatch.1
 				ExecuteWebPipelineOnContext(ctx, self.mws, [], staticMatch.0, self.opts)
@@ -290,7 +433,11 @@ def App {
 		}
 		let dispatchId = self.dispatchSeq.FetchAdd(1).ToString()
 		headers.Set(INTERNAL_DISPATCH_ID_HEADER, dispatchId)
-		let body = if req.body.Len() == 0 { "" } else { String.FromBytes(req.body.AsSlice()) }
+		let body = if req.body.Len() == 0 {
+			""
+		} else {
+			String.FromBytes(req.body.AsSlice())
+		}
 		let hreq = http.Request{
 			method: method
 			path: rawPath
@@ -322,7 +469,11 @@ def App {
 				}
 			}
 		}
-		let outBody: List[U8] = if resp.body.Len() == 0 { [] } else { WebCopyBytes(resp.body.Bytes()) }
+		let outBody: List[U8] = if resp.body.Len() == 0 {
+			[]
+		} else {
+			WebCopyBytes(resp.body.Bytes())
+		}
 		TestResponse{
 			status: resp.status
 			headers: resp.headers
@@ -353,7 +504,11 @@ def App {
 		}
 		let local = srv.LocalAddr()
 		let localStr = local.ToString()
-		let scheme = if self.tlsConfig != .None { "https://" } else { "http://" }
+		let scheme = if self.tlsConfig != .None {
+			"https://"
+		} else {
+			"http://"
+		}
 		let closed = Mutex[Bool].New(false)
 		let r = self.r
 		let wsRoutes = self.wsRoutes
@@ -407,7 +562,11 @@ def App {
 		let wsRoutes = self.wsRoutes
 		let sseRoutes = self.sseRoutes
 		let opts = self.opts
-		let res = if wsRoutes.Len() > 0 || sseRoutes.Len() > 0 { srv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw)) } else { srv.Serve((req: http.Request) => r.Dispatch(req)) }
+		let res = if wsRoutes.Len() > 0 || sseRoutes.Len() > 0 {
+			srv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw))
+		} else {
+			srv.Serve((req: http.Request) => r.Dispatch(req))
+		}
 		match res {
 			.Ok(_) => .Ok(.())
 			.Err(e) => .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
@@ -442,42 +601,133 @@ def Group {
 	/// Registers a `GET` route handler inside this group.
 	pub fun Get(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "GET", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"GET",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers a `POST` route handler inside this group.
 	pub fun Post(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "POST", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"POST",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers a `PUT` route handler inside this group.
 	pub fun Put(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "PUT", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"PUT",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers a `PATCH` route handler inside this group.
 	pub fun Patch(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "PATCH", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"PATCH",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers a `DELETE` route handler inside this group.
 	pub fun Delete(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "DELETE", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"DELETE",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers a `HEAD` route handler inside this group.
 	pub fun Head(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "HEAD", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"HEAD",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 
 	/// Registers an `OPTIONS` route handler inside this group.
 	pub fun Options(var self, pattern: String, h: Handler) {
 		self.hasNonStaticRoutes.Store(true)
-		RegisterWebRoute(var self.r, self.prefix, pattern, "OPTIONS", self.mws, self.appMws, self.opts, self.patternMethods, self.patternFallbacks, self.dispatchCookies, self.dispatchCookiesCount, h)
+		RegisterWebRoute(
+			var self.r,
+			self.prefix,
+			pattern,
+			"OPTIONS",
+			self.mws,
+			self.appMws,
+			self.opts,
+			self.patternMethods,
+			self.patternFallbacks,
+			self.dispatchCookies,
+			self.dispatchCookiesCount,
+			h
+		)
 	}
 }

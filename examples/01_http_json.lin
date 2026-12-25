@@ -6,7 +6,7 @@ import grove.http as gh // WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-058
 fun FetchStatus() -> String ! err.GroveError {
 	let status = try gh.GetJson("https://example.com/api/status")
 	let text = try gh.GetText("https://example.com/api/health")
-	let created = try gh.PostJsonDecode("https://example.com/api/notes", "{\"text\":\"hello\"}")
+	let created = try gh.PostJsonDecode("https://example.com/api/notes", #"{"text":"hello"}"#)
 	.Ok("status=" + status.Stringify() + " health=" + text.Trim() + " created=" + created.Stringify())
 }
 

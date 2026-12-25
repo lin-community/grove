@@ -52,7 +52,7 @@ fun TestWebMultipleSetCookiesAndCookieLookup(t: ^testing.Test) {
 		.Ok(.())
 	})
 	let reqHeaders: Map[String, String] = [:]
-	reqHeaders.Set("Cookie", "foo=bar; theme=\"dark\"")
+	reqHeaders.Set("Cookie", #"foo=bar; theme="dark""#)
 	let resp = app.Dispatch(TestRequest{ method: "GET"; path: "/login"; headers: reqHeaders })
 	t.Equal(resp.status, 200)
 	t.Equal(D1_Text(resp.body), "dark")
@@ -73,12 +73,19 @@ fun TestWebMultipleSetCookiesAndCookieLookup(t: ^testing.Test) {
 fun TestWebCookieAdversarialRejection(t: ^testing.Test) {
 	var app = App.New()
 	app.Get("/bad", (ctx: ^Context) => {
-		let badCases = [CookieOptions{ name: "a;b"; value: "1" }, CookieOptions{ name: "ok"; value: "1\r\nX-Evil: 1" }, CookieOptions{ name: "ok"; value: "1; Path=/evil" }, CookieOptions{ name: "ok"; value: "1"; path: "/a\nb" }, CookieOptions{ name: "ok"; value: "1"; domain: "ex.com\0bad" }, CookieOptions{
-			name: "ok"
-			value: "1"
-			sameSite: .None
-			secure: false
-		}]
+		let badCases = [
+			CookieOptions{ name: "a;b"; value: "1" },
+			CookieOptions{ name: "ok"; value: "1\r\nX-Evil: 1" },
+			CookieOptions{ name: "ok"; value: "1; Path=/evil" },
+			CookieOptions{ name: "ok"; value: "1"; path: "/a\nb" },
+			CookieOptions{ name: "ok"; value: "1"; domain: "ex.com\0bad" },
+			CookieOptions{
+				name: "ok"
+				value: "1"
+				sameSite: .None
+				secure: false
+			}
+		]
 		var rejected: I64 = 0
 		var i: I64 = 0
 		for i < badCases.Len() {
@@ -104,7 +111,10 @@ fun TestWebCookieAdversarialRejection(t: ^testing.Test) {
 @Test
 fun TestWebMultipartAndForm(t: ^testing.Test) {
 	let boundary = "----TestBound"
-	let body = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"title\"\r\n\r\n" + "hello world\r\n" + "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n" + "Content-Type: application/octet-stream\r\n\r\n" + "BIN!\r\n" + "--" + boundary + "--\r\n"
+	let body = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"title\"\r\n\r\n" +
+		"hello world\r\n" + "--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n" +
+		"Content-Type: application/octet-stream\r\n\r\n" + "BIN!\r\n" + "--" + boundary + "--\r\n"
 	var app = App.New()
 	app.Post("/upload", (ctx: ^Context) => {
 		let form = match ctx.ParseMultipart() {
@@ -160,7 +170,9 @@ fun TestWebMultipartAndForm(t: ^testing.Test) {
 @Test
 fun TestWebMultipartAdversarial(t: ^testing.Test) {
 	let boundary = "B1"
-	let traversalBody = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"f\"; filename=\"../../etc/passwd\"\r\n\r\n" + "x\r\n--" + boundary + "--\r\n"
+	let traversalBody = "--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"f\"; filename=\"../../etc/passwd\"\r\n\r\n" +
+		"x\r\n--" + boundary + "--\r\n"
 	var app = App.New()
 	app.Post("/up", (ctx: ^Context) => {
 		match ctx.ParseMultipart() {
@@ -291,6 +303,6 @@ fun TestWebStaticSpaMimeAndSendFile(t: ^testing.Test) {
 	// SendFile escapes quotes in Content-Disposition.
 	let rDl = app.Dispatch(TestRequest{ method: "GET"; path: "/dl" })
 	t.Equal(rDl.status, 200)
-	t.Equal(rDl.headers.Get("Content-Disposition") ?? "", "attachment; filename=\"my\\\"font.woff2\"")
+	t.Equal(rDl.headers.Get("Content-Disposition") ?? "", #"attachment; filename="my\"font.woff2""#)
 	t.Equal(D1_Text(rDl.body), "WOF2")
 }

@@ -46,14 +46,18 @@ fun ClosePooledItems(items: List[PooledConn]) {
 
 /// Borrows the newest idle connection matching `key`, evicting expired entries outside the lock.
 fun PoolBorrow(state: ^PoolState, key: String) -> ?^HttpConn {
-	if !state.opts.enabled { return .None }
+	if !state.opts.enabled {
+		return .None
+	}
 	let timeout = state.opts.idleTimeoutMs
 	let now = PoolNowMs()
 	let expiredBox = box Option[List[PooledConn]].None
 	let found = box Option[^HttpConn].None
 	state.mu.With((inner) => {
 		let idle = (*inner).idle
-		if idle.Len() == 0 { return }
+		if idle.Len() == 0 {
+			return
+		}
 		var i: I64 = idle.Len() - 1
 		for i >= 0 {
 			let e = idle[i]
@@ -156,7 +160,9 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 				}
 				k += 1
 			}
-			if oldest < 0 { break }
+			if oldest < 0 {
+				break
+			}
 			let victim = idle[oldest]
 			match *toCloseBox {
 				.Some(xs) => xs.Push(victim)

@@ -18,7 +18,7 @@ fun TestLoopbackServerServesRoutesHeadersAndCount(t: ^testing.Test) {
 				status: 201
 				contentType: "application/json"
 				headers: hs
-				body: "{\"echo\":\"" + req.body + "\",\"probe\":\"" + probe + "\"}"
+				body: #"{"echo":""# + req.body + #"","probe":""# + probe + "\"}"
 			}
 		}
 		let hs: Map[String, String] = ["X-Method": req.method]
@@ -51,12 +51,12 @@ fun TestLoopbackServerServesRoutesHeadersAndCount(t: ^testing.Test) {
 		.Err(e) => t.Fail("GET failed: " + e.ToString())
 	}
 
-	match http.Client.Default().Request("POST", base + "/echo").Header("X-Probe", "abc").JsonBody("{\"a\":1}").Send() {
+	match http.Client.Default().Request("POST", base + "/echo").Header("X-Probe", "abc").JsonBody(#"{"a":1}"#).Send() {
 		.Ok(resp) => {
 			t.Equal(resp.status, 201, "POST status")
 			t.Equal(resp.Header("Content-Type"), .Some("application/json"), "POST content type override")
 			t.Equal(resp.Header("X-Echo"), .Some("/echo"), "POST custom response header")
-			t.Equal(resp.Text(), "{\"echo\":\"{\"a\":1}\",\"probe\":\"abc\"}", "POST body and request header echo")
+			t.Equal(resp.Text(), #"{"echo":"{"a":1}","probe":"abc"}"#, "POST body and request header echo")
 		}
 		.Err(e) => t.Fail("POST failed: " + e.ToString())
 	}

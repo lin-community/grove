@@ -52,9 +52,9 @@ pub fun QuoteText(s: String) -> String {
 	for i < s.Len() {
 		let b = s.ByteAt(i)
 		if b == b'\\' {
-			sb.Append("\\\\")
+			sb.Append(#"\\"#)
 		} else if b == b'"' {
-			sb.Append("\\\"")
+			sb.Append(#"\""#)
 		} else if b == b'\n' {
 			sb.Append("\\n")
 		} else if b == b'\r' {
@@ -138,12 +138,18 @@ pub fun FormatValue[T](value: T) -> String {
 /// Formats the first differing line between `expected` and `actual` with
 /// surrounding line context (line numbers are 1-based).
 pub fun FormatStringDiff(expected: String, actual: String) -> String {
-	if expected == actual { return "no differences" }
+	if expected == actual {
+		return "no differences"
+	}
 	let expectedLines = expected.Split("\n")
 	let actualLines = actual.Split("\n")
 	let expectedLen = expectedLines.Len()
 	let actualLen = actualLines.Len()
-	let maxLines = if expectedLen > actualLen { expectedLen } else { actualLen }
+	let maxLines = if expectedLen > actualLen {
+		expectedLen
+	} else {
+		actualLen
+	}
 	var diffLine: I64 = -1
 	var i: I64 = 0
 	for i < maxLines {
@@ -158,8 +164,16 @@ pub fun FormatStringDiff(expected: String, actual: String) -> String {
 		diffLine = 0
 	}
 	let radius: I64 = 2
-	let start = if diffLine > radius { diffLine - radius } else { 0 }
-	let end = if diffLine + radius + 1 < maxLines { diffLine + radius + 1 } else { maxLines }
+	let start = if diffLine > radius {
+		diffLine - radius
+	} else {
+		0
+	}
+	let end = if diffLine + radius + 1 < maxLines {
+		diffLine + radius + 1
+	} else {
+		maxLines
+	}
 	let sb = StringBuilder.New()
 	sb.Append("first difference at line ")
 	sb.AppendI64(diffLine + 1)
@@ -172,8 +186,16 @@ pub fun FormatStringDiff(expected: String, actual: String) -> String {
 	for j < end {
 		sb.Append("\n")
 		if j == diffLine {
-			let expectedText = if j < expectedLen { QuoteText(expectedLines[j]) } else { "<EOF>" }
-			let actualText = if j < actualLen { QuoteText(actualLines[j]) } else { "<EOF>" }
+			let expectedText = if j < expectedLen {
+				QuoteText(expectedLines[j])
+			} else {
+				"<EOF>"
+			}
+			let actualText = if j < actualLen {
+				QuoteText(actualLines[j])
+			} else {
+				"<EOF>"
+			}
 			sb.Append("> ")
 			sb.AppendI64(j + 1)
 			sb.Append(" expected | ")
@@ -183,8 +205,16 @@ pub fun FormatStringDiff(expected: String, actual: String) -> String {
 			sb.Append(" actual   | ")
 			sb.Append(actualText)
 		} else {
-			let expectedText = if j < expectedLen { expectedLines[j] } else { "<EOF>" }
-			let actualText = if j < actualLen { actualLines[j] } else { "<EOF>" }
+			let expectedText = if j < expectedLen {
+				expectedLines[j]
+			} else {
+				"<EOF>"
+			}
+			let actualText = if j < actualLen {
+				actualLines[j]
+			} else {
+				"<EOF>"
+			}
 			sb.Append("  ")
 			sb.AppendI64(j + 1)
 			sb.Append(" | ")
@@ -255,7 +285,11 @@ pub fun FormatHexWindow(data: List[U8], offset: I64, radius: I64) -> String {
 /// Formats a byte-sequence mismatch: first differing offset, lengths, and hex
 /// context for expected and actual.
 pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String {
-	let minLen = if actual.Len() < expected.Len() { actual.Len() } else { expected.Len() }
+	let minLen = if actual.Len() < expected.Len() {
+		actual.Len()
+	} else {
+		expected.Len()
+	}
 	var offset: I64 = -1
 	var i: I64 = 0
 	for i < minLen {
@@ -266,7 +300,9 @@ pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String {
 		i += 1
 	}
 	if offset < 0 {
-		if actual.Len() == expected.Len() { return "bytes are equal" }
+		if actual.Len() == expected.Len() {
+			return "bytes are equal"
+		}
 		offset = minLen
 	}
 	let sb = StringBuilder.New()
@@ -286,7 +322,9 @@ pub fun FormatBytesDiff(actual: List[U8], expected: List[U8]) -> String {
 /// Asserts `actual == expected` with expected/actual diagnostics (and a line
 /// diff when both values are strings).
 pub fun Eq[T](t: ^testing.Test, actual: T, expected: T, label: String) where T: Eq {
-	if actual.Eq(expected) { return }
+	if actual.Eq(expected) {
+		return
+	}
 	var message = label + ": expected " + FormatValue[T](expected) + ", actual " + FormatValue[T](actual)
 	let ad: dyn Any = actual as dyn Any
 	let ed: dyn Any = expected as dyn Any
@@ -300,14 +338,18 @@ pub fun Eq[T](t: ^testing.Test, actual: T, expected: T, label: String) where T: 
 
 /// Asserts `actual != notExpected` with expected/actual diagnostics.
 pub fun Ne[T](t: ^testing.Test, actual: T, notExpected: T, label: String) where T: Eq {
-	if !actual.Eq(notExpected) { return }
+	if !actual.Eq(notExpected) {
+		return
+	}
 	t.Fail(label + ": expected value != " + FormatValue[T](notExpected) + ", actual " + FormatValue[T](actual))
 }
 
 /// Asserts `Eq` using a caller-supplied formatter (best for custom structs whose
 /// fields should be rendered with domain-specific formatting).
 pub fun EqFormatted[T](t: ^testing.Test, actual: T, expected: T, label: String, format: (T) -> String) where T: Eq {
-	if actual.Eq(expected) { return }
+	if actual.Eq(expected) {
+		return
+	}
 	t.Fail(label + ": expected " + format(expected) + ", actual " + format(actual))
 }
 
@@ -318,37 +360,51 @@ pub fun ApproxEq(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: 
 		return
 	}
 	if actual != actual || expected != expected {
-		t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " + actual.ToString() + " (NaN is not approximately equal)")
+		t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " +
+			actual.ToString() + " (NaN is not approximately equal)")
 		return
 	}
-	if actual == expected { return }
+	if actual == expected {
+		return
+	}
 	let raw = actual - expected
 	let diff = if raw < 0.0 { -raw } else { raw }
-	if diff <= eps { return }
-	t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " + actual.ToString() + " (diff " + diff.ToString() + ")")
+	if diff <= eps {
+		return
+	}
+	t.Fail(label + ": expected " + expected.ToString() + " +/- " + eps.ToString() + ", actual " +
+		actual.ToString() + " (diff " + diff.ToString() + ")")
 }
 
 /// Asserts `haystack` contains `needle`.
 pub fun Contains(t: ^testing.Test, haystack: String, needle: String, label: String) {
-	if haystack.Contains(needle) { return }
+	if haystack.Contains(needle) {
+		return
+	}
 	t.Fail(label + ": expected " + QuoteText(haystack) + " to contain " + QuoteText(needle))
 }
 
 /// Asserts `haystack` does not contain `needle`.
 pub fun NotContains(t: ^testing.Test, haystack: String, needle: String, label: String) {
-	if !haystack.Contains(needle) { return }
+	if !haystack.Contains(needle) {
+		return
+	}
 	t.Fail(label + ": expected " + QuoteText(haystack) + " not to contain " + QuoteText(needle))
 }
 
 /// Asserts `haystack` starts with `prefix`.
 pub fun StartsWith(t: ^testing.Test, haystack: String, prefix: String, label: String) {
-	if haystack.StartsWith(prefix) { return }
+	if haystack.StartsWith(prefix) {
+		return
+	}
 	t.Fail(label + ": expected " + QuoteText(haystack) + " to start with " + QuoteText(prefix))
 }
 
 /// Asserts `haystack` ends with `suffix`.
 pub fun EndsWith(t: ^testing.Test, haystack: String, suffix: String, label: String) {
-	if haystack.EndsWith(suffix) { return }
+	if haystack.EndsWith(suffix) {
+		return
+	}
 	t.Fail(label + ": expected " + QuoteText(haystack) + " to end with " + QuoteText(suffix))
 }
 
@@ -365,7 +421,9 @@ pub fun BytesEq(t: ^testing.Test, actual: List[U8], expected: List[U8], label: S
 			}
 			i += 1
 		}
-		if equal { return }
+		if equal {
+			return
+		}
 	}
 	t.Fail(label + ": " + FormatBytesDiff(actual, expected))
 }
@@ -398,7 +456,8 @@ pub fun ErrKind[T](t: ^testing.Test, res: T ! err.GroveError, expected: err.Grov
 		.Ok(_) => t.Fail(label + ": expected error kind " + ErrorKindName(expected) + ", but operation succeeded")
 		.Err(e) => {
 			if e.kind != expected {
-				t.Fail(label + ": expected error kind " + ErrorKindName(expected) + ", actual " + ErrorKindName(e.kind) + " (" + e.ToString() + ")")
+				t.Fail(label + ": expected error kind " + ErrorKindName(expected) + ", actual " +
+					ErrorKindName(e.kind) + " (" + e.ToString() + ")")
 			}
 		}
 	}

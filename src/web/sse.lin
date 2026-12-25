@@ -18,7 +18,9 @@ fun SseHasLineBreak(s: String) -> Bool {
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		if b == b'\r' || b == b'\n' || b == 0u8 { return true }
+		if b == b'\r' || b == b'\n' || b == 0u8 {
+			return true
+		}
 		i += 1
 	}
 	false

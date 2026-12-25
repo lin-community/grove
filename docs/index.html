@@ -136,26 +136,26 @@
     <section class="section" id="bench" aria-labelledby="benchTitle">
       <div class="container">
         <h2 id="benchTitle" data-i18n="bench.title">Benchmarks</h2>
-        <p class="section-sub" data-i18n="bench.sub">Measured with Lin 0.21.0 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.</p>
+        <p class="section-sub" data-i18n="bench.sub">Measured with Lin 0.21.3 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.</p>
         <div class="metrics">
           <div>
             <code>grove.crypto</code>
-            <strong>54.0×</strong>
-            <span data-i18n="bench.kpi1">Faster 1 MB SHA-256 hashing (3.02 ms, 331.3 MB/s)</span>
+            <strong>335.9 <small>MB/s</small></strong>
+            <span data-i18n="bench.kpi1">1 MB streaming SHA-256 hashing (3.0 ms, 3 allocs/op)</span>
           </div>
           <div>
             <code>grove.log</code>
-            <strong>22.9 <small>ns</small></strong>
+            <strong>23.4 <small>ns</small></strong>
             <span data-i18n="bench.kpi2">Skip a disabled log level with zero allocations</span>
           </div>
           <div>
             <code>grove.http</code>
-            <strong>~140×</strong>
-            <span data-i18n="bench.kpi3">Faster loopback TLS 1.3 requests with keep-alive reuse</span>
+            <strong>~58×</strong>
+            <span data-i18n="bench.kpi3">Faster loopback TLS 1.3 requests with keep-alive reuse (91.4 µs vs 5.3 ms)</span>
           </div>
         </div>
         <details class="bench-detail">
-          <summary><span data-i18n="bench.details">All 19 benchmark results</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
+          <summary><span data-i18n="bench.details">35 featured benchmark results (23 modules)</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></summary>
           <div class="table-wrap" role="region" aria-labelledby="benchTitle" tabindex="0">
             <table class="bench-table">
               <thead>
@@ -172,154 +172,282 @@
                 <tr>
                   <td><code>BenchSha256File1MB</code></td>
                   <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
-                  <td class="num good">3.02 ms</td>
+                  <td class="num good">3.0 ms</td>
                   <td class="num">32.1 KB</td>
                   <td class="num">3</td>
-                  <td data-i18n="bench.n12">54.00× speedup · 331.3 MB/s (hardware-accelerated std.crypto)</td>
+                  <td data-i18n="bench.n1">335.9 MB/s streaming SHA-256 (hardware-accelerated std.crypto)</td>
+                </tr>
+                <tr>
+                  <td><code>BenchXChaCha20EncryptDecrypt_4KiB</code></td>
+                  <td><a class="mod-pill" href="./api/grove.crypto.html">crypto</a></td>
+                  <td class="num good">118.0 µs</td>
+                  <td class="num">12.3 KB</td>
+                  <td class="num">8</td>
+                  <td data-i18n="bench.n2">2.18× faster vs 0.21.0 · 33.1 MB/s AEAD round-trip</td>
                 </tr>
                 <tr>
                   <td><code>BenchZipUnpack</code></td>
                   <td><a class="mod-pill" href="./api/grove.archive.html">archive</a></td>
-                  <td class="num good">132.1 µs</td>
+                  <td class="num good">142.7 µs</td>
                   <td class="num">47.6 KB</td>
-                  <td class="num">56.06</td>
-                  <td data-i18n="bench.n19">34.45× speedup · 118.3 MB/s ZIP extraction</td>
+                  <td class="num">56</td>
+                  <td data-i18n="bench.n3">109.5 MB/s pure-Lin ZIP extraction</td>
+                </tr>
+                <tr>
+                  <td><code>BenchTarGzRoundTrip</code></td>
+                  <td><a class="mod-pill" href="./api/grove.archive.html">archive</a></td>
+                  <td class="num">469.1 µs</td>
+                  <td class="num">695.2 KB</td>
+                  <td class="num">103</td>
+                  <td data-i18n="bench.n4">33.3 MB/s streaming tar.gz pack &amp; unpack</td>
                 </tr>
                 <tr>
                   <td><code>BenchFsGlobMatch1k</code></td>
                   <td><a class="mod-pill" href="./api/grove.fs.html">fs</a></td>
-                  <td class="num good">276.8 µs</td>
+                  <td class="num good">273.7 µs</td>
                   <td class="num good">0 B</td>
                   <td class="num good">0</td>
-                  <td data-i18n="bench.n20">40.60× speedup · DP glob matcher, zero allocs</td>
+                  <td data-i18n="bench.n5">1,000 DP glob matches, zero allocs</td>
                 </tr>
                 <tr>
                   <td><code>BenchCsvParseEach1kRows</code></td>
                   <td><a class="mod-pill" href="./api/grove.csv.html">csv</a></td>
-                  <td class="num good">204.2 µs</td>
-                  <td class="num">271 B</td>
-                  <td class="num">6.06</td>
-                  <td data-i18n="bench.n22">176.5 MB/s streaming RFC 4180 callback parse</td>
+                  <td class="num good">204.8 µs</td>
+                  <td class="num">267 B</td>
+                  <td class="num">6</td>
+                  <td data-i18n="bench.n6">176.0 MB/s streaming RFC 4180 callback parse</td>
+                </tr>
+                <tr>
+                  <td><code>BenchWsPreEncodeDecodeText1KiB</code></td>
+                  <td><a class="mod-pill" href="./api/grove.ws.html">ws</a></td>
+                  <td class="num good">4.6 µs</td>
+                  <td class="num">2.3 KB</td>
+                  <td class="num">4</td>
+                  <td data-i18n="bench.n7">211.0 MB/s WebSocket 1 KiB frame round-trip</td>
+                </tr>
+                <tr>
+                  <td><code>BenchTlsVerifyPeerPinning</code></td>
+                  <td><a class="mod-pill" href="./api/grove.tls.html">tls</a></td>
+                  <td class="num good">2.6 µs</td>
+                  <td class="num">96 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n8">101.5 MB/s SPKI SHA-256 peer pin verification</td>
+                </tr>
+                <tr>
+                  <td><code>BenchKvPut256B</code></td>
+                  <td><a class="mod-pill" href="./api/grove.kv.html">kv</a></td>
+                  <td class="num good">2.5 µs</td>
+                  <td class="num">368 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n9">97.8 MB/s embedded KV 256 B write</td>
+                </tr>
+                <tr>
+                  <td><code>BenchKvGet256B</code></td>
+                  <td><a class="mod-pill" href="./api/grove.kv.html">kv</a></td>
+                  <td class="num good">2.8 µs</td>
+                  <td class="num">304 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n10">88.4 MB/s embedded KV 256 B lookup</td>
                 </tr>
                 <tr>
                   <td><code>BenchWebViewInvokeDispatch</code></td>
                   <td><a class="mod-pill" href="./api/grove.webview.html">webview</a></td>
-                  <td class="num good">1.58 µs</td>
+                  <td class="num good">2.1 µs</td>
                   <td class="num good">0 B</td>
                   <td class="num good">0</td>
-                  <td data-i18n="bench.n21">Fail-closed IPC dispatch, zero allocs</td>
+                  <td data-i18n="bench.n11">Fail-closed IPC dispatch, zero allocs</td>
                 </tr>
                 <tr>
                   <td><code>BenchMetricsSnapshot</code></td>
                   <td><a class="mod-pill" href="./api/grove.webview.html">webview</a></td>
-                  <td class="num good">12.78 ns</td>
+                  <td class="num good">13.0 ns</td>
                   <td class="num good">0 B</td>
                   <td class="num good">0</td>
-                  <td data-i18n="bench.n23">Atomic WebView metrics snapshot, zero allocs</td>
+                  <td data-i18n="bench.n12">Atomic WebView metrics snapshot, zero allocs</td>
                 </tr>
                 <tr>
                   <td><code>BenchLogDisabledLevelFastPath</code></td>
                   <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num good">22.90 ns</td>
+                  <td class="num good">23.4 ns</td>
                   <td class="num good">0 B</td>
                   <td class="num good">0</td>
-                  <td data-i18n="bench.n1">1.64× speedup · disabled level short-circuit</td>
+                  <td data-i18n="bench.n13">Disabled log level short-circuit, zero allocs</td>
                 </tr>
                 <tr>
                   <td><code>BenchLogPrettyStructured</code></td>
                   <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">2.22 µs</td>
+                  <td class="num">2.6 µs</td>
                   <td class="num">224 B</td>
                   <td class="num">2</td>
-                  <td data-i18n="bench.n2">2.76× speedup · pretty terminal output, 5 fields</td>
+                  <td data-i18n="bench.n14">Pretty terminal output, 5 fields</td>
                 </tr>
                 <tr>
                   <td><code>BenchLogJsonStructured</code></td>
                   <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">2.34 µs</td>
+                  <td class="num">2.7 µs</td>
                   <td class="num">224 B</td>
                   <td class="num">2</td>
-                  <td data-i18n="bench.n3">2.58× speedup · strict NDJSON, prebuilt fields</td>
+                  <td data-i18n="bench.n15">Strict NDJSON, prebuilt fields</td>
                 </tr>
                 <tr>
                   <td><code>BenchRotatingLogWrite</code></td>
                   <td><a class="mod-pill" href="./api/grove.log.html">log</a></td>
-                  <td class="num">241.2 µs</td>
-                  <td class="num">1.4 KB</td>
-                  <td class="num">22.03</td>
-                  <td data-i18n="bench.n4">2.27× speedup · locked write + Sync() + rotation</td>
+                  <td class="num">235.2 µs</td>
+                  <td class="num">1.3 KB</td>
+                  <td class="num">21</td>
+                  <td data-i18n="bench.n16">Locked write + Sync() + rotation</td>
+                </tr>
+                <tr>
+                  <td><code>BenchTaskTtlCacheHit</code></td>
+                  <td><a class="mod-pill" href="./api/grove.task.html">task</a></td>
+                  <td class="num good">282.2 ns</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n17">Monotonic TTL cache hit, zero allocs</td>
+                </tr>
+                <tr>
+                  <td><code>BenchIdUuidV7Generate</code></td>
+                  <td><a class="mod-pill" href="./api/grove.id.html">id</a></td>
+                  <td class="num good">3.3 µs</td>
+                  <td class="num">145 B</td>
+                  <td class="num">4</td>
+                  <td data-i18n="bench.n18">Monotonic CSPRNG UUIDv7 generation</td>
+                </tr>
+                <tr>
+                  <td><code>BenchCronScheduleNextN</code></td>
+                  <td><a class="mod-pill" href="./api/grove.cron.html">cron</a></td>
+                  <td class="num good">2.8 µs</td>
+                  <td class="num">128 B</td>
+                  <td class="num">2</td>
+                  <td data-i18n="bench.n19">Precompiled 5-field cron NextN(10)</td>
+                </tr>
+                <tr>
+                  <td><code>BenchDatetimeResolveLocalDst</code></td>
+                  <td><a class="mod-pill" href="./api/grove.datetime.html">datetime</a></td>
+                  <td class="num good">2.7 µs</td>
+                  <td class="num good">0 B</td>
+                  <td class="num good">0</td>
+                  <td data-i18n="bench.n20">Embedded IANA tzdb DST overlap resolution, zero allocs</td>
+                </tr>
+                <tr>
+                  <td><code>BenchDatetimeParseAndZoneConvert</code></td>
+                  <td><a class="mod-pill" href="./api/grove.datetime.html">datetime</a></td>
+                  <td class="num">22.3 µs</td>
+                  <td class="num">1.5 KB</td>
+                  <td class="num">48</td>
+                  <td data-i18n="bench.n21">RFC 3339 parse + NY/Shanghai tzdb convert &amp; format</td>
+                </tr>
+                <tr>
+                  <td><code>BenchDecimalCalcAndFormat</code></td>
+                  <td><a class="mod-pill" href="./api/grove.decimal.html">decimal</a></td>
+                  <td class="num">12.8 µs</td>
+                  <td class="num">658 B</td>
+                  <td class="num">22</td>
+                  <td data-i18n="bench.n22">Parse, multiply, banker&#39;s round &amp; money format</td>
+                </tr>
+                <tr>
+                  <td><code>BenchConfigLookupHotPath</code></td>
+                  <td><a class="mod-pill" href="./api/grove.config.html">config</a></td>
+                  <td class="num">10.0 µs</td>
+                  <td class="num">670 B</td>
+                  <td class="num">12</td>
+                  <td data-i18n="bench.n23">Typed dotted-path config lookup (5 keys)</td>
+                </tr>
+                <tr>
+                  <td><code>BenchConfigParseMergeAndGet</code></td>
+                  <td><a class="mod-pill" href="./api/grove.config.html">config</a></td>
+                  <td class="num">228.3 µs</td>
+                  <td class="num">27.9 KB</td>
+                  <td class="num">309</td>
+                  <td data-i18n="bench.n24">TOML + JSON parse, deep merge, env overlay &amp; lookup</td>
+                </tr>
+                <tr>
+                  <td><code>BenchCliParseAndRenderPanelTable</code></td>
+                  <td><a class="mod-pill" href="./api/grove.cli.html">cli</a></td>
+                  <td class="num">13.0 µs</td>
+                  <td class="num">1.9 KB</td>
+                  <td class="num">17</td>
+                  <td data-i18n="bench.n25">CLI arg parse + bordered panel/table render</td>
+                </tr>
+                <tr>
+                  <td><code>BenchSchemaValidateJson</code></td>
+                  <td><a class="mod-pill" href="./api/grove.schema.html">schema</a></td>
+                  <td class="num">58.2 µs</td>
+                  <td class="num">4.4 KB</td>
+                  <td class="num">58</td>
+                  <td data-i18n="bench.n26">2.4 MB/s compiled Draft 2020-12 JSON validation</td>
+                </tr>
+                <tr>
+                  <td><code>BenchRegexCompileAndMatch</code></td>
+                  <td><a class="mod-pill" href="./api/grove.regex.html">regex</a></td>
+                  <td class="num">235.7 µs</td>
+                  <td class="num">17.5 KB</td>
+                  <td class="num">314</td>
+                  <td data-i18n="bench.n27">Linear-time Thompson NFA compile + email match</td>
+                </tr>
+                <tr>
+                  <td><code>BenchTmplRenderList100</code></td>
+                  <td><a class="mod-pill" href="./api/grove.tmpl.html">tmpl</a></td>
+                  <td class="num">135.5 µs</td>
+                  <td class="num">12.4 KB</td>
+                  <td class="num">211</td>
+                  <td data-i18n="bench.n28">Compiled template render over 100-item list</td>
+                </tr>
+                <tr>
+                  <td><code>BenchValidateSanitizeAndCase1k</code></td>
+                  <td><a class="mod-pill" href="./api/grove.validate.html">validate</a></td>
+                  <td class="num">507.9 µs</td>
+                  <td class="num">23.6 KB</td>
+                  <td class="num">1007</td>
+                  <td data-i18n="bench.n29">1,000 filename sanitizations &amp; case conversions</td>
+                </tr>
+                <tr>
+                  <td><code>BenchHtmlParseDocument</code></td>
+                  <td><a class="mod-pill" href="./api/grove.html.html">html</a></td>
+                  <td class="num">711.9 µs</td>
+                  <td class="num">154.0 KB</td>
+                  <td class="num">891</td>
+                  <td data-i18n="bench.n30">5.6 MB/s HTML5 tokenizer &amp; DOM parse</td>
                 </tr>
                 <tr>
                   <td><code>BenchWebDispatchJsonRoute</code></td>
                   <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num good">6.34 µs</td>
+                  <td class="num good">9.2 µs</td>
                   <td class="num">1.1 KB</td>
                   <td class="num">11</td>
-                  <td data-i18n="bench.n5">4.74× speedup · zero-port App.Dispatch JSON route</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebMiddlewareChain</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">18.07 µs</td>
-                  <td class="num">2.5 KB</td>
-                  <td class="num">32.02</td>
-                  <td data-i18n="bench.n6">2.68× speedup · RequestId + SecurityHeaders + AccessLog</td>
+                  <td data-i18n="bench.n31">Zero-port App.Dispatch JSON route</td>
                 </tr>
                 <tr>
                   <td><code>BenchParseMultipart64KB</code></td>
                   <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">134.7 µs</td>
+                  <td class="num">137.3 µs</td>
                   <td class="num">65.8 KB</td>
                   <td class="num">25</td>
-                  <td data-i18n="bench.n7">3.63× speedup · 465.8 MB/s multipart form parse</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebStaticFileServe</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">21.52 µs</td>
-                  <td class="num">1.9 KB</td>
-                  <td class="num">13.99</td>
-                  <td data-i18n="bench.n13">4.18× speedup · 512 B static file serve (22.7 MB/s)</td>
-                </tr>
-                <tr>
-                  <td><code>BenchWebRangeAndEtag304</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">59.22 µs</td>
-                  <td class="num">11.1 KB</td>
-                  <td class="num">35.13</td>
-                  <td data-i18n="bench.n14">6.46× speedup · Range 206 + weak ETag 304 round-trip</td>
-                </tr>
-                <tr>
-                  <td><code>BenchFormatParseSse100</code></td>
-                  <td><a class="mod-pill" href="./api/grove.web.html">web</a></td>
-                  <td class="num">116.0 µs</td>
-                  <td class="num">25.8 KB</td>
-                  <td class="num">109.90</td>
-                  <td data-i18n="bench.n15">3.71× speedup · 100 SSE frames, byte-cursor scan</td>
+                  <td data-i18n="bench.n32">457.0 MB/s 64 KiB multipart form parse</td>
                 </tr>
                 <tr>
                   <td><code>BenchHttpKeepAliveReuseGet</code></td>
                   <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num good">58.55 µs</td>
+                  <td class="num good">71.3 µs</td>
                   <td class="num">17.9 KB</td>
-                  <td class="num">32.99</td>
-                  <td data-i18n="bench.n24">Loopback HTTP/1.1 GET, reused pooled socket</td>
+                  <td class="num">33</td>
+                  <td data-i18n="bench.n33">Loopback HTTP/1.1 GET, reused pooled socket</td>
                 </tr>
                 <tr>
                   <td><code>BenchHttpsKeepAliveReuseGet</code></td>
                   <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num good">104.4 µs</td>
-                  <td class="num">4.4 KB</td>
-                  <td class="num">70.52</td>
-                  <td data-i18n="bench.n8">Loopback TLS 1.3 GET, reused pooled socket</td>
+                  <td class="num good">91.4 µs</td>
+                  <td class="num">2.7 KB</td>
+                  <td class="num">60</td>
+                  <td data-i18n="bench.n34">1.14× faster vs 0.21.0 · loopback TLS 1.3 pooled GET</td>
                 </tr>
                 <tr>
                   <td><code>BenchHttpsNewConnectionGet</code></td>
                   <td><a class="mod-pill" href="./api/grove.http.html">http</a></td>
-                  <td class="num">14.68 ms</td>
-                  <td class="num">60.6 KB</td>
-                  <td class="num">817</td>
-                  <td data-i18n="bench.n9">Fresh TLS 1.3 handshake per request (~140× slower)</td>
+                  <td class="num">5.3 ms</td>
+                  <td class="num">50.1 KB</td>
+                  <td class="num">671</td>
+                  <td data-i18n="bench.n35">2.77× faster vs 0.21.0 · fresh TLS 1.3 handshake (~58× slower than pooled)</td>
                 </tr>
               </tbody>
             </table>

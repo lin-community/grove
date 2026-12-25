@@ -5,10 +5,11 @@ import std.testing
 
 fun BenchHtmlDoc() -> String {
 	let sb = StringBuilder.New()
-	sb.Append("<!doctype html><html><head><title>Grove Bench</title></head><body><div id=\"app\" class=\"shell\"><ul class=\"list\">")
+	sb.Append(#"<!doctype html><html><head><title>Grove Bench</title></head><body><div id="app" class="shell"><ul class="list">"#)
 	var i: I64 = 0
 	for i < 60 {
-		sb.Append("<li class=\"item\" data-index=\"" + i.ToString() + "\"><a href=\"/item/" + i.ToString() + "\">Item " + i.ToString() + "</a></li>")
+		sb.Append(#"<li class="item" data-index=""# + i.ToString() + #""><a href="/item/"# +
+			i.ToString() + "\">Item " + i.ToString() + "</a></li>")
 		i += 1
 	}
 	sb.Append("</ul></div></body></html>")

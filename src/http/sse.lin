@@ -27,14 +27,20 @@ fun SseParseRetrySlice(bytes: Slice[U8], start: I64, end: I64) -> ?I64 {
 	for b > a && SseIsAsciiSpace(bytes[b - 1]) {
 		b -= 1
 	}
-	if a >= b { return .None }
+	if a >= b {
+		return .None
+	}
 	var acc: I64 = 0
 	var i = a
 	for i < b {
 		let ch = bytes[i]
-		if ch < b'0' || ch > b'9' { return .None }
+		if ch < b'0' || ch > b'9' {
+			return .None
+		}
 		let d = (ch - b'0') as I64
-		if acc > (9223372036854775807 - d) / 10 { return .None }
+		if acc > (9223372036854775807 - d) / 10 {
+			return .None
+		}
 		acc = acc * 10 + d
 		i += 1
 	}
@@ -72,7 +78,9 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 		let lineStart = pos
 		for pos < n {
 			let b = rawBytes[pos]
-			if b == b'\r' || b == b'\n' { break }
+			if b == b'\r' || b == b'\n' {
+				break
+			}
 			pos += 1
 		}
 		let lineEnd = pos
@@ -120,7 +128,9 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 			}
 			continue
 		}
-		if rawBytes[lineStart] == b':' { continue }
+		if rawBytes[lineStart] == b':' {
+			continue
+		}
 
 		eventBytes += lineLen + 1
 		if eventBytes > maxEventBytes {
@@ -144,7 +154,8 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 		}
 		let valEnd = lineEnd
 
-		if fieldLen == 4 && rawBytes[lineStart] == b'd' && rawBytes[lineStart + 1] == b'a' && rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'a' {
+		if fieldLen == 4 && rawBytes[lineStart] == b'd' && rawBytes[lineStart + 1] == b'a' &&
+				rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'a' {
 			if dataLines == 0 {
 				firstDataStart = valStart
 				firstDataEnd = valEnd
@@ -161,11 +172,23 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 					dataBuf.AppendSlice(rawBytes[valStart..valEnd])
 				}
 			}
-		} else if fieldLen == 5 && rawBytes[lineStart] == b'e' && rawBytes[lineStart + 1] == b'v' && rawBytes[lineStart + 2] == b'e' && rawBytes[lineStart + 3] == b'n' && rawBytes[lineStart + 4] == b't' {
-			eventName = if valEnd > valStart { raw.Slice(valStart, valEnd) } else { "" }
+		} else if fieldLen == 5 && rawBytes[lineStart] == b'e' && rawBytes[lineStart + 1] == b'v' &&
+				rawBytes[lineStart + 2] == b'e' && rawBytes[lineStart + 3] == b'n' &&
+				rawBytes[lineStart + 4] == b't' {
+			eventName = if valEnd > valStart {
+				raw.Slice(valStart, valEnd)
+			} else {
+				""
+			}
 		} else if fieldLen == 2 && rawBytes[lineStart] == b'i' && rawBytes[lineStart + 1] == b'd' {
-			eventId = if valEnd > valStart { raw.Slice(valStart, valEnd) } else { "" }
-		} else if fieldLen == 5 && rawBytes[lineStart] == b'r' && rawBytes[lineStart + 1] == b'e' && rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'r' && rawBytes[lineStart + 4] == b'y' {
+			eventId = if valEnd > valStart {
+				raw.Slice(valStart, valEnd)
+			} else {
+				""
+			}
+		} else if fieldLen == 5 && rawBytes[lineStart] == b'r' && rawBytes[lineStart + 1] == b'e' &&
+				rawBytes[lineStart + 2] == b't' && rawBytes[lineStart + 3] == b'r' &&
+				rawBytes[lineStart + 4] == b'y' {
 			if let .Some(ms) = SseParseRetrySlice(rawBytes, valStart, valEnd) {
 				retryMs = ms
 			}

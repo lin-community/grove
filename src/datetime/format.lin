@@ -31,7 +31,9 @@ fun FormatRfc3339Text(dt: DateTime) -> String {
 		let nanoText = FormatNanos9(dt.nanos as I64)
 		var end: I64 = 9
 		for end > 0 {
-			if nanoText.ByteAt(end - 1) != b'0' { break }
+			if nanoText.ByteAt(end - 1) != b'0' {
+				break
+			}
 			end -= 1
 		}
 		sb.AppendByte(b'.')
@@ -155,7 +157,9 @@ fun ParseDateText(s: String) -> DateTime ! err.GroveError {
 
 /// Parses RFC 3339 / ISO 8601 timestamp text (and date-only text) into a `DateTime`.
 fun ParseRfc3339Text(s: String) -> DateTime ! err.GroveError {
-	if s.Len() == 10 { return ParseDateText(s) }
+	if s.Len() == 10 {
+		return ParseDateText(s)
+	}
 	if s.Len() < 19 {
 		return .Err(DateTimeParseError("datetime.parse_rfc3339", "expected YYYY-MM-DDTHH:MM:SS with optional fraction and offset"))
 	}
@@ -291,7 +295,9 @@ fun ParseFormatText(s: String, pattern: String) -> DateTime ! err.GroveError {
 	var si: I64 = 0
 	var pi: I64 = 0
 	for true {
-		if pi >= pattern.Len() { break }
+		if pi >= pattern.Len() {
+			break
+		}
 		let pb = pattern.ByteAt(pi)
 		if pb != b'%' {
 			if si >= s.Len() || s.ByteAt(si) != pb {

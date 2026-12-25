@@ -28,7 +28,9 @@ fun ProxyHasControlOrCrlf(s: String) -> Bool {
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		if b < 0x20u8 || b == 0x7Fu8 {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -99,7 +101,9 @@ fun ProxyStripBrackets(host: String) -> String {
 /// Supports `*`, exact hostnames/IPs, `.suffix` and bare domain suffix matching,
 /// loopback equivalents (`localhost`/`127.0.0.1`/`::1`), and optional `:port`.
 fun MatchesNoProxy(noProxyEnv: String, target: url.Url) -> Bool {
-	if noProxyEnv.Len() == 0 { return false }
+	if noProxyEnv.Len() == 0 {
+		return false
+	}
 	let tHost = ProxyStripBrackets(byteutil.AsciiLower(target.host))
 	let tPort = target.EffectivePort()
 	let items = noProxyEnv.Split(",")
@@ -110,7 +114,9 @@ fun MatchesNoProxy(noProxyEnv: String, target: url.Url) -> Bool {
 			i += 1
 			continue
 		}
-		if entry == "*" { return true }
+		if entry == "*" {
+			return true
+		}
 		var patHost = entry
 		var patPort: I64 = -1
 		if entry.StartsWith("[") {
@@ -151,10 +157,14 @@ fun MatchesNoProxy(noProxyEnv: String, target: url.Url) -> Bool {
 			continue
 		}
 		patHost = ProxyStripBrackets(patHost)
-		if patHost == tHost { return true }
+		if patHost == tHost {
+			return true
+		}
 		if patHost.StartsWith(".") {
 			let bare = patHost.Slice(1, patHost.Len())
-			if bare.Len() > 0 && (tHost == bare || tHost.EndsWith(patHost)) { return true }
+			if bare.Len() > 0 && (tHost == bare || tHost.EndsWith(patHost)) {
+				return true
+			}
 		} else if tHost.EndsWith("." + patHost) {
 			return true
 		}
@@ -167,7 +177,9 @@ fun MatchesNoProxy(noProxyEnv: String, target: url.Url) -> Bool {
 fun ProxyLookupEnv(upper: String, lower: String) -> String {
 	match os.LookupEnv(upper) {
 		.Some(v) => {
-			if v.Trim().Len() > 0 { return v }
+			if v.Trim().Len() > 0 {
+				return v
+			}
 		}
 		.None => {}
 	}
@@ -190,9 +202,13 @@ fun ResolveProxyForTarget(target: url.Url, opts: ClientOptions) -> ?ProxySpec ! 
 		let spec = try ParseProxyUrl(opts.proxyUrl)
 		return .Ok(.Some(spec))
 	}
-	if !opts.useEnvProxy { return .Ok(.None) }
+	if !opts.useEnvProxy {
+		return .Ok(.None)
+	}
 	let noProxy = ProxyLookupEnv("NO_PROXY", "no_proxy")
-	if MatchesNoProxy(noProxy, target) { return .Ok(.None) }
+	if MatchesNoProxy(noProxy, target) {
+		return .Ok(.None)
+	}
 	let raw = if target.scheme == "https" {
 		let p = ProxyLookupEnv("HTTPS_PROXY", "https_proxy")
 		if p.Trim().Len() > 0 {
@@ -203,7 +219,9 @@ fun ResolveProxyForTarget(target: url.Url, opts: ClientOptions) -> ?ProxySpec ! 
 	} else {
 		ProxyLookupEnv("HTTP_PROXY", "http_proxy")
 	}
-	if raw.Trim().Len() == 0 { return .Ok(.None) }
+	if raw.Trim().Len() == 0 {
+		return .Ok(.None)
+	}
 	let spec = try ParseProxyUrl(raw)
 	.Ok(.Some(spec))
 }
@@ -230,13 +248,23 @@ fun DialProxyTcp(proxy: ProxySpec, ioTimeoutMs: I64, connectTimeoutMs: I64) -> n
 
 /// Opens an HTTPS tunnel through an HTTP proxy via `CONNECT host:port HTTP/1.1`
 /// and upgrades the socket with `std.tls.TlsStream.ConnectWith`.
-fun ConnectHttpsViaProxy(proxy: ProxySpec, target: url.Url, opts: ClientOptions, ioTimeoutMs: I64, connectTimeoutMs: I64) -> HttpConn ! err.GroveError {
+fun ConnectHttpsViaProxy(
+	proxy: ProxySpec,
+	target: url.Url,
+	opts: ClientOptions,
+	ioTimeoutMs: I64,
+	connectTimeoutMs: I64
+) -> HttpConn ! err.GroveError {
 	let host = target.host
 	let port = target.EffectivePort()
 	if port <= 0 || port > 65535 {
 		return .Err(err.GroveError.New(.InvalidInput, "http.proxy", "invalid target port"))
 	}
-	let authority = if host.Contains(":") && !host.StartsWith("[") { "[" + host + "]:" + port.ToString() } else { host + ":" + port.ToString() }
+	let authority = if host.Contains(":") && !host.StartsWith("[") {
+		"[" + host + "]:" + port.ToString()
+	} else {
+		host + ":" + port.ToString()
+	}
 	if ProxyHasControlOrCrlf(authority) {
 		return .Err(err.GroveError.New(.InvalidInput, "http.proxy", "invalid target authority for CONNECT"))
 	}

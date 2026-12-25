@@ -54,15 +54,23 @@ fun ValidateStaticRoot(rootDir: String) -> String ! err.GroveError {
 /// backslashes, drive prefixes, percent re-encoding, or control bytes.
 fun StaticPathIsUnsafe(rel: String) -> Bool {
 	let n = rel.Len()
-	if n == 0 { return false }
-	if rel.ByteAt(0) == b'/' || rel.ByteAt(0) == b'\\' { return true }
+	if n == 0 {
+		return false
+	}
+	if rel.ByteAt(0) == b'/' || rel.ByteAt(0) == b'\\' {
+		return true
+	}
 	var segStart: I64 = 0
 	var i: I64 = 0
 	for i <= n {
 		if i == n || rel.ByteAt(i) == b'/' {
 			let segLen = i - segStart
-			if segLen == 0 { return true }
-			if segLen == 1 && rel.ByteAt(segStart) == b'.' { return true }
+			if segLen == 0 {
+				return true
+			}
+			if segLen == 1 && rel.ByteAt(segStart) == b'.' {
+				return true
+			}
 			if segLen == 2 && rel.ByteAt(segStart) == b'.' && rel.ByteAt(segStart + 1) == b'.' {
 				return true
 			}
@@ -88,7 +96,11 @@ fun StaticCheckComponents(root: String, rel: String) -> struct(fs.Metadata, Stri
 	var cur = root
 	var last: ?fs.Metadata = .None
 	if rel.IndexOf("/") == .None {
-		cur = if root == "/" { "/" + rel } else { root + "/" + rel }
+		cur = if root == "/" {
+			"/" + rel
+		} else {
+			root + "/" + rel
+		}
 		let meta = match fs.Lstat(cur) {
 			.Ok(m) => m
 			.Err(e) => {
@@ -116,7 +128,11 @@ fun StaticCheckComponents(root: String, rel: String) -> struct(fs.Metadata, Stri
 	for i <= n {
 		if i == n || rel.ByteAt(i) == b'/' {
 			let seg = rel.Slice(segStart, i)
-			cur = if cur == "/" { "/" + seg } else { cur + "/" + seg }
+			cur = if cur == "/" {
+				"/" + seg
+			} else {
+				cur + "/" + seg
+			}
 			let meta = match fs.Lstat(cur) {
 				.Ok(m) => m
 				.Err(e) => {
@@ -174,14 +190,14 @@ fun StaticReadFileWithHint(path: String, hintSize: I64, maxBytes: I64) -> List[U
 	for true {
 		let curLen = out.Len()
 		let remaining = maxBytes - curLen
-		let maxRead = if remaining >= 65536 { 65536 } else { remaining + 1 }
+		let maxRead = if remaining >= 65536 {
+			65536
+		} else {
+			remaining + 1
+		}
 		let want: I64 = if hintSize >= 0 && curLen < hintSize {
 			let diff = hintSize - curLen
-			if diff >= maxRead {
-				maxRead
-			} else {
-				diff + 1
-			}
+			if diff >= maxRead { maxRead } else { diff + 1 }
 		} else if hintSize >= 0 && curLen == hintSize && !probedEof {
 			probedEof = true
 			1
@@ -195,14 +211,18 @@ fun StaticReadFileWithHint(path: String, hintSize: I64, maxBytes: I64) -> List[U
 		let n = match file.Read(out, want) {
 			.Ok(got) => got
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
 			}
 		}
 		if n < 0 {
 			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
 		}
-		if n == 0 { break }
+		if n == 0 {
+			break
+		}
 		if out.Len() > maxBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit"))
 		}
@@ -283,11 +303,7 @@ fun StaticBaseName(path: String) -> String {
 		i += 1
 	}
 	let base = path.Slice(lastSep + 1, path.Len())
-	if base.Len() == 0 {
-		"download"
-	} else {
-		base
-	}
+	if base.Len() == 0 { "download" } else { base }
 }
 
 fun StaticRelHasExtension(rel: String) -> Bool {
@@ -415,7 +431,14 @@ fun StaticSpaServeHandler(root: String, indexFile: String) -> Handler {
 def Context {
 	/// Applies ETag / `If-None-Match` (`304`) and single-byte `Range` (`206` / `416`)
 	/// handling to verified static file bytes (always called strictly after `fs.Lstat` checks).
-	fun ApplyStaticFileResponse(var self, contentType: String, data: List[U8], disposition: String, noCache: Bool, setContentLengthOn200: Bool) {
+	fun ApplyStaticFileResponse(
+		var self,
+		contentType: String,
+		data: List[U8],
+		disposition: String,
+		noCache: Bool,
+		setContentLengthOn200: Bool
+	) {
 		let total = data.Len()
 		let etag = StaticWeakEtag(data.AsSlice())
 		self.respAcceptRanges = WEB_HEADER_BYTES

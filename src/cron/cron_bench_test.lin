@@ -1,0 +1,32 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchCronParseAndNextN(b: ^testing.Bench) {
+	// 2026-01-01T00:00:00Z
+	let base: I64 = 1767225600
+	let expr = "*/15 9-17 * * 1-5"
+	b.Iter(() => {
+		match NextN(expr, base, 10) {
+			.Ok(xs) => b.Keep(xs[xs.Len() - 1])
+			.Err(_) => panic "cron bench: NextN failed"
+		}
+	})
+}
+
+@Bench
+fun BenchCronScheduleNextN(b: ^testing.Bench) {
+	// 2026-01-01T00:00:00Z
+	let base: I64 = 1767225600
+	let sched = match Parse("*/15 9-17 * * 1-5") {
+		.Ok(s) => s
+		.Err(_) => panic "cron bench: Parse failed"
+	}
+	b.Iter(() => {
+		match sched.NextN(base, 10) {
+			.Ok(xs) => b.Keep(xs[xs.Len() - 1])
+			.Err(_) => panic "cron bench: sched.NextN failed"
+		}
+	})
+}

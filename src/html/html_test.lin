@@ -97,7 +97,7 @@ fun TestHtmlParseVoidRawTextCommentsAndEntities(t: ^testing.Test) {
 
 	let ps = T_Select(t, doc, "p")
 	t.Equal(ps.Len(), 1)
-	t.Equal(ps[0].Text(), "Tom & Jerry 中 中 <tag> \"q\" ' '  ")
+	t.Equal(ps[0].Text(), #"Tom & Jerry 中 中 <tag> "q" ' '  "#)
 	t.Assert(doc.Text().IndexOf("top") ?? -1 < 0, "comment text must not appear in Document.Text()")
 }
 
@@ -142,7 +142,7 @@ fun TestHtmlToleratesUnclosedAndMismatchedTags(t: ^testing.Test) {
 
 @Test
 fun TestHtmlCssSelectorsCombinatorsAndAttributes(t: ^testing.Test) {
-	let html = "<div id=\"main\" class=\"card active\"><h1 class=\"title\">Title</h1><p data-x=\"foo bar\">first</p><p>second</p><ul><li><a href=\"https://example.com/a.pdf\">A</a></li><li><a href=\"http://x/api.png\">B</a></li></ul></div><div class=\"card\"><h1>Other</h1><h2>Sub</h2><p>third</p></div>"
+	let html = #"<div id="main" class="card active"><h1 class="title">Title</h1><p data-x="foo bar">first</p><p>second</p><ul><li><a href="https://example.com/a.pdf">A</a></li><li><a href="http://x/api.png">B</a></li></ul></div><div class="card"><h1>Other</h1><h2>Sub</h2><p>third</p></div>"#
 	let doc = T_Parse(t, html)
 
 	t.Equal(T_Select(t, doc, "*").Len(), 13)
@@ -155,13 +155,13 @@ fun TestHtmlCssSelectorsCombinatorsAndAttributes(t: ^testing.Test) {
 	t.Equal(T_Select(t, doc, "#main, .card").Len(), 2)
 
 	t.Equal(T_Select(t, doc, "[href]").Len(), 2)
-	t.Equal(T_Select(t, doc, "[href^=\"https\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, #"[href^="https"]"#).Len(), 1)
 	t.Equal(T_Select(t, doc, "[href$='.pdf']").Len(), 1)
-	t.Equal(T_Select(t, doc, "[href$=\".png\"]").Len(), 1)
-	t.Equal(T_Select(t, doc, "[data-x*=\"foo\"]").Len(), 1)
-	t.Equal(T_Select(t, doc, "[data-x=\"foo bar\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, #"[href$=".png"]"#).Len(), 1)
+	t.Equal(T_Select(t, doc, #"[data-x*="foo"]"#).Len(), 1)
+	t.Equal(T_Select(t, doc, #"[data-x="foo bar"]"#).Len(), 1)
 	t.Equal(T_Select(t, doc, "[data-x='foo bar']").Len(), 1)
-	t.Equal(T_Select(t, doc, "p[data-x^=\"foo\"][data-x$=\"bar\"]").Len(), 1)
+	t.Equal(T_Select(t, doc, #"p[data-x^="foo"][data-x$="bar"]"#).Len(), 1)
 
 	t.Equal(T_Select(t, doc, "div > p").Len(), 3)
 	t.Equal(T_Select(t, doc, "ul > li").Len(), 2)
@@ -242,7 +242,7 @@ fun TestHtmlDepthAndSizeLimitsEnforced(t: ^testing.Test) {
 
 @Test
 fun TestHtmlInvalidSelectorReturnsParseError(t: ^testing.Test) {
-	let doc = T_Parse(t, "<div><p class=\"a\">x</p></div>")
+	let doc = T_Parse(t, #"<div><p class="a">x</p></div>"#)
 	T_ExpectSelectorParseError(t, doc, "")
 	T_ExpectSelectorParseError(t, doc, "   ")
 	T_ExpectSelectorParseError(t, doc, "div >")
@@ -257,7 +257,7 @@ fun TestHtmlInvalidSelectorReturnsParseError(t: ^testing.Test) {
 	T_ExpectSelectorParseError(t, doc, "[href")
 	T_ExpectSelectorParseError(t, doc, "[href=]")
 	T_ExpectSelectorParseError(t, doc, "[href==x]")
-	T_ExpectSelectorParseError(t, doc, "[href=\"x\"")
+	T_ExpectSelectorParseError(t, doc, #"[href="x""#)
 	T_ExpectSelectorParseError(t, doc, "div[")
 	T_ExpectSelectorParseError(t, doc, "div +")
 	T_ExpectSelectorParseError(t, doc, "div ~")
@@ -268,7 +268,7 @@ fun TestHtmlInvalidSelectorReturnsParseError(t: ^testing.Test) {
 
 @Test
 fun TestHtmlEscapeAndUnescapeRoundTrip(t: ^testing.Test) {
-	let raw = "<a href=\"x\">Tom & 'Jerry'</a>"
+	let raw = #"<a href="x">Tom & 'Jerry'</a>"#
 	let escaped = Escape(raw)
 	t.Equal(escaped, "&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt;")
 	t.Equal(Unescape(escaped), raw)
@@ -282,7 +282,7 @@ fun TestHtmlEscapeAndUnescapeRoundTrip(t: ^testing.Test) {
 
 @Test
 fun TestHtmlAttributesTraversalAndCaseNormalization(t: ^testing.Test) {
-	let html = "<HTML><HEAD><TITLE>  My Page  </TITLE></HEAD><BODY class=\"a b\\tc\"><DIV id=\"x\" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV></BODY></HTML>"
+	let html = #"<HTML><HEAD><TITLE>  My Page  </TITLE></HEAD><BODY class="a b\tc"><DIV id="x" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV></BODY></HTML>"#
 	let doc = T_Parse(t, html)
 	t.Equal(doc.Title(), "My Page")
 	let divs = T_Select(t, doc, "div")
@@ -312,7 +312,7 @@ fun TestHtmlAttributesTraversalAndCaseNormalization(t: ^testing.Test) {
 		.None => t.Fail("span should have parent div")
 	}
 	t.Equal(div.InnerHtml(), "<SPAN>hi</SPAN>text")
-	t.Equal(div.OuterHtml(), "<DIV id=\"x\" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV>")
+	t.Equal(div.OuterHtml(), #"<DIV id="x" data-flag disabled class='one two'><SPAN>hi</SPAN>text</DIV>"#)
 	t.Equal(div.TrimmedText(), "hitext")
 	match doc.Root().Parent() {
 		.Some(_) => t.Fail("root should not have a parent")
@@ -337,16 +337,16 @@ fun TestHtmlZeroNumericEntityBecomesReplacementChar(t: ^testing.Test) {
 
 @Test
 fun TestHtmlEmptyAttrSubstringSelectorsDoNotMatch(t: ^testing.Test) {
-	let doc = T_Parse(t, "<div data-x=\"abc\"></div><div data-empty=\"\"></div>")
-	t.Equal(T_Select(t, doc, "[data-x^=\"\"]").Len(), 0, "prefix empty value")
-	t.Equal(T_Select(t, doc, "[data-x$=\"\"]").Len(), 0, "suffix empty value")
-	t.Equal(T_Select(t, doc, "[data-x*=\"\"]").Len(), 0, "contains empty value")
-	t.Equal(T_Select(t, doc, "[data-x=\"\"]").Len(), 0, "equal empty value")
+	let doc = T_Parse(t, #"<div data-x="abc"></div><div data-empty=""></div>"#)
+	t.Equal(T_Select(t, doc, #"[data-x^=""]"#).Len(), 0, "prefix empty value")
+	t.Equal(T_Select(t, doc, #"[data-x$=""]"#).Len(), 0, "suffix empty value")
+	t.Equal(T_Select(t, doc, #"[data-x*=""]"#).Len(), 0, "contains empty value")
+	t.Equal(T_Select(t, doc, #"[data-x=""]"#).Len(), 0, "equal empty value")
 	t.Equal(T_Select(t, doc, "[data-x]").Len(), 1, "exists still matches")
-	t.Equal(T_Select(t, doc, "[data-empty=\"\"]").Len(), 1, "equal empty attr matches empty")
-	t.Equal(T_Select(t, doc, "[data-empty^=\"\"]").Len(), 0, "prefix empty attr rejected")
-	t.Equal(T_Select(t, doc, "[data-empty$=\"\"]").Len(), 0, "suffix empty attr rejected")
-	t.Equal(T_Select(t, doc, "[data-empty*=\"\"]").Len(), 0, "contains empty attr rejected")
+	t.Equal(T_Select(t, doc, #"[data-empty=""]"#).Len(), 1, "equal empty attr matches empty")
+	t.Equal(T_Select(t, doc, #"[data-empty^=""]"#).Len(), 0, "prefix empty attr rejected")
+	t.Equal(T_Select(t, doc, #"[data-empty$=""]"#).Len(), 0, "suffix empty attr rejected")
+	t.Equal(T_Select(t, doc, #"[data-empty*=""]"#).Len(), 0, "contains empty attr rejected")
 }
 
 @Test

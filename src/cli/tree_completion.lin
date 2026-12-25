@@ -24,7 +24,11 @@ struct CliTreeFrame {
 pub fun RenderTree(root: TreeNode) -> String {
 	let useColor = ColorEnabled()
 	let sb = StringBuilder.New()
-	let title = if useColor { AnsiBold(root.label) } else { root.label }
+	let title = if useColor {
+		AnsiBold(root.label)
+	} else {
+		root.label
+	}
 	sb.Append(title)
 	sb.AppendByte(b'\n')
 	let stack: List[CliTreeFrame] = []
@@ -42,12 +46,24 @@ pub fun RenderTree(root: TreeNode) -> String {
 			.Some(f) => f
 			.None => break
 		}
-		let connector = if frame.isLast { "└── " } else { "├── " }
-		let styledConn = if useColor { AnsiDim(frame.prefix + connector) } else { frame.prefix + connector }
+		let connector = if frame.isLast {
+			"└── "
+		} else {
+			"├── "
+		}
+		let styledConn = if useColor {
+			AnsiDim(frame.prefix + connector)
+		} else {
+			frame.prefix + connector
+		}
 		sb.Append(styledConn)
 		sb.Append(frame.node.label)
 		sb.AppendByte(b'\n')
-		let nextPrefix = if frame.isLast { frame.prefix + "    " } else { frame.prefix + "│   " }
+		let nextPrefix = if frame.isLast {
+			frame.prefix + "    "
+		} else {
+			frame.prefix + "│   "
+		}
 		let kids = frame.node.children
 		i = kids.Len() - 1
 		for i >= 0 {
@@ -64,7 +80,8 @@ fun CliCompletionSafeWord(s: String) -> String {
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'-' || b == b'_'
+		let ok = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+			b == b'-' || b == b'_'
 		if ok {
 			sb.AppendByte(b)
 		}
@@ -99,7 +116,7 @@ pub fun GenerateCompletion(app: App, shell: CompletionShell) -> String {
 	match shell {
 		.Bash => {
 			sb.Append("_" + bin + "_completions() {\n")
-			sb.Append("  local cur=\"\${COMP_WORDS[COMP_CWORD]}\"\n")
+			sb.Append(#"  local cur="${COMP_WORDS[COMP_CWORD]}"\#n"#)
 			sb.Append("  local opts=\"")
 			var i: I64 = 0
 			for i < globalFlags.Len() {
@@ -121,12 +138,12 @@ pub fun GenerateCompletion(app: App, shell: CompletionShell) -> String {
 					i += 1
 				}
 				sb.Append("\"\n")
-				sb.Append("  if [ \"$COMP_CWORD\" -eq 1 ]; then\n")
-				sb.Append("    COMPREPLY=( $(compgen -W \"$cmds $opts\" -- \"$cur\") )\n")
+				sb.Append(#"  if [ "$COMP_CWORD" -eq 1 ]; then\#n"#)
+				sb.Append(#"    COMPREPLY=( $(compgen -W "$cmds $opts" -- "$cur") )\#n"#)
 				sb.Append("    return 0\n")
 				sb.Append("  fi\n")
 			}
-			sb.Append("  COMPREPLY=( $(compgen -W \"$opts\" -- \"$cur\") )\n")
+			sb.Append(#"  COMPREPLY=( $(compgen -W "$opts" -- "$cur") )\#n"#)
 			sb.Append("}\n")
 			sb.Append("complete -F _" + bin + "_completions " + bin + "\n")
 		}
@@ -158,7 +175,7 @@ pub fun GenerateCompletion(app: App, shell: CompletionShell) -> String {
 			}
 			sb.Append("  _arguments $opts\n")
 			sb.Append("}\n")
-			sb.Append("_" + bin + " \"$@\"\n")
+			sb.Append("_" + bin + #" "$@"\#n"#)
 		}
 		.Fish => {
 			var i: I64 = 0
@@ -212,7 +229,7 @@ pub fun GenerateCompletion(app: App, shell: CompletionShell) -> String {
 				i += 1
 			}
 			sb.Append(")\n")
-			sb.Append("  $items | Where-Object { $_ -like \"$wordToComplete*\" } | ForEach-Object {\n")
+			sb.Append(#"  $items | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {\#n"#)
 			sb.Append("    [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)\n")
 			sb.Append("  }\n")
 			sb.Append("}\n")

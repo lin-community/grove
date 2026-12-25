@@ -4,7 +4,7 @@ import std.strings
 
 @NoGC
 fun ValIsAsciiAlpha(b: U8) -> Bool {
-	b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z'
+	(b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z')
 }
 
 @NoGC
@@ -19,35 +19,31 @@ fun ValIsAsciiAlphaNumByte(b: U8) -> Bool {
 
 @NoGC
 fun ValIsHex(b: U8) -> Bool {
-	ValIsAsciiDigit(b) || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+	ValIsAsciiDigit(b) || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
 }
 
 @NoGC
 fun ValToLowerByte(b: U8) -> U8 {
-	if b >= b'A' && b <= b'Z' {
-		b + 32u8
-	} else {
-		b
-	}
+	if b >= b'A' && b <= b'Z' { b + 32u8 } else { b }
 }
 
 @NoGC
 fun ValToUpperByte(b: U8) -> U8 {
-	if b >= b'a' && b <= b'z' {
-		b - 32u8
-	} else {
-		b
-	}
+	if b >= b'a' && b <= b'z' { b - 32u8 } else { b }
 }
 
 /// Returns `true` when `s` is non-empty and contains only ASCII letters and digits.
 @NoGC
 pub fun IsAsciiAlphaNum(s: String) -> Bool {
 	let bs = s.Bytes()
-	if bs.Len() == 0 { return false }
+	if bs.Len() == 0 {
+		return false
+	}
 	var i: I64 = 0
 	for i < bs.Len() {
-		if !ValIsAsciiAlphaNumByte(bs[i]) { return false }
+		if !ValIsAsciiAlphaNumByte(bs[i]) {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -59,32 +55,49 @@ pub fun IsAsciiAlphaNum(s: String) -> Bool {
 pub fun IsEmail(s: String) -> Bool {
 	let bs = s.Bytes()
 	let n = bs.Len()
-	if n < 5 || n > 254 { return false }
+	if n < 5 || n > 254 {
+		return false
+	}
 	var atIdx: I64 = -1
 	var i: I64 = 0
 	for i < n {
 		let b = bs[i]
-		if b <= 0x20u8 || b >= 0x7Fu8 { return false }
+		if b <= 0x20u8 || b >= 0x7Fu8 {
+			return false
+		}
 		if b == b'@' {
-			if atIdx >= 0 { return false }
+			if atIdx >= 0 {
+				return false
+			}
 			atIdx = i
 		}
 		i += 1
 	}
-	if atIdx <= 0 || atIdx > 64 || atIdx + 3 > n { return false }
+	if atIdx <= 0 || atIdx > 64 || atIdx + 3 > n {
+		return false
+	}
 	// Local part check.
-	if bs[0] == b'.' || bs[atIdx - 1] == b'.' { return false }
+	if bs[0] == b'.' || bs[atIdx - 1] == b'.' {
+		return false
+	}
 	var prevDot = false
 	i = 0
 	for i < atIdx {
 		let b = bs[i]
 		if b == b'.' {
-			if prevDot { return false }
+			if prevDot {
+				return false
+			}
 			prevDot = true
 		} else {
 			prevDot = false
-			let ok = ValIsAsciiAlphaNumByte(b) || b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'/' || b == b'=' || b == b'?' || b == b'^' || b == b'_' || b == b'`' || b == b'{' || b == b'|' || b == b'}' || b == b'~'
-			if !ok { return false }
+			let ok = ValIsAsciiAlphaNumByte(b) || b == b'!' || b == b'#' || b == b'$' || b == b'%' ||
+				b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'/' ||
+				b == b'=' || b == b'?' || b == b'^' || b == b'_' || b == b'`' || b == b'{' ||
+				b == b'|' || b == b'}' || b == b'~'
+			if !ok {
+				return false
+			}
 		}
 		i += 1
 	}
@@ -99,23 +112,33 @@ pub fun IsEmail(s: String) -> Bool {
 	for i < n {
 		let b = bs[i]
 		if b == b'.' {
-			if labelLen == 0 || labelLen > 63 || bs[i - 1] == b'-' { return false }
+			if labelLen == 0 || labelLen > 63 || bs[i - 1] == b'-' {
+				return false
+			}
 			lastDot = i
 			labelLen = 0
 		} else if ValIsAsciiAlphaNumByte(b) || b == b'-' {
-			if labelLen == 0 && b == b'-' { return false }
+			if labelLen == 0 && b == b'-' {
+				return false
+			}
 			labelLen += 1
-			if labelLen > 63 { return false }
+			if labelLen > 63 {
+				return false
+			}
 		} else {
 			return false
 		}
 		i += 1
 	}
-	if lastDot < 0 || labelLen < 2 { return false }
+	if lastDot < 0 || labelLen < 2 {
+		return false
+	}
 	// TLD must be ASCII letters.
 	i = lastDot + 1
 	for i < n {
-		if !ValIsAsciiAlpha(bs[i]) { return false }
+		if !ValIsAsciiAlpha(bs[i]) {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -127,27 +150,39 @@ pub fun IsEmail(s: String) -> Bool {
 pub fun IsHttpUrl(s: String) -> Bool {
 	let bs = s.Bytes()
 	let n = bs.Len()
-	if n < 8 || n > 2048 { return false }
+	if n < 8 || n > 2048 {
+		return false
+	}
 	var i: I64 = 0
 	for i < n {
 		let b = bs[i]
-		if b <= 0x20u8 || b >= 0x7Fu8 { return false }
+		if b <= 0x20u8 || b >= 0x7Fu8 {
+			return false
+		}
 		i += 1
 	}
 	var rest: I64 = 0
-	if n >= 7 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' && ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' && bs[4] == b':' && bs[5] == b'/' && bs[6] == b'/' {
+	if n >= 7 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' &&
+			ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' && bs[4] == b':' &&
+			bs[5] == b'/' && bs[6] == b'/' {
 		rest = 7
-	} else if n >= 8 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' && ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' && ValToLowerByte(bs[4]) == b's' && bs[5] == b':' && bs[6] == b'/' && bs[7] == b'/' {
+	} else if n >= 8 && ValToLowerByte(bs[0]) == b'h' && ValToLowerByte(bs[1]) == b't' &&
+			ValToLowerByte(bs[2]) == b't' && ValToLowerByte(bs[3]) == b'p' &&
+			ValToLowerByte(bs[4]) == b's' && bs[5] == b':' && bs[6] == b'/' && bs[7] == b'/' {
 		rest = 8
 	} else {
 		return false
 	}
-	if rest >= n { return false }
+	if rest >= n {
+		return false
+	}
 	var authEnd = rest
 	for authEnd < n && bs[authEnd] != b'/' && bs[authEnd] != b'?' && bs[authEnd] != b'#' {
 		authEnd += 1
 	}
-	if authEnd == rest { return false }
+	if authEnd == rest {
+		return false
+	}
 	// Reject userinfo with empty host or bare '@'
 	var hostStart = rest
 	i = rest
@@ -157,7 +192,9 @@ pub fun IsHttpUrl(s: String) -> Bool {
 		}
 		i += 1
 	}
-	if hostStart >= authEnd { return false }
+	if hostStart >= authEnd {
+		return false
+	}
 	if bs[hostStart] == b'[' {
 		var close: I64 = -1
 		i = hostStart + 1
@@ -168,10 +205,16 @@ pub fun IsHttpUrl(s: String) -> Bool {
 			}
 			i += 1
 		}
-		if close <= hostStart + 1 { return false }
+		if close <= hostStart + 1 {
+			return false
+		}
 		if close + 1 < authEnd {
-			if bs[close + 1] != b':' || close + 2 >= authEnd { return false }
-			if !ValIsValidPort(bs, close + 2, authEnd) { return false }
+			if bs[close + 1] != b':' || close + 2 >= authEnd {
+				return false
+			}
+			if !ValIsValidPort(bs, close + 2, authEnd) {
+				return false
+			}
 		}
 		return true
 	}
@@ -179,18 +222,26 @@ pub fun IsHttpUrl(s: String) -> Bool {
 	i = hostStart
 	for i < authEnd {
 		if bs[i] == b':' {
-			if colon >= 0 { return false }
+			if colon >= 0 {
+				return false
+			}
 			colon = i
 		}
 		i += 1
 	}
 	let hostEnd = if colon >= 0 { colon } else { authEnd }
-	if hostEnd == hostStart { return false }
-	if colon >= 0 && !ValIsValidPort(bs, colon + 1, authEnd) { return false }
+	if hostEnd == hostStart {
+		return false
+	}
+	if colon >= 0 && !ValIsValidPort(bs, colon + 1, authEnd) {
+		return false
+	}
 	i = hostStart
 	for i < hostEnd {
 		let b = bs[i]
-		if !(ValIsAsciiAlphaNumByte(b) || b == b'.' || b == b'-') { return false }
+		if !(ValIsAsciiAlphaNumByte(b) || b == b'.' || b == b'-') {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -199,12 +250,16 @@ pub fun IsHttpUrl(s: String) -> Bool {
 @NoGC
 fun ValIsValidPort(bs: Slice[U8], start: I64, end: I64) -> Bool {
 	let len = end - start
-	if len <= 0 || len > 5 { return false }
+	if len <= 0 || len > 5 {
+		return false
+	}
 	var val: I64 = 0
 	var i = start
 	for i < end {
 		let b = bs[i]
-		if !ValIsAsciiDigit(b) { return false }
+		if !ValIsAsciiDigit(b) {
+			return false
+		}
 		val = val * 10 + (b - b'0') as I64
 		i += 1
 	}
@@ -214,28 +269,44 @@ fun ValIsValidPort(bs: Slice[U8], start: I64, end: I64) -> Bool {
 @NoGC
 fun ValIsIpv4Slice(bs: Slice[U8]) -> Bool {
 	let n = bs.Len()
-	if n < 7 || n > 15 { return false }
+	if n < 7 || n > 15 {
+		return false
+	}
 	var octets: I64 = 0
 	var i: I64 = 0
 	for octets < 4 {
-		if i >= n { return false }
+		if i >= n {
+			return false
+		}
 		let start = i
 		var val: I64 = 0
 		var digits: I64 = 0
 		for i < n && bs[i] != b'.' {
 			let b = bs[i]
-			if !ValIsAsciiDigit(b) { return false }
+			if !ValIsAsciiDigit(b) {
+				return false
+			}
 			val = val * 10 + (b - b'0') as I64
 			digits += 1
-			if digits > 3 { return false }
+			if digits > 3 {
+				return false
+			}
 			i += 1
 		}
-		if digits == 0 { return false }
-		if digits > 1 && bs[start] == b'0' { return false }
-		if val > 255 { return false }
+		if digits == 0 {
+			return false
+		}
+		if digits > 1 && bs[start] == b'0' {
+			return false
+		}
+		if val > 255 {
+			return false
+		}
 		octets += 1
 		if octets < 4 {
-			if i >= n || bs[i] != b'.' { return false }
+			if i >= n || bs[i] != b'.' {
+				return false
+			}
 			i += 1
 		}
 	}
@@ -253,17 +324,23 @@ pub fun IsIpv4(s: String) -> Bool {
 pub fun IsIpv6(s: String) -> Bool {
 	let bs = s.Bytes()
 	let n = bs.Len()
-	if n < 2 || n > 45 { return false }
+	if n < 2 || n > 45 {
+		return false
+	}
 	var i: I64 = 0
 	var groups: I64 = 0
 	var hasDoubleColon = false
 	var sawIpv4 = false
 
 	if bs[0] == b':' {
-		if n < 2 || bs[1] != b':' { return false }
+		if n < 2 || bs[1] != b':' {
+			return false
+		}
 		hasDoubleColon = true
 		i = 2
-		if i == n { return true }
+		if i == n {
+			return true
+		}
 	}
 
 	for i < n {
@@ -276,28 +353,44 @@ pub fun IsIpv6(s: String) -> Bool {
 				hasDot = true
 				break
 			}
-			if !ValIsHex(b) { return false }
+			if !ValIsHex(b) {
+				return false
+			}
 			hexdigits += 1
-			if hexdigits > 4 { return false }
+			if hexdigits > 4 {
+				return false
+			}
 			i += 1
 		}
 		if hasDot {
-			if !ValIsIpv4Slice(bs[start..n]) { return false }
+			if !ValIsIpv4Slice(bs[start..n]) {
+				return false
+			}
 			groups += 2
 			sawIpv4 = true
 			i = n
 			break
 		}
-		if hexdigits == 0 { return false }
+		if hexdigits == 0 {
+			return false
+		}
 		groups += 1
-		if i == n { break }
+		if i == n {
+			break
+		}
 		// Current byte is ':'
-		if i + 1 >= n { return false }
+		if i + 1 >= n {
+			return false
+		}
 		if bs[i + 1] == b':' {
-			if hasDoubleColon { return false }
+			if hasDoubleColon {
+				return false
+			}
 			hasDoubleColon = true
 			i += 2
-			if i == n { break }
+			if i == n {
+				break
+			}
 		} else {
 			i += 1
 		}

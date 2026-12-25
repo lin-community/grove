@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  LIN_VERSION: "0.21.0"
+  LIN_VERSION: "0.21.3"
 
 jobs:
   build:

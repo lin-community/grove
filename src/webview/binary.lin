@@ -5,7 +5,12 @@ import grove.err
 
 def WebViewApp {
 	/// Registers a binary IPC command handler (`Slice[U8]` -> `List[U8]`) guarded by `requiredCaps`.
-	pub fun BinaryCommand(self, name: String, requiredCaps: List[Capability], handler: BinaryHandler) -> WebViewApp ! err.GroveError {
+	pub fun BinaryCommand(
+		self,
+		name: String,
+		requiredCaps: List[Capability],
+		handler: BinaryHandler
+	) -> WebViewApp ! err.GroveError {
 		self.lock.Lock()
 		let lim = (*self.state).limits
 		if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
@@ -17,14 +22,24 @@ def WebViewApp {
 			self.lock.Unlock()
 			return .Err(err.GroveError.New(.LimitExceeded, "webview.binary_command", "binary command count exceeds maxCommands"))
 		}
-		(*self.state).binaryCommands.Set(name, WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) })
+		(*self.state).binaryCommands.Set(
+			name,
+			WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) }
+		)
 		self.lock.Unlock()
 		.Ok(self)
 	}
 
 	/// Validates token, loopback Host/Origin, command name, payload size, capability allowlist,
 	/// and approval hook, then dispatches raw bytes lock-free (P8).
-	pub fun DispatchBinary(self, token: String, host: String, origin: String, command: String, payload: Slice[U8]) -> List[U8] ! err.GroveError {
+	pub fun DispatchBinary(
+		self,
+		token: String,
+		host: String,
+		origin: String,
+		command: String,
+		payload: Slice[U8]
+	) -> List[U8] ! err.GroveError {
 		_ = (*self.state).invokeCount.FetchAdd(1)
 		self.lock.Lock()
 		let expectedToken = (*self.state).launchToken
@@ -73,7 +88,12 @@ def WebViewApp {
 			return .Err(err.GroveError.New(.InvalidInput, "webview.binary", "forbidden: missing capability"))
 		}
 		if let .Some(hook) = hookOpt {
-			let approved = WebViewEvalApproval(hook, command, "binary:" + payload.Len().ToString() + "B", entry.requiredCaps)
+			let approved = WebViewEvalApproval(
+				hook,
+				command,
+				"binary:" + payload.Len().ToString() + "B",
+				entry.requiredCaps
+			)
 			if let .Some(drv) = trace {
 				drv.RecordTrace("approval", command)
 			}

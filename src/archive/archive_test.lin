@@ -10,10 +10,14 @@ import std.testing
 import tar
 
 fun T_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
-		if a[i] != b[i] { return false }
+		if a[i] != b[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -149,8 +153,12 @@ fun T_ExpectPathsErr(t: ^testing.Test, r: List[String] ! err.GroveError, label: 
 
 fun T_FindBytes(haystack: List[U8], needle: List[U8], start: I64) -> I64 {
 	let n = needle.Len()
-	if n == 0 { return start }
-	if start < 0 || start > haystack.Len() - n { return -1 }
+	if n == 0 {
+		return start
+	}
+	if start < 0 || start > haystack.Len() - n {
+		return -1
+	}
 	var i: I64 = start
 	for i <= haystack.Len() - n {
 		var j: I64 = 0
@@ -162,7 +170,9 @@ fun T_FindBytes(haystack: List[U8], needle: List[U8], start: I64) -> I64 {
 			}
 			j += 1
 		}
-		if ok { return i }
+		if ok {
+			return i
+		}
 		i += 1
 	}
 	-1
@@ -173,7 +183,9 @@ fun T_PatchZipName(archiveBytes: List[U8], oldName: String, newName: String) -> 
 	for b in archiveBytes {
 		out.Push(b)
 	}
-	if oldName.Len() != newName.Len() { return out }
+	if oldName.Len() != newName.Len() {
+		return out
+	}
 	let oldB = T_StrBytes(oldName)
 	let newB = T_StrBytes(newName)
 	var pos = T_FindBytes(out, oldB, 0)
@@ -201,14 +213,14 @@ fun T_ReadU32LE(data: List[U8], off: I64) -> I64 {
 	let b1 = data[off + 1] as I64
 	let b2 = data[off + 2] as I64
 	let b3 = data[off + 3] as I64
-	b0 | b1 << 8 | b2 << 16 | b3 << 24
+	b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
 }
 
 fun T_WriteU32LEAt(data: List[U8], off: I64, v: I64) {
 	data[off] = (v & 0xFF) as U8
-	data[off + 1] = (v >> 8 & 0xFF) as U8
-	data[off + 2] = (v >> 16 & 0xFF) as U8
-	data[off + 3] = (v >> 24 & 0xFF) as U8
+	data[off + 1] = ((v >> 8) & 0xFF) as U8
+	data[off + 2] = ((v >> 16) & 0xFF) as U8
+	data[off + 3] = ((v >> 24) & 0xFF) as U8
 }
 
 fun T_FindCentralEntryPos(data: List[U8], name: String) -> I64 {
@@ -216,7 +228,7 @@ fun T_FindCentralEntryPos(data: List[U8], name: String) -> I64 {
 	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x01 as U8, 0x02 as U8]
 	var pos = T_FindBytes(data, sig, 0)
 	for pos >= 0 {
-		let nameLen = data[pos + 28] as I64 | data[pos + 29] as I64 << 8
+		let nameLen = (data[pos + 28] as I64) | ((data[pos + 29] as I64) << 8)
 		if nameLen == nameB.Len() {
 			var matched = true
 			var k: I64 = 0
@@ -227,7 +239,9 @@ fun T_FindCentralEntryPos(data: List[U8], name: String) -> I64 {
 				}
 				k += 1
 			}
-			if matched { return pos }
+			if matched {
+				return pos
+			}
 		}
 		pos = T_FindBytes(data, sig, pos + 4)
 	}
@@ -237,12 +251,14 @@ fun T_FindCentralEntryPos(data: List[U8], name: String) -> I64 {
 fun T_PatchZipEncrypted(archiveBytes: List[U8], name: String) -> List[U8] {
 	let out = T_CopyBytes(archiveBytes)
 	let pos = T_FindCentralEntryPos(out, name)
-	if pos < 0 { return out }
+	if pos < 0 {
+		return out
+	}
 	let lfhOff = T_ReadU32LE(out, pos + 42)
 	if lfhOff >= 0 && lfhOff + 7 < out.Len() {
-		out[lfhOff + 6] = out[lfhOff + 6] | 1 as U8
+		out[lfhOff + 6] = out[lfhOff + 6] | (1 as U8)
 	}
-	out[pos + 8] = out[pos + 8] | 1 as U8
+	out[pos + 8] = out[pos + 8] | (1 as U8)
 	out
 }
 
@@ -250,7 +266,9 @@ fun T_PatchZipLocalU32(archiveBytes: List[U8], relOff: I64, value: I64) -> List[
 	let out = T_CopyBytes(archiveBytes)
 	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x03 as U8, 0x04 as U8]
 	let lfh = T_FindBytes(out, sig, 0)
-	if lfh < 0 { return out }
+	if lfh < 0 {
+		return out
+	}
 	T_WriteU32LEAt(out, lfh + relOff, value)
 	out
 }
@@ -264,7 +282,7 @@ fun T_PatchZipSymlink(archiveBytes: List[U8], name: String) -> List[U8] {
 	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x01 as U8, 0x02 as U8]
 	var pos = T_FindBytes(out, sig, 0)
 	for pos >= 0 {
-		let nameLen = out[pos + 28] as I64 | out[pos + 29] as I64 << 8
+		let nameLen = (out[pos + 28] as I64) | ((out[pos + 29] as I64) << 8)
 		if nameLen == nameB.Len() {
 			var matched = true
 			var k: I64 = 0
@@ -277,11 +295,11 @@ fun T_PatchZipSymlink(archiveBytes: List[U8], name: String) -> List[U8] {
 			}
 			if matched {
 				// Unix S_IFLNK | 0777 packed into the high 16 bits of externalAttr.
-				let attr: I64 = 0xA1FF as I64 << 16
+				let attr: I64 = (0xA1FF as I64) << 16
 				out[pos + 38] = (attr & 0xFF) as U8
-				out[pos + 39] = (attr >> 8 & 0xFF) as U8
-				out[pos + 40] = (attr >> 16 & 0xFF) as U8
-				out[pos + 41] = (attr >> 24 & 0xFF) as U8
+				out[pos + 39] = ((attr >> 8) & 0xFF) as U8
+				out[pos + 40] = ((attr >> 16) & 0xFF) as U8
+				out[pos + 41] = ((attr >> 24) & 0xFF) as U8
 				return out
 			}
 		}
@@ -302,7 +320,9 @@ fun T_TarEncode(t: ^testing.Test, entries: List[tar.Entry]) -> List[U8] {
 }
 
 fun T_UnsafePaths() -> List[String] {
-	let paths: List[String] = ["../evil", "/etc/passwd", "a\\..\\b", "C:\\evil", "C:/evil", "a/../b", "..", ".", ""]
+	let paths: List[String] = [
+		"../evil", "/etc/passwd", #"a\..\b"#, "C:\\evil", "C:/evil", "a/../b", "..", ".", ""
+	]
 	let sb = StringBuilder.New()
 	sb.Append("bad")
 	sb.AppendByte(0 as U8)
@@ -318,14 +338,18 @@ fun T_UnsafePaths() -> List[String] {
 
 fun T_ContainsName(names: List[String], wanted: String) -> Bool {
 	for n in names {
-		if n == wanted { return true }
+		if n == wanted {
+			return true
+		}
 	}
 	false
 }
 
 fun T_FindEntry(entries: List[ArchiveEntry], targetPath: String) -> ?ArchiveEntry {
 	for e in entries {
-		if e.path == targetPath { return .Some(e) }
+		if e.path == targetPath {
+			return .Some(e)
+		}
 	}
 	.None
 }
@@ -333,12 +357,17 @@ fun T_FindEntry(entries: List[ArchiveEntry], targetPath: String) -> ?ArchiveEntr
 @When(BuildTarget.HAS_FS)
 @Test
 fun TestArchiveRoundTripZipTarAndTarGz(t: ^testing.Test) {
-	let entries: List[ArchiveEntry] = [ArchiveEntry{ path: "hello.txt"; data: T_StrBytes("hello lin") }, ArchiveEntry{ path: "nested/raw.bin"; data: T_MakeBytes(300, 3); mode: 0o600 }, ArchiveEntry{ path: "empty.bin"; data: [] }, ArchiveEntry{
-		path: "nested"
-		data: []
-		isDir: true
-		mode: 0o755
-	}]
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry{ path: "hello.txt"; data: T_StrBytes("hello lin") },
+		ArchiveEntry{ path: "nested/raw.bin"; data: T_MakeBytes(300, 3); mode: 0o600 },
+		ArchiveEntry{ path: "empty.bin"; data: [] },
+		ArchiveEntry{
+			path: "nested"
+			data: []
+			isDir: true
+			mode: 0o755
+		}
+	]
 	let fmts: List[ArchiveFormat] = [.Zip, .Tar, .TarGz]
 	for fmt in fmts {
 		let bytes = T_ExpectBytes(t, PackBytes(entries, fmt), "pack roundtrip")
@@ -394,7 +423,11 @@ fun TestArchiveRejectsPathTraversalAndSymlinks(t: ^testing.Test) {
 	let fmts: List[ArchiveFormat] = [.Zip, .Tar, .TarGz, .Gz]
 	for p in unsafePaths {
 		for fmt in fmts {
-			let ge = T_ExpectBytesErr(t, PackBytes([ArchiveEntry{ path: p; data: T_MakeBytes(4, 2) }], fmt), "unsafe pack: " + p)
+			let ge = T_ExpectBytesErr(
+				t,
+				PackBytes([ArchiveEntry{ path: p; data: T_MakeBytes(4, 2) }], fmt),
+				"unsafe pack: " + p
+			)
 			t.Equal(ge.kind, err.GroveErrorKind.InvalidInput, "unsafe path kind: " + p)
 		}
 	}
@@ -407,12 +440,26 @@ fun TestArchiveRejectsPathTraversalAndSymlinks(t: ^testing.Test) {
 	let errSymTar = T_ExpectEntriesErr(t, UnpackBytes(symTar, .Tar, ExtractOptions.Default()), "tar symlink")
 	t.Equal(errSymTar.kind, err.GroveErrorKind.InvalidInput, "tar symlink kind")
 
-	let baseZip = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "innocent.txt"; data: T_StrBytes("ok") }, ArchiveEntry{ path: "aa/evil"; data: T_StrBytes("bad") }], .Zip), "base zip")
+	let baseZip = T_ExpectBytes(
+		t,
+		PackBytes(
+			[
+				ArchiveEntry{ path: "innocent.txt"; data: T_StrBytes("ok") },
+				ArchiveEntry{ path: "aa/evil"; data: T_StrBytes("bad") }
+			],
+			.Zip
+		),
+		"base zip"
+	)
 	let evilZip = T_PatchZipName(baseZip, "aa/evil", "../evil")
 	let errZip = T_ExpectEntriesErr(t, UnpackBytes(evilZip, .Zip, ExtractOptions.Default()), "zip traversal")
 	t.Equal(errZip.kind, err.GroveErrorKind.InvalidInput, "zip traversal kind")
 
-	let symZipBase = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "link.txt"; data: T_StrBytes("target") }], .Zip), "base symlink zip")
+	let symZipBase = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "link.txt"; data: T_StrBytes("target") }], .Zip),
+		"base symlink zip"
+	)
 	let symZip = T_PatchZipSymlink(symZipBase, "link.txt")
 	let errSymZip = T_ExpectEntriesErr(t, UnpackBytes(symZip, .Auto, ExtractOptions.Default()), "zip symlink")
 	t.Equal(errSymZip.kind, err.GroveErrorKind.InvalidInput, "zip symlink kind")
@@ -456,16 +503,31 @@ fun TestArchiveEnforcesEntryAndTotalByteBudgets(t: ^testing.Test) {
 	let fmts: List[ArchiveFormat] = [.Zip, .Tar, .TarGz]
 	for fmt in fmts {
 		let archive = T_ExpectBytes(t, PackBytes([bigEntry], fmt), "pack big")
-		let errEntry = T_ExpectEntriesErr(t, UnpackBytes(archive, .Auto, ExtractOptions{ maxEntryBytes: 100 }), "entry budget")
+		let errEntry = T_ExpectEntriesErr(
+			t,
+			UnpackBytes(archive, .Auto, ExtractOptions{ maxEntryBytes: 100 }),
+			"entry budget"
+		)
 		t.Equal(errEntry.kind, err.GroveErrorKind.LimitExceeded, "entry budget kind")
 	}
 
-	let twoEntries: List[ArchiveEntry] = [ArchiveEntry{ path: "a.bin"; data: T_MakeBytes(60, 1) }, ArchiveEntry{ path: "b.bin"; data: T_MakeBytes(60, 2) }]
+	let twoEntries: List[ArchiveEntry] = [
+		ArchiveEntry{ path: "a.bin"; data: T_MakeBytes(60, 1) },
+		ArchiveEntry{ path: "b.bin"; data: T_MakeBytes(60, 2) }
+	]
 	for fmt in fmts {
 		let archive = T_ExpectBytes(t, PackBytes(twoEntries, fmt), "pack two")
-		let errTotal = T_ExpectEntriesErr(t, UnpackBytes(archive, .Auto, ExtractOptions{ maxEntryBytes: 100; maxTotalBytes: 100 }), "total budget")
+		let errTotal = T_ExpectEntriesErr(
+			t,
+			UnpackBytes(archive, .Auto, ExtractOptions{ maxEntryBytes: 100; maxTotalBytes: 100 }),
+			"total budget"
+		)
 		t.Equal(errTotal.kind, err.GroveErrorKind.LimitExceeded, "total budget kind")
-		let errCount = T_ExpectEntriesErr(t, UnpackBytes(archive, .Auto, ExtractOptions{ maxEntries: 1 }), "entry count budget")
+		let errCount = T_ExpectEntriesErr(
+			t,
+			UnpackBytes(archive, .Auto, ExtractOptions{ maxEntries: 1 }),
+			"entry count budget"
+		)
 		t.Equal(errCount.kind, err.GroveErrorKind.LimitExceeded, "entry count budget kind")
 	}
 
@@ -479,15 +541,27 @@ fun TestArchiveEnforcesEntryAndTotalByteBudgets(t: ^testing.Test) {
 	let errBomb = T_ExpectBytesErr(t, GunzipBytes(bomb, 1024), "gzip bomb")
 	t.Equal(errBomb.kind, err.GroveErrorKind.LimitExceeded, "gzip bomb kind")
 
-	let bombTarGz = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "zeros.bin"; data: zeros }], .TarGz), "pack bomb tar.gz")
-	let errTarGz = T_ExpectEntriesErr(t, UnpackBytes(bombTarGz, .Auto, ExtractOptions{ maxEntryBytes: 1024; maxTotalBytes: 1024; maxEntries: 10 }), "tar.gz bomb")
+	let bombTarGz = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "zeros.bin"; data: zeros }], .TarGz),
+		"pack bomb tar.gz"
+	)
+	let errTarGz = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(bombTarGz, .Auto, ExtractOptions{ maxEntryBytes: 1024; maxTotalBytes: 1024; maxEntries: 10 }),
+		"tar.gz bomb"
+	)
 	t.Equal(errTarGz.kind, err.GroveErrorKind.LimitExceeded, "tar.gz bomb kind")
 
 	let root = t.TempDir()
 	let bombPath = root + "/bomb.tar.gz"
 	T_WriteBytes(t, bombPath, bombTarGz)
 	let dest = root + "/dest"
-	let errExtract = T_ExpectPathsErr(t, ExtractFileWith(bombPath, dest, ExtractOptions{ maxEntryBytes: 1024; maxTotalBytes: 1024; maxEntries: 10 }), "extract bomb")
+	let errExtract = T_ExpectPathsErr(
+		t,
+		ExtractFileWith(bombPath, dest, ExtractOptions{ maxEntryBytes: 1024; maxTotalBytes: 1024; maxEntries: 10 }),
+		"extract bomb"
+	)
 	t.Equal(errExtract.kind, err.GroveErrorKind.LimitExceeded, "extract bomb kind")
 	t.Assert(!fs.Exists(dest + "/zeros.bin"), "bomb must not write zeros.bin")
 	T_RemoveTempDir(t, root)
@@ -514,7 +588,11 @@ fun TestArchiveGzipAndAutoDetect(t: ^testing.Test) {
 
 	let zipBytes = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip), "zip pack")
 	let tarBytes = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Tar), "tar pack")
-	let tarGzBytes = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .TarGz), "tar.gz pack")
+	let tarGzBytes = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .TarGz),
+		"tar.gz pack"
+	)
 	let rawGz = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "note.txt"; data: payload }], .Gz), "raw gz pack")
 
 	t.Assert(DetectFormat(zipBytes, "") == ArchiveFormat.Zip, "detect zip magic")
@@ -556,7 +634,10 @@ fun TestArchiveGzipAndAutoDetect(t: ^testing.Test) {
 @Test
 fun TestArchiveAutoDetectsLargeTarGzAndRawGz(t: ^testing.Test) {
 	let payload = T_MakeBytes(12_000, 19)
-	let entries: List[ArchiveEntry] = [ArchiveEntry{ path: "large.bin"; data: payload }, ArchiveEntry{ path: "nested/note.txt"; data: T_StrBytes("over 4k tar.gz") }]
+	let entries: List[ArchiveEntry] = [
+		ArchiveEntry{ path: "large.bin"; data: payload },
+		ArchiveEntry{ path: "nested/note.txt"; data: T_StrBytes("over 4k tar.gz") }
+	]
 	let tarGz = T_ExpectBytes(t, PackBytes(entries, .TarGz), "pack large tar.gz")
 	t.Assert(payload.Len() > 10_000, "fixture payload exceeds 10 KiB")
 	t.Assert(DetectFormat(tarGz, "") == ArchiveFormat.TarGz, "large tar.gz content detection")
@@ -581,7 +662,11 @@ fun TestArchiveAutoDetectsLargeTarGzAndRawGz(t: ^testing.Test) {
 	let rawNames = T_ExpectPaths(t, ListEntries(rawGz, .Auto), "large raw gz auto list")
 	t.Equal(rawNames.Len(), 1, "large raw gz list count")
 	t.Equal(rawNames[0], "note.bin", "large raw gz list name")
-	let rawUnpacked = T_ExpectEntries(t, UnpackBytes(rawGz, .Auto, ExtractOptions.Default()), "large raw gz auto unpack")
+	let rawUnpacked = T_ExpectEntries(
+		t,
+		UnpackBytes(rawGz, .Auto, ExtractOptions.Default()),
+		"large raw gz auto unpack"
+	)
 	t.Equal(rawUnpacked.Len(), 1, "large raw gz unpack count")
 	t.Equal(rawUnpacked[0].path, "note.bin", "large raw gz unpack name")
 	t.Assert(T_BytesEqual(rawUnpacked[0].data, payload), "large raw gz unpack bytes")
@@ -630,7 +715,11 @@ fun TestArchivePackDirEnforcesCumulativeBudget(t: ^testing.Test) {
 @When(BuildTarget.HAS_FS)
 @Test
 fun TestArchiveZipRejectsEncryptedAndHeaderSmuggling(t: ^testing.Test) {
-	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "secret.txt"; data: T_StrBytes("secret payload") }], .Zip), "base zip")
+	let base = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "secret.txt"; data: T_StrBytes("secret payload") }], .Zip),
+		"base zip"
+	)
 	let encrypted = T_PatchZipEncrypted(base, "secret.txt")
 	let eEnc = T_ExpectEntriesErr(t, UnpackBytes(encrypted, .Auto, ExtractOptions.Default()), "encrypted zip unpack")
 	t.Equal(eEnc.kind, err.GroveErrorKind.Unsupported, "encrypted zip unpack kind")
@@ -642,11 +731,19 @@ fun TestArchiveZipRejectsEncryptedAndHeaderSmuggling(t: ^testing.Test) {
 	t.Equal(eCrc.kind, err.GroveErrorKind.Parse, "zip local crc mismatch kind")
 
 	let badComp = T_PatchZipLocalU32(base, 18, 0)
-	let eComp = T_ExpectEntriesErr(t, UnpackBytes(badComp, .Zip, ExtractOptions.Default()), "zip local compressed size mismatch")
+	let eComp = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(badComp, .Zip, ExtractOptions.Default()),
+		"zip local compressed size mismatch"
+	)
 	t.Equal(eComp.kind, err.GroveErrorKind.Parse, "zip local compressed size mismatch kind")
 
 	let badUncomp = T_PatchZipLocalU32(base, 22, 0)
-	let eUncomp = T_ExpectEntriesErr(t, UnpackBytes(badUncomp, .Zip, ExtractOptions.Default()), "zip local uncompressed size mismatch")
+	let eUncomp = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(badUncomp, .Zip, ExtractOptions.Default()),
+		"zip local uncompressed size mismatch"
+	)
 	t.Equal(eUncomp.kind, err.GroveErrorKind.Parse, "zip local uncompressed size mismatch kind")
 	let eUncompList = T_ExpectPathsErr(t, ListEntries(badUncomp, .Zip), "zip local uncompressed mismatch list")
 	t.Equal(eUncompList.kind, err.GroveErrorKind.Parse, "zip local uncompressed mismatch list kind")
@@ -655,14 +752,30 @@ fun TestArchiveZipRejectsEncryptedAndHeaderSmuggling(t: ^testing.Test) {
 @When(BuildTarget.HAS_FS)
 @Test
 fun TestArchiveRejectsAllowSymlinksAndGzZeroEntries(t: ^testing.Test) {
-	let zip = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip), "base zip allowSymlinks")
-	let eAllow = T_ExpectEntriesErr(t, UnpackBytes(zip, .Auto, ExtractOptions{ allowSymlinks: true }), "allowSymlinks true")
+	let zip = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip),
+		"base zip allowSymlinks"
+	)
+	let eAllow = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(zip, .Auto, ExtractOptions{ allowSymlinks: true }),
+		"allowSymlinks true"
+	)
 	t.Equal(eAllow.kind, err.GroveErrorKind.Unsupported, "allowSymlinks true kind")
 
 	let gz = GzipBytes(T_MakeBytes(64, 3))
-	let eGz = T_ExpectEntriesErr(t, UnpackBytes(gz, .Gz, ExtractOptions{ maxEntries: 0 }), "raw gz maxEntries 0 explicit")
+	let eGz = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(gz, .Gz, ExtractOptions{ maxEntries: 0 }),
+		"raw gz maxEntries 0 explicit"
+	)
 	t.Equal(eGz.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 explicit kind")
-	let eGzAuto = T_ExpectEntriesErr(t, UnpackBytes(gz, .Auto, ExtractOptions{ maxEntries: 0 }), "raw gz maxEntries 0 auto")
+	let eGzAuto = T_ExpectEntriesErr(
+		t,
+		UnpackBytes(gz, .Auto, ExtractOptions{ maxEntries: 0 }),
+		"raw gz maxEntries 0 auto"
+	)
 	t.Equal(eGzAuto.kind, err.GroveErrorKind.LimitExceeded, "raw gz maxEntries 0 auto kind")
 }
 
@@ -670,9 +783,11 @@ fun T_PatchZipLocalMethod(archiveBytes: List[U8], method: I64) -> List[U8] {
 	let out = T_CopyBytes(archiveBytes)
 	let sig: List[U8] = [0x50 as U8, 0x4B as U8, 0x03 as U8, 0x04 as U8]
 	let lfh = T_FindBytes(out, sig, 0)
-	if lfh < 0 { return out }
+	if lfh < 0 {
+		return out
+	}
 	out[lfh + 8] = (method & 0xFF) as U8
-	out[lfh + 9] = (method >> 8 & 0xFF) as U8
+	out[lfh + 9] = ((method >> 8) & 0xFF) as U8
 	out
 }
 
@@ -789,7 +904,11 @@ fun TestArchivePackDirRejectsRealDirectorySymlink(t: ^testing.Test) {
 
 @Test
 fun TestArchiveBuiltinZipRejectsMalformedHeaders(t: ^testing.Test) {
-	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("payload") }], .Zip), "base zip malformed")
+	let base = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("payload") }], .Zip),
+		"base zip malformed"
+	)
 	match UnpackBytes([], .Zip, ExtractOptions.Default()) {
 		.Ok(_) => t.Fail("empty zip accepted")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.Parse, "empty zip kind")
@@ -821,7 +940,11 @@ fun TestArchiveBuiltinZipRejectsMalformedHeaders(t: ^testing.Test) {
 
 @Test
 fun TestArchiveBuiltinZipEntryCountAndParseLimits(t: ^testing.Test) {
-	let base = T_ExpectBytes(t, PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip), "base zip limits")
+	let base = T_ExpectBytes(
+		t,
+		PackBytes([ArchiveEntry{ path: "a.txt"; data: T_StrBytes("a") }], .Zip),
+		"base zip limits"
+	)
 	let badEocd = T_CopyBytes(base)
 	let n = badEocd.Len()
 	badEocd[n - 22] = 0 as U8
@@ -862,7 +985,9 @@ fun TestArchiveFormatNameAndParseMapping(t: ^testing.Test) {
 	t.Equal(T_ExpectFormat(t, ParseArchiveFormat("tgz"), "alias tgz").Name(), "targz")
 
 	// Invalid names are rejected with InvalidInput (no whitespace trimming, no fallback).
-	let bad: List[String] = ["", "rar", "7z", "tar.bz2", " zip", "zip ", "tar gz", "tgz2", "tar.gz.zip"]
+	let bad: List[String] = [
+		"", "rar", "7z", "tar.bz2", " zip", "zip ", "tar gz", "tgz2", "tar.gz.zip"
+	]
 	var bi: I64 = 0
 	for bi < bad.Len() {
 		match ParseFormat(bad[bi]) {

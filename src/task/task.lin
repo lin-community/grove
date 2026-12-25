@@ -54,11 +54,9 @@ def TaskLock {
 		TaskLock{ dummy: false }
 	}
 
-	fun Lock(self) {
-	}
+	fun Lock(self) {}
 
-	fun Unlock(self) {
-	}
+	fun Unlock(self) {}
 }
 
 @When(BuildTarget.HAS_THREADS)
@@ -70,7 +68,9 @@ fun TaskSleepMs(ms: I64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun TaskSleepMs(ms: I64) {
-	if ms < 0 { return }
+	if ms < 0 {
+		return
+	}
 }
 
 fun TaskIsFinite(x: F64) -> Bool {
@@ -79,7 +79,9 @@ fun TaskIsFinite(x: F64) -> Bool {
 }
 
 fun TaskJitterFactor(ratio: F64) -> F64 {
-	if !TaskIsFinite(ratio) || ratio <= 0.0 { return 1.0 }
+	if !TaskIsFinite(ratio) || ratio <= 0.0 {
+		return 1.0
+	}
 	let clamped = if ratio > 1.0 { 1.0 } else { ratio }
 	let u = match rand.RandomU64() {
 		.Ok(v) => v
@@ -89,17 +91,19 @@ fun TaskJitterFactor(ratio: F64) -> F64 {
 	let unit = (u >> 11u64) as F64 / 9007199254740992.0
 	let delta = (unit * 2.0 - 1.0) * clamped
 	let factor = 1.0 + delta
-	if factor < 0.0 {
-		0.0
-	} else {
-		factor
-	}
+	if factor < 0.0 { 0.0 } else { factor }
 }
 
 /// Computes bounded exponential backoff delay in milliseconds (overflow & NaN/Inf safe).
 fun TaskComputeDelayMs(baseDelayMs: I64, maxDelayMs: I64, jitterRatio: F64, attempt: I64) -> I64 {
-	if baseDelayMs <= 0 || maxDelayMs <= 0 { return 0 }
-	let base = if baseDelayMs > maxDelayMs { maxDelayMs } else { baseDelayMs }
+	if baseDelayMs <= 0 || maxDelayMs <= 0 {
+		return 0
+	}
+	let base = if baseDelayMs > maxDelayMs {
+		maxDelayMs
+	} else {
+		baseDelayMs
+	}
 	var delay = base
 	var k: I64 = 0
 	for k < attempt && delay < maxDelayMs {
@@ -115,8 +119,12 @@ fun TaskComputeDelayMs(baseDelayMs: I64, maxDelayMs: I64, jitterRatio: F64, atte
 	}
 	let factor = TaskJitterFactor(jitterRatio)
 	let scaled = delay as F64 * factor
-	if !TaskIsFinite(scaled) || scaled <= 0.0 { return 0 }
-	if scaled >= maxDelayMs as F64 { return maxDelayMs }
+	if !TaskIsFinite(scaled) || scaled <= 0.0 {
+		return 0
+	}
+	if scaled >= maxDelayMs as F64 {
+		return maxDelayMs
+	}
 	scaled as I64
 }
 
@@ -169,7 +177,11 @@ struct MapSlotState[R] {
 /// Avoids early `return` inside `spawn` closures (`#ISSUE-057` / C2) and uses a heap-boxed
 /// slot table with a sibling `Channel[Bool](1)` lock (C4 / C7).
 @When(BuildTarget.HAS_THREADS)
-pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: (T) -> R ! err.GroveError) -> List[R] ! err.GroveError {
+pub fun MapConcurrent[T, R](
+	items: List[T],
+	concurrency: I64,
+	fn: (T) -> R ! err.GroveError
+) -> List[R] ! err.GroveError {
 	if concurrency < 1 {
 		return .Err(err.GroveError.New(.InvalidConfig, "task.map_concurrent", "concurrency must be >= 1"))
 	}
@@ -178,7 +190,11 @@ pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: (T) -> R ! err
 		let empty: List[R] = []
 		return .Ok(empty)
 	}
-	let workers = if concurrency < total { concurrency } else { total }
+	let workers = if concurrency < total {
+		concurrency
+	} else {
+		total
+	}
 	let results: List[?R] = List[?R].WithCapacity(total)
 	var i: I64 = 0
 	for i < total {
@@ -206,7 +222,9 @@ pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: (T) -> R ! err
 						lock.Lock()
 						let alreadyFailed = (*state).firstErr != .None
 						lock.Unlock()
-						if alreadyFailed { continue }
+						if alreadyFailed {
+							continue
+						}
 						match fn(items[idx]) {
 							.Ok(val) => {
 								lock.Lock()
@@ -274,15 +292,23 @@ pub struct TtlCache[V] {
 }
 
 fun TaskMsToNanosSaturated(ms: I64) -> I64 {
-	if ms <= 0 { return 0 }
+	if ms <= 0 {
+		return 0
+	}
 	let maxMs = 9223372036854775807 / 1_000_000
-	if ms >= maxMs { return 9223372036854775807 }
+	if ms >= maxMs {
+		return 9223372036854775807
+	}
 	ms * 1_000_000
 }
 
 fun TaskAddNanosSaturated(nowNs: I64, deltaNs: I64) -> I64 {
-	if deltaNs <= 0 { return nowNs }
-	if nowNs > 9223372036854775807 - deltaNs { return 9223372036854775807 }
+	if deltaNs <= 0 {
+		return nowNs
+	}
+	if nowNs > 9223372036854775807 - deltaNs {
+		return 9223372036854775807
+	}
 	nowNs + deltaNs
 }
 

@@ -9,11 +9,21 @@ import std.encoding
 import std.rand
 import std.time
 
-const ID_HEX_ALPHA: Slice[U8] = [b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f']
+const ID_HEX_ALPHA: Slice[U8] = [
+	b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f'
+]
 
-const ID_CROCKFORD_ALPHA: Slice[U8] = [b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'J', b'K', b'M', b'N', b'P', b'Q', b'R', b'S', b'T', b'V', b'W', b'X', b'Y', b'Z']
+const ID_CROCKFORD_ALPHA: Slice[U8] = [
+	b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'A', b'B', b'C', b'D', b'E', b'F',
+	b'G', b'H', b'J', b'K', b'M', b'N', b'P', b'Q', b'R', b'S', b'T', b'V', b'W', b'X', b'Y', b'Z'
+]
 
-const ID_NANOID_DEFAULT: Slice[U8] = [b'_', b'-', b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f', b'g', b'h', b'i', b'j', b'k', b'l', b'm', b'n', b'o', b'p', b'q', b'r', b's', b't', b'u', b'v', b'w', b'x', b'y', b'z', b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J', b'K', b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z']
+const ID_NANOID_DEFAULT: Slice[U8] = [
+	b'_', b'-', b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd',
+	b'e', b'f', b'g', b'h', b'i', b'j', b'k', b'l', b'm', b'n', b'o', b'p', b'q', b'r', b's', b't',
+	b'u', b'v', b'w', b'x', b'y', b'z', b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J',
+	b'K', b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z'
+]
 
 struct UuidV7State {
 	lastMs: I64
@@ -56,7 +66,7 @@ fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
 	var outTs = ts
 	var seq: I64 = 0
 	if outTs > st.lastMs {
-		seq = (rand0 as I64 << 8 | rand1 as I64) & 0x0FFF
+		seq = (((rand0 as I64) << 8) | (rand1 as I64)) & 0x0FFF
 	} else {
 		outTs = st.lastMs
 		seq = st.seq + 1
@@ -75,7 +85,7 @@ fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
 		var outTs = ts
 		var seq: I64 = 0
 		if outTs > (*st).lastMs {
-			seq = (rand0 as I64 << 8 | rand1 as I64) & 0x0FFF
+			seq = (((rand0 as I64) << 8) | (rand1 as I64)) & 0x0FFF
 		} else {
 			outTs = (*st).lastMs
 			seq = (*st).seq + 1
@@ -147,12 +157,12 @@ fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
 	})
 }
 
-@When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)
+@When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
 fun IdNowUnixMillis() -> I64 {
 	time.SystemTime.Now().UnixMillis()
 }
 
-@When(!(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
+@When(!(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)))
 fun IdNowUnixMillis() -> I64 {
 	0
 }
@@ -172,7 +182,7 @@ fun IdFormatUuid(bytes: Slice[U8]) -> String {
 			sb.AppendByte(b'-')
 		}
 		let v = bytes[i] as I64
-		sb.AppendByte(ID_HEX_ALPHA[v >> 4 & 0xF])
+		sb.AppendByte(ID_HEX_ALPHA[(v >> 4) & 0xF])
 		sb.AppendByte(ID_HEX_ALPHA[v & 0xF])
 		i += 1
 	}
@@ -190,7 +200,24 @@ pub fun UuidV7() -> String ! err.GroveError {
 	let ts = pair.0
 	let seq = pair.1
 
-	var raw: Array[U8, 16] = [(ts >> 40 & 0xFF) as U8, (ts >> 32 & 0xFF) as U8, (ts >> 24 & 0xFF) as U8, (ts >> 16 & 0xFF) as U8, (ts >> 8 & 0xFF) as U8, (ts & 0xFF) as U8, (0x70 | seq >> 8 & 0x0F) as U8, (seq & 0xFF) as U8, (0x80 | r[2] as I64 & 0x3F) as U8, r[3], r[4], r[5], r[6], r[7], r[8], r[9]]
+	var raw: Array[U8, 16] = [
+		((ts >> 40) & 0xFF) as U8,
+		((ts >> 32) & 0xFF) as U8,
+		((ts >> 24) & 0xFF) as U8,
+		((ts >> 16) & 0xFF) as U8,
+		((ts >> 8) & 0xFF) as U8,
+		(ts & 0xFF) as U8,
+		(0x70 | ((seq >> 8) & 0x0F)) as U8,
+		(seq & 0xFF) as U8,
+		(0x80 | ((r[2] as I64) & 0x3F)) as U8,
+		r[3],
+		r[4],
+		r[5],
+		r[6],
+		r[7],
+		r[8],
+		r[9]
+	]
 	let view = raw.AsSlice()
 	.Ok(IdFormatUuid(view))
 }
@@ -198,7 +225,10 @@ pub fun UuidV7() -> String ! err.GroveError {
 /// Generates a random RFC 9562 UUIDv4 string using the OS CSPRNG.
 pub fun UuidV4() -> String ! err.GroveError {
 	let r = try IdCsprng(16, "id.uuid_v4")
-	var raw: Array[U8, 16] = [r[0], r[1], r[2], r[3], r[4], r[5], r[6] & 0x0Fu8 | 0x40u8, r[7], r[8] & 0x3Fu8 | 0x80u8, r[9], r[10], r[11], r[12], r[13], r[14], r[15]]
+	var raw: Array[U8, 16] = [
+		r[0], r[1], r[2], r[3], r[4], r[5], (r[6] & 0x0Fu8) | 0x40u8, r[7],
+		(r[8] & 0x3Fu8) | 0x80u8, r[9], r[10], r[11], r[12], r[13], r[14], r[15]
+	]
 	let view = raw.AsSlice()
 	.Ok(IdFormatUuid(view))
 }
@@ -207,11 +237,11 @@ pub fun UuidV4() -> String ! err.GroveError {
 pub fun Ulid() -> String ! err.GroveError {
 	let r = try IdCsprng(10, "id.ulid")
 	let nowMs = IdNowUnixMillis()
-	let rHi = r[0] as U16 << 8u16 | r[1] as U16
+	let rHi = ((r[0] as U16) << 8u16) | (r[1] as U16)
 	var rLo: U64 = 0u64
 	var bi: I64 = 2
 	for bi < 10 {
-		rLo = rLo << 8u64 | r[bi] as U64
+		rLo = (rLo << 8u64) | (r[bi] as U64)
 		bi += 1
 	}
 	let triple = WithUlidState(if nowMs < 0 { 0 } else { nowMs }, rHi, rLo)
@@ -219,36 +249,53 @@ pub fun Ulid() -> String ! err.GroveError {
 	let rHiFinal = triple.1
 	let rLoFinal = triple.2
 
-	var raw: Array[U8, 16] = [(ts >> 40 & 0xFF) as U8, (ts >> 32 & 0xFF) as U8, (ts >> 24 & 0xFF) as U8, (ts >> 16 & 0xFF) as U8, (ts >> 8 & 0xFF) as U8, (ts & 0xFF) as U8, (rHiFinal >> 8u16 & 0xFFu16) as U8, (rHiFinal & 0xFFu16) as U8, (rLoFinal >> 56u64 & 0xFFu64) as U8, (rLoFinal >> 48u64 & 0xFFu64) as U8, (rLoFinal >> 40u64 & 0xFFu64) as U8, (rLoFinal >> 32u64 & 0xFFu64) as U8, (rLoFinal >> 24u64 & 0xFFu64) as U8, (rLoFinal >> 16u64 & 0xFFu64) as U8, (rLoFinal >> 8u64 & 0xFFu64) as U8, (rLoFinal & 0xFFu64) as U8]
+	var raw: Array[U8, 16] = [
+		((ts >> 40) & 0xFF) as U8,
+		((ts >> 32) & 0xFF) as U8,
+		((ts >> 24) & 0xFF) as U8,
+		((ts >> 16) & 0xFF) as U8,
+		((ts >> 8) & 0xFF) as U8,
+		(ts & 0xFF) as U8,
+		((rHiFinal >> 8u16) & 0xFFu16) as U8,
+		(rHiFinal & 0xFFu16) as U8,
+		((rLoFinal >> 56u64) & 0xFFu64) as U8,
+		((rLoFinal >> 48u64) & 0xFFu64) as U8,
+		((rLoFinal >> 40u64) & 0xFFu64) as U8,
+		((rLoFinal >> 32u64) & 0xFFu64) as U8,
+		((rLoFinal >> 24u64) & 0xFFu64) as U8,
+		((rLoFinal >> 16u64) & 0xFFu64) as U8,
+		((rLoFinal >> 8u64) & 0xFFu64) as U8,
+		(rLoFinal & 0xFFu64) as U8
+	]
 	let sb = StringBuilder.WithCapacity(26)
 	// First 10 chars encode 48-bit timestamp (top 2 bits zero so first char <= '7').
 	let v = raw.AsSlice()
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[0] >> 5u8 & 0x07u8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[0] >> 5u8) & 0x07u8) as I64])
 	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[0] & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[1] >> 3u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[1] & 0x07u8) << 2u8 | v[2] >> 6u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[2] >> 1u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[2] & 0x01u8) << 4u8 | v[3] >> 4u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[3] & 0x0Fu8) << 1u8 | v[4] >> 7u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[4] >> 2u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[4] & 0x03u8) << 3u8 | v[5] >> 5u8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[1] >> 3u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[1] & 0x07u8) << 2u8) | (v[2] >> 6u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[2] >> 1u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[2] & 0x01u8) << 4u8) | (v[3] >> 4u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[3] & 0x0Fu8) << 1u8) | (v[4] >> 7u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[4] >> 2u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[4] & 0x03u8) << 3u8) | (v[5] >> 5u8)) as I64])
 	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[5] & 0x1Fu8) as I64])
 	// Remaining 16 chars encode 80 bits of randomness (10 bytes).
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[6] >> 3u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[6] & 0x07u8) << 2u8 | v[7] >> 6u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[7] >> 1u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[7] & 0x01u8) << 4u8 | v[8] >> 4u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[8] & 0x0Fu8) << 1u8 | v[9] >> 7u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[9] >> 2u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[9] & 0x03u8) << 3u8 | v[10] >> 5u8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[6] >> 3u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[6] & 0x07u8) << 2u8) | (v[7] >> 6u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[7] >> 1u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[7] & 0x01u8) << 4u8) | (v[8] >> 4u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[8] & 0x0Fu8) << 1u8) | (v[9] >> 7u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[9] >> 2u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[9] & 0x03u8) << 3u8) | (v[10] >> 5u8)) as I64])
 	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[10] & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[11] >> 3u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[11] & 0x07u8) << 2u8 | v[12] >> 6u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[12] >> 1u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[12] & 0x01u8) << 4u8 | v[13] >> 4u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[13] & 0x0Fu8) << 1u8 | v[14] >> 7u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[14] >> 2u8 & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[14] & 0x03u8) << 3u8 | v[15] >> 5u8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[11] >> 3u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[11] & 0x07u8) << 2u8) | (v[12] >> 6u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[12] >> 1u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[12] & 0x01u8) << 4u8) | (v[13] >> 4u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[13] & 0x0Fu8) << 1u8) | (v[14] >> 7u8)) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[14] >> 2u8) & 0x1Fu8) as I64])
+	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[14] & 0x03u8) << 3u8) | (v[15] >> 5u8)) as I64])
 	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[15] & 0x1Fu8) as I64])
 	.Ok(sb.Build())
 }
@@ -289,7 +336,7 @@ pub fun NanoIdWithAlphabet(alphabet: String, length: I64) -> String ! err.GroveE
 	}
 	var mask: I64 = 1
 	for mask < alphaLen - 1 {
-		mask = mask << 1 | 1
+		mask = (mask << 1) | 1
 	}
 	let sb = StringBuilder.WithCapacity(length)
 	let batchSize = if length < 16 { 32 } else { length * 2 }
@@ -298,7 +345,7 @@ pub fun NanoIdWithAlphabet(alphabet: String, length: I64) -> String ! err.GroveE
 		let bs = try IdCsprng(batchSize, "id.nanoid")
 		var i: I64 = 0
 		for i < bs.Len() && outLen < length {
-			let idx = bs[i] as I64 & mask
+			let idx = (bs[i] as I64) & mask
 			if idx < alphaLen {
 				sb.AppendByte(alpha[idx])
 				outLen += 1
@@ -320,21 +367,27 @@ pub fun SecureToken(numBytes: I64) -> String ! err.GroveError {
 
 @NoGC
 fun IdIsHexByte(b: U8) -> Bool {
-	b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
+	(b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
 }
 
 /// Validates a canonical `8-4-4-4-12` hexadecimal UUID string with zero allocation.
 @NoGC
 pub fun IsValidUuid(s: String) -> Bool {
 	let bs = s.Bytes()
-	if bs.Len() != 36 { return false }
+	if bs.Len() != 36 {
+		return false
+	}
 	var i: I64 = 0
 	for i < 36 {
 		let b = bs[i]
 		if i == 8 || i == 13 || i == 18 || i == 23 {
-			if b != b'-' { return false }
+			if b != b'-' {
+				return false
+			}
 		} else {
-			if !IdIsHexByte(b) { return false }
+			if !IdIsHexByte(b) {
+				return false
+			}
 		}
 		i += 1
 	}
@@ -347,7 +400,9 @@ fun IdIsCrockfordByte(b: U8) -> Bool {
 	if c >= b'a' && c <= b'z' {
 		c = c - 32u8
 	}
-	if c >= b'0' && c <= b'9' { return true }
+	if c >= b'0' && c <= b'9' {
+		return true
+	}
 	if c >= b'A' && c <= b'Z' {
 		return c != b'I' && c != b'L' && c != b'O' && c != b'U'
 	}
@@ -358,11 +413,17 @@ fun IdIsCrockfordByte(b: U8) -> Bool {
 @NoGC
 pub fun IsValidUlid(s: String) -> Bool {
 	let bs = s.Bytes()
-	if bs.Len() != 26 { return false }
-	if bs[0] < b'0' || bs[0] > b'7' { return false }
+	if bs.Len() != 26 {
+		return false
+	}
+	if bs[0] < b'0' || bs[0] > b'7' {
+		return false
+	}
 	var i: I64 = 1
 	for i < 26 {
-		if !IdIsCrockfordByte(bs[i]) { return false }
+		if !IdIsCrockfordByte(bs[i]) {
+			return false
+		}
 		i += 1
 	}
 	true

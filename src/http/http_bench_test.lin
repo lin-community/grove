@@ -18,10 +18,16 @@ fun BenchReadPlainHead(var s: net.TcpStream) -> String {
 			.Ok(k) => k
 			.Err(_) => return ""
 		}
-		if n == 0 { return "" }
+		if n == 0 {
+			return ""
+		}
 		let idx = byteutil.FindBytes(buf, delim)
-		if idx >= 0 { return byteutil.ToStringBytesRange(buf, 0, idx) }
-		if buf.Len() > 65536 { return "" }
+		if idx >= 0 {
+			return byteutil.ToStringBytesRange(buf, 0, idx)
+		}
+		if buf.Len() > 65536 {
+			return ""
+		}
 	}
 	""
 }
@@ -43,11 +49,17 @@ fun BenchReadTlsHead(var s: stdtls.TlsStream) -> String {
 			.Ok(got) => got
 			.Err(_) => return ""
 		}
-		if n == 0 { return "" }
+		if n == 0 {
+			return ""
+		}
 		buf.AppendAll(chunk)
 		let idx = byteutil.FindBytes(buf, delim)
-		if idx >= 0 { return byteutil.ToStringBytesRange(buf, 0, idx) }
-		if buf.Len() > 65536 { return "" }
+		if idx >= 0 {
+			return byteutil.ToStringBytesRange(buf, 0, idx)
+		}
+		if buf.Len() > 65536 {
+			return ""
+		}
 	}
 	""
 }
@@ -69,7 +81,9 @@ fun BenchPlainKeepAliveServer(listener: net.TcpListener) -> Bool {
 	var ok = true
 	for true {
 		let head = BenchReadPlainHead(var s)
-		if head.Len() == 0 { break }
+		if head.Len() == 0 {
+			break
+		}
 		if !BenchWritePlainOk(var s) {
 			ok = false
 			break
@@ -116,7 +130,9 @@ fun BenchTlsKeepAliveServer(listener: net.TcpListener, srvCfg: stdtls.TlsServerC
 	var ok = true
 	for true {
 		let head = BenchReadTlsHead(var conn)
-		if head.Len() == 0 { break }
+		if head.Len() == 0 {
+			break
+		}
 		if !BenchWriteTlsOk(var conn) {
 			ok = false
 			break

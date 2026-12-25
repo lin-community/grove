@@ -36,11 +36,15 @@ fun WriteAllAsync(writer: dyn io.Writer, data: Slice[U8]) {
 	for pos < total {
 		match w.Write(data[pos..total]) {
 			.Ok(n) => {
-				if n <= 0 || n > total - pos { return }
+				if n <= 0 || n > total - pos {
+					return
+				}
 				pos += n
 			}
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return
 			}
 		}
@@ -147,12 +151,16 @@ def AsyncRingWriter: io.Writer {
 }
 
 fun IsLowerOrUpperHexAscii(s: String) -> Bool {
-	if s.Len() == 0 { return false }
+	if s.Len() == 0 {
+		return false
+	}
 	var i: I64 = 0
 	for i < s.Len() {
 		let b = s.ByteAt(i)
-		let ok = b >= b'0' && b <= b'9' || b >= b'a' && b <= b'f' || b >= b'A' && b <= b'F'
-		if !ok { return false }
+		let ok = (b >= b'0' && b <= b'9') || (b >= b'a' && b <= b'f') || (b >= b'A' && b <= b'F')
+		if !ok {
+			return false
+		}
 		i += 1
 	}
 	true

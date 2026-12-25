@@ -1,0 +1,62 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+
+import std.http
+import std.testing
+import ws as wscore
+
+fun WsBenchTextPayload(n: I64) -> String {
+	let sb = StringBuilder.WithCapacity(n)
+	var i: I64 = 0
+	for i < n {
+		sb.AppendByte((b'a' as I64 + i % 26) as U8)
+		i += 1
+	}
+	sb.Build()
+}
+
+fun WsBenchUpgradeReq() -> http.Request {
+	let hs: Map[String, String] = [:]
+	hs.Set("Upgrade", "websocket")
+	hs.Set("Connection", "Upgrade")
+	hs.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	hs.Set("Sec-WebSocket-Version", "13")
+	hs.Set("Origin", "https://app.example.com")
+	hs.Set("Sec-WebSocket-Protocol", "chat, v1")
+	http.Request{
+		method: "GET"
+		path: "/ws"
+		headers: hs
+		body: ""
+	}
+}
+
+@Bench
+fun BenchWsPreEncodeDecodeText1KiB(b: ^testing.Bench) {
+	let text = WsBenchTextPayload(1024)
+	b.SetBytes(text.Bytes().Len())
+	b.Iter(() => {
+		let frame = match PreEncodeServerText(text) {
+			.Ok(f) => f
+			.Err(_) => panic "ws bench: PreEncodeServerText failed"
+		}
+		match wscore.DecodeFrame(frame, false, 65536) {
+			.Ok(.Some(pair)) => b.Keep(pair.0.payload.Len())
+			_ => panic "ws bench: DecodeFrame failed"
+		}
+	})
+}
+
+@Bench
+fun BenchWsValidateUpgradeRequest(b: ^testing.Bench) {
+	let req = WsBenchUpgradeReq()
+	let opts = UpgradeOptions{
+		allowedOrigins: ["https://admin.example.com", "https://app.example.com"]
+		subprotocols: ["v1", "chat"]
+	}
+	b.Iter(() => {
+		match ValidateUpgradeRequest(req, opts) {
+			.Ok(proto) => b.Keep(proto.Len())
+			.Err(_) => panic "ws bench: ValidateUpgradeRequest failed"
+		}
+	})
+}

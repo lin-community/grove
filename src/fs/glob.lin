@@ -23,7 +23,9 @@ fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
 	let tokens: List[GlobTokKind] = []
 	var i: I64 = 0
 	for i < n {
-		if tokens.Len() >= GLOB_MAX_TOKENS { return .None }
+		if tokens.Len() >= GLOB_MAX_TOKENS {
+			return .None
+		}
 		let b = pat[i]
 		if b == b'*' {
 			if i + 1 < n && pat[i + 1] == b'*' {
@@ -66,7 +68,9 @@ fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
 			i += 1
 		} else if b == b'[' {
 			let start = i + 1
-			if start >= n { return .None }
+			if start >= n {
+				return .None
+			}
 			var neg = false
 			var j = start
 			if pat[j] == b'!' || pat[j] == b'^' {
@@ -89,11 +93,15 @@ fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
 				}
 				first = false
 			}
-			if !closed || j == classStart { return .None }
+			if !closed || j == classStart {
+				return .None
+			}
 			tokens.Push(.CharClass(classStart, j, neg))
 			i = j + 1
 		} else if b == b'\\' {
-			if i + 1 >= n { return .None }
+			if i + 1 >= n {
+				return .None
+			}
 			tokens.Push(.Lit(pat[i + 1]))
 			i += 2
 		} else {
@@ -106,7 +114,9 @@ fun GlobParseTokens(pat: Slice[U8]) -> ?List[GlobTokKind] {
 
 @NoGC
 fun GlobMatchClass(pat: Slice[U8], start: I64, end: I64, neg: Bool, ch: U8) -> Bool {
-	if ch == b'/' { return false }
+	if ch == b'/' {
+		return false
+	}
 	var matched = false
 	var i = start
 	for i < end {
@@ -134,11 +144,7 @@ fun GlobMatchClass(pat: Slice[U8], start: I64, end: I64, neg: Bool, ch: U8) -> B
 			i = nextIdx
 		}
 	}
-	if neg {
-		!matched
-	} else {
-		matched
-	}
+	if neg { !matched } else { matched }
 }
 
 /// Zero-allocation bitmask DP fast path for texts of length `< 63`.
@@ -152,7 +158,9 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 	var i: I64 = 0
 	var tokCount: I64 = 0
 	for i < pLen {
-		if tokCount >= GLOB_MAX_TOKENS { return .Some(false) }
+		if tokCount >= GLOB_MAX_TOKENS {
+			return .Some(false)
+		}
 		tokCount += 1
 		let b = pBytes[i]
 		var curr: U64 = 0u64
@@ -164,17 +172,17 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 				let hasSlash = i < pLen && pBytes[i] == b'/'
 				if hasSlash {
 					i += 1
-					var anyPrev = prev & 1u64 != 0u64
+					var anyPrev = (prev & 1u64) != 0u64
 					if anyPrev {
 						curr = curr | 1u64
 					}
 					var j: I64 = 1
 					for j <= n {
-						let bit = 1u64 << j as U64
-						if prev & bit != 0u64 || tBytes[j - 1] == b'/' && anyPrev {
+						let bit = 1u64 << (j as U64)
+						if (prev & bit) != 0u64 || (tBytes[j - 1] == b'/' && anyPrev) {
 							curr = curr | bit
 						}
-						if prev & bit != 0u64 {
+						if (prev & bit) != 0u64 {
 							anyPrev = true
 						}
 						j += 1
@@ -182,19 +190,19 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 				} else {
 					if prev != 0u64 {
 						let lowest = prev & 0u64 - prev
-						curr = 0u64 - lowest & (1u64 << (n + 1) as U64) - 1u64
+						curr = 0u64 - lowest & (1u64 << ((n + 1) as U64)) - 1u64
 					}
 				}
 			} else {
 				i += 1
-				var prevHit = prev & 1u64 != 0u64
+				var prevHit = (prev & 1u64) != 0u64
 				if prevHit {
 					curr = 1u64
 				}
 				var j: I64 = 1
 				for j <= n {
-					let bit = 1u64 << j as U64
-					let inPrev = prev & bit != 0u64
+					let bit = 1u64 << (j as U64)
+					let inPrev = (prev & bit) != 0u64
 					if tBytes[j - 1] == b'/' {
 						prevHit = inPrev
 					} else {
@@ -209,15 +217,17 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 		} else if b == b'?' {
 			var j: I64 = 1
 			for j <= n {
-				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] != b'/' {
-					curr = curr | 1u64 << j as U64
+				if (prev & (1u64 << ((j - 1) as U64))) != 0u64 && tBytes[j - 1] != b'/' {
+					curr = curr | (1u64 << (j as U64))
 				}
 				j += 1
 			}
 			i += 1
 		} else if b == b'[' {
 			let start = i + 1
-			if start >= pLen { return .Some(false) }
+			if start >= pLen {
+				return .Some(false)
+			}
 			var neg = false
 			var k = start
 			if pBytes[k] == b'!' || pBytes[k] == b'^' {
@@ -240,22 +250,27 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 				}
 				first = false
 			}
-			if !closed || k == classStart { return .Some(false) }
+			if !closed || k == classStart {
+				return .Some(false)
+			}
 			var j: I64 = 1
 			for j <= n {
-				if prev & 1u64 << (j - 1) as U64 != 0u64 && GlobMatchClass(pBytes, classStart, k, neg, tBytes[j - 1]) {
-					curr = curr | 1u64 << j as U64
+				if (prev & (1u64 << ((j - 1) as U64))) != 0u64 &&
+						GlobMatchClass(pBytes, classStart, k, neg, tBytes[j - 1]) {
+					curr = curr | (1u64 << (j as U64))
 				}
 				j += 1
 			}
 			i = k + 1
 		} else if b == b'\\' {
-			if i + 1 >= pLen { return .Some(false) }
+			if i + 1 >= pLen {
+				return .Some(false)
+			}
 			let lit = pBytes[i + 1]
 			var j: I64 = 1
 			for j <= n {
-				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] == lit {
-					curr = curr | 1u64 << j as U64
+				if (prev & (1u64 << ((j - 1) as U64))) != 0u64 && tBytes[j - 1] == lit {
+					curr = curr | (1u64 << (j as U64))
 				}
 				j += 1
 			}
@@ -263,17 +278,19 @@ fun GlobMatchBitmask64(pBytes: Slice[U8], tBytes: Slice[U8]) -> ?Bool {
 		} else {
 			var j: I64 = 1
 			for j <= n {
-				if prev & 1u64 << (j - 1) as U64 != 0u64 && tBytes[j - 1] == b {
-					curr = curr | 1u64 << j as U64
+				if (prev & (1u64 << ((j - 1) as U64))) != 0u64 && tBytes[j - 1] == b {
+					curr = curr | (1u64 << (j as U64))
 				}
 				j += 1
 			}
 			i += 1
 		}
-		if curr == 0u64 { return .Some(false) }
+		if curr == 0u64 {
+			return .Some(false)
+		}
 		prev = curr
 	}
-	.Some(prev & 1u64 << n as U64 != 0u64)
+	.Some((prev & (1u64 << (n as U64))) != 0u64)
 }
 
 /// Matches `text` against glob `pattern` using non-recursive dynamic programming.
@@ -358,7 +375,7 @@ pub fun GlobMatch(pattern: String, text: String) -> Bool {
 				j = 1
 				for j <= n {
 					let isSlash = tBytes[j - 1] == b'/'
-					curr.Set(j, prev[j] || isSlash && anyPrev)
+					curr.Set(j, prev[j] || (isSlash && anyPrev))
 					if prev[j] {
 						anyPrev = true
 					}

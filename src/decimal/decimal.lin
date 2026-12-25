@@ -59,10 +59,22 @@ pub fun FormatMoney(value: Decimal, currency: String, scale: I64) -> String ! er
 		.Err(e) => return .Err(MapDecimalError("decimal.format_money", e))
 	}
 	let neg = formatted.StartsWith("-")
-	let unsigned = if neg { formatted.Slice(1, formatted.Len()) } else { formatted }
+	let unsigned = if neg {
+		formatted.Slice(1, formatted.Len())
+	} else {
+		formatted
+	}
 	let dotIdx = unsigned.IndexOf(".") ?? -1
-	let intPart = if dotIdx >= 0 { unsigned.Slice(0, dotIdx) } else { unsigned }
-	let fracPart = if dotIdx >= 0 { unsigned.Slice(dotIdx, unsigned.Len()) } else { "" }
+	let intPart = if dotIdx >= 0 {
+		unsigned.Slice(0, dotIdx)
+	} else {
+		unsigned
+	}
+	let fracPart = if dotIdx >= 0 {
+		unsigned.Slice(dotIdx, unsigned.Len())
+	} else {
+		""
+	}
 	let sb = StringBuilder.WithCapacity(currency.Len() + formatted.Len() + intPart.Len() / 3 + 2)
 	if neg {
 		sb.AppendByte(b'-')

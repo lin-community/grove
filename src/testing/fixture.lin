@@ -10,7 +10,9 @@ import std.testing
 fun HasNulByte(s: String) -> Bool {
 	var i: I64 = 0
 	for i < s.Len() {
-		if s.ByteAt(i) == 0u8 { return true }
+		if s.ByteAt(i) == 0u8 {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -44,10 +46,18 @@ fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
 			continue
 		}
 		if seg == ".." {
-			return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "path traversal '..' is not allowed: " + relPath))
+			return .Err(err.GroveError.New(
+				.InvalidInput,
+				"testing.workspace.path",
+				"path traversal '..' is not allowed: " + relPath
+			))
 		}
 		if firstKept && seg.Contains(":") {
-			return .Err(err.GroveError.New(.InvalidInput, "testing.workspace.path", "drive-qualified or colon path is not allowed: " + relPath))
+			return .Err(err.GroveError.New(
+				.InvalidInput,
+				"testing.workspace.path",
+				"drive-qualified or colon path is not allowed: " + relPath
+			))
 		}
 		firstKept = false
 		safe.Push(seg)
@@ -61,7 +71,9 @@ fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
 
 fun EnsureParent(fullPath: String, op: String) -> Unit ! err.GroveError {
 	let parent = path.Path.New(fullPath).Dir().ToString()
-	if parent.Len() == 0 || parent == "." || parent == "/" { return .Ok(.()) }
+	if parent.Len() == 0 || parent == "." || parent == "/" {
+		return .Ok(.())
+	}
 	match fs.EnsureDir(parent) {
 		.Ok(_) => .Ok(.())
 		.Err(e) => {
@@ -256,7 +268,8 @@ pub fun AssertSnapshot(t: ^testing.Test, snapshotPath: String, actual: String, u
 	let expected = match ReadSnapshotFile(snapshotPath) {
 		.Ok(text) => text
 		.Err(e) => {
-			t.Fail("AssertSnapshot: failed to read snapshot '" + snapshotPath + "': " + e.ToString() + " (set update=true to create it)")
+			t.Fail("AssertSnapshot: failed to read snapshot '" + snapshotPath + "': " + e.ToString() +
+				" (set update=true to create it)")
 			return
 		}
 	}

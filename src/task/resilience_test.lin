@@ -183,11 +183,13 @@ fun TestCircuitBreakerHalfOpenPanicResets(t: ^testing.Test) {
 	// Wait until HalfOpen and trigger a panic inside the probe callback.
 	time.SleepMillis(45)
 	t.Equal(cb.State(), BreakerState.HalfOpen, "entered HalfOpen")
-	let panicked = match recover { cb.Call(() => {
-		panic "half-open probe boom"
-		let r: I64 ! err.GroveError = .Ok(1)
-		r
-	}) } {
+	let panicked = match recover {
+		cb.Call(() => {
+			panic "half-open probe boom"
+			let r: I64 ! err.GroveError = .Ok(1)
+			r
+		})
+	} {
 		.Ok(_) => false
 		.Err(_) => true
 	}

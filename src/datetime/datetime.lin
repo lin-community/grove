@@ -71,8 +71,12 @@ pub struct DateTime {
 
 /// Clamps an offset to the supported `-86400..+86400` range.
 fun ClampOffsetSecs(secs: I64) -> I32 {
-	if secs > 86400 { return 86400 as I32 }
-	if secs < -86400 { return -86400 as I32 }
+	if secs > 86400 {
+		return 86400 as I32
+	}
+	if secs < -86400 {
+		return -86400 as I32
+	}
 	secs as I32
 }
 
@@ -88,7 +92,16 @@ fun LocalSecondOfDay(dt: DateTime) -> I64 {
 }
 
 /// Builds a `DateTime` from local wall-clock fields and a fixed offset in seconds.
-fun MakeFromLocal(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64, nanos: I32, offsetSec: I32) -> DateTime {
+fun MakeFromLocal(
+	year: I64,
+	month: I64,
+	day: I64,
+	hour: I64,
+	minute: I64,
+	second: I64,
+	nanos: I32,
+	offsetSec: I32
+) -> DateTime {
 	let localSec = DaysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
 	DateTime{
 		unixSec: localSec - offsetSec as I64
@@ -98,13 +111,13 @@ fun MakeFromLocal(year: I64, month: I64, day: I64, hour: I64, minute: I64, secon
 }
 
 /// Reads the host wall clock in Unix nanoseconds on targets with an OS/WASI clock.
-@When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)
+@When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
 fun SystemClockUnixNanos() -> I64 {
 	time.SystemTime.Now().UnixNanos()
 }
 
 /// Fallback wall-clock reading on targets without an OS clock (returns the Unix epoch).
-@When(!(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
+@When(!(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi)))
 fun SystemClockUnixNanos() -> I64 {
 	0
 }
@@ -151,7 +164,15 @@ def DateTime {
 	}
 
 	/// Creates a `DateTime` from validated calendar/time fields and an explicit offset.
-	pub fun FromParts(year: I64, month: I64, day: I64, hour: I64, minute: I64, second: I64, offset: Offset) -> DateTime ! err.GroveError {
+	pub fun FromParts(
+		year: I64,
+		month: I64,
+		day: I64,
+		hour: I64,
+		minute: I64,
+		second: I64,
+		offset: Offset
+	) -> DateTime ! err.GroveError {
 		if !IsValidDate(year, month, day) {
 			return .Err(DateTimeInvalidError("datetime.from_parts", "invalid calendar date " + DateText(year, month, day)))
 		}
@@ -330,13 +351,17 @@ def DateTime {
 
 	/// Returns `true` when this instant is strictly before `other`.
 	pub fun IsBefore(self, other: DateTime) -> Bool {
-		if self.unixSec != other.unixSec { return self.unixSec < other.unixSec }
+		if self.unixSec != other.unixSec {
+			return self.unixSec < other.unixSec
+		}
 		self.nanos < other.nanos
 	}
 
 	/// Returns `true` when this instant is strictly after `other`.
 	pub fun IsAfter(self, other: DateTime) -> Bool {
-		if self.unixSec != other.unixSec { return self.unixSec > other.unixSec }
+		if self.unixSec != other.unixSec {
+			return self.unixSec > other.unixSec
+		}
 		self.nanos > other.nanos
 	}
 
@@ -359,13 +384,27 @@ def DateTime {
 	pub fun Humanize(self, reference: DateTime) -> String {
 		let diff = self.unixSec - reference.unixSec
 		let past = diff < 0
-		let absSec = if diff < 0 { reference.unixSec - self.unixSec } else { diff }
-		if absSec < 60 { return "just now" }
-		if absSec < 3600 { return HumanizePhrase(absSec / 60, "minute", past) }
-		if absSec < 86400 { return HumanizePhrase(absSec / 3600, "hour", past) }
+		let absSec = if diff < 0 {
+			reference.unixSec - self.unixSec
+		} else {
+			diff
+		}
+		if absSec < 60 {
+			return "just now"
+		}
+		if absSec < 3600 {
+			return HumanizePhrase(absSec / 60, "minute", past)
+		}
+		if absSec < 86400 {
+			return HumanizePhrase(absSec / 3600, "hour", past)
+		}
 		let absDays = absSec / 86400
-		if absDays < 30 { return HumanizePhrase(absDays, "day", past) }
-		if absDays < 365 { return HumanizePhrase(absDays / 30, "month", past) }
+		if absDays < 30 {
+			return HumanizePhrase(absDays, "day", past)
+		}
+		if absDays < 365 {
+			return HumanizePhrase(absDays / 30, "month", past)
+		}
 		HumanizePhrase(absDays / 365, "year", past)
 	}
 }
@@ -378,10 +417,18 @@ def DateTime: Eq, Ord {
 
 	/// Compares two timestamps by UTC instant.
 	pub fun Cmp(self, other: DateTime) -> Ordering {
-		if self.unixSec < other.unixSec { return .Less }
-		if self.unixSec > other.unixSec { return .Greater }
-		if self.nanos < other.nanos { return .Less }
-		if self.nanos > other.nanos { return .Greater }
+		if self.unixSec < other.unixSec {
+			return .Less
+		}
+		if self.unixSec > other.unixSec {
+			return .Greater
+		}
+		if self.nanos < other.nanos {
+			return .Less
+		}
+		if self.nanos > other.nanos {
+			return .Greater
+		}
 		.Equal
 	}
 }

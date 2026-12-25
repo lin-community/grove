@@ -20,10 +20,16 @@ fun TestCliTreeAndShellCompletions(t: ^testing.Test) {
 
 	let root = TreeNode{
 		label: "grove"
-		children: [TreeNode{
-			label: "src"
-			children: [TreeNode{ label: "fs"; children: [] }, TreeNode{ label: "id"; children: [] }]
-		}, TreeNode{ label: "lin.toml"; children: [] }]
+		children: [
+			TreeNode{
+				label: "src"
+				children: [
+					TreeNode{ label: "fs"; children: [] },
+					TreeNode{ label: "id"; children: [] }
+				]
+			},
+			TreeNode{ label: "lin.toml"; children: [] }
+		]
 	}
 	let rendered = RenderTree(root)
 	t.Assert(rendered.Contains("grove\n"))

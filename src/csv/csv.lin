@@ -46,16 +46,14 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 		i = 3
 	}
 	let rowsCap = if n / 32 < opts.maxRows {
-		if n / 32 > 16 {
-			n / 32
-		} else {
-			16
-		}
+		if n / 32 > 16 { n / 32 } else { 16 }
 	} else {
 		16
 	}
 	let rows = List[List[String]].WithCapacity(rowsCap)
-	if i >= n { return .Ok(rows) }
+	if i >= n {
+		return .Ok(rows)
+	}
 
 	let delim = opts.delimiter
 	var expectedCols: I64 = 4
@@ -159,7 +157,9 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 			let start = i
 			for i < n {
 				let ub = bs[i]
-				if ub == delim || ub == b'\r' || ub == b'\n' { break }
+				if ub == delim || ub == b'\r' || ub == b'\n' {
+					break
+				}
 				if ub == b'"' {
 					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
 				}
@@ -224,7 +224,11 @@ pub fun ParseEach(input: String, onRow: (Slice[String]) -> Unit ! err.GroveError
 /// quoted newlines/delimiters/`""` escapes, and enforces `maxRows`/`maxCols`/`maxFieldBytes`.
 /// Stops immediately and propagates the first error returned by `onRow`.
 /// The `Slice[String]` passed to `onRow` is only valid during the callback invocation.
-pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: (Slice[String]) -> Unit ! err.GroveError) -> Unit ! err.GroveError {
+pub fun ParseEachWith(
+	input: String,
+	opts: CsvOptions,
+	onRow: (Slice[String]) -> Unit ! err.GroveError
+) -> Unit ! err.GroveError {
 	try CsvValidateOptions(opts)
 	let bs = input.Bytes()
 	let n = bs.Len()
@@ -232,7 +236,9 @@ pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: (Slice[String]) ->
 	if n >= 3 && bs[0] == 0xEFu8 && bs[1] == 0xBBu8 && bs[2] == 0xBFu8 {
 		i = 3
 	}
-	if i >= n { return .Ok(.()) }
+	if i >= n {
+		return .Ok(.())
+	}
 
 	let delim = opts.delimiter
 	var rowCount: I64 = 0
@@ -336,7 +342,9 @@ pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: (Slice[String]) ->
 			let start = i
 			for i < n {
 				let ub = bs[i]
-				if ub == delim || ub == b'\r' || ub == b'\n' { break }
+				if ub == delim || ub == b'\r' || ub == b'\n' {
+					break
+				}
 				if ub == b'"' {
 					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
 				}
@@ -394,7 +402,9 @@ pub fun ParseEachWith(input: String, opts: CsvOptions, onRow: (Slice[String]) ->
 pub fun ParseRecords(input: String, opts: CsvOptions) -> List[Map[String, String]] ! err.GroveError {
 	let rows = try ParseWith(input, opts)
 	let out: List[Map[String, String]] = []
-	if rows.Len() <= 1 { return .Ok(out) }
+	if rows.Len() <= 1 {
+		return .Ok(out)
+	}
 	let headers = rows[0]
 	var r: I64 = 1
 	for r < rows.Len() {
@@ -416,7 +426,9 @@ fun CsvNeedsQuote(bs: Slice[U8], delim: U8) -> Bool {
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		if b == delim || b == b'"' || b == b'\r' || b == b'\n' { return true }
+		if b == delim || b == b'"' || b == b'\r' || b == b'\n' {
+			return true
+		}
 		i += 1
 	}
 	false

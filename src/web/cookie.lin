@@ -42,7 +42,9 @@ fun CookieError(message: String) -> err.GroveError {
 def Context {
 	/// Looks up request cookie `name` in the `Cookie` header, returning `.None` when absent.
 	pub fun Cookie(self, name: String) -> ?String {
-		if name.Len() == 0 { return .None }
+		if name.Len() == 0 {
+			return .None
+		}
 		let header = match HeaderGetCIOpt(self.headers, "Cookie") {
 			.Some(v) => v
 			.None => return .None
@@ -88,7 +90,9 @@ def Context {
 		}
 		match opt.sameSite {
 			.None => {
-				if !opt.secure { return .Err(CookieError("SameSite=None requires Secure")) }
+				if !opt.secure {
+					return .Err(CookieError("SameSite=None requires Secure"))
+				}
 			}
 			_ => {}
 		}

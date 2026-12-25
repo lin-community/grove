@@ -58,34 +58,42 @@ pub fun HashPassword(password: String, iterations: I64) -> String ! err.GroveErr
 
 fun CryptoParseStrictPosI64(s: String) -> ?I64 {
 	let bs = s.Bytes()
-	if bs.Len() == 0 || bs.Len() > 12 { return .None }
+	if bs.Len() == 0 || bs.Len() > 12 {
+		return .None
+	}
 	var acc: I64 = 0
 	var i: I64 = 0
 	for i < bs.Len() {
 		let b = bs[i]
-		if b < b'0' || b > b'9' { return .None }
+		if b < b'0' || b > b'9' {
+			return .None
+		}
 		let d = (b - b'0') as I64
-		if acc > (9223372036854775807 - d) / 10 { return .None }
+		if acc > (9223372036854775807 - d) / 10 {
+			return .None
+		}
 		acc = acc * 10 + d
 		i += 1
 	}
-	if acc <= 0 {
-		.None
-	} else {
-		.Some(acc)
-	}
+	if acc <= 0 { .None } else { .Some(acc) }
 }
 
 /// Verifies `password` against an encoded hash from `HashPassword` in constant time.
 pub fun VerifyPassword(password: String, encoded: String) -> Bool {
 	let parts = encoded.Split("$")
-	if parts.Len() != 5 { return false }
-	if parts[0].Len() != 0 || parts[1] != "pbkdf2-sha256" { return false }
+	if parts.Len() != 5 {
+		return false
+	}
+	if parts[0].Len() != 0 || parts[1] != "pbkdf2-sha256" {
+		return false
+	}
 	let iterations = match CryptoParseStrictPosI64(parts[2]) {
 		.Some(v) => v
 		.None => return false
 	}
-	if iterations < PBKDF2_MIN_ITERATIONS { return false }
+	if iterations < PBKDF2_MIN_ITERATIONS {
+		return false
+	}
 	let salt = match encoding.Base64UrlDecode(parts[3]) {
 		.Ok(bs) => bs
 		.Err(_) => return false
@@ -106,8 +114,8 @@ pub fun VerifyPassword(password: String, encoded: String) -> Bool {
 
 // --- Lightweight algorithm-locked JWT (HS256 & EdDSA) ---
 
-const JWT_HEADER_HS256: String = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}"
-const JWT_HEADER_EDDSA: String = "{\"alg\":\"EdDSA\",\"typ\":\"JWT\"}"
+const JWT_HEADER_HS256: String = #"{"alg":"HS256","typ":"JWT"}"#
+const JWT_HEADER_EDDSA: String = #"{"alg":"EdDSA","typ":"JWT"}"#
 
 fun JwtDecodePart(part: String, op: String) -> List[U8] ! err.GroveError {
 	if part.Len() == 0 || part.Contains("=") {
@@ -128,7 +136,9 @@ fun JwtCheckClaims(payloadJson: String, nowUnixSec: I64, op: String) -> Unit ! e
 		.Obj(m) => {
 			match m.Get("exp") {
 				.Some(.Int(exp)) => {
-					if nowUnixSec >= exp { return .Err(InvalidInput(op, "JWT token expired")) }
+					if nowUnixSec >= exp {
+						return .Err(InvalidInput(op, "JWT token expired"))
+					}
 				}
 				.Some(.Float(expF)) => {
 					if nowUnixSec as F64 >= expF {
@@ -140,7 +150,9 @@ fun JwtCheckClaims(payloadJson: String, nowUnixSec: I64, op: String) -> Unit ! e
 			}
 			match m.Get("nbf") {
 				.Some(.Int(nbf)) => {
-					if nowUnixSec < nbf { return .Err(InvalidInput(op, "JWT token not yet valid")) }
+					if nowUnixSec < nbf {
+						return .Err(InvalidInput(op, "JWT token not yet valid"))
+					}
 				}
 				.Some(.Float(nbfF)) => {
 					if nowUnixSec as F64 < nbfF {

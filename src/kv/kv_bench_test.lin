@@ -1,0 +1,103 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+
+import std.fs
+import std.os
+import std.testing
+import std.time
+
+fun KvBenchPayload(n: I64, seed: I64) -> List[U8] {
+	let out = List[U8].WithCapacity(n)
+	var i: I64 = 0
+	for i < n {
+		out.Push((i * 31 + seed & 0xFF) as U8)
+		i += 1
+	}
+	out
+}
+
+fun KvBenchKeys(count: I64) -> List[String] {
+	let keys = List[String].WithCapacity(count)
+	var i: I64 = 0
+	for i < count {
+		keys.Push("bench_key_" + i.ToString())
+		i += 1
+	}
+	keys
+}
+
+@Bench
+fun BenchKvPut256B(b: ^testing.Bench) {
+	let dir = os.TempDir() + "/grove-kv-bench-put-" + time.NowNanos().ToString()
+	match fs.EnsureDir(dir) {
+		.Ok(_) => {}
+		.Err(_) => panic "kv bench: EnsureDir failed"
+	}
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+	let store = match Store.Open(dir + "/put.kv") {
+		.Ok(s) => s
+		.Err(_) => panic "kv bench: Store.Open failed"
+	}
+	defer {
+		store.Close()
+	}
+	let keys = KvBenchKeys(64)
+	let value = KvBenchPayload(256, 7)
+	let valueSlice = value.AsSlice()
+	let idx = box 0
+	b.SetBytes(256)
+	b.Iter(() => {
+		let k = keys[*idx & 63]
+		*idx += 1
+		match store.Put(k, valueSlice) {
+			.Ok(_) => b.Keep(valueSlice.Len())
+			.Err(_) => panic "kv bench: Put failed"
+		}
+	})
+}
+
+@Bench
+fun BenchKvGet256B(b: ^testing.Bench) {
+	let dir = os.TempDir() + "/grove-kv-bench-get-" + time.NowNanos().ToString()
+	match fs.EnsureDir(dir) {
+		.Ok(_) => {}
+		.Err(_) => panic "kv bench: EnsureDir failed"
+	}
+	defer {
+		match fs.RemoveAll(dir) {
+			.Ok(_) => {}
+			.Err(_) => {}
+		}
+	}
+	let store = match Store.Open(dir + "/get.kv") {
+		.Ok(s) => s
+		.Err(_) => panic "kv bench: Store.Open failed"
+	}
+	defer {
+		store.Close()
+	}
+	let keys = KvBenchKeys(64)
+	var i: I64 = 0
+	for i < keys.Len() {
+		let val = KvBenchPayload(256, i)
+		match store.Put(keys[i], val.AsSlice()) {
+			.Ok(_) => {}
+			.Err(_) => panic "kv bench: seed Put failed"
+		}
+		i += 1
+	}
+	let idx = box 0
+	b.SetBytes(256)
+	b.Iter(() => {
+		let k = keys[*idx & 63]
+		*idx += 1
+		match store.Get(k) {
+			.Ok(.Some(v)) => b.Keep(v.Len())
+			_ => panic "kv bench: Get failed"
+		}
+	})
+}

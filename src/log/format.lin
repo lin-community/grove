@@ -58,11 +58,7 @@ fun Append4Digits(sb: StringBuilder, value: I64) {
 fun LoggerFloorDiv(a: I64, b: I64) -> I64 {
 	let q = a / b
 	let r = a % b
-	if r != 0 && a < 0 != b < 0 {
-		q - 1
-	} else {
-		q
-	}
+	if r != 0 && a < 0 != b < 0 { q - 1 } else { q }
 }
 
 struct LoggerCivilDate {
@@ -88,7 +84,9 @@ fun LoggerCivilFromDays(days: I64) -> LoggerCivilDate {
 /// Computes the current timestamp with the options' UTC/offset display setting applied.
 fun CurrentLoggerDateTime(opts: LogOptions) -> datetime.DateTime {
 	let now = datetime.DateTime.NowUtc()
-	if opts.utc { return now }
+	if opts.utc {
+		return now
+	}
 	let off = datetime.Offset{ seconds: opts.offsetSec }
 	now.WithOffset(off)
 }
@@ -133,11 +131,11 @@ fun LevelBadge(level: Level) -> String {
 @Inline
 fun AppendJsonLevel(sb: StringBuilder, level: Level) {
 	match level {
-		.Trace => sb.Append("\"TRACE\"")
-		.Debug => sb.Append("\"DEBUG\"")
-		.Info => sb.Append("\"INFO\"")
-		.Warn => sb.Append("\"WARN\"")
-		.Error => sb.Append("\"ERROR\"")
+		.Trace => sb.Append(#""TRACE""#)
+		.Debug => sb.Append(#""DEBUG""#)
+		.Info => sb.Append(#""INFO""#)
+		.Warn => sb.Append(#""WARN""#)
+		.Error => sb.Append(#""ERROR""#)
 	}
 }
 
@@ -173,7 +171,7 @@ fun AppendPrettyEscaped(sb: StringBuilder, s: String) {
 	for i < n {
 		let b = s.ByteAt(i)
 		if b == b'\\' {
-			sb.Append("\\\\")
+			sb.Append(#"\\"#)
 		} else if b == b'\n' {
 			sb.Append("\\n")
 		} else if b == b'\r' {
@@ -199,7 +197,9 @@ fun AppendJsonEscaped(sb: StringBuilder, s: String) {
 	let n = s.Len()
 	for first < n {
 		let b = s.ByteAt(first)
-		if b == b'"' || b == b'\\' || b < 0x20u8 || b == 0x7fu8 { break }
+		if b == b'"' || b == b'\\' || b < 0x20u8 || b == 0x7fu8 {
+			break
+		}
 		first += 1
 	}
 	if first == n {
@@ -213,9 +213,9 @@ fun AppendJsonEscaped(sb: StringBuilder, s: String) {
 	for i < n {
 		let b = s.ByteAt(i)
 		if b == b'"' {
-			sb.Append("\\\"")
+			sb.Append(#"\""#)
 		} else if b == b'\\' {
-			sb.Append("\\\\")
+			sb.Append(#"\\"#)
 		} else if b == b'\n' {
 			sb.Append("\\n")
 		} else if b == b'\r' {
@@ -249,11 +249,15 @@ fun AppendJsonString(sb: StringBuilder, s: String) {
 /// Returns `true` when a Pretty field key must be quoted to stay unambiguous and single-line.
 @Inline
 fun PrettyKeyNeedsQuotes(key: String) -> Bool {
-	if key.Len() == 0 { return true }
+	if key.Len() == 0 {
+		return true
+	}
 	var i: I64 = 0
 	for i < key.Len() {
 		let b = key.ByteAt(i)
-		if b <= 0x20u8 || b == 0x7fu8 || b == b'=' || b == b'"' { return true }
+		if b <= 0x20u8 || b == 0x7fu8 || b == b'=' || b == b'"' {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -274,18 +278,28 @@ fun AppendPrettyField(sb: StringBuilder, key: String, value: String) {
 @Inline
 fun IsReservedLogKey(key: String) -> Bool {
 	let n = key.Len()
-	if n < 3 || n > 5 { return false }
+	if n < 3 || n > 5 {
+		return false
+	}
 	let b0 = key.ByteAt(0)
-	if b0 == b't' { return key == "time" }
-	if b0 == b'l' { return key == "level" }
-	if b0 == b'm' { return key == "msg" }
+	if b0 == b't' {
+		return key == "time"
+	}
+	if b0 == b'l' {
+		return key == "level"
+	}
+	if b0 == b'm' {
+		return key == "msg"
+	}
 	false
 }
 
 /// Compares two raw keys after applying reserved-key normalization without allocating.
 @Inline
 fun KeysSameNormalized(a: String, b: String) -> Bool {
-	if a == b { return true }
+	if a == b {
+		return true
+	}
 	let la = a.Len()
 	let lb = b.Len()
 	if la >= 3 && la <= 5 && IsReservedLogKey(a) && lb == la + 6 {
@@ -311,7 +325,9 @@ fun LoggerHasEarlierSameKey(base: List[Field], extra: Slice[Field], idx: I64, ra
 	var h: I64 = 0
 	for h < idx {
 		let prev = LoggerFieldAt(base, extra, h)
-		if KeysSameNormalized(prev.key, rawKey) { return true }
+		if KeysSameNormalized(prev.key, rawKey) {
+			return true
+		}
 		h += 1
 	}
 	false
@@ -339,7 +355,9 @@ fun SliceFieldsHaveCollision(extra: Slice[Field]) -> Bool {
 		let k = extra[i].key
 		var h: I64 = 0
 		for h < i {
-			if extra[h].key == k { return true }
+			if extra[h].key == k {
+				return true
+			}
 			h += 1
 		}
 		i += 1
@@ -352,7 +370,9 @@ fun SliceFieldsHaveCollision(extra: Slice[Field]) -> Bool {
 			let prefixed = "field." + k
 			var j: I64 = 0
 			for j < total {
-				if j != i && extra[j].key == prefixed { return true }
+				if j != i && extra[j].key == prefixed {
+					return true
+				}
 				j += 1
 			}
 		}
@@ -384,7 +404,13 @@ fun AppendPrettyFieldsDedup(sb: StringBuilder, colorEnabled: Bool, base: List[Fi
 }
 
 /// Fast path for a logger with no derived context fields.
-fun FormatPrettyDirect(dt: datetime.DateTime, colorEnabled: Bool, level: Level, msg: String, extra: Slice[Field]) -> String {
+fun FormatPrettyDirect(
+	dt: datetime.DateTime,
+	colorEnabled: Bool,
+	level: Level,
+	msg: String,
+	extra: Slice[Field]
+) -> String {
 	let sb = StringBuilder.WithCapacity(192)
 	if colorEnabled {
 		sb.Append(ANSI_TIME)
@@ -427,7 +453,14 @@ fun FormatPrettyDirect(dt: datetime.DateTime, colorEnabled: Bool, level: Level, 
 }
 
 /// Renders one Pretty record (including trailing newline) before byte-cap truncation.
-fun FormatPrettyRecord(dt: datetime.DateTime, colorEnabled: Bool, level: Level, msg: String, base: List[Field], extra: Slice[Field]) -> String {
+fun FormatPrettyRecord(
+	dt: datetime.DateTime,
+	colorEnabled: Bool,
+	level: Level,
+	msg: String,
+	base: List[Field],
+	extra: Slice[Field]
+) -> String {
 	if base.Len() == 0 {
 		return FormatPrettyDirect(dt, colorEnabled, level, msg, extra)
 	}

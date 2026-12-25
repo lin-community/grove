@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  LIN_VERSION: "0.21.0"
+  LIN_VERSION: "0.21.3"
 
 jobs:
   check:
@@ -23,14 +23,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Lin 0.21.0 (Unix)
+      - name: Install Lin 0.21.3 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
           echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
 
-      - name: Install Lin 0.21.0 (Windows)
+      - name: Install Lin 0.21.3 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -58,37 +58,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Retry only sporadic Lin 0.21.0 compiler/runtime crashes tracked in
-          # linlang-dev/lin#85 (SIGSEGV 139 / bogus "out of memory"). Never mask
-          # real type errors, test failures, or race detector findings.
-          run_lin() {
-            local tmp="$1"
-            shift
-            local attempt rc
-            for attempt in 1 2 3; do
-              set +e
-              "$@" >"$tmp" 2>&1
-              rc=$?
-              set -e
-              cat "$tmp"
-              if [ "$rc" -eq 0 ]; then
-                return 0
-              fi
-              if [ "$attempt" -lt 3 ] && { [ "$rc" -eq 139 ] || grep -qE "Segmentation fault|lin runtime: out of memory" "$tmp"; }; then
-                echo "::warning::Retrying after sporadic lin#85 crash (attempt $attempt, rc=$rc): $*"
-                continue
-              fi
-              return "$rc"
-            done
-          }
           for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
             echo "==> src/$m"
+            lin check --deny-warnings "src/$m"
             tmp=$(mktemp)
-            run_lin "$tmp" lin check --deny-warnings "src/$m"
             if command -v timeout >/dev/null 2>&1; then
-              run_lin "$tmp" timeout 120 lin test --no-cache -v "src/$m"
+              if ! timeout 120 lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+                rm -f "$tmp"
+                exit 1
+              fi
             else
-              run_lin "$tmp" lin test --no-cache -v "src/$m"
+              if ! lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+                rm -f "$tmp"
+                exit 1
+              fi
             fi
             passed=$(sed -n 's/^\([0-9][0-9]*\) passed.*/\1/p' "$tmp" | tail -n 1)
             rm -f "$tmp"
@@ -111,29 +94,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          run_lin() {
-            local tmp="$1"
-            shift
-            local attempt rc
-            for attempt in 1 2 3; do
-              set +e
-              "$@" >"$tmp" 2>&1
-              rc=$?
-              set -e
-              cat "$tmp"
-              if [ "$rc" -eq 0 ]; then
-                return 0
-              fi
-              if [ "$attempt" -lt 3 ] && { [ "$rc" -eq 139 ] || grep -qE "Segmentation fault|lin runtime: out of memory" "$tmp"; }; then
-                echo "::warning::Retrying after sporadic lin#85 crash (attempt $attempt, rc=$rc): $*"
-                continue
-              fi
-              return "$rc"
-            done
-          }
           for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do
             echo "==> race src/$m"
-            tmp=$(mktemp)
-            run_lin "$tmp" lin test --no-cache --race -v "src/$m"
-            rm -f "$tmp"
+            lin test --no-cache --race -v "src/$m"
           done

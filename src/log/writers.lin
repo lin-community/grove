@@ -50,7 +50,9 @@ fun WriteAllToDynWriter(writer: dyn io.Writer, data: Slice[U8]) -> Unit ! io.IoE
 				pos += n
 			}
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(e)
 			}
 		}
@@ -150,7 +152,9 @@ pub struct RotatingFileWriter {
 
 @When(BuildTarget.HAS_FS)
 fun RotatingRemoveIfExists(path: String) -> Unit ! io.IoError {
-	if !fs.Exists(path) { return .Ok(.()) }
+	if !fs.Exists(path) {
+		return .Ok(.())
+	}
 	fs.Remove(path)
 }
 
@@ -191,7 +195,9 @@ fun RotatingWriteLocked(state: ^RotatingState, opts: RotatingOptions, data: Slic
 		return .Err(io.IoError.New(.Other, "log.rotating_writer: writer is closed"))
 	}
 	let total = data.Len()
-	if total == 0 { return .Ok(0) }
+	if total == 0 {
+		return .Ok(0)
+	}
 	let current = (*state).currentBytes
 	if current > 0 && total > opts.maxFileBytes - current {
 		try RotateLocked(state, opts.path, opts.maxBackups)
@@ -214,7 +220,9 @@ fun RotatingWriteLocked(state: ^RotatingState, opts: RotatingOptions, data: Slic
 			}
 			.Err(e) => {
 				(*state).file = file
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(e)
 			}
 		}
@@ -246,7 +254,11 @@ def RotatingFileWriter {
 		match fs.Lstat(opts.path) {
 			.Ok(meta) => {
 				if meta.isSymlink {
-					return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "log path must not be a symbolic link"))
+					return .Err(err.GroveError.New(
+						.InvalidConfig,
+						"log.rotating_writer.new",
+						"log path must not be a symbolic link"
+					))
 				}
 				if meta.isDir {
 					return .Err(err.GroveError.New(.InvalidConfig, "log.rotating_writer.new", "log path is a directory"))

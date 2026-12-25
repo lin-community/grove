@@ -57,7 +57,9 @@ fun ExtractSpkiDer(cert: stdcrypto.X509Cert) -> Slice[U8] ! err.GroveError {
 }
 
 fun HexDecodePin(s: String) -> ?List[U8] {
-	if s.Len() != 64 { return .None }
+	if s.Len() != 64 {
+		return .None
+	}
 	let out = List[U8].WithCapacity(32)
 	var i: I64 = 0
 	for i < 64 {
@@ -81,8 +83,10 @@ fun HexDecodePin(s: String) -> ?List[U8] {
 		} else {
 			-1
 		}
-		if hi < 0 || lo < 0 { return .None }
-		out.Push((hi << 4 | lo) as U8)
+		if hi < 0 || lo < 0 {
+			return .None
+		}
+		out.Push(((hi << 4) | lo) as U8)
 		i += 2
 	}
 	.Some(out)
@@ -103,7 +107,11 @@ pub fun VerifyPeerPinning(cert: stdcrypto.X509Cert, pins: List[String]) -> Unit 
 	let actual = try CertSpkiSha256(cert)
 	for rawPin in pins {
 		let pin = rawPin.Trim()
-		let normalized = if pin.StartsWith("sha256//") { pin.Slice(8, pin.Len()) } else { pin }
+		let normalized = if pin.StartsWith("sha256//") {
+			pin.Slice(8, pin.Len())
+		} else {
+			pin
+		}
 		if let .Some(bytes) = HexDecodePin(normalized) {
 			if stdcrypto.ConstantTimeEq(actual.AsSlice(), bytes.AsSlice()) {
 				return .Ok(.())
@@ -129,7 +137,11 @@ pub fun EncodePemBlock(label: String, der: Slice[U8]) -> String {
 	sb.Append("-----BEGIN " + label + "-----\n")
 	var off: I64 = 0
 	for off < b64.Len() {
-		let end = if off + 64 < b64.Len() { off + 64 } else { b64.Len() }
+		let end = if off + 64 < b64.Len() {
+			off + 64
+		} else {
+			b64.Len()
+		}
 		sb.Append(b64.Slice(off, end))
 		sb.AppendByte(b'\n')
 		off = end
@@ -164,7 +176,7 @@ fun DerPushLen(out: List[U8], len: I64) {
 		out.Push(len as U8)
 	} else {
 		out.Push(0x82u8)
-		out.Push((len >> 8 & 0xff) as U8)
+		out.Push(((len >> 8) & 0xff) as U8)
 		out.Push((len & 0xff) as U8)
 	}
 }
@@ -236,7 +248,11 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 	}
 	for h in hosts {
 		if !IsLoopbackHost(h) {
-			return .Err(err.GroveError.New(.Tls, "tls.dev_cert", "GenerateLocalDevCert only permits loopback hosts (localhost, 127.0.0.1, ::1): " + h))
+			return .Err(err.GroveError.New(
+				.Tls,
+				"tls.dev_cert",
+				"GenerateLocalDevCert only permits loopback hosts (localhost, 127.0.0.1, ::1): " + h
+			))
 		}
 	}
 	let seedList = match rand.RandomBytes(32) {
@@ -285,7 +301,10 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 	spkiBody.AppendAll(pkBits)
 	let spki = DerWrap(0x30u8, spkiBody.AsSlice())
 	// Extensions: BasicConstraints(CA:TRUE) + SubjectAlternativeName
-	let bcOidVal: List[U8] = [0x06u8, 0x03u8, 0x55u8, 0x1du8, 0x13u8, 0x01u8, 0x01u8, 0xffu8, 0x04u8, 0x05u8, 0x30u8, 0x03u8, 0x01u8, 0x01u8, 0xffu8]
+	let bcOidVal: List[U8] = [
+		0x06u8, 0x03u8, 0x55u8, 0x1du8, 0x13u8, 0x01u8, 0x01u8, 0xffu8, 0x04u8, 0x05u8, 0x30u8,
+		0x03u8, 0x01u8, 0x01u8, 0xffu8
+	]
 	let bcExt = DerWrap(0x30u8, bcOidVal.AsSlice())
 	let sanList = List[U8].WithCapacity(64)
 	for rawHost in hosts {
@@ -294,7 +313,9 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 			let ip: List[U8] = [127u8, 0u8, 0u8, 1u8]
 			sanList.AppendAll(DerWrap(0x87u8, ip.AsSlice()))
 		} else if h == "::1" {
-			let ip6: List[U8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8]
+			let ip6: List[U8] = [
+				0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8
+			]
 			sanList.AppendAll(DerWrap(0x87u8, ip6.AsSlice()))
 		} else {
 			sanList.AppendAll(DerWrap(0x82u8, h.Bytes()))

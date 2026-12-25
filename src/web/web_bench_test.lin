@@ -139,7 +139,11 @@ fun BenchParseMultipart64KB(b: ^testing.Bench) {
 		payload.AppendByte(b'A' + (i % 26) as U8)
 		i += 1
 	}
-	let raw = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"meta\"\r\n\r\n" + "bench\r\n" + "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"file\"; filename=\"data.bin\"\r\n" + "Content-Type: application/octet-stream\r\n\r\n" + payload.Build() + "\r\n" + "--" + boundary + "--\r\n"
+	let raw = "--" + boundary + "\r\n" + "Content-Disposition: form-data; name=\"meta\"\r\n\r\n" +
+		"bench\r\n" + "--" + boundary + "\r\n" +
+		"Content-Disposition: form-data; name=\"file\"; filename=\"data.bin\"\r\n" +
+		"Content-Type: application/octet-stream\r\n\r\n" + payload.Build() + "\r\n" + "--" +
+		boundary + "--\r\n"
 	let body = raw.Bytes()
 	let ct = "multipart/form-data; boundary=" + boundary
 	let opts = MultipartOptions{}

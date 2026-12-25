@@ -41,11 +41,21 @@ def Level {
 	/// Returns `.Err(.InvalidInput)` for any other input.
 	pub fun Parse(s: String) -> Level ! err.GroveError {
 		let norm = s.Trim().ToAsciiLower()
-		if norm == "trace" { return .Ok(.Trace) }
-		if norm == "debug" { return .Ok(.Debug) }
-		if norm == "info" { return .Ok(.Info) }
-		if norm == "warn" || norm == "warning" { return .Ok(.Warn) }
-		if norm == "error" { return .Ok(.Error) }
+		if norm == "trace" {
+			return .Ok(.Trace)
+		}
+		if norm == "debug" {
+			return .Ok(.Debug)
+		}
+		if norm == "info" {
+			return .Ok(.Info)
+		}
+		if norm == "warn" || norm == "warning" {
+			return .Ok(.Warn)
+		}
+		if norm == "error" {
+			return .Ok(.Error)
+		}
 		.Err(err.GroveError.New(.InvalidInput, "log.level.parse", "unknown log level: " + s))
 	}
 
@@ -106,11 +116,7 @@ pub fun Float(key: String, val: F64) -> Field {
 	let text = if math.IsNaN(val) {
 		"NaN"
 	} else if math.IsInf(val) {
-		if val > 0.0 {
-			"+Inf"
-		} else {
-			"-Inf"
-		}
+		if val > 0.0 { "+Inf" } else { "-Inf" }
 	} else {
 		val.ToString()
 	}
@@ -277,12 +283,18 @@ fun WriteRecordToDynWriter(writer: dyn io.Writer, data: Slice[U8]) {
 		let chunk = data[pos..total]
 		match w.Write(chunk) {
 			.Ok(n) => {
-				if n <= 0 { return }
-				if n > total - pos { return }
+				if n <= 0 {
+					return
+				}
+				if n > total - pos {
+					return
+				}
 				pos += n
 			}
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return
 			}
 		}
@@ -385,13 +397,17 @@ def Logger {
 	/// Returns immediately without formatting or allocating when `level` is disabled.
 	/// Sink write failures are intentionally ignored because this API is non-fallible.
 	pub fun Log(self, level: Level, msg: String, fields: ...Field) {
-		if !self.Enabled(level) { return }
+		if !self.Enabled(level) {
+			return
+		}
 		self.LogSlice(level, msg, fields)
 	}
 
 	/// Logs `msg` with a pre-built `List[Field]` at `level` (dynamic-field companion to `Log`).
 	pub fun LogFields(self, level: Level, msg: String, fields: List[Field]) {
-		if !self.Enabled(level) { return }
+		if !self.Enabled(level) {
+			return
+		}
 		self.LogSlice(level, msg, fields.AsSlice())
 	}
 
@@ -432,7 +448,11 @@ def Logger {
 
 	fun LogSlice(self, level: Level, msg: String, fields: Slice[Field]) {
 		let dt = CurrentLoggerDateTime(self.options)
-		let full = if self.options.format == .Json { FormatJsonRecord(dt, level, msg, self.defaultFields, fields) } else { FormatPrettyRecord(dt, self.colorEnabled, level, msg, self.defaultFields, fields) }
+		let full = if self.options.format == .Json {
+			FormatJsonRecord(dt, level, msg, self.defaultFields, fields)
+		} else {
+			FormatPrettyRecord(dt, self.colorEnabled, level, msg, self.defaultFields, fields)
+		}
 		let capped = CapRecord(full, self.options.maxRecordBytes, self.colorEnabled && self.options.format == .Pretty)
 		let writer = self.writer
 		self.lock.Lock()
@@ -485,9 +505,11 @@ fun TakeDefaultLogger() -> Logger {
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 pub fun SetDefault(logger: Logger) {
 	// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
-	LOG_DEFAULT_LOCK.With((_state) => { unsafe {
-		LOG_DEFAULT = .Some(logger)
-	} })
+	LOG_DEFAULT_LOCK.With((_state) => {
+		unsafe {
+			LOG_DEFAULT = .Some(logger)
+		}
+	})
 }
 
 /// Logs at `TRACE` through the process-wide default logger.

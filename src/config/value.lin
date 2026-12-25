@@ -47,23 +47,31 @@ fun SortedConfigKeys(m: Map[String, ^ConfigValue]) -> List[String] {
 }
 
 fun ParseArrayIndex(seg: String) -> ?I64 {
-	if seg.Len() == 0 { return .None }
+	if seg.Len() == 0 {
+		return .None
+	}
 	var i = 0
 	for i < seg.Len() {
 		let b = seg.ByteAt(i)
-		if b < b'0' || b > b'9' { return .None }
+		if b < b'0' || b > b'9' {
+			return .None
+		}
 		i += 1
 	}
 	I64.Parse(seg)
 }
 
 fun LookupPathSegments(root: ConfigValue, segs: List[String]) -> ?ConfigValue {
-	if segs.Len() > limits.DEFAULT_MAX_DEPTH { return .None }
+	if segs.Len() > limits.DEFAULT_MAX_DEPTH {
+		return .None
+	}
 	var cur = root
 	var i = 0
 	for i < segs.Len() {
 		let seg = segs[i]
-		if seg.Len() == 0 { return .None }
+		if seg.Len() == 0 {
+			return .None
+		}
 		match cur {
 			.Obj(m) => {
 				match m.Get(seg) {
@@ -79,7 +87,9 @@ fun LookupPathSegments(root: ConfigValue, segs: List[String]) -> ?ConfigValue {
 				let maybeIdx = ParseArrayIndex(seg)
 				match maybeIdx {
 					.Some(idx) => {
-						if idx < 0 || idx >= items.Len() { return .None }
+						if idx < 0 || idx >= items.Len() {
+							return .None
+						}
 						cur = *items[idx]
 					}
 					.None => {
@@ -97,11 +107,15 @@ fun LookupPathSegments(root: ConfigValue, segs: List[String]) -> ?ConfigValue {
 }
 
 fun LookupPath(root: ConfigValue, path: String) -> ?ConfigValue {
-	if path.Len() == 0 { return .None }
+	if path.Len() == 0 {
+		return .None
+	}
 	let segs = path.Split(".")
 	var i = 0
 	for i < segs.Len() {
-		if segs[i].Len() == 0 { return .None }
+		if segs[i].Len() == 0 {
+			return .None
+		}
 		i += 1
 	}
 	LookupPathSegments(root, segs)
@@ -153,8 +167,12 @@ fun ScalarToBool(v: ConfigValue, path: String, op: String) -> Bool ! err.GroveEr
 		.Bool(b) => .Ok(b)
 		.Str(s) => {
 			let t = s.Trim().ToAsciiLower()
-			if t == "true" || t == "1" { return .Ok(true) }
-			if t == "false" || t == "0" { return .Ok(false) }
+			if t == "true" || t == "1" {
+				return .Ok(true)
+			}
+			if t == "false" || t == "0" {
+				return .Ok(false)
+			}
 			.Err(InvalidConfigString(path, op, "boolean", s))
 		}
 		_ => .Err(InvalidConfigValue(path, op, "boolean", tn))
@@ -184,7 +202,9 @@ fun ScalarToStrList(v: ConfigValue, path: String, op: String) -> List[String] ! 
 		.Str(s) => {
 			let out: List[String] = []
 			let t = s.Trim()
-			if t.Len() == 0 { return .Ok(out) }
+			if t.Len() == 0 {
+				return .Ok(out)
+			}
 			let parts = t.Split(",")
 			var i = 0
 			for i < parts.Len() {
@@ -202,10 +222,16 @@ fun ScalarToStrList(v: ConfigValue, path: String, op: String) -> List[String] ! 
 
 fun InferEnvValue(raw: String) -> ConfigValue {
 	let t = raw.Trim()
-	if t.Len() == 0 { return .Str(raw) }
+	if t.Len() == 0 {
+		return .Str(raw)
+	}
 	let lower = t.ToAsciiLower()
-	if lower == "true" { return .Bool(true) }
-	if lower == "false" { return .Bool(false) }
+	if lower == "true" {
+		return .Bool(true)
+	}
+	if lower == "false" {
+		return .Bool(false)
+	}
 	if let .Some(n) = I64.Parse(t) {
 		return .Int(n)
 	}
@@ -220,8 +246,12 @@ fun ConvertEnvForExisting(existing: ConfigValue, raw: String) -> ConfigValue {
 	match existing {
 		.Bool(_) => {
 			let lower = t.ToAsciiLower()
-			if lower == "true" || lower == "1" { return .Bool(true) }
-			if lower == "false" || lower == "0" { return .Bool(false) }
+			if lower == "true" || lower == "1" {
+				return .Bool(true)
+			}
+			if lower == "false" || lower == "0" {
+				return .Bool(false)
+			}
 			.Str(raw)
 		}
 		.Int(_) => {
@@ -257,8 +287,12 @@ fun EnvNameForPath(prefix: String, segments: List[String], sep: String) -> Strin
 
 fun SetPathValue(root: ConfigValue, segs: List[String], idx: I64, val: ConfigValue) -> ConfigValue {
 	// Skip writes whose path exceeds the global nesting limit (WithEnvMap/WithEnvKeys cannot return an error).
-	if segs.Len() > limits.DEFAULT_MAX_DEPTH { return root }
-	if idx >= segs.Len() { return val }
+	if segs.Len() > limits.DEFAULT_MAX_DEPTH {
+		return root
+	}
+	if idx >= segs.Len() {
+		return val
+	}
 	let seg = segs[idx]
 	var out: Map[String, ^ConfigValue] = [:]
 	match root {

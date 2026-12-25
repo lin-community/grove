@@ -15,7 +15,7 @@ fun TestCsvParseEncodeRfc4180(t: ^testing.Test) {
 	}
 	t.Equal(rows.Len(), 3)
 	t.Equal(rows[0][0], "name")
-	t.Equal(rows[1][2], "hello, \"world\"")
+	t.Equal(rows[1][2], #"hello, "world""#)
 	t.Equal(rows[2][2], "line1\nline2")
 
 	let encoded = match Encode(rows) {
@@ -33,7 +33,7 @@ fun TestCsvParseEncodeRfc4180(t: ^testing.Test) {
 		}
 	}
 	t.Equal(roundTrip.Len(), 3)
-	t.Equal(roundTrip[1][2], "hello, \"world\"")
+	t.Equal(roundTrip[1][2], #"hello, "world""#)
 	t.Equal(roundTrip[2][2], "line1\nline2")
 
 	// ParseRecords + TSV delimiter.
@@ -58,7 +58,7 @@ fun TestCsvAdversarialAndLimits(t: ^testing.Test) {
 		.Err(e) => t.Equal(e.KindName(), "Parse")
 	}
 	// Dirty char after closing quote.
-	match Parse("\"ok\"dirty,next\n") {
+	match Parse(#""ok"dirty,next\#n"#) {
 		.Ok(_) => t.Fail("dirty char after closing quote must fail")
 		.Err(e) => t.Equal(e.KindName(), "Parse")
 	}
@@ -120,7 +120,7 @@ fun TestCsvParseEachStreamingAndAdversarial(t: ^testing.Test) {
 	}
 	t.Equal(seen.Len(), 4)
 	t.Equal(seen[0], "id|name|note")
-	t.Equal(seen[1], "1|Alice|a, \"b\"")
+	t.Equal(seen[1], #"1|Alice|a, "b""#)
 	t.Equal(seen[2], "2|Bob|x\ny")
 	t.Equal(seen[3], "3|Eve|")
 

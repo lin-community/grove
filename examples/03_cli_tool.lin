@@ -16,7 +16,12 @@ fun Main() -> I64 {
 			.Ok(v) => v
 			.Err(_) => ""
 		}
-		let pairs = [cli.KeyVal{ key: "command"; value: cmd }, cli.KeyVal{ key: "tag"; value: m.StrOr("tag", "general") }, cli.KeyVal{ key: "verbose"; value: m.Bool("verbose").ToString() }, cli.KeyVal{ key: "text"; value: text }]
+		let pairs = [
+			cli.KeyVal{ key: "command"; value: cmd },
+			cli.KeyVal{ key: "tag"; value: m.StrOr("tag", "general") },
+			cli.KeyVal{ key: "verbose"; value: m.Bool("verbose").ToString() },
+			cli.KeyVal{ key: "text"; value: text }
+		]
 		Println(cli.Panel("Summary", cli.KeyValue(pairs)))
 		.Ok(0)
 	})

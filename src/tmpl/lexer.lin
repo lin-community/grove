@@ -36,14 +36,20 @@ fun TmplLimitError(msg: String) -> err.GroveError {
 }
 
 fun TmplIsTagStart(src: String, i: I64) -> Bool {
-	if i + 1 >= src.Len() { return false }
-	if src.ByteAt(i) != b'{' { return false }
+	if i + 1 >= src.Len() {
+		return false
+	}
+	if src.ByteAt(i) != b'{' {
+		return false
+	}
 	let b1 = src.ByteAt(i + 1)
 	b1 == b'{' || b1 == b'%' || b1 == b'#'
 }
 
 fun TmplTrimPrevText(tokens: List[Token]) {
-	if tokens.Len() == 0 { return }
+	if tokens.Len() == 0 {
+		return
+	}
 	let idx = tokens.Len() - 1
 	let prev = tokens[idx]
 	match prev.kind {
@@ -59,7 +65,9 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 	var pos: I64 = 0
 	var pendingRightTrim = false
 	for true {
-		if pos >= src.Len() { break }
+		if pos >= src.Len() {
+			break
+		}
 		if TmplIsTagStart(src, pos) {
 			let b1 = src.ByteAt(pos + 1)
 			var j = pos + 2
@@ -75,14 +83,18 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 				var k = j
 				var found: I64 = -1
 				for true {
-					if k + 1 >= src.Len() { break }
+					if k + 1 >= src.Len() {
+						break
+					}
 					if src.ByteAt(k) == b'#' && src.ByteAt(k + 1) == b'}' {
 						found = k
 						break
 					}
 					k += 1
 				}
-				if found < 0 { return .Err(TmplParseError("unterminated comment tag")) }
+				if found < 0 {
+					return .Err(TmplParseError("unterminated comment tag"))
+				}
 				var trimRight = false
 				if found > j && src.ByteAt(found - 1) == b'-' {
 					trimRight = true
@@ -91,13 +103,19 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 				pendingRightTrim = trimRight
 				continue
 			}
-			let closeByte: U8 = if b1 == b'{' { b'}' } else { b'%' }
+			let closeByte: U8 = if b1 == b'{' {
+				b'}'
+			} else {
+				b'%'
+			}
 			var k = j
 			var quote: U8 = 0
 			var contentEnd: I64 = -1
 			var closedAt: I64 = -1
 			for true {
-				if k >= src.Len() { break }
+				if k >= src.Len() {
+					break
+				}
 				let c = src.ByteAt(k)
 				if quote != 0 {
 					if c == b'\\' {
@@ -120,7 +138,9 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 				}
 			}
 			if closedAt < 0 {
-				if b1 == b'{' { return .Err(TmplParseError("unterminated interpolation tag")) }
+				if b1 == b'{' {
+					return .Err(TmplParseError("unterminated interpolation tag"))
+				}
 				return .Err(TmplParseError("unterminated block tag"))
 			}
 			var trimRight = false
@@ -129,7 +149,11 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 				contentEnd -= 1
 			}
 			let content = src.Slice(j, contentEnd)
-			let kind: TokKind = if b1 == b'{' { .Var } else { .Block }
+			let kind: TokKind = if b1 == b'{' {
+				.Var
+			} else {
+				.Block
+			}
 			tokens.Push(Token{ kind: kind; text: content })
 			pos = closedAt
 			pendingRightTrim = trimRight
@@ -137,7 +161,9 @@ fun LexTemplate(src: String) -> List[Token] ! err.GroveError {
 		}
 		var next = pos
 		for true {
-			if !(next < src.Len() && !TmplIsTagStart(src, next)) { break }
+			if !(next < src.Len() && !TmplIsTagStart(src, next)) {
+				break
+			}
 			next += 1
 		}
 		var chunk = src.Slice(pos, next)
@@ -162,9 +188,13 @@ fun ScanStringLiteral(src: String, start: I64) -> String ! err.GroveError {
 	let sb = StringBuilder.New()
 	var i = start + 1
 	for true {
-		if i >= src.Len() { break }
+		if i >= src.Len() {
+			break
+		}
 		let c = src.ByteAt(i)
-		if c == quote { return .Ok(sb.Build()) }
+		if c == quote {
+			return .Ok(sb.Build())
+		}
 		if c == b'\\' {
 			if i + 1 >= src.Len() {
 				return .Err(TmplParseError("unterminated string literal"))
@@ -197,9 +227,11 @@ fun ScanStringLiteral(src: String, start: I64) -> String ! err.GroveError {
 fun ScanIdentifierEnd(src: String, start: I64) -> I64 {
 	var i = start + 1
 	for true {
-		if i >= src.Len() { break }
+		if i >= src.Len() {
+			break
+		}
 		let c = src.ByteAt(i)
-		if !(c >= b'a' && c <= b'z' || c >= b'A' && c <= b'Z' || c >= b'0' && c <= b'9' || c == b'_') {
+		if !((c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || (c >= b'0' && c <= b'9') || c == b'_') {
 			break
 		}
 		i += 1
@@ -211,7 +243,9 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 	let out: List[ETok] = []
 	var i: I64 = 0
 	for true {
-		if i >= src.Len() { break }
+		if i >= src.Len() {
+			break
+		}
 		let b = src.ByteAt(i)
 		if IsExprSpace(b) {
 			i += 1
@@ -223,7 +257,9 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 			var j = i + 1
 			var closed = false
 			for true {
-				if j >= src.Len() { break }
+				if j >= src.Len() {
+					break
+				}
 				let c = src.ByteAt(j)
 				if c == b'\\' {
 					j += 2
@@ -236,7 +272,9 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 				}
 				j += 1
 			}
-			if !closed { return .Err(TmplParseError("unterminated string literal")) }
+			if !closed {
+				return .Err(TmplParseError("unterminated string literal"))
+			}
 			let s = try ScanStringLiteral(src, start)
 			out.Push(.Str(s))
 			i = j
@@ -253,15 +291,20 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 				false
 			}
 			for true {
-				if !(i < src.Len() && src.ByteAt(i) >= b'0' && src.ByteAt(i) <= b'9') { break }
+				if !(i < src.Len() && src.ByteAt(i) >= b'0' && src.ByteAt(i) <= b'9') {
+					break
+				}
 				i += 1
 			}
 			var isFloat = false
-			if !afterDot && i + 1 < src.Len() && src.ByteAt(i) == b'.' && src.ByteAt(i + 1) >= b'0' && src.ByteAt(i + 1) <= b'9' {
+			if !afterDot && i + 1 < src.Len() && src.ByteAt(i) == b'.' &&
+					src.ByteAt(i + 1) >= b'0' && src.ByteAt(i + 1) <= b'9' {
 				isFloat = true
 				i += 1
 				for true {
-					if !(i < src.Len() && src.ByteAt(i) >= b'0' && src.ByteAt(i) <= b'9') { break }
+					if !(i < src.Len() && src.ByteAt(i) >= b'0' && src.ByteAt(i) <= b'9') {
+						break
+					}
 					i += 1
 				}
 			}
@@ -272,7 +315,9 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 				}
 				var digits: I64 = 0
 				for true {
-					if !(j < src.Len() && src.ByteAt(j) >= b'0' && src.ByteAt(j) <= b'9') { break }
+					if !(j < src.Len() && src.ByteAt(j) >= b'0' && src.ByteAt(j) <= b'9') {
+						break
+					}
 					digits += 1
 					j += 1
 				}
@@ -295,7 +340,7 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 			}
 			continue
 		}
-		if b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b == b'_' {
+		if (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || b == b'_' {
 			let end = ScanIdentifierEnd(src, i)
 			out.Push(.Ident(src.Slice(i, end)))
 			i = end
@@ -303,7 +348,9 @@ fun LexExpr(src: String) -> List[ETok] ! err.GroveError {
 		}
 		if i + 1 < src.Len() {
 			let c2 = src.ByteAt(i + 1)
-			if b == b'=' && c2 == b'=' || b == b'!' && c2 == b'=' || b == b'<' && c2 == b'=' || b == b'>' && c2 == b'=' || b == b'&' && c2 == b'&' || b == b'|' && c2 == b'|' {
+			if (b == b'=' && c2 == b'=') || (b == b'!' && c2 == b'=') ||
+					(b == b'<' && c2 == b'=') || (b == b'>' && c2 == b'=') ||
+					(b == b'&' && c2 == b'&') || (b == b'|' && c2 == b'|') {
 				out.Push(.Op(src.Slice(i, i + 2)))
 				i += 2
 				continue

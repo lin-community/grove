@@ -176,7 +176,9 @@ fun WebAsciiLower(s: String) -> String {
 		}
 		i += 1
 	}
-	if !hasUpper { return s }
+	if !hasUpper {
+		return s
+	}
 	let sb = StringBuilder.WithCapacity(s.Len())
 	i = 0
 	for i < s.Len() {
@@ -202,7 +204,9 @@ fun WebAsciiUpper(s: String) -> String {
 		}
 		i += 1
 	}
-	if !hasLower { return s }
+	if !hasLower {
+		return s
+	}
 	let sb = StringBuilder.WithCapacity(s.Len())
 	i = 0
 	for i < s.Len() {
@@ -218,7 +222,9 @@ fun WebAsciiUpper(s: String) -> String {
 }
 
 fun WebAsciiEqualFold(a: String, b: String) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
 		var ca = a.ByteAt(i)
@@ -229,7 +235,9 @@ fun WebAsciiEqualFold(a: String, b: String) -> Bool {
 		if cb >= b'A' && cb <= b'Z' {
 			cb += 32u8
 		}
-		if ca != cb { return false }
+		if ca != cb {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -254,19 +262,28 @@ fun WebTrimAscii(s: String) -> String {
 			break
 		}
 	}
-	if a == 0 && b == s.Len() { return s }
+	if a == 0 && b == s.Len() {
+		return s
+	}
 	s[a..b]
 }
 
 /// Returns `true` when `name` is a valid RFC 9110 HTTP token (non-empty header name).
 fun WebIsHeaderName(name: String) -> Bool {
 	let n = name.Len()
-	if n == 0 { return false }
+	if n == 0 {
+		return false
+	}
 	var i: I64 = 0
 	for i < n {
 		let b = name.ByteAt(i)
-		let ok = b >= b'a' && b <= b'z' || b >= b'A' && b <= b'Z' || b >= b'0' && b <= b'9' || b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' || b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' || b == b'`' || b == b'|' || b == b'~'
-		if !ok { return false }
+		let ok = (b >= b'a' && b <= b'z') || (b >= b'A' && b <= b'Z') || (b >= b'0' && b <= b'9') ||
+			b == b'!' || b == b'#' || b == b'$' || b == b'%' || b == b'&' || b == b'\'' ||
+			b == b'*' || b == b'+' || b == b'-' || b == b'.' || b == b'^' || b == b'_' ||
+			b == b'`' || b == b'|' || b == b'~'
+		if !ok {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -277,20 +294,28 @@ fun WebIsHeaderValue(value: String) -> Bool {
 	var i: I64 = 0
 	for i < value.Len() {
 		let b = value.ByteAt(i)
-		if b == 0u8 || b == b'\r' || b == b'\n' || b == 0x7fu8 { return false }
-		if b < 0x20u8 && b != b'\t' { return false }
+		if b == 0u8 || b == b'\r' || b == b'\n' || b == 0x7fu8 {
+			return false
+		}
+		if b < 0x20u8 && b != b'\t' {
+			return false
+		}
 		i += 1
 	}
 	true
 }
 
 fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
-	if headers.Len() == 0 { return .None }
+	if headers.Len() == 0 {
+		return .None
+	}
 	if let .Some(v) = headers.Get(name) {
 		return .Some(v)
 	}
 	for k, v in headers {
-		if WebAsciiEqualFold(k, name) { return .Some(v) }
+		if WebAsciiEqualFold(k, name) {
+			return .Some(v)
+		}
 	}
 	.None
 }
@@ -303,40 +328,60 @@ fun HeaderGetCIOpt(headers: ?Map[String, String], name: String) -> ?String {
 }
 
 fun RespHeaderIsContentType(name: String) -> Bool {
-	name == WEB_HEADER_CONTENT_TYPE || name.Len() == 12 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_TYPE)
+	name == WEB_HEADER_CONTENT_TYPE || (name.Len() == 12 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_TYPE))
 }
 
 fun RespHeaderIsAcceptRanges(name: String) -> Bool {
-	name == WEB_HEADER_ACCEPT_RANGES || name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_ACCEPT_RANGES)
+	name == WEB_HEADER_ACCEPT_RANGES || (name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_ACCEPT_RANGES))
 }
 
 fun RespHeaderIsContentLength(name: String) -> Bool {
-	name == WEB_HEADER_CONTENT_LENGTH || name.Len() == 14 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_LENGTH)
+	name == WEB_HEADER_CONTENT_LENGTH || (name.Len() == 14 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_LENGTH))
 }
 
 fun RespHeaderIsContentRange(name: String) -> Bool {
-	name == WEB_HEADER_CONTENT_RANGE || name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_RANGE)
+	name == WEB_HEADER_CONTENT_RANGE || (name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_RANGE))
 }
 
 fun RespHeaderIsEtag(name: String) -> Bool {
-	name == WEB_HEADER_ETAG || name.Len() == 4 && WebAsciiEqualFold(name, WEB_HEADER_ETAG)
+	name == WEB_HEADER_ETAG || (name.Len() == 4 && WebAsciiEqualFold(name, WEB_HEADER_ETAG))
 }
 
 fun RespHeaderGet(ctx: ^Context, name: String) -> ?String {
 	if RespHeaderIsContentType(name) {
-		return if (*ctx).respContentType.Len() > 0 { .Some((*ctx).respContentType) } else { .None }
+		return if (*ctx).respContentType.Len() > 0 {
+			.Some((*ctx).respContentType)
+		} else {
+			.None
+		}
 	}
 	if RespHeaderIsContentLength(name) {
-		return if (*ctx).respContentLength.Len() > 0 { .Some((*ctx).respContentLength) } else { .None }
+		return if (*ctx).respContentLength.Len() > 0 {
+			.Some((*ctx).respContentLength)
+		} else {
+			.None
+		}
 	}
 	if RespHeaderIsContentRange(name) {
-		return if (*ctx).respContentRange.Len() > 0 { .Some((*ctx).respContentRange) } else { .None }
+		return if (*ctx).respContentRange.Len() > 0 {
+			.Some((*ctx).respContentRange)
+		} else {
+			.None
+		}
 	}
 	if RespHeaderIsAcceptRanges(name) {
-		return if (*ctx).respAcceptRanges.Len() > 0 { .Some((*ctx).respAcceptRanges) } else { .None }
+		return if (*ctx).respAcceptRanges.Len() > 0 {
+			.Some((*ctx).respAcceptRanges)
+		} else {
+			.None
+		}
 	}
 	if RespHeaderIsEtag(name) {
-		return if (*ctx).respEtag.Len() > 0 { .Some((*ctx).respEtag) } else { .None }
+		return if (*ctx).respEtag.Len() > 0 {
+			.Some((*ctx).respEtag)
+		} else {
+			.None
+		}
 	}
 	match (*ctx).respHeadersOverflow {
 		.Some(m) => HeaderGetCI(m, name)
@@ -345,7 +390,9 @@ fun RespHeaderGet(ctx: ^Context, name: String) -> ?String {
 				var i: I64 = 0
 				for i < list.Len() {
 					let pair = list[i]
-					if pair.0 == name || WebAsciiEqualFold(pair.0, name) { return .Some(pair.1) }
+					if pair.0 == name || WebAsciiEqualFold(pair.0, name) {
+						return .Some(pair.1)
+					}
 					i += 1
 				}
 				.None
@@ -543,7 +590,9 @@ fun HeaderSetCI(headers: Map[String, String], name: String, value: String) {
 }
 
 fun HeaderRemoveCI(headers: Map[String, String], name: String) {
-	if headers.Len() == 0 { return }
+	if headers.Len() == 0 {
+		return
+	}
 	var hasMatch = false
 	for k, _ in headers {
 		if WebAsciiEqualFold(k, name) {
@@ -551,7 +600,9 @@ fun HeaderRemoveCI(headers: Map[String, String], name: String) {
 			break
 		}
 	}
-	if !hasMatch { return }
+	if !hasMatch {
+		return
+	}
 	let stale: List[String] = []
 	for k, _ in headers {
 		if WebAsciiEqualFold(k, name) {

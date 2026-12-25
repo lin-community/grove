@@ -78,7 +78,9 @@ def RateLimiter {
 
 	/// Attempts to consume `tokens` at explicit monotonic timestamp `nowNs`.
 	pub fun AllowNAt(self, tokens: I64, nowNs: I64) -> Bool {
-		if tokens <= 0 { return false }
+		if tokens <= 0 {
+			return false
+		}
 		let need = tokens as F64
 		self.lock.Lock()
 		let st = self.state

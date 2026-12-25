@@ -13,7 +13,9 @@ import url
 @Test
 fun TestHttpProxyValidationAndNoProxy(t: ^testing.Test) {
 	// Reject CRLF / unsupported scheme / empty host in proxyUrl.
-	let badProxies = ["http://127.0.0.1:8080\r\nX: 1", "socks5://127.0.0.1:1080", "http://", "not-a-url"]
+	let badProxies = [
+		"http://127.0.0.1:8080\r\nX: 1", "socks5://127.0.0.1:1080", "http://", "not-a-url"
+	]
 	var i: I64 = 0
 	for i < badProxies.Len() {
 		match Client.New(ClientOptions{ proxyUrl: badProxies[i] }) {
@@ -102,10 +104,16 @@ fun TestHttpHeadAndDownloadToFile(t: ^testing.Test) {
 				.Ok(pair) => {
 					let line = T_RequestLine(pair.0)
 					if line.StartsWith("HEAD ") {
-						let hdrs = [T_H("X-Head-Ok", "yes"), T_H("Content-Length", "0"), T_H("Connection", "close")]
+						let hdrs = [
+							T_H("X-Head-Ok", "yes"), T_H("Content-Length", "0"),
+							T_H("Connection", "close")
+						]
 						_ = T_SendResponse(stream, 200, "OK", hdrs, [])
 					} else {
-						let hdrs = [T_H("Content-Length", payloadBytes.Len().ToString()), T_H("Connection", "close")]
+						let hdrs = [
+							T_H("Content-Length", payloadBytes.Len().ToString()),
+							T_H("Connection", "close")
+						]
 						_ = T_SendResponse(stream, 200, "OK", hdrs, payloadBytes)
 					}
 				}

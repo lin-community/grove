@@ -71,7 +71,11 @@ def MockWebViewDriver {
 	pub fun LastScript(self) -> String {
 		self.lock.Lock()
 		let n = (*self.state).evalScripts.Len()
-		let s = if n == 0 { "" } else { (*self.state).evalScripts[n - 1] }
+		let s = if n == 0 {
+			""
+		} else {
+			(*self.state).evalScripts[n - 1]
+		}
 		self.lock.Unlock()
 		s
 	}
@@ -91,11 +95,11 @@ def MockWebViewDriver {
 		var i: I64 = 0
 		for i < n {
 			let ev = (*self.state).trace[i]
-			sb.Append("{\"seq\":")
+			sb.Append(#"{"seq":"#)
 			sb.AppendI64(i)
-			sb.Append(",\"kind\":")
+			sb.Append(#","kind":"#)
 			sb.Append(json.JsonValue.Str(ev.kind).Stringify())
-			sb.Append(",\"detail\":")
+			sb.Append(#","detail":"#)
 			sb.Append(json.JsonValue.Str(ev.detail).Stringify())
 			sb.Append("}\n")
 			i += 1

@@ -114,25 +114,21 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 			32768
 		}
 	} else {
-		if maxBytes < 4096 {
-			maxBytes + 1
-		} else {
-			4096
-		}
+		if maxBytes < 4096 { maxBytes + 1 } else { 4096 }
 	}
 	let out = List[U8].WithCapacity(initCap)
 	var probedEof = false
 	for true {
 		let curLen = out.Len()
 		let remaining = maxBytes - curLen
-		let maxRead = if remaining >= 65536 { 65536 } else { remaining + 1 }
+		let maxRead = if remaining >= 65536 {
+			65536
+		} else {
+			remaining + 1
+		}
 		let want: I64 = if hintSize >= 0 && curLen < hintSize {
 			let diff = hintSize - curLen
-			if diff >= maxRead {
-				maxRead
-			} else {
-				diff + 1
-			}
+			if diff >= maxRead { maxRead } else { diff + 1 }
 		} else if hintSize >= 0 && curLen == hintSize && !probedEof {
 			probedEof = true
 			1
@@ -146,16 +142,24 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 		let n = match file.Read(out, want) {
 			.Ok(got) => got
 			.Err(e) => {
-				if e.kind == .Interrupted { continue }
+				if e.kind == .Interrupted {
+					continue
+				}
 				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
 			}
 		}
 		if n < 0 {
 			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
 		}
-		if n == 0 { break }
+		if n == 0 {
+			break
+		}
 		if out.Len() > maxBytes {
-			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit of " + maxBytes.ToString()))
+			return .Err(err.GroveError.New(
+				.LimitExceeded,
+				"limits.read_file",
+				"file exceeds maxBytes limit of " + maxBytes.ToString()
+			))
 		}
 	}
 	.Ok(out)

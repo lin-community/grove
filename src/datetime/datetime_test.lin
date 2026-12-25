@@ -410,7 +410,34 @@ fun TestAddMonthsEndOfMonthClamping(t: ^testing.Test) {
 
 @Test
 fun TestInvalidDatesRejected(t: ^testing.Test) {
-	let invalidRfc: List[String] = ["2023-02-29T00:00:00Z", "2023-02-29", "2024-13-01T00:00:00Z", "2024-00-01T00:00:00Z", "2024-01-00T00:00:00Z", "2024-01-32T00:00:00Z", "2024-04-31T00:00:00Z", "0000-01-01T00:00:00Z", "10000-01-01T00:00:00Z", "2024-01-01T25:00:00Z", "2024-01-01T00:60:00Z", "2024-01-01T00:00:60Z", "2024-01-01T00:00:00+24:00", "2024-01-01T00:00:00+08:60", "2024-01-01T00:00:00+8:00", "2024-01-01T00:00:00+08", "2024-01-01T00:00:00+08000", "2024-01-01T00:00:00+24", "2024-01-01T00:00:00.Z", "2024-01-01T00:00:00.1234567890Z", "2024-01-01T00:00:00Zjunk", "2024-01-01T00:00:00Z+08:00", "2024-1-01T00:00:00Z", "2024-01-01T00:00Z", "2024-01-01X00:00:00Z", "not-a-date"]
+	let invalidRfc: List[String] = [
+		"2023-02-29T00:00:00Z",
+		"2023-02-29",
+		"2024-13-01T00:00:00Z",
+		"2024-00-01T00:00:00Z",
+		"2024-01-00T00:00:00Z",
+		"2024-01-32T00:00:00Z",
+		"2024-04-31T00:00:00Z",
+		"0000-01-01T00:00:00Z",
+		"10000-01-01T00:00:00Z",
+		"2024-01-01T25:00:00Z",
+		"2024-01-01T00:60:00Z",
+		"2024-01-01T00:00:60Z",
+		"2024-01-01T00:00:00+24:00",
+		"2024-01-01T00:00:00+08:60",
+		"2024-01-01T00:00:00+8:00",
+		"2024-01-01T00:00:00+08",
+		"2024-01-01T00:00:00+08000",
+		"2024-01-01T00:00:00+24",
+		"2024-01-01T00:00:00.Z",
+		"2024-01-01T00:00:00.1234567890Z",
+		"2024-01-01T00:00:00Zjunk",
+		"2024-01-01T00:00:00Z+08:00",
+		"2024-1-01T00:00:00Z",
+		"2024-01-01T00:00Z",
+		"2024-01-01X00:00:00Z",
+		"not-a-date"
+	]
 	var i: I64 = 0
 	for i < invalidRfc.Len() {
 		let e = T_ParseRfcErr(t, invalidRfc[i])
@@ -447,7 +474,9 @@ fun TestInvalidDatesRejected(t: ^testing.Test) {
 	_ = T_OffsetHoursMinutesErr(t, 5, 60)
 	_ = T_OffsetHoursMinutesErr(t, -5, -1)
 
-	let badOffsets: List[String] = ["", "UTC", "+8:00", "+08:60", "+24:00", "+08:00:00", "08:00", "Z8", "+", "-", "++08:00"]
+	let badOffsets: List[String] = [
+		"", "UTC", "+8:00", "+08:60", "+24:00", "+08:00:00", "08:00", "Z8", "+", "-", "++08:00"
+	]
 	var oi: I64 = 0
 	for oi < badOffsets.Len() {
 		let e = T_OffsetParseErr(t, badOffsets[oi])
@@ -512,7 +541,11 @@ fun TestNowUtcWallClockSanity(t: ^testing.Test) {
 	let utcHour = now.Hour()
 	let localHour = zoned.Hour()
 	let expected = utcHour + 8
-	let expectedHour = if expected >= 24 { expected - 24 } else { expected }
+	let expectedHour = if expected >= 24 {
+		expected - 24
+	} else {
+		expected
+	}
 	let hourDelta = localHour - expectedHour
 	t.Assert(hourDelta >= -1 && hourDelta <= 1, "NowWithOffset local hour shifted by offset")
 
@@ -795,12 +828,15 @@ fun TestDateAndTimeAndSpanTypes(t: ^testing.Test) {
 		.Ok(_) => t.Fail("Time.New should reject negative nanos")
 		.Err(e) => t.Equal(e.kind, err.GroveErrorKind.InvalidInput, "Time.New invalid nanos kind")
 	}
-	t.Assert(!Time{
-		hour: 0
-		minute: 60
-		second: 0
-		nanos: 0
-	}.IsValid(), "invalid Time struct IsValid")
+	t.Assert(
+		!Time{
+			hour: 0
+			minute: 60
+			second: 0
+			nanos: 0
+		}.IsValid(),
+		"invalid Time struct IsValid"
+	)
 
 	let zero = Span.Zero()
 	t.Assert(zero.IsZero(), "Span.Zero is zero")

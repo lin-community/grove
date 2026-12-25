@@ -59,11 +59,21 @@ def ArchiveFormat {
 /// rejected with `.InvalidInput` (never trimmed or silently defaulted).
 pub fun ParseFormat(name: String) -> ArchiveFormat ! err.GroveError {
 	let low = AsciiLower(name)
-	if low == "auto" { return .Ok(.Auto) }
-	if low == "zip" { return .Ok(.Zip) }
-	if low == "tar" { return .Ok(.Tar) }
-	if low == "targz" || low == "tar.gz" || low == "tgz" { return .Ok(.TarGz) }
-	if low == "gz" || low == "gzip" { return .Ok(.Gz) }
+	if low == "auto" {
+		return .Ok(.Auto)
+	}
+	if low == "zip" {
+		return .Ok(.Zip)
+	}
+	if low == "tar" {
+		return .Ok(.Tar)
+	}
+	if low == "targz" || low == "tar.gz" || low == "tgz" {
+		return .Ok(.TarGz)
+	}
+	if low == "gz" || low == "gzip" {
+		return .Ok(.Gz)
+	}
 	.Err(err.GroveError.New(.InvalidInput, "archive.parse_format", "unknown archive format: '" + name + "'"))
 }
 
@@ -140,13 +150,19 @@ fun AsciiLower(s: String) -> String {
 }
 
 fun SafeMulCap(a: I64, b: I64) -> I64 {
-	if a <= 0 || b <= 0 { return 0 }
-	if a > ARCHIVE_I64_MAX / b { return ARCHIVE_I64_MAX }
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > ARCHIVE_I64_MAX / b {
+		return ARCHIVE_I64_MAX
+	}
 	a * b
 }
 
 fun SafeAddCap(a: I64, b: I64) -> I64 {
-	if b < 0 || a > ARCHIVE_I64_MAX - b { return ARCHIVE_I64_MAX }
+	if b < 0 || a > ARCHIVE_I64_MAX - b {
+		return ARCHIVE_I64_MAX
+	}
 	a + b
 }
 
@@ -172,7 +188,11 @@ fun ValidateOptions(opts: ExtractOptions) -> Unit ! err.GroveError {
 		return .Err(err.GroveError.New(.InvalidInput, "archive.options", "maxEntries must be >= 0"))
 	}
 	if opts.allowSymlinks {
-		return .Err(err.GroveError.New(.Unsupported, "archive.options", "allowSymlinks is not supported; symlink entries are always rejected"))
+		return .Err(err.GroveError.New(
+			.Unsupported,
+			"archive.options",
+			"allowSymlinks is not supported; symlink entries are always rejected"
+		))
 	}
 	.Ok(.())
 }
@@ -233,11 +253,19 @@ fun ValidateRelPath(raw: String, isDir: Bool) -> String ! err.GroveError {
 			if i > segStart {
 				let seg = raw.Slice(segStart, i)
 				if seg == ".." {
-					return .Err(err.GroveError.New(.InvalidInput, "archive.path", "path traversal '..' segment is not allowed: " + raw))
+					return .Err(err.GroveError.New(
+						.InvalidInput,
+						"archive.path",
+						"path traversal '..' segment is not allowed: " + raw
+					))
 				}
 				if seg != "." {
 					if seg.Contains(":") {
-						return .Err(err.GroveError.New(.InvalidInput, "archive.path", "colon/drive prefix is not allowed in archive path: " + raw))
+						return .Err(err.GroveError.New(
+							.InvalidInput,
+							"archive.path",
+							"colon/drive prefix is not allowed in archive path: " + raw
+						))
 					}
 					segments.Push(seg)
 				}
@@ -262,37 +290,61 @@ fun ValidateRelPath(raw: String, isDir: Bool) -> String ! err.GroveError {
 }
 
 fun JoinDest(destDir: String, rel: String) -> String {
-	if destDir.Len() == 0 || destDir == "." { return rel }
-	if destDir.EndsWith("/") { return destDir + rel }
+	if destDir.Len() == 0 || destDir == "." {
+		return rel
+	}
+	if destDir.EndsWith("/") {
+		return destDir + rel
+	}
 	destDir + "/" + rel
 }
 
 fun IsTarUstar(data: List[U8]) -> Bool {
-	if data.Len() < 262 { return false }
+	if data.Len() < 262 {
+		return false
+	}
 	data[257] == b'u' && data[258] == b's' && data[259] == b't' && data[260] == b'a' && data[261] == b'r'
 }
 
 fun FormatFromSuffix(hint: String) -> ArchiveFormat {
 	let low = AsciiLower(hint)
-	if low.EndsWith(".tar.gz") || low.EndsWith(".tgz") { return .TarGz }
-	if low.EndsWith(".zip") { return .Zip }
-	if low.EndsWith(".tar") { return .Tar }
-	if low.EndsWith(".gz") { return .Gz }
+	if low.EndsWith(".tar.gz") || low.EndsWith(".tgz") {
+		return .TarGz
+	}
+	if low.EndsWith(".zip") {
+		return .Zip
+	}
+	if low.EndsWith(".tar") {
+		return .Tar
+	}
+	if low.EndsWith(".gz") {
+		return .Gz
+	}
 	.Auto
 }
 
 fun FormatFromOutputPath(outPath: String) -> ArchiveFormat {
 	let low = AsciiLower(outPath)
-	if low.EndsWith(".tar.gz") || low.EndsWith(".tgz") { return .TarGz }
-	if low.EndsWith(".zip") { return .Zip }
-	if low.EndsWith(".tar") { return .Tar }
+	if low.EndsWith(".tar.gz") || low.EndsWith(".tgz") {
+		return .TarGz
+	}
+	if low.EndsWith(".zip") {
+		return .Zip
+	}
+	if low.EndsWith(".tar") {
+		return .Tar
+	}
 	.Auto
 }
 
 fun ZipMagicOk(data: List[U8]) -> Bool {
 	let n = data.Len()
-	if n < 4 { return false }
-	if data[0] != b'P' || data[1] != b'K' { return false }
+	if n < 4 {
+		return false
+	}
+	if data[0] != b'P' || data[1] != b'K' {
+		return false
+	}
 	let b2 = data[2]
 	let b3 = data[3]
 	(b2 == 3 as U8 || b2 == 5 as U8 || b2 == 7 as U8) && (b3 == 4 as U8 || b3 == 6 as U8 || b3 == 8 as U8)
@@ -307,21 +359,31 @@ fun ZipMagicOk(data: List[U8]) -> Bool {
 /// have caller `ExtractOptions` use `ResolveWithBudget` instead so they honor those budgets and
 /// decompress only once.
 pub fun DetectFormat(data: List[U8], fileNameHint: String) -> ArchiveFormat {
-	if ZipMagicOk(data) { return .Zip }
-	if IsTarUstar(data) { return .Tar }
+	if ZipMagicOk(data) {
+		return .Zip
+	}
+	if IsTarUstar(data) {
+		return .Tar
+	}
 	let hintFmt = FormatFromSuffix(fileNameHint)
 	if data.Len() >= 2 && data[0] == 0x1F as U8 && data[1] == 0x8B as U8 {
-		if hintFmt == .TarGz { return .TarGz }
+		if hintFmt == .TarGz {
+			return .TarGz
+		}
 		let probeOpts = ExtractOptions.Default()
 		match gzip.GzipDecompressWithLimit(data, SafeGunzipLimit(probeOpts)) {
 			.Ok(decompressed) => {
-				if IsTarUstar(decompressed) { return .TarGz }
+				if IsTarUstar(decompressed) {
+					return .TarGz
+				}
 			}
 			.Err(_) => {}
 		}
 		return .Gz
 	}
-	if hintFmt != .Auto { return hintFmt }
+	if hintFmt != .Auto {
+		return hintFmt
+	}
 	.Auto
 }
 
@@ -331,20 +393,36 @@ struct ResolvedArchive {
 	hasDecompressed: Bool = false
 }
 
-fun ResolveWithBudget(data: List[U8], fmt: ArchiveFormat, hint: String, opts: ExtractOptions, op: String) -> ResolvedArchive ! err.GroveError {
-	if fmt != .Auto { return .Ok(ResolvedArchive{ fmt: fmt }) }
-	if ZipMagicOk(data) { return .Ok(ResolvedArchive{ fmt: .Zip }) }
-	if IsTarUstar(data) { return .Ok(ResolvedArchive{ fmt: .Tar }) }
+fun ResolveWithBudget(
+	data: List[U8],
+	fmt: ArchiveFormat,
+	hint: String,
+	opts: ExtractOptions,
+	op: String
+) -> ResolvedArchive ! err.GroveError {
+	if fmt != .Auto {
+		return .Ok(ResolvedArchive{ fmt: fmt })
+	}
+	if ZipMagicOk(data) {
+		return .Ok(ResolvedArchive{ fmt: .Zip })
+	}
+	if IsTarUstar(data) {
+		return .Ok(ResolvedArchive{ fmt: .Tar })
+	}
 	let hintFmt = FormatFromSuffix(hint)
 	if data.Len() >= 2 && data[0] == 0x1F as U8 && data[1] == 0x8B as U8 {
-		if hintFmt == .TarGz { return .Ok(ResolvedArchive{ fmt: .TarGz }) }
+		if hintFmt == .TarGz {
+			return .Ok(ResolvedArchive{ fmt: .TarGz })
+		}
 		let decompressed = try GunzipInternal(data, SafeGunzipLimit(opts), op)
 		if IsTarUstar(decompressed) {
 			return .Ok(ResolvedArchive{ fmt: .TarGz; decompressed: decompressed; hasDecompressed: true })
 		}
 		return .Ok(ResolvedArchive{ fmt: .Gz; decompressed: decompressed; hasDecompressed: true })
 	}
-	if hintFmt != .Auto { return .Ok(ResolvedArchive{ fmt: hintFmt }) }
+	if hintFmt != .Auto {
+		return .Ok(ResolvedArchive{ fmt: hintFmt })
+	}
 	.Ok(ResolvedArchive{ fmt: .Auto })
 }
 

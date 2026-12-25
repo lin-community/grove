@@ -23,13 +23,16 @@ pub struct WebViewAssetResponse {
 
 fun WebViewAssetHasUnsafeEncoding(raw: String) -> Bool {
 	let lower = raw.ToAsciiLower()
-	if lower.Contains("..") || lower.Contains("%2e") || lower.Contains("%5c") || lower.Contains("\\") || lower.Contains("%00") {
+	if lower.Contains("..") || lower.Contains("%2e") || lower.Contains("%5c") ||
+			lower.Contains("\\") || lower.Contains("%00") {
 		return true
 	}
 	var i: I64 = 0
 	for i < raw.Len() {
 		let b = raw.ByteAt(i)
-		if b < 0x20u8 || b == 0x7Fu8 { return true }
+		if b < 0x20u8 || b == 0x7Fu8 {
+			return true
+		}
 		i += 1
 	}
 	false
@@ -70,17 +73,39 @@ fun WebViewMimeForPath(path: String) -> String {
 	if lower.EndsWith(".js") || lower.EndsWith(".mjs") {
 		return "application/javascript; charset=utf-8"
 	}
-	if lower.EndsWith(".css") { return "text/css; charset=utf-8" }
-	if lower.EndsWith(".svg") { return "image/svg+xml" }
-	if lower.EndsWith(".png") { return "image/png" }
-	if lower.EndsWith(".jpg") || lower.EndsWith(".jpeg") { return "image/jpeg" }
-	if lower.EndsWith(".webp") { return "image/webp" }
-	if lower.EndsWith(".woff2") { return "font/woff2" }
-	if lower.EndsWith(".json") { return "application/json; charset=utf-8" }
-	if lower.EndsWith(".wasm") { return "application/wasm" }
-	if lower.EndsWith(".pdf") { return "application/pdf" }
-	if lower.EndsWith(".mp3") { return "audio/mpeg" }
-	if lower.EndsWith(".mp4") { return "video/mp4" }
+	if lower.EndsWith(".css") {
+		return "text/css; charset=utf-8"
+	}
+	if lower.EndsWith(".svg") {
+		return "image/svg+xml"
+	}
+	if lower.EndsWith(".png") {
+		return "image/png"
+	}
+	if lower.EndsWith(".jpg") || lower.EndsWith(".jpeg") {
+		return "image/jpeg"
+	}
+	if lower.EndsWith(".webp") {
+		return "image/webp"
+	}
+	if lower.EndsWith(".woff2") {
+		return "font/woff2"
+	}
+	if lower.EndsWith(".json") {
+		return "application/json; charset=utf-8"
+	}
+	if lower.EndsWith(".wasm") {
+		return "application/wasm"
+	}
+	if lower.EndsWith(".pdf") {
+		return "application/pdf"
+	}
+	if lower.EndsWith(".mp3") {
+		return "audio/mpeg"
+	}
+	if lower.EndsWith(".mp4") {
+		return "video/mp4"
+	}
 	"application/octet-stream"
 }
 
@@ -156,7 +181,12 @@ def WebViewApp {
 
 	/// Serves an embedded asset with traversal protection, precomputed MIME/ETag (`304`),
 	/// `Range` (`206`/`416`), and SPA fallback to `/index.html` for extension-less routes.
-	pub fun ServeEmbeddedAsset(self, reqPath: String, ifNoneMatch: String, rangeHeader: String) -> WebViewAssetResponse {
+	pub fun ServeEmbeddedAsset(
+		self,
+		reqPath: String,
+		ifNoneMatch: String,
+		rangeHeader: String
+	) -> WebViewAssetResponse {
 		let norm = match WebViewNormalizeAssetPath(reqPath) {
 			.Ok(p) => p
 			.Err(_) => return WebViewAssetResponse{

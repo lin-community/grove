@@ -35,7 +35,9 @@ struct SseRoute {
 fun MatchWsRoute(routes: List[WsRoute], path: String) -> ?WsRoute {
 	let clean = router.CleanPath(path)
 	for rt in routes {
-		if router.CleanPath(rt.pattern) == clean { return .Some(rt) }
+		if router.CleanPath(rt.pattern) == clean {
+			return .Some(rt)
+		}
 	}
 	.None
 }
@@ -43,7 +45,9 @@ fun MatchWsRoute(routes: List[WsRoute], path: String) -> ?WsRoute {
 fun MatchSseRoute(routes: List[SseRoute], path: String) -> ?SseRoute {
 	let clean = router.CleanPath(path)
 	for rt in routes {
-		if router.CleanPath(rt.pattern) == clean { return .Some(rt) }
+		if router.CleanPath(rt.pattern) == clean {
+			return .Some(rt)
+		}
 	}
 	.None
 }
@@ -55,11 +59,30 @@ fun BuildContextFromHttpReq(req: http.Request, maxBodyBytes: I64) -> ^Context {
 		rawPath = req.path.Slice(0, q)
 		rawQuery = req.path.Slice(q + 1, req.path.Len())
 	}
-	let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 { .None } else { .Some(req.headers) }
-	NewWebContext(WebAsciiUpper(req.method), router.CleanPath(rawPath), rawQuery, .None, headersOpt, req.body, maxBodyBytes)
+	let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 {
+		.None
+	} else {
+		.Some(req.headers)
+	}
+	NewWebContext(
+		WebAsciiUpper(req.method),
+		router.CleanPath(rawPath),
+		rawQuery,
+		.None,
+		headersOpt,
+		req.body,
+		maxBodyBytes
+	)
 }
 
-fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List[SseRoute], opts: ServerOptions, req: http.Request, rw: ^http.ResponseWriter) {
+fun RunWriterDispatch(
+	r: router.Router,
+	wsRoutes: List[WsRoute],
+	sseRoutes: List[SseRoute],
+	opts: ServerOptions,
+	req: http.Request,
+	rw: ^http.ResponseWriter
+) {
 	var pathOnly = req.path
 	if let .Some(q) = req.path.IndexOf("?") {
 		pathOnly = req.path.Slice(0, q)
@@ -103,7 +126,11 @@ fun RunWriterDispatch(r: router.Router, wsRoutes: List[WsRoute], sseRoutes: List
 			if let .Some(guard) = sseRt.guard {
 				let code = guard(ctx)
 				if code != 0 && code != 200 {
-					let status = if code >= 400 && code <= 599 { code } else { 403 }
+					let status = if code >= 400 && code <= 599 {
+						code
+					} else {
+						403
+					}
 					let resp = http.Response.New(status, WebStatusText(status), WebJsonErrorBody(WebStatusText(status)))
 					_ = rw.WriteResponse(resp)
 					return

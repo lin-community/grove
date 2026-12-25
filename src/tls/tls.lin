@@ -137,7 +137,9 @@ def MtlsOptions {
 						break
 					}
 				}
-				if matched { break }
+				if matched {
+					break
+				}
 			}
 			if !matched {
 				return .Err(err.GroveError.New(.Tls, "tls.mtls", "peer certificate SAN not allowed"))
@@ -168,8 +170,12 @@ fun AsciiLowerTls(s: String) -> String {
 fun MatchSanPattern(pattern: String, name: String) -> Bool {
 	let p = AsciiLowerTls(pattern)
 	let n = AsciiLowerTls(name)
-	if p.Len() == 0 || n.Len() == 0 { return false }
-	if p == n { return true }
+	if p.Len() == 0 || n.Len() == 0 {
+		return false
+	}
+	if p == n {
+		return true
+	}
 	if p.StartsWith("*.") {
 		let suffix = p.Slice(1, p.Len()) // ".example.com"
 		if n.EndsWith(suffix) && n.Len() > suffix.Len() {
@@ -399,7 +405,9 @@ def SessionTicketCache {
 				}
 				i += 1
 			}
-			if found < 0 { return .None }
+			if found < 0 {
+				return .None
+			}
 			let entry = (*st).entries[found]
 			let next: List[TicketEntry] = []
 			var j: I64 = 0

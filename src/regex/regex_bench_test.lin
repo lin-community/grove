@@ -1,0 +1,48 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Bench
+fun BenchRegexCompileAndMatch(b: ^testing.Bench) {
+	let pattern = "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
+	let input = "2026-07-15T14:30:45Z INFO user=alice.smith+ops@grove-lang.example.com status=200"
+	b.SetBytes(input.Bytes().Len())
+	b.Iter(() => {
+		let re = match CompiledRegex.Compile(pattern) {
+			.Ok(r) => r
+			.Err(_) => panic "regex bench: Compile failed"
+		}
+		let matched = match re.IsMatch(input) {
+			.Ok(v) => v
+			.Err(_) => panic "regex bench: IsMatch failed"
+		}
+		let bit: I64 = if matched { 1 } else { 0 }
+		b.Keep(bit)
+	})
+}
+
+@Bench
+fun BenchRegexFindAllPrecompiled(b: ^testing.Bench) {
+	let re = match CompiledRegex.Compile("[a-z]+-[0-9]+") {
+		.Ok(r) => r
+		.Err(_) => panic "regex bench: setup Compile failed"
+	}
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < 20 {
+		sb.Append("req=trace-")
+		sb.AppendI64(1000 + i)
+		sb.Append(" worker=node-")
+		sb.AppendI64(i)
+		sb.Append(" status=ok latency_ms=12\n")
+		i += 1
+	}
+	let payload = sb.Build()
+	b.SetBytes(payload.Bytes().Len())
+	b.Iter(() => {
+		match re.FindAll(payload) {
+			.Ok(ms) => b.Keep(ms.Len())
+			.Err(_) => panic "regex bench: FindAll failed"
+		}
+	})
+}

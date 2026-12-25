@@ -10,7 +10,9 @@ pub fun Parse(html: String) -> Document ! err.GroveError {
 }
 
 fun IsVoidTag(name: String) -> Bool {
-	name == "area" || name == "base" || name == "br" || name == "col" || name == "embed" || name == "hr" || name == "img" || name == "input" || name == "link" || name == "meta" || name == "param" || name == "source" || name == "track" || name == "wbr"
+	name == "area" || name == "base" || name == "br" || name == "col" || name == "embed" ||
+		name == "hr" || name == "img" || name == "input" || name == "link" || name == "meta" ||
+		name == "param" || name == "source" || name == "track" || name == "wbr"
 }
 
 fun IsRawTextTag(name: String) -> Bool {
@@ -22,14 +24,19 @@ fun IsRcdataTag(name: String) -> Bool {
 }
 
 fun ClosesOpenP(name: String) -> Bool {
-	if name == "p" || name == "div" || name == "ul" || name == "ol" || name == "dl" || name == "table" || name == "section" || name == "article" || name == "aside" || name == "header" || name == "footer" || name == "nav" || name == "main" || name == "form" || name == "fieldset" || name == "blockquote" || name == "pre" || name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" || name == "h6" || name == "hr" {
+	if name == "p" || name == "div" || name == "ul" || name == "ol" || name == "dl" ||
+			name == "table" || name == "section" || name == "article" || name == "aside" ||
+			name == "header" || name == "footer" || name == "nav" || name == "main" ||
+			name == "form" || name == "fieldset" || name == "blockquote" || name == "pre" ||
+			name == "h1" || name == "h2" || name == "h3" || name == "h4" || name == "h5" ||
+			name == "h6" || name == "hr" {
 		return true
 	}
 	false
 }
 
 fun IsTagNameByte(b: U8) -> Bool {
-	IsAsciiLetter(b) || b >= b'0' && b <= b'9' || b == b'-' || b == b':' || b == b'_' || b >= 128
+	IsAsciiLetter(b) || (b >= b'0' && b <= b'9') || b == b'-' || b == b':' || b == b'_' || b >= 128
 }
 
 fun IsAttrNameByte(b: U8) -> Bool {
@@ -37,15 +44,23 @@ fun IsAttrNameByte(b: U8) -> Bool {
 }
 
 fun MatchRawCloseTag(src: String, pos: I64, tag: String) -> Bool {
-	if pos + 2 + tag.Len() > src.Len() { return false }
-	if src.ByteAt(pos) != b'<' || src.ByteAt(pos + 1) != b'/' { return false }
+	if pos + 2 + tag.Len() > src.Len() {
+		return false
+	}
+	if src.ByteAt(pos) != b'<' || src.ByteAt(pos + 1) != b'/' {
+		return false
+	}
 	var k = 0
 	for k < tag.Len() {
-		if src.ByteAt(pos + 2 + k).ToAsciiLower() != tag.ByteAt(k) { return false }
+		if src.ByteAt(pos + 2 + k).ToAsciiLower() != tag.ByteAt(k) {
+			return false
+		}
 		k += 1
 	}
 	let after = pos + 2 + tag.Len()
-	if after >= src.Len() { return true }
+	if after >= src.Len() {
+		return true
+	}
 	let b = src.ByteAt(after)
 	IsHtmlSpace(b) || b == b'>' || b == b'/'
 }
@@ -132,7 +147,11 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				let gtRel = html.Slice(i + 2, n).IndexOf(">") ?? -1
 				let endPos = if gtRel < 0 { n } else { i + 2 + gtRel + 1 }
 				let id = nodes.Len()
-				let kind: NodeKind = if html.ByteAt(i + 1) == b'!' { .Doctype } else { .Comment }
+				let kind: NodeKind = if html.ByteAt(i + 1) == b'!' {
+					.Doctype
+				} else {
+					.Comment
+				}
 				nodes.Push(NodeData{
 					kind: kind
 					tag: ""
@@ -259,8 +278,12 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 							let vs = p
 							for p < n {
 								let vb = html.ByteAt(p)
-								if IsHtmlSpace(vb) || vb == b'>' { break }
-								if vb == b'/' && p + 1 < n && html.ByteAt(p + 1) == b'>' { break }
+								if IsHtmlSpace(vb) || vb == b'>' {
+									break
+								}
+								if vb == b'/' && p + 1 < n && html.ByteAt(p + 1) == b'>' {
+									break
+								}
 								p += 1
 							}
 							attrVal = Unescape(html.Slice(vs, p))
@@ -296,7 +319,11 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					}
 				}
 				if stack.Len() > lim.maxDepth {
-					return .Err(err.GroveError.New(.LimitExceeded, "html.parse", "HTML nesting exceeds maxDepth limit of " + lim.maxDepth.ToString()))
+					return .Err(err.GroveError.New(
+						.LimitExceeded,
+						"html.parse",
+						"HTML nesting exceeds maxDepth limit of " + lim.maxDepth.ToString()
+					))
 				}
 				let parentId = stack[stack.Len() - 1]
 				let prevElem = nodes[parentId].lastElementChild

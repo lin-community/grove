@@ -51,10 +51,14 @@ fun W_Bytes(s: String) -> List[U8] {
 }
 
 fun W_BytesEqual(a: List[U8], b: List[U8]) -> Bool {
-	if a.Len() != b.Len() { return false }
+	if a.Len() != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < a.Len() {
-		if a[i] != b[i] { return false }
+		if a[i] != b[i] {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -160,7 +164,9 @@ fun W_RawHttp(host: String, port: I64, raw: String) -> String {
 			return ""
 		}
 	}
-	if addrs.Len() == 0 { return "" }
+	if addrs.Len() == 0 {
+		return ""
+	}
 	let sa = net.SocketAddr.New(addrs[0], port as U16)
 	var conn = match net.TcpStream.ConnectWith(sa, net.ConnectOptions{
 		timeout: time.Duration.FromMillis(2000)
@@ -186,8 +192,12 @@ fun W_RawHttp(host: String, port: I64, raw: String) -> String {
 			.Ok(k) => k
 			.Err(_) => break
 		}
-		if n == 0 { break }
-		if buf.Len() > 131072 { break }
+		if n == 0 {
+			break
+		}
+		if buf.Len() > 131072 {
+			break
+		}
 	}
 	String.FromBytes(buf.AsSlice())
 }
@@ -249,7 +259,7 @@ fun TestWebDispatchRoutingParamsQueryAndJson(t: ^testing.Test) {
 	t.Equal(r2.status, 200, "param route status")
 	t.Equal(r2.Text(), "42:abc d", "param + decoded query")
 
-	let r3 = app.Dispatch(TestRequest{ method: "POST"; path: "/json/7"; body: W_Bytes("{\"n\":3}") })
+	let r3 = app.Dispatch(TestRequest{ method: "POST"; path: "/json/7"; body: W_Bytes(#"{"n":3}"#) })
 	t.Equal(r3.status, 201, "POST JSON status")
 	let v3 = t.AssertOk(json.JsonValue.Parse(r3.Text()))
 	t.Equal(v3.GetStr("id"), .Some("7"), "POST param id")
@@ -273,7 +283,7 @@ fun TestWebDispatchNotFoundMethodNotAllowedAndMiddlewareCoverage(t: ^testing.Tes
 
 	let nf = app.Dispatch(TestRequest{ method: "GET"; path: "/does-not-exist" })
 	t.Equal(nf.status, 404, "404 status")
-	t.Assert(nf.Text().Contains("\"error\":\"not found\""), "404 JSON body")
+	t.Assert(nf.Text().Contains(#""error":"not found""#), "404 JSON body")
 	t.Assert(W_Header(t, nf, "X-Request-Id", "404 req id").Len() > 0, "404 carries request id")
 	t.Equal(W_Header(t, nf, "X-Content-Type-Options", "404 nosniff"), "nosniff", "404 nosniff")
 	t.Equal(W_Header(t, nf, "X-Frame-Options", "404 frame"), "DENY", "404 frame deny")
@@ -281,7 +291,7 @@ fun TestWebDispatchNotFoundMethodNotAllowedAndMiddlewareCoverage(t: ^testing.Tes
 
 	let na = app.Dispatch(TestRequest{ method: "POST"; path: "/only-get" })
 	t.Equal(na.status, 405, "405 status")
-	t.Assert(na.Text().Contains("\"error\":\"method not allowed\""), "405 JSON body")
+	t.Assert(na.Text().Contains(#""error":"method not allowed""#), "405 JSON body")
 	let allow = W_Header(t, na, "Allow", "405 allow")
 	t.Assert(allow.Contains("GET"), "Allow includes GET: " + allow)
 	t.Assert(allow.Contains("HEAD"), "Allow includes HEAD: " + allow)
@@ -425,7 +435,7 @@ fun TestWebErrorStatusMappingAndHiddenInternals(t: ^testing.Test) {
 	}
 	let hidden = app.Dispatch(TestRequest{ method: "GET"; path: "/err/internal" })
 	t.Equal(hidden.status, 500, "Internal -> 500")
-	t.Equal(hidden.Text(), "{\"error\":\"internal server error\"}", "hidden internal body")
+	t.Equal(hidden.Text(), #"{"error":"internal server error"}"#, "hidden internal body")
 	t.Assert(!hidden.Text().Contains(secretPath), "hidden body must not leak path")
 	t.Assert(!hidden.Text().Contains("secret-op"), "hidden body must not leak op")
 	let logged = W_Text(cap.1)
@@ -526,7 +536,11 @@ fun TestWebHeaderInjectionAndRedirectValidation(t: ^testing.Test) {
 	t.Equal(W_Header(t, red, "Location", "redirect location"), "/target", "redirect location")
 	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-crlf" }).status, 400, "redirect CRLF fails 400")
 	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-nul" }).status, 400, "redirect NUL fails 400")
-	t.Equal(app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-code" }).status, 400, "invalid redirect code fails 400")
+	t.Equal(
+		app.Dispatch(TestRequest{ method: "GET"; path: "/redirect-code" }).status,
+		400,
+		"invalid redirect code fails 400"
+	)
 
 	let good = app.Dispatch(TestRequest{ method: "GET"; path: "/valid-header" })
 	t.Equal(good.status, 200, "valid header status")
@@ -546,7 +560,15 @@ fun TestWebMalformedBodiesAndPathsRejected(t: ^testing.Test) {
 		.Ok(.())
 	})
 
-	let badBodies: List[String] = ["", "{", "{\"a\":1,}", "{\"a\":1,\"a\":2}", "{\"a\":1} extra", "{\"a\":01}", "{\"a\":\"raw\x01\"}"]
+	let badBodies: List[String] = [
+		"",
+		"{",
+		#"{"a":1,}"#,
+		#"{"a":1,"a":2}"#,
+		#"{"a":1} extra"#,
+		#"{"a":01}"#,
+		"{\"a\":\"raw\x01\"}"
+	]
 	var i: I64 = 0
 	for i < badBodies.Len() {
 		let resp = app.Dispatch(TestRequest{ method: "POST"; path: "/json"; body: W_Bytes(badBodies[i]) })
@@ -554,14 +576,17 @@ fun TestWebMalformedBodiesAndPathsRejected(t: ^testing.Test) {
 		t.Assert(!resp.Text().Contains("internal server error"), "parse error not internal")
 		i += 1
 	}
-	let good = app.Dispatch(TestRequest{ method: "POST"; path: "/json"; body: W_Bytes("{\"ok\":[1,2,3]}") })
+	let good = app.Dispatch(TestRequest{ method: "POST"; path: "/json"; body: W_Bytes(#"{"ok":[1,2,3]}"#) })
 	t.Equal(good.status, 200, "valid JSON accepted")
 	let goodVal = t.AssertOk(json.JsonValue.Parse(good.Text()))
 	let okArr = t.AssertSome(goodVal.GetArr("ok"))
 	t.Equal(okArr.Len(), 3, "valid JSON array length")
 	t.Equal(okArr[0].AsInt(), .Some(1), "valid JSON array roundtrip")
 
-	let badPaths: List[String] = ["/static-test/%2e%2e/secret", "/static-test/%ZZ", "/static-test/a%5cb", "/static-test/a\\b", "/static-test/a\0b"]
+	let badPaths: List[String] = [
+		"/static-test/%2e%2e/secret", "/static-test/%ZZ", "/static-test/a%5cb", "/static-test/a\\b",
+		"/static-test/a\0b"
+	]
 	i = 0
 	for i < badPaths.Len() {
 		let resp = app.Dispatch(TestRequest{ method: "GET"; path: badPaths[i] })
@@ -605,7 +630,11 @@ fun TestWebCorsStrictConfigurationAndPreflight(t: ^testing.Test) {
 		headers: ["Origin": "https://app.example.com", "Access-Control-Request-Method": "POST"]
 	})
 	t.Equal(pre.status, 204, "preflight 204")
-	t.Equal(W_Header(t, pre, "Access-Control-Allow-Origin", "pre acao"), "https://app.example.com", "explicit origin echoed")
+	t.Equal(
+		W_Header(t, pre, "Access-Control-Allow-Origin", "pre acao"),
+		"https://app.example.com",
+		"explicit origin echoed"
+	)
 	t.Equal(W_Header(t, pre, "Access-Control-Allow-Credentials", "pre acac"), "true", "credentials allowed")
 	let preMethods = W_Header(t, pre, "Access-Control-Allow-Methods", "pre methods")
 	t.Assert(preMethods.Contains("POST"), "preflight methods include POST: " + preMethods)
@@ -621,7 +650,11 @@ fun TestWebCorsStrictConfigurationAndPreflight(t: ^testing.Test) {
 		headers: ["Origin": "https://app.example.com"]
 	})
 	t.Equal(getOk.status, 200, "cors GET status")
-	t.Equal(W_Header(t, getOk, "Access-Control-Allow-Origin", "get acao"), "https://app.example.com", "GET echoed origin")
+	t.Equal(
+		W_Header(t, getOk, "Access-Control-Allow-Origin", "get acao"),
+		"https://app.example.com",
+		"GET echoed origin"
+	)
 	t.Equal(W_Header(t, getOk, "Access-Control-Allow-Credentials", "get acac"), "true", "GET credentials")
 
 	let getDenied = app.Dispatch(TestRequest{
@@ -826,7 +859,7 @@ fun TestWebAccessLogIntegrationJsonAndPrettyNoColor(t: ^testing.Test) {
 	let er = eapp.Dispatch(TestRequest{ method: "GET"; path: "/boom" })
 	t.Equal(er.status, 404, "error route status")
 	let eline = W_Text(errCap.1)
-	t.Assert(eline.Contains("\"status\":404"), "access log records mapped error status 404")
+	t.Assert(eline.Contains(#""status":404"#), "access log records mapped error status 404")
 }
 
 @Test
@@ -867,7 +900,7 @@ fun TestWebStaticServingTraversalAndSymlinkEscape(t: ^testing.Test) {
 		return
 	}
 	_ = fs.WriteText(pubDir + "/app.js", "console.log(1)")
-	_ = fs.WriteText(pubDir + "/data.json", "{\"a\":1}")
+	_ = fs.WriteText(pubDir + "/data.json", #"{"a":1}"#)
 	_ = fs.WriteText(pubDir + "/style.css", "body{}")
 	let blob: List[U8] = [0u8, 1u8, 2u8, 255u8]
 	_ = fs.WriteBytes(pubDir + "/blob.bin", blob.AsSlice())
@@ -924,7 +957,11 @@ fun TestWebStaticServingTraversalAndSymlinkEscape(t: ^testing.Test) {
 	t.Equal(js.status, 200, "static js status")
 	t.Equal(W_Header(t, js, "Content-Type", "js ctype"), "application/javascript; charset=utf-8", "js content type")
 	let jsonFile = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/data.json" })
-	t.Equal(W_Header(t, jsonFile, "Content-Type", "json file ctype"), "application/json; charset=utf-8", "json file ctype")
+	t.Equal(
+		W_Header(t, jsonFile, "Content-Type", "json file ctype"),
+		"application/json; charset=utf-8",
+		"json file ctype"
+	)
 	let css = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/style.css" })
 	t.Equal(W_Header(t, css, "Content-Type", "css ctype"), "text/css; charset=utf-8", "css content type")
 	let bin = app.Dispatch(TestRequest{ method: "GET"; path: "/assets/blob.bin" })
@@ -950,11 +987,23 @@ fun TestWebStaticServingTraversalAndSymlinkEscape(t: ^testing.Test) {
 	t.Assert(!escape.Text().Contains("TOP-SECRET"), "symlink target content not leaked")
 
 	// Traversal variants: 400/403/404 only, never secret content.
-	let traversals: List[String] = ["/assets/../secret.txt", "/assets/%2e%2e/secret.txt", "/assets/..%5csecret.txt", "/assets/%252e%252e/secret.txt", "/assets//../secret.txt", "/assets/a/../../secret.txt", "/assets/\0secret.txt", "/assets/sub/../../../secret.txt"]
+	let traversals: List[String] = [
+		"/assets/../secret.txt",
+		"/assets/%2e%2e/secret.txt",
+		"/assets/..%5csecret.txt",
+		"/assets/%252e%252e/secret.txt",
+		"/assets//../secret.txt",
+		"/assets/a/../../secret.txt",
+		"/assets/\0secret.txt",
+		"/assets/sub/../../../secret.txt"
+	]
 	var ti: I64 = 0
 	for ti < traversals.Len() {
 		let r = app.Dispatch(TestRequest{ method: "GET"; path: traversals[ti] })
-		t.Assert(r.status == 400 || r.status == 403 || r.status == 404, "traversal rejected with 400/403/404: " + traversals[ti] + " got " + r.status.ToString())
+		t.Assert(
+			r.status == 400 || r.status == 403 || r.status == 404,
+			"traversal rejected with 400/403/404: " + traversals[ti] + " got " + r.status.ToString()
+		)
 		t.Assert(!r.Text().Contains("TOP-SECRET"), "traversal leaked secret: " + traversals[ti])
 		ti += 1
 	}
@@ -1058,7 +1107,7 @@ fun TestWebLoopbackServerGetPostStaticCorsAndHeaders(t: ^testing.Test) {
 	t.Equal(g.Header("X-Content-Type-Options"), .Some("nosniff"), "loopback GET nosniff")
 	t.Equal(g.Header("X-Frame-Options"), .Some("DENY"), "loopback GET frame deny")
 
-	let p = t.AssertOk(http.Client.Default().Request("POST", baseUrl + "/echo/9").JsonBody("{\"v\":5}").Send())
+	let p = t.AssertOk(http.Client.Default().Request("POST", baseUrl + "/echo/9").JsonBody(#"{"v":5}"#).Send())
 	t.Equal(p.status, 201, "loopback POST status")
 	let pv = t.AssertOk(json.JsonValue.Parse(p.Text()))
 	t.Equal(pv.GetStr("id"), .Some("9"), "loopback POST param")
@@ -1071,7 +1120,10 @@ fun TestWebLoopbackServerGetPostStaticCorsAndHeaders(t: ^testing.Test) {
 	t.Equal(sf.Header("Content-Type"), .Some("text/plain; charset=utf-8"), "loopback static content type")
 
 	// CORS preflight over real server.
-	let pre = t.AssertOk(http.Client.Default().Request("OPTIONS", baseUrl + "/hello").Header("Origin", "https://app.example.com").Header("Access-Control-Request-Method", "POST").Send())
+	let pre = t.AssertOk(http.Client.Default().Request("OPTIONS", baseUrl + "/hello").Header("Origin", "https://app.example.com").Header(
+		"Access-Control-Request-Method",
+		"POST"
+	).Send())
 	t.Equal(pre.status, 204, "loopback preflight status")
 	t.Equal(pre.Header("Access-Control-Allow-Origin"), .Some("https://app.example.com"), "loopback preflight ACAO")
 	t.Assert(pre.Header("Vary").IsSome() && (pre.Header("Vary") ?? "").Contains("Origin"), "loopback preflight Vary")
@@ -1159,16 +1211,29 @@ fun TestWebLoopback413BodyLimitAndMalformedWireRequests(t: ^testing.Test) {
 	let defaultSrv = t.AssertOk(defaultApp.Start())
 	let defaultBase = defaultSrv.BaseUrl()
 	let defaultPort = W_PortOf(t, defaultSrv.Addr())
-	let overDefault = W_RawHttp("127.0.0.1", defaultPort, "POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\n")
+	let overDefault = W_RawHttp(
+		"127.0.0.1",
+		defaultPort,
+		"POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10485761\r\nConnection: close\r\n\r\n"
+	)
 	t.Assert(overDefault.StartsWith("HTTP/1.1 413"), "10 MiB+1 Content-Length raw 413, got: " + overDefault)
 	defaultSrv.Close()
 
 	// Malformed wire requests rejected by std.http strict framing; server stays alive.
-	let badRequestCases: List[String] = ["GET /ok HTTP/1.1\r\nBadHeaderNoColon\r\nConnection: close\r\n\r\n", "GET /ok HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n", "BADVER /ok\r\n\r\n", "GET /ok HTTP/1.1\r\nFold: a\r\n b\r\nConnection: close\r\n\r\n", "POST /echo HTTP/1.1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabc"]
+	let badRequestCases: List[String] = [
+		"GET /ok HTTP/1.1\r\nBadHeaderNoColon\r\nConnection: close\r\n\r\n",
+		"GET /ok HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n\r\n",
+		"BADVER /ok\r\n\r\n",
+		"GET /ok HTTP/1.1\r\nFold: a\r\n b\r\nConnection: close\r\n\r\n",
+		"POST /echo HTTP/1.1\r\nContent-Length: 5\r\nConnection: close\r\n\r\nabc"
+	]
 	i = 0
 	for i < badRequestCases.Len() {
 		let raw = W_RawHttp("127.0.0.1", port, badRequestCases[i])
-		t.Assert(raw.StartsWith("HTTP/1.1 400") || raw.StartsWith("HTTP/1.1 413") || raw.Len() == 0, "malformed wire request rejected: " + badRequestCases[i] + " => " + raw)
+		t.Assert(
+			raw.StartsWith("HTTP/1.1 400") || raw.StartsWith("HTTP/1.1 413") || raw.Len() == 0,
+			"malformed wire request rejected: " + badRequestCases[i] + " => " + raw
+		)
 		i += 1
 	}
 	let stillOk = t.AssertOk(http.Get(baseUrl + "/ok"))
@@ -1188,7 +1253,11 @@ fun TestWebLoopback413BodyLimitAndMalformedWireRequests(t: ^testing.Test) {
 	})
 	let mwSrv = t.AssertOk(mwApp.Start())
 	let mwPort = W_PortOf(t, mwSrv.Addr())
-	let mwRaw = W_RawHttp("127.0.0.1", mwPort, "POST /t HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789")
+	let mwRaw = W_RawHttp(
+		"127.0.0.1",
+		mwPort,
+		"POST /t HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789"
+	)
 	t.Assert(mwRaw.StartsWith("HTTP/1.1 413"), "middleware body limit raw 413, got: " + mwRaw)
 	t.Assert(mwRaw.Contains("payload too large"), "middleware 413 JSON body")
 	mwSrv.Close()
@@ -1309,7 +1378,7 @@ fun TestWebConcurrentEightCoroutinesRaceSafe(t: ^testing.Test) {
 				if r.status != 200 || r.Text() != id + ":" + idx.ToString() {
 					ok = false
 				}
-				let pr = appRef.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes("{\"n\":1}") })
+				let pr = appRef.Dispatch(TestRequest{ method: "POST"; path: "/echo"; body: W_Bytes(#"{"n":1}"#) })
 				if pr.status != 200 {
 					ok = false
 				}
@@ -1366,7 +1435,7 @@ fun TestWebConcurrentEightCoroutinesRaceSafe(t: ^testing.Test) {
 						ok = false
 					}
 				}
-				match http.Client.Default().Request("POST", urlBase + "/echo").JsonBody("{\"n\":2}").Send() {
+				match http.Client.Default().Request("POST", urlBase + "/echo").JsonBody(#"{"n":2}"#).Send() {
 					.Ok(r) => {
 						if r.status != 200 {
 							ok = false

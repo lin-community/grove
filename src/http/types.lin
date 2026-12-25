@@ -7,7 +7,9 @@ import std.strings
 
 fun HeaderAsciiEqFold(a: String, b: String) -> Bool {
 	let n = a.Len()
-	if n != b.Len() { return false }
+	if n != b.Len() {
+		return false
+	}
 	var i: I64 = 0
 	for i < n {
 		var ca = a.ByteAt(i)
@@ -18,7 +20,9 @@ fun HeaderAsciiEqFold(a: String, b: String) -> Bool {
 		if cb >= b'A' && cb <= b'Z' {
 			cb += 32u8
 		}
-		if ca != cb { return false }
+		if ca != cb {
+			return false
+		}
 		i += 1
 	}
 	true
@@ -79,7 +83,9 @@ def Headers {
 		var i: I64 = 0
 		for i < self.entries.Len() {
 			let e = self.entries[i]
-			if e.0 == name || HeaderAsciiEqFold(e.0, name) { return .Some(e.1) }
+			if e.0 == name || HeaderAsciiEqFold(e.0, name) {
+				return .Some(e.1)
+			}
 			i += 1
 		}
 		.None
@@ -104,7 +110,9 @@ def Headers {
 		var i: I64 = 0
 		for i < self.entries.Len() {
 			let e = self.entries[i]
-			if e.0 == name || HeaderAsciiEqFold(e.0, name) { return true }
+			if e.0 == name || HeaderAsciiEqFold(e.0, name) {
+				return true
+			}
 			i += 1
 		}
 		false
@@ -121,7 +129,9 @@ def Headers {
 			}
 			i += 1
 		}
-		if !hasMatch { return }
+		if !hasMatch {
+			return
+		}
 		let kept: List[struct(String, String)] = List[struct(String, String)].WithCapacity(self.entries.Len())
 		i = 0
 		for i < self.entries.Len() {
@@ -142,7 +152,9 @@ def Headers {
 
 fun CloneHeaders(headers: Headers) -> Headers {
 	let n = headers.entries.Len()
-	if n == 0 { return Headers.WithCapacity(6) }
+	if n == 0 {
+		return Headers.WithCapacity(6)
+	}
 	let out = Headers.WithCapacity(n + 2)
 	var i: I64 = 0
 	for i < n {
@@ -255,8 +267,14 @@ def Response {
 
 	/// Returns `self` when the status is 2xx, otherwise an `.Http` error.
 	pub fun EnsureOk(self) -> Response ! err.GroveError {
-		if self.Ok() { return .Ok(self) }
-		let label = if self.statusText.Len() > 0 { self.status.ToString() + " " + self.statusText } else { self.status.ToString() }
+		if self.Ok() {
+			return .Ok(self)
+		}
+		let label = if self.statusText.Len() > 0 {
+			self.status.ToString() + " " + self.statusText
+		} else {
+			self.status.ToString()
+		}
 		.Err(err.GroveError.New(.Http, "http.ensure_ok", "HTTP request failed with status " + label))
 	}
 }

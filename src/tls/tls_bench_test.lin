@@ -1,0 +1,64 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.crypto as stdcrypto
+import std.encoding
+import std.testing
+import std.time
+
+@Bench
+fun BenchTlsVerifyPeerPinning(b: ^testing.Bench) {
+	var bundle = match GenerateLocalDevCert(["localhost", "127.0.0.1"], 7) {
+		.Ok(c) => c
+		.Err(_) => panic "tls bench: GenerateLocalDevCert failed"
+	}
+	defer {
+		bundle.Zeroize()
+	}
+	let certDer = bundle.certChainDer[0]
+	let cert = match stdcrypto.X509Cert.ParseDer(certDer.AsSlice()) {
+		.Ok(c) => c
+		.Err(_) => panic "tls bench: X509Cert.ParseDer failed"
+	}
+	let spkiHash = match CertSpkiSha256(cert) {
+		.Ok(h) => h
+		.Err(_) => panic "tls bench: CertSpkiSha256 failed"
+	}
+	let b64Pin = "sha256//" + encoding.Base64Encode(spkiHash.AsSlice())
+	let mtls = MtlsOptions{
+		pinnedSpkiSha256: [b64Pin]
+		allowedSanPatterns: ["localhost", "*.internal"]
+	}
+	let nowUnix = time.SystemTime.Now().UnixMillis() / 1000
+	b.SetBytes(certDer.Len())
+	b.Iter(() => {
+		match mtls.VerifyPeer(cert, nowUnix) {
+			.Ok(_) => b.Keep(1)
+			.Err(_) => panic "tls bench: VerifyPeer failed"
+		}
+	})
+}
+
+@Bench
+fun BenchTlsCertStoreResolve(b: ^testing.Bench) {
+	var bundle = match GenerateLocalDevCert(["localhost", "127.0.0.1"], 7) {
+		.Ok(c) => c
+		.Err(_) => panic "tls bench: GenerateLocalDevCert failed"
+	}
+	defer {
+		bundle.Zeroize()
+	}
+	let store = HotReloadCertStore.New()
+	let hosts = ["localhost", "api.localhost", "auth.localhost", "metrics.localhost"]
+	for h in hosts {
+		store.Reload(h, bundle)
+	}
+	let idx = box 0
+	b.Iter(() => {
+		let host = hosts[*idx & 3]
+		*idx += 1
+		match store.ResolveCert(host) {
+			.Ok(found) => b.Keep(found.notAfterUnix)
+			.Err(_) => panic "tls bench: ResolveCert failed"
+		}
+	})
+}

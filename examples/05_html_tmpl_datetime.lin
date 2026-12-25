@@ -18,7 +18,13 @@ fun Main() {
 			return
 		}
 	}
-	let ctx = tmpl.Context.New().WithStr("title", doc.Title()).WithStr("text", doc.Text()).WithStr("release", base.Format("%Y-%m-%d %H:%M")).WithStr("reminder", base.AddDays(7).Format("%A %Y-%m-%d"))
+	let ctx = tmpl.Context.New().WithStr("title", doc.Title()).WithStr("text", doc.Text()).WithStr(
+		"release",
+		base.Format("%Y-%m-%d %H:%M")
+	).WithStr(
+		"reminder",
+		base.AddDays(7).Format("%A %Y-%m-%d")
+	)
 	match tmpl.Render("<h1>{{ title }}</h1><p>{{ text }}</p><p>Released {{ release }}; review on {{ reminder }}</p>", ctx) {
 		.Ok(page) => Println(page)
 		.Err(e) => Println("template error: " + e.ToString())
