@@ -9,7 +9,7 @@
 - `grove.xml` -> `lin-community/xml`
 - `grove.gm` -> `lin-community/gm`
 
-# Lin Programming Language — LLM Reference (lin 0.21.0)
+# Lin Programming Language — LLM Reference (lin 0.21.3)
 
 > Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
 
@@ -715,7 +715,7 @@ Embedded single-file frontend asset table with mount-time MIME/ETag precomputati
 - `pub fun WebViewApp.DispatchBinary(self, token: String, host: String, origin: String, command: String, payload: Slice[U8]) -> Result[List[U8],err.GroveError]` — Validates token, loopback Host/Origin, command name, payload size, capability allowlist,
 - `pub struct WebViewEventFrame { pub event: String pub payloadJson: String pub coalesced: Bool }`
 - `pub fun WebViewApp.SubscribeEvents(self, windowId: String) -> Result[I64,err.GroveError]` — Registers a bounded SSE event subscriber (optionally scoped to `windowId`).
-- `pub fun WebViewApp.UnsubscribeEvents(self, subId: I64)` — Removes an SSE subscriber and decrements `sseActiveSubs`.
+- `pub fun WebViewApp.UnsubscribeEvents(self, subId: I64)` — Removes an SSE subscriber, closes its wake channel, and decrements `sseActiveSubs`.
 - `pub fun WebViewApp.PollEvent(self, subId: I64) -> Option[WebViewEventFrame]` — Pops the next queued SSE frame for `subId`, or returns `.None` when empty.
 - `pub fun WebViewApp.Emit(self, event: String, payloadJson: String) -> Result[I64,err.GroveError]` — Broadcasts an event to all subscribers (`0 B/op`, `0 allocs/op` atomic short-circuit when none).
 - `pub fun WebViewApp.EmitAll(self, event: String, payloadJson: String) -> Result[I64,err.GroveError]` — Alias for broadcasting an event to all connected windows.

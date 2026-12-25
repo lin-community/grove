@@ -83,13 +83,26 @@ def run_doc_llms(lin_bin: str, target: str, cwd: Path, out_file: Path) -> str:
     return out_file.read_text(encoding="utf-8")
 
 
-def extract_module_section(text: str, old_name: str, new_name: str) -> str:
-    marker = f"## Module `{old_name}`"
-    idx = text.find(marker)
-    if idx < 0:
-        return ""
-    sec = text[idx:].replace(marker, f"## Module `{new_name}`", 1).strip()
-    return sec
+MODULE_HEADING_RE = re.compile(r"^## Module `([^`]+)`", re.MULTILINE)
+
+
+def parse_module_sections(text: str) -> dict[str, str]:
+    matches = list(MODULE_HEADING_RE.finditer(text))
+    sections: dict[str, str] = {}
+    for i, match in enumerate(matches):
+        name = match.group(1)
+        start = match.start()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        sections[name] = text[start:end].strip()
+    return sections
+
+
+def rename_module_heading(section: str, old_name: str, new_name: str) -> str:
+    old_marker = f"## Module `{old_name}`"
+    new_marker = f"## Module `{new_name}`"
+    if not section.startswith(old_marker):
+        return section
+    return section.replace(old_marker, new_marker, 1)
 
 
 def main() -> int:
@@ -102,8 +115,10 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="grove-llms-") as tmp:
         tmp_dir = Path(tmp)
         root_text = run_doc_llms(lin_bin, ".", repo_root, tmp_dir / "root.txt")
-        header_idx = root_text.find("## Module ")
-        header = root_text[:header_idx].strip() if header_idx >= 0 else root_text.strip()
+        header_match = MODULE_HEADING_RE.search(root_text)
+        header = root_text[: header_match.start()].strip() if header_match else root_text.strip()
+        root_sections = parse_module_sections(root_text)
+
         sections.append(f"# grove {version} — AI Reference (llms.txt)")
         sections.append("")
         sections.append(
@@ -119,22 +134,38 @@ def main() -> int:
         sections.append("- `grove.gm` -> `lin-community/gm`")
         sections.append("")
         sections.append(header)
-        root_mod = extract_module_section(root_text, "src", "grove")
+
+        root_mod = root_sections.get("grove")
+        if not root_mod and "src" in root_sections:
+            root_mod = rename_module_heading(root_sections["src"], "src", "grove")
         if root_mod:
             sections.append("")
             sections.append(root_mod)
 
         for mod in MODULES:
-            mod_text = run_doc_llms(
-                lin_bin, f"src/{mod}", repo_root, tmp_dir / f"{mod}.txt"
-            )
-            mod_sec = extract_module_section(mod_text, f"src.{mod}", f"grove.{mod}")
+            canonical = f"grove.{mod}"
+            mod_sec = root_sections.get(canonical)
             if not mod_sec:
-                raise RuntimeError(f"Missing module section for grove.{mod}")
+                # Fallback for older Lin (<0.21.1) where `lin doc .` does not traverse submodules.
+                mod_text = run_doc_llms(
+                    lin_bin, f"src/{mod}", repo_root, tmp_dir / f"{mod}.txt"
+                )
+                sub_sections = parse_module_sections(mod_text)
+                if canonical in sub_sections:
+                    mod_sec = sub_sections[canonical]
+                elif f"src.{mod}" in sub_sections:
+                    mod_sec = rename_module_heading(sub_sections[f"src.{mod}"], f"src.{mod}", canonical)
+                elif "grove" in sub_sections:
+                    mod_sec = rename_module_heading(sub_sections["grove"], "grove", canonical)
+            if not mod_sec:
+                raise RuntimeError(f"Missing module section for {canonical}")
             sections.append("")
             sections.append(mod_sec)
 
     output = "\n".join(sections) + "\n"
+    headings = MODULE_HEADING_RE.findall(output)
+    if len(headings) != len(set(headings)):
+        raise RuntimeError(f"Duplicate module headings detected in generated llms.txt: {headings}")
     for bad in ("/Users/", "/home/"):
         if bad in output:
             raise RuntimeError(f"Generated llms.txt contains forbidden host path {bad!r}")
