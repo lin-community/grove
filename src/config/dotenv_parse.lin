@@ -1,9 +1,14 @@
 //! Pure-Lin, zero-dependency `.env` parser for `grove.config`.
 //!
+//! Note: Intentional self-contained parallel `.env` parser kept inside `grove.config` to avoid
+//! pulling an extra L3 dependency (for standalone `.env` tooling, see `lin-community/dotenv`).
+//!
 //! Supports `export ` prefixes, single/double quotes and double-quote escapes
 //! (`\n`, `\r`, `\t`, `\"`, `\\`, `\$`), multi-line quotes, inline `#` comments,
 //! CRLF line endings, and bounded `${VAR}` / `${VAR:-default}` / `$VAR` expansion
 //! against keys defined within the same `.env` document (no implicit `std.os` reads).
+
+@file:When(BuildTarget.Feature("config"))
 
 const DOTENV_MAX_EXPAND_DEPTH: I64 = 16
 const DOTENV_MAX_EXPANDED_VALUE_BYTES: I64 = 1_048_576
@@ -335,7 +340,7 @@ fun DotenvLookupAndResolve(
 	resolved: Map[String, String],
 	visiting: Set[String],
 	depth: I64,
-	budget: ^DotenvBudget
+	budget: ^DotenvBudget,
 ) -> String {
 	if resolved.Has(varName) {
 		return resolved.GetOr(varName, "")
@@ -360,7 +365,7 @@ fun DotenvExpand(
 	resolved: Map[String, String],
 	visiting: Set[String],
 	depth: I64,
-	budget: ^DotenvBudget
+	budget: ^DotenvBudget,
 ) -> String {
 	let sb = StringBuilder.New()
 	if budget.exceeded {
@@ -500,7 +505,7 @@ fun DotenvResolveEntry(
 	resolved: Map[String, String],
 	visiting: Set[String],
 	depth: I64,
-	budget: ^DotenvBudget
+	budget: ^DotenvBudget,
 ) -> String {
 	match entry.kind {
 		.SingleQuoted => {

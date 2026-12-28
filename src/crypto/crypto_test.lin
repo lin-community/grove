@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("crypto"))
 
 import bytes as byteutil
 import grove.err
@@ -256,7 +256,7 @@ fun T_Pbkdf2Ok(
 	salt: List[U8],
 	iterations: I64,
 	length: I64,
-	label: String
+	label: String,
 ) -> List[U8] {
 	match DeriveKeyPbkdf2(password, salt, iterations, length) {
 		.Ok(okm) => okm
@@ -304,19 +304,19 @@ fun TestSha256AndSha512StandardVectors(t: ^testing.Test) {
 
 	t.Equal(
 		Sha512Hex(empty),
-		"cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+		"cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
 	)
 	t.Equal(
 		Sha512Text(""),
-		"cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
+		"cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
 	)
 	t.Equal(
 		Sha512Hex(abc),
-		"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+		"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
 	)
 	t.Equal(
 		Sha512Text("abc"),
-		"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f"
+		"ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
 	)
 }
 
@@ -333,15 +333,15 @@ fun TestHmacSha256GenerateAndConstantTimeVerify(t: ^testing.Test) {
 	t.Assert(VerifyHmacSha256Hex(keyBytes, dataBytes, upper), "uppercase hex verifies")
 	t.Assert(
 		!VerifyHmacSha256Hex(keyBytes, dataBytes, "6bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
-		"first-nibble tamper rejected"
+		"first-nibble tamper rejected",
 	)
 	t.Assert(
 		!VerifyHmacSha256Hex(keyBytes, dataBytes, "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3842"),
-		"last-nibble tamper rejected"
+		"last-nibble tamper rejected",
 	)
 	t.Assert(
 		!VerifyHmacSha256Hex(keyBytes, dataBytes, "zzzzc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"),
-		"invalid hex rejected"
+		"invalid hex rejected",
 	)
 	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, "5bdcc1"), "odd-length hex rejected")
 	t.Assert(!VerifyHmacSha256Hex(keyBytes, dataBytes, ""), "empty hex rejected")
@@ -381,31 +381,31 @@ fun TestXChaCha20Poly1305EncryptDecryptAndTamperRejection(t: ^testing.Test) {
 		t,
 		Decrypt(key, ct, byteutil.FromStringBytes("header-v2")),
 		err.GroveErrorKind.InvalidInput,
-		"AAD tamper"
+		"AAD tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		Decrypt(key, T_FlipByte(ct, ct.Len() - 1, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"tag tamper"
+		"tag tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		Decrypt(key, T_FlipByte(ct, 0, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"nonce tamper"
+		"nonce tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		Decrypt(key, T_FlipByte(ct, 30, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"ciphertext tamper"
+		"ciphertext tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		Decrypt(key, T_RepeatByte(0 as U8, 39), aad),
 		err.GroveErrorKind.InvalidInput,
-		"truncated payload"
+		"truncated payload",
 	)
 	T_ExpectBytesErrKind(t, Decrypt(key, empty, aad), err.GroveErrorKind.InvalidInput, "empty payload")
 	T_ExpectBytesErrKind(t, Decrypt(otherKey, ct, aad), err.GroveErrorKind.InvalidInput, "wrong key")
@@ -437,7 +437,7 @@ fun TestEncryptTextAndDecryptText(t: ^testing.Test) {
 		t,
 		DecryptText(key, T_TamperFirstChar(token)),
 		err.GroveErrorKind.InvalidInput,
-		"tampered token"
+		"tampered token",
 	)
 	T_ExpectStringErrKind(t, DecryptText(key, token + "AAAA"), err.GroveErrorKind.InvalidInput, "appended token data")
 	T_ExpectStringErrKind(t, DecryptText(key, "not base64!!!"), err.GroveErrorKind.InvalidInput, "invalid base64 chars")
@@ -456,7 +456,7 @@ fun TestEncryptTextAndDecryptText(t: ^testing.Test) {
 		t,
 		EncryptText(T_KeyLen(16, 1), "x"),
 		err.GroveErrorKind.InvalidInput,
-		"encrypt wrong key length"
+		"encrypt wrong key length",
 	)
 }
 
@@ -482,31 +482,31 @@ fun TestAesGcmEncryptDecryptAndTamperRejection(t: ^testing.Test) {
 		t,
 		DecryptAesGcm(key, ct, byteutil.FromStringBytes("aad-v2")),
 		err.GroveErrorKind.InvalidInput,
-		"AAD tamper"
+		"AAD tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DecryptAesGcm(key, T_FlipByte(ct, ct.Len() - 1, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"tag tamper"
+		"tag tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DecryptAesGcm(key, T_FlipByte(ct, 0, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"nonce tamper"
+		"nonce tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DecryptAesGcm(key, T_FlipByte(ct, 20, 1 as U8), aad),
 		err.GroveErrorKind.InvalidInput,
-		"ciphertext tamper"
+		"ciphertext tamper",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DecryptAesGcm(key, T_RepeatByte(0 as U8, 27), aad),
 		err.GroveErrorKind.InvalidInput,
-		"truncated payload"
+		"truncated payload",
 	)
 	T_ExpectBytesErrKind(t, DecryptAesGcm(otherKey, ct, aad), err.GroveErrorKind.InvalidInput, "wrong key")
 
@@ -518,13 +518,13 @@ fun TestAesGcmEncryptDecryptAndTamperRejection(t: ^testing.Test) {
 			t,
 			EncryptAesGcm(badKey, pt, aad),
 			err.GroveErrorKind.InvalidInput,
-			"aes encrypt bad key len"
+			"aes encrypt bad key len",
 		)
 		T_ExpectBytesErrKind(
 			t,
 			DecryptAesGcm(badKey, ct, aad),
 			err.GroveErrorKind.InvalidInput,
-			"aes decrypt bad key len"
+			"aes decrypt bad key len",
 		)
 	}
 }
@@ -535,11 +535,11 @@ fun TestDeriveKeyHkdfVectorAndValidation(t: ^testing.Test) {
 	let ikm = T_RepeatByte(0x0b as U8, 22)
 	let salt: List[U8] = [
 		0x00 as U8, 0x01 as U8, 0x02 as U8, 0x03 as U8, 0x04 as U8, 0x05 as U8, 0x06 as U8,
-		0x07 as U8, 0x08 as U8, 0x09 as U8, 0x0a as U8, 0x0b as U8, 0x0c as U8
+		0x07 as U8, 0x08 as U8, 0x09 as U8, 0x0a as U8, 0x0b as U8, 0x0c as U8,
 	]
 	let infoBytes: List[U8] = [
 		0xf0 as U8, 0xf1 as U8, 0xf2 as U8, 0xf3 as U8, 0xf4 as U8, 0xf5 as U8, 0xf6 as U8,
-		0xf7 as U8, 0xf8 as U8, 0xf9 as U8
+		0xf7 as U8, 0xf8 as U8, 0xf9 as U8,
 	]
 	let info = byteutil.ToStringBytes(infoBytes)
 	let okm = T_HkdfOk(t, ikm, salt, info, 42, "HKDF RFC vector")
@@ -550,7 +550,7 @@ fun TestDeriveKeyHkdfVectorAndValidation(t: ^testing.Test) {
 		0x2f as U8, 0x2a as U8, 0x2d as U8, 0x2d as U8, 0x0a as U8, 0x90 as U8, 0xcf as U8,
 		0x1a as U8, 0x5a as U8, 0x4c as U8, 0x5d as U8, 0xb0 as U8, 0x2d as U8, 0x56 as U8,
 		0xec as U8, 0xc4 as U8, 0xc5 as U8, 0xbf as U8, 0x34 as U8, 0x00 as U8, 0x72 as U8,
-		0x08 as U8, 0xd5 as U8, 0xb8 as U8, 0x87 as U8, 0x18 as U8, 0x58 as U8, 0x65 as U8
+		0x08 as U8, 0xd5 as U8, 0xb8 as U8, 0x87 as U8, 0x18 as U8, 0x58 as U8, 0x65 as U8,
 	]
 	T_AssertBytesEqual(t, okm, expected, "RFC 5869 HKDF-SHA256 vector")
 
@@ -566,7 +566,7 @@ fun TestDeriveKeyHkdfVectorAndValidation(t: ^testing.Test) {
 		t,
 		DeriveKeyHkdf(ikm, salt, info, 8161),
 		err.GroveErrorKind.InvalidInput,
-		"HKDF oversized length"
+		"HKDF oversized length",
 	)
 }
 
@@ -581,7 +581,7 @@ fun TestDeriveKeyPbkdf2VectorAndIterationFloor(t: ^testing.Test) {
 		0x6f as U8, 0x59 as U8, 0xdd as U8, 0x5f as U8, 0xbe as U8, 0x4c as U8, 0xa6 as U8,
 		0x49 as U8, 0xec as U8, 0xe4 as U8, 0xfa as U8, 0x85 as U8, 0x68 as U8, 0xcd as U8,
 		0xb8 as U8, 0xba as U8, 0x36 as U8, 0xcf as U8, 0x41 as U8, 0x42 as U8, 0x6e as U8,
-		0x88 as U8, 0x05 as U8, 0x52 as U8, 0x2b as U8
+		0x88 as U8, 0x05 as U8, 0x52 as U8, 0x2b as U8,
 	]
 	T_AssertBytesEqual(t, dk, expected, "PBKDF2-HMAC-SHA256 vector")
 
@@ -594,26 +594,26 @@ fun TestDeriveKeyPbkdf2VectorAndIterationFloor(t: ^testing.Test) {
 			t,
 			DeriveKeyPbkdf2("password", salt, iters, 32),
 			err.GroveErrorKind.InvalidInput,
-			"PBKDF2 weak iterations"
+			"PBKDF2 weak iterations",
 		)
 	}
 	T_ExpectBytesErrKind(
 		t,
 		DeriveKeyPbkdf2("password", salt, 10_000, 0),
 		err.GroveErrorKind.InvalidInput,
-		"PBKDF2 length 0"
+		"PBKDF2 length 0",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DeriveKeyPbkdf2("password", salt, 10_000, -5),
 		err.GroveErrorKind.InvalidInput,
-		"PBKDF2 negative length"
+		"PBKDF2 negative length",
 	)
 	T_ExpectBytesErrKind(
 		t,
 		DeriveKeyPbkdf2("password", salt, 10_000, 1_048_577),
 		err.GroveErrorKind.InvalidInput,
-		"PBKDF2 oversized length"
+		"PBKDF2 oversized length",
 	)
 }
 

@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("crypto"))
 
 import std.fs
 import std.os
@@ -19,7 +19,7 @@ fun BenchPayload(n: I64, seed: I64) -> List[U8] {
 fun BenchSha256_64KiB(b: ^testing.Bench) {
 	let data = BenchPayload(65536, 7)
 	b.SetBytes(65536)
-	b.Iter(() => { b.Keep(Sha256Hex(data)) })
+	b.Iter { => b.Keep(Sha256Hex(data)) }
 }
 
 @Bench
@@ -28,7 +28,7 @@ fun BenchXChaCha20EncryptDecrypt_4KiB(b: ^testing.Bench) {
 	let plaintext = BenchPayload(4096, 19)
 	let aad: List[U8] = []
 	b.SetBytes(4096)
-	b.Iter(() => {
+	b.Iter { =>
 		match Encrypt(key, plaintext, aad) {
 			.Ok(ct) => {
 				match Decrypt(key, ct, aad) {
@@ -38,7 +38,7 @@ fun BenchXChaCha20EncryptDecrypt_4KiB(b: ^testing.Bench) {
 			}
 			.Err(_) => {}
 		}
-	})
+	}
 }
 
 /// Streaming SHA-256 of a 1 MiB file via `Sha256File` (32 KiB bounded chunks).
@@ -64,10 +64,10 @@ fun BenchSha256File1MB(b: ^testing.Bench) {
 		.Err(_) => panic "crypto bench write"
 	}
 	b.SetBytes(size)
-	b.Iter(() => {
+	b.Iter { =>
 		match Sha256File(filePath) {
 			.Ok(digest) => b.Keep(digest[0] as I64)
 			.Err(_) => panic "crypto bench sha256file"
 		}
-	})
+	}
 }

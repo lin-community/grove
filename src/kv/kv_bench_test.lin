@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS && BuildTarget.Feature("kv"))
 
 import std.fs
 import std.os
@@ -50,14 +50,14 @@ fun BenchKvPut256B(b: ^testing.Bench) {
 	let valueSlice = value.AsSlice()
 	let idx = box 0
 	b.SetBytes(256)
-	b.Iter(() => {
+	b.Iter { =>
 		let k = keys[*idx & 63]
 		*idx += 1
 		match store.Put(k, valueSlice) {
 			.Ok(_) => b.Keep(valueSlice.Len())
 			.Err(_) => panic "kv bench: Put failed"
 		}
-	})
+	}
 }
 
 @Bench
@@ -92,12 +92,12 @@ fun BenchKvGet256B(b: ^testing.Bench) {
 	}
 	let idx = box 0
 	b.SetBytes(256)
-	b.Iter(() => {
+	b.Iter { =>
 		let k = keys[*idx & 63]
 		*idx += 1
 		match store.Get(k) {
 			.Ok(.Some(v)) => b.Keep(v.Len())
 			_ => panic "kv bench: Get failed"
 		}
-	})
+	}
 }

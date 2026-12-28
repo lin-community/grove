@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("schema"))
 
 import std.testing
 
@@ -9,12 +9,12 @@ const BENCH_PAYLOAD_JSON: String = #"{"id":"GRV-2026","name":"Grove Bench User",
 @Bench
 fun BenchSchemaCompile(b: ^testing.Bench) {
 	b.SetBytes(BENCH_SCHEMA_JSON.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match Compile(BENCH_SCHEMA_JSON) {
 			.Ok(compiled) => b.Keep(compiled)
 			.Err(_) => panic "schema bench: Compile failed"
 		}
-	})
+	}
 }
 
 @Bench
@@ -24,7 +24,7 @@ fun BenchSchemaValidateJson(b: ^testing.Bench) {
 		.Err(_) => panic "schema bench: Compile failed"
 	}
 	b.SetBytes(BENCH_PAYLOAD_JSON.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match ValidateJson(compiled, BENCH_PAYLOAD_JSON) {
 			.Ok(res) => {
 				if !res.IsValid() {
@@ -34,5 +34,5 @@ fun BenchSchemaValidateJson(b: ^testing.Bench) {
 			}
 			.Err(_) => panic "schema bench: ValidateJson failed"
 		}
-	})
+	}
 }

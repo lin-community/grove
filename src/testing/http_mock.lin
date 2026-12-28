@@ -109,12 +109,12 @@ fun LoopbackToHttpResponse(resp: MockResponse) -> http.Response {
 fun LoopbackHandleRequest(
 	req: http.Request,
 	counter: Mutex[I64],
-	handler: (MockRequest) -> MockResponse
+	handler: (MockRequest) -> MockResponse,
 ) -> http.Response {
-	let _seen = counter.With((v) => {
+	let _seen = counter.With { v =>
 		*v = *v + 1
 		*v
-	})
+	}
 	let mreq = LoopbackToMockRequest(req)
 	let mresp = handler(mreq)
 	LoopbackToHttpResponse(mresp)
@@ -136,7 +136,7 @@ def LoopbackServer {
 	/// Returns a structured `.Network` error when the socket cannot be bound.
 	pub fun Start(handler: (MockRequest) -> MockResponse) -> LoopbackServer ! err.GroveError {
 		let addr = net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)
-		let srv = match http.Server.Bind(addr, http.ServerOptions{}) {
+		let srv = match http.Server.Bind(addr, http.ServerConfig{}) {
 			.Ok(s) => s
 			.Err(e) => return .Err(err.GroveError.New(.Network, "testing.loopback.start", e.ToString()))
 		}
@@ -184,13 +184,13 @@ def LoopbackServer {
 	/// Safe and idempotent: closing the listener unblocks `Accept()` immediately, so
 	/// `Close()` returns in well under 500 ms even when zero requests were served.
 	pub fun Close(self) {
-		let already = self.closed.With((b) => {
+		let already = self.closed.With { b =>
 			if *b {
 				return true
 			}
 			*b = true
 			false
-		})
+		}
 		if already {
 			return
 		}

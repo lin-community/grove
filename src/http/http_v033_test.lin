@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import std.fs
@@ -14,7 +14,7 @@ import url
 fun TestHttpProxyValidationAndNoProxy(t: ^testing.Test) {
 	// Reject CRLF / unsupported scheme / empty host in proxyUrl.
 	let badProxies = [
-		"http://127.0.0.1:8080\r\nX: 1", "socks5://127.0.0.1:1080", "http://", "not-a-url"
+		"http://127.0.0.1:8080\r\nX: 1", "socks5://127.0.0.1:1080", "http://", "not-a-url",
 	]
 	var i: I64 = 0
 	for i < badProxies.Len() {
@@ -93,7 +93,7 @@ fun TestHttpHeadAndDownloadToFile(t: ^testing.Test) {
 	}
 	let baseUrl = "http://127.0.0.1:" + port.ToString()
 	let srvTask = spawn {
-		var l = listener
+		let l = listener
 		var handled: I64 = 0
 		for handled < 3 {
 			let stream = match l.Accept() {
@@ -106,13 +106,13 @@ fun TestHttpHeadAndDownloadToFile(t: ^testing.Test) {
 					if line.StartsWith("HEAD ") {
 						let hdrs = [
 							T_H("X-Head-Ok", "yes"), T_H("Content-Length", "0"),
-							T_H("Connection", "close")
+							T_H("Connection", "close"),
 						]
 						_ = T_SendResponse(stream, 200, "OK", hdrs, [])
 					} else {
 						let hdrs = [
 							T_H("Content-Length", payloadBytes.Len().ToString()),
-							T_H("Connection", "close")
+							T_H("Connection", "close"),
 						]
 						_ = T_SendResponse(stream, 200, "OK", hdrs, payloadBytes)
 					}
@@ -145,7 +145,10 @@ fun TestHttpHeadAndDownloadToFile(t: ^testing.Test) {
 	t.Equal(headResp.Header("X-Head-Ok") ?? "", "yes")
 	t.Equal(headResp.body.Len(), 0)
 
-	let tmpDir = path.Path.New(os.TempDir()).Join("grove-http-dl-" + time.NowNanos().ToString()).AsString()
+	let tmpDir = path.Path
+		.New(os.TempDir())
+		.Join("grove-http-dl-" + time.NowNanos().ToString())
+		.AsString()
 	_ = fs.EnsureDir(tmpDir)
 	defer {
 		_ = fs.RemoveAll(tmpDir)

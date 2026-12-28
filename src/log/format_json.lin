@@ -300,7 +300,7 @@ fun FormatJsonRecord(
 	level: Level,
 	msg: String,
 	base: List[Field],
-	extra: Slice[Field]
+	extra: Slice[Field],
 ) -> String {
 	if base.Len() == 0 {
 		return FormatJsonDirect(dt, level, msg, extra)

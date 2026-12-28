@@ -1,6 +1,8 @@
 //! Financial arbitrary-precision `Decimal` and `BigInt` facade backed by `lin-community/decimal`.
 
-import decimal as deccore
+@file:When(BuildTarget.Feature("decimal"))
+
+import dep_decimal as deccore
 import grove.err
 import std.strings
 

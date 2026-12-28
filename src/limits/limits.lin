@@ -158,7 +158,7 @@ pub fun ReadFileBounded(path: String, maxBytes: I64) -> List[U8] ! err.GroveErro
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				"limits.read_file",
-				"file exceeds maxBytes limit of " + maxBytes.ToString()
+				"file exceeds maxBytes limit of " + maxBytes.ToString(),
 			))
 		}
 	}

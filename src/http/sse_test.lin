@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import grove.err
 import std.strings
@@ -70,7 +70,7 @@ fun T_RefParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err
 	var eventId = ""
 	var retryMs: I64 = 0
 	var hasData = false
-	var dataBuf = StringBuilder.New()
+	let dataBuf = StringBuilder.New()
 	var eventBytes: I64 = 0
 	var i: I64 = 0
 	for i < lines.Len() {

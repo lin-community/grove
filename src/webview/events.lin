@@ -1,6 +1,8 @@
 //! Bounded SSE event bus, slow-consumer drop-oldest protection, and optional frame coalescing
 //! for `grove.webview`.
 
+@file:When(BuildTarget.Feature("webview"))
+
 import grove.err
 import std.time
 
@@ -123,7 +125,7 @@ fun WebViewPushCoalesced(
 	payloadJson: String,
 	maxPayloadBytes: I64,
 	nowNs: I64,
-	state: ^WebViewAppState
+	state: ^WebViewAppState,
 ) -> WebViewSseSub {
 	var cur = sub
 	let qLen = cur.queue.Len()

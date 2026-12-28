@@ -1,5 +1,7 @@
 //! Zero-allocation filename extension to MIME `Content-Type` mapping for `grove.web`.
 
+@file:When(BuildTarget.Feature("web"))
+
 fun StaticExtEqCI(s: String, start: I64, target: String) -> Bool {
 	let n = s.Len() - start
 	if n != target.Len() {

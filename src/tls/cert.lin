@@ -3,12 +3,10 @@
 import grove.err
 import std.crypto as stdcrypto
 import std.encoding
-import std.net
 import std.rand
 import std.strings
 import std.sync
 import std.time
-import std.tls as stdtls
 
 /// Extracts the DER-encoded `SubjectPublicKeyInfo` slice from `cert.raw`.
 fun ExtractSpkiDer(cert: stdcrypto.X509Cert) -> Slice[U8] ! err.GroveError {
@@ -251,11 +249,11 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 			return .Err(err.GroveError.New(
 				.Tls,
 				"tls.dev_cert",
-				"GenerateLocalDevCert only permits loopback hosts (localhost, 127.0.0.1, ::1): " + h
+				"GenerateLocalDevCert only permits loopback hosts (localhost, 127.0.0.1, ::1): " + h,
 			))
 		}
 	}
-	let seedList = match rand.RandomBytes(32) {
+	let seedList = match rand.Bytes(32) {
 		.Ok(bs) => bs
 		.Err(_) => return .Err(err.GroveError.New(.Internal, "tls.dev_cert", "OS CSPRNG failed"))
 	}
@@ -303,7 +301,7 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 	// Extensions: BasicConstraints(CA:TRUE) + SubjectAlternativeName
 	let bcOidVal: List[U8] = [
 		0x06u8, 0x03u8, 0x55u8, 0x1du8, 0x13u8, 0x01u8, 0x01u8, 0xffu8, 0x04u8, 0x05u8, 0x30u8,
-		0x03u8, 0x01u8, 0x01u8, 0xffu8
+		0x03u8, 0x01u8, 0x01u8, 0xffu8,
 	]
 	let bcExt = DerWrap(0x30u8, bcOidVal.AsSlice())
 	let sanList = List[U8].WithCapacity(64)
@@ -314,7 +312,7 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 			sanList.AppendAll(DerWrap(0x87u8, ip.AsSlice()))
 		} else if h == "::1" {
 			let ip6: List[U8] = [
-				0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8
+				0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8,
 			]
 			sanList.AppendAll(DerWrap(0x87u8, ip6.AsSlice()))
 		} else {
@@ -335,7 +333,7 @@ pub fun GenerateLocalDevCert(hosts: List[String], validDays: I64) -> CertBundle 
 	// [0] EXPLICIT version = v3 (2)
 	tbsBody.AppendSlice([0xa0u8, 0x03u8, 0x02u8, 0x01u8, 0x02u8])
 	// serialNumber = 1 (random positive 8 bytes)
-	let serBytes = match rand.RandomBytes(8) {
+	let serBytes = match rand.Bytes(8) {
 		.Ok(b) => b
 		.Err(_) => [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
 	}

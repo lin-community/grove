@@ -4,6 +4,8 @@
 //! line endings and leading UTF-8 BOM) into `SseEvent` frames with an explicit per-event
 //! byte budget and zero intermediate line-list allocations.
 
+@file:When(BuildTarget.Feature("http"))
+
 import grove.err
 
 /// One parsed server-sent event frame.
@@ -71,7 +73,7 @@ pub fun ParseSseStream(raw: String, maxEventBytes: I64) -> List[SseEvent] ! err.
 	var dataLines: I64 = 0
 	var firstDataStart: I64 = 0
 	var firstDataEnd: I64 = 0
-	var dataBuf = StringBuilder.New()
+	let dataBuf = StringBuilder.New()
 	var eventBytes: I64 = 0
 
 	for pos < n {

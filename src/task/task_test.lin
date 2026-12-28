@@ -19,7 +19,7 @@ fun TestTaskConcurrentCacheAndMapRace(t: ^testing.Test) {
 	for w < 4 {
 		let wid = w
 		let tk = spawn {
-			var ok = true
+			let ok = true
 			var i: I64 = 0
 			for i < 200 {
 				let k = "k" + ((i + wid * 7) % 64).ToString()
@@ -127,14 +127,14 @@ fun TestTaskRetryAndAdversarialOptions(t: ^testing.Test) {
 			maxDelayMs: 10
 			jitterRatio: 0.0
 		},
-		() => {
+		=> {
 			*attempts = *attempts + 1
 			if *attempts < 3 {
 				.Err(err.GroveError.New(.Network, "test", "transient"))
 			} else {
 				.Ok(42)
 			}
-		}
+		},
 	) {
 		.Ok(v) => v
 		.Err(e) => {
@@ -148,19 +148,19 @@ fun TestTaskRetryAndAdversarialOptions(t: ^testing.Test) {
 	// Invalid RetryOptions (including NaN / Inf / negative).
 	let nan = 0.0 / 0.0
 	let inf = 1.0 / 0.0
-	match Retry(RetryOptions{ maxAttempts: 0 }, () => .Ok(1)) {
+	match Retry(RetryOptions{ maxAttempts: 0 }, => .Ok(1)) {
 		.Ok(_) => t.Fail("maxAttempts=0 must fail")
 		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
 	}
-	match Retry(RetryOptions{ jitterRatio: nan }, () => .Ok(1)) {
+	match Retry(RetryOptions{ jitterRatio: nan }, => .Ok(1)) {
 		.Ok(_) => t.Fail("NaN jitterRatio must fail")
 		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
 	}
-	match Retry(RetryOptions{ jitterRatio: inf }, () => .Ok(1)) {
+	match Retry(RetryOptions{ jitterRatio: inf }, => .Ok(1)) {
 		.Ok(_) => t.Fail("Inf jitterRatio must fail")
 		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
 	}
-	match Retry(RetryOptions{ baseDelayMs: -1 }, () => .Ok(1)) {
+	match Retry(RetryOptions{ baseDelayMs: -1 }, => .Ok(1)) {
 		.Ok(_) => t.Fail("negative baseDelayMs must fail")
 		.Err(e) => t.Equal(e.KindName(), "InvalidConfig")
 	}

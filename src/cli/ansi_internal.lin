@@ -1,4 +1,9 @@
 //! Internal zero-dependency ANSI terminal styling and stripping helpers for `grove.cli`.
+//!
+//! Note: Intentional self-contained parallel ANSI subset kept internal to `grove.cli` to avoid
+//! pulling an extra L3 dependency (for full ANSI/256-color/TrueColor styling, see `lin-community/ansi`).
+
+@file:When(BuildTarget.Feature("cli"))
 
 fun AnsiCsi(code: String) -> String {
 	"\x1B[" + code + "m"

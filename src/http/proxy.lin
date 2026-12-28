@@ -1,7 +1,7 @@
 //! HTTP/HTTPS proxy resolution (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`), `CONNECT` TLS
 //! tunneling, and O(1) memory streaming `Client.DownloadToFile` for `grove.http`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
@@ -236,7 +236,7 @@ fun DialProxyTcp(proxy: ProxySpec, ioTimeoutMs: I64, connectTimeoutMs: I64) -> n
 		return .Err(err.GroveError.New(.Network, "http.proxy", "proxy host resolved to no addresses"))
 	}
 	let addr = net.SocketAddr.New(addrs[0], proxy.port as U16)
-	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
+	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectConfig{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
 		.Ok(s) => s
 		.Err(e) => return .Err(MapNetError("http.proxy", e.ToString()))
 	}
@@ -253,7 +253,7 @@ fun ConnectHttpsViaProxy(
 	target: url.Url,
 	opts: ClientOptions,
 	ioTimeoutMs: I64,
-	connectTimeoutMs: I64
+	connectTimeoutMs: I64,
 ) -> HttpConn ! err.GroveError {
 	let host = target.host
 	let port = target.EffectivePort()
@@ -339,13 +339,13 @@ fun ConnectHttpsViaProxy(
 		let empty: List[stdcrypto.X509Cert] = []
 		empty
 	}
-	let cfg = stdtls.TlsConfig{
+	let cfg = stdtls.Config{
 		serverName: host
 		alpn: ["http/1.1"]
 		customRoots: roots
 		insecureSkipVerify: opts.insecureSkipVerify
 	}
-	match stdtls.TlsStream.ConnectWith(tcp, cfg) {
+	match stdtls.Stream.ConnectWith(tcp, cfg) {
 		.Ok(stream) => {
 			var s = stream
 			s.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))

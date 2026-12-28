@@ -1,5 +1,7 @@
 //! Plain and ANSI-styled help rendering for `grove.cli`.
 
+@file:When(BuildTarget.Feature("cli"))
+
 import grove.err
 import std.io
 import std.os

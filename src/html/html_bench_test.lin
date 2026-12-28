@@ -20,12 +20,12 @@ fun BenchHtmlDoc() -> String {
 fun BenchHtmlParseDocument(b: ^testing.Bench) {
 	let src = BenchHtmlDoc()
 	b.SetBytes(src.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match Parse(src) {
 			.Ok(doc) => b.Keep(doc.Root().Children().Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }
 
 @Bench
@@ -34,10 +34,10 @@ fun BenchHtmlSelectDescendant(b: ^testing.Bench) {
 		.Ok(d) => d
 		.Err(_) => return
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match doc.Select("div#app ul.list li.item a[href]") {
 			.Ok(items) => b.Keep(items.Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }

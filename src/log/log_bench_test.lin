@@ -18,7 +18,7 @@ fun T_BenchLogger(opts: LogOptions) -> Logger {
 fun BenchLogDisabledLevelFastPath(b: ^testing.Bench) {
 	let logger = T_BenchLogger(LogOptions{ level: .Warn; format: .Pretty; color: false })
 	let field = Str("k", "v")
-	b.Iter(() => { logger.Debug("disabled", field) })
+	b.Iter { => logger.Debug("disabled", field) }
 }
 
 /// Structured NDJSON hot path with prebuilt fields (isolates formatting + sink path).
@@ -31,23 +31,23 @@ fun BenchLogJsonStructured(b: ^testing.Bench) {
 	let status = Int("status", 200)
 	let latency = Float("latency_ms", 1.25)
 	let cached = Bool("cached", false)
-	b.Iter(() => { logger.Info(msg, method, path, status, latency, cached) })
+	b.Iter { => logger.Info(msg, method, path, status, latency, cached) }
 }
 
 /// Full structured NDJSON path including per-call field constructors.
 @Bench
 fun BenchLogJsonStructuredWithFieldBuild(b: ^testing.Bench) {
 	let logger = T_BenchLogger(LogOptions{ level: .Info; format: .Json; color: false })
-	b.Iter(() => {
+	b.Iter { =>
 		logger.Info(
 			"request completed",
 			Str("method", "GET"),
 			Str("path", "/api/items"),
 			Int("status", 200),
 			Float("latency_ms", 1.25),
-			Bool("cached", false)
+			Bool("cached", false),
 		)
-	})
+	}
 }
 
 @Bench
@@ -59,7 +59,7 @@ fun BenchLogPrettyStructured(b: ^testing.Bench) {
 	let status = Int("status", 200)
 	let latency = Float("latency_ms", 1.25)
 	let cached = Bool("cached", false)
-	b.Iter(() => { logger.Info(msg, method, path, status, latency, cached) })
+	b.Iter { => logger.Info(msg, method, path, status, latency, cached) }
 }
 
 /// Rotating file writer hot path: locked write + Sync with periodic C13 rotation.
@@ -88,11 +88,11 @@ fun BenchRotatingLogWrite(b: ^testing.Bench) {
 	let line = "2026-12-23T00:00:00Z INFO request completed method=GET status=200\n"
 	let lineBytes = line.Bytes()
 	b.SetBytes(lineBytes.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		var w = writer
 		match w.Write(lineBytes) {
 			.Ok(n) => b.Keep(n)
 			.Err(_) => panic "log bench rotating write"
 		}
-	})
+	}
 }

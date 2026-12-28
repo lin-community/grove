@@ -1,5 +1,7 @@
 //! Argument parsing and command execution for `grove.cli`.
 
+@file:When(BuildTarget.Feature("cli"))
+
 import grove.err
 import std.io
 import std.os
@@ -131,7 +133,7 @@ def App {
 									pendingErr = CliFirstErr(pendingErr, err.GroveError.New(
 										.InvalidInput,
 										"cli.parse",
-										"missing value for flag: --" + spec.name
+										"missing value for flag: --" + spec.name,
 									))
 									i += 1
 									continue
@@ -159,7 +161,7 @@ def App {
 										pendingErr = CliFirstErr(pendingErr, err.GroveError.New(
 											.InvalidInput,
 											"cli.parse",
-											"--no-" + baseName + " requires a boolean flag"
+											"--no-" + baseName + " requires a boolean flag",
 										))
 										i += 1
 										continue
@@ -168,7 +170,7 @@ def App {
 										pendingErr = CliFirstErr(pendingErr, err.GroveError.New(
 											.InvalidInput,
 											"cli.parse",
-											"boolean negation --no-" + baseName + " does not take a value"
+											"boolean negation --no-" + baseName + " does not take a value",
 										))
 										i += 1
 										continue
@@ -180,7 +182,7 @@ def App {
 								.None => {
 									pendingErr = CliFirstErr(
 										pendingErr,
-										err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name)
+										err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name),
 									)
 									i += 1
 									continue
@@ -189,7 +191,7 @@ def App {
 						} else {
 							pendingErr = CliFirstErr(
 								pendingErr,
-								err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name)
+								err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: --" + name),
 							)
 							i += 1
 							continue
@@ -241,7 +243,7 @@ def App {
 									pendingErr = CliFirstErr(pendingErr, err.GroveError.New(
 										.InvalidInput,
 										"cli.parse",
-										"missing value for flag: -" + spec.short
+										"missing value for flag: -" + spec.short,
 									))
 									i += 1
 									continue
@@ -272,7 +274,7 @@ def App {
 											pendingErr = CliFirstErr(pendingErr, err.GroveError.New(
 												.InvalidInput,
 												"cli.parse",
-												"flag -" + ch + " requires a value"
+												"flag -" + ch + " requires a value",
 											))
 											k = sbody.Len()
 										} else {
@@ -283,7 +285,7 @@ def App {
 									.None => {
 										pendingErr = CliFirstErr(
 											pendingErr,
-											err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + ch)
+											err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + ch),
 										)
 										k = sbody.Len()
 									}
@@ -294,7 +296,7 @@ def App {
 						} else {
 							pendingErr = CliFirstErr(
 								pendingErr,
-								err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + sname)
+								err.GroveError.New(.InvalidInput, "cli.parse", "unknown flag: -" + sname),
 							)
 							i += 1
 							continue
@@ -318,7 +320,7 @@ def App {
 						if self.subcommands.Len() > 0 && self.args.Len() == 0 {
 							pendingErr = CliFirstErr(
 								pendingErr,
-								err.GroveError.New(.InvalidInput, "cli.parse", "unknown command: " + a)
+								err.GroveError.New(.InvalidInput, "cli.parse", "unknown command: " + a),
 							)
 							i += 1
 							continue
@@ -403,7 +405,7 @@ def App {
 		self,
 		argv: List[String],
 		var out: W,
-		handler: (Matches) -> I64 ! err.GroveError
+		handler: (Matches) -> I64 ! err.GroveError,
 	) -> I64 where W: io.Writer {
 		let matches = match self.ParseArgs(argv) {
 			.Ok(m) => m
@@ -444,7 +446,7 @@ def App {
 		self,
 		argv: List[String],
 		var out: W,
-		handler: (Matches, var W) -> I64 ! err.GroveError
+		handler: (Matches, var W) -> I64 ! err.GroveError,
 	) -> I64 where W: io.Writer {
 		let matches = match self.ParseArgs(argv) {
 			.Ok(m) => m

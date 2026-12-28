@@ -100,7 +100,7 @@ fun MakeFromLocal(
 	minute: I64,
 	second: I64,
 	nanos: I32,
-	offsetSec: I32
+	offsetSec: I32,
 ) -> DateTime {
 	let localSec = DaysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
 	DateTime{
@@ -171,7 +171,7 @@ def DateTime {
 		hour: I64,
 		minute: I64,
 		second: I64,
-		offset: Offset
+		offset: Offset,
 	) -> DateTime ! err.GroveError {
 		if !IsValidDate(year, month, day) {
 			return .Err(DateTimeInvalidError("datetime.from_parts", "invalid calendar date " + DateText(year, month, day)))

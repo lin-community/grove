@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("config"))
 
 import std.testing
 
@@ -30,7 +30,7 @@ fun BenchConfigParseMergeAndGet(b: ^testing.Bench) {
 	envMap.Set("APP_LOGGING__LEVEL", "debug")
 
 	b.SetBytes(tomlSrc.Bytes().Len() + jsonSrc.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let base = match Config.Parse(tomlSrc, .Toml) {
 			.Ok(c) => c
 			.Err(_) => panic "config bench: TOML parse failed"
@@ -62,7 +62,7 @@ fun BenchConfigParseMergeAndGet(b: ^testing.Bench) {
 		}
 		let tlsBit: I64 = if tls { 1 } else { 0 }
 		b.Keep(host.Len() + port + conns + level.Len() + tlsBit)
-	})
+	}
 }
 
 @Bench
@@ -85,7 +85,7 @@ fun BenchConfigLookupHotPath(b: ^testing.Bench) {
 		.Ok(c) => c
 		.Err(_) => panic "config bench: setup parse failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let host = match cfg.Str("server.host") {
 			.Ok(v) => v
 			.Err(_) => panic "config bench: server.host failed"
@@ -108,5 +108,5 @@ fun BenchConfigLookupHotPath(b: ^testing.Bench) {
 		}
 		let tlsBit: I64 = if tls { 1 } else { 0 }
 		b.Keep(host.Len() + port + conns + tags.Len() + tlsBit)
-	})
+	}
 }

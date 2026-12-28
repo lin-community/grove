@@ -1,6 +1,6 @@
 //! Fallback internal-error logging helper for targets without process/thread support.
 
-@file:When(!(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS))
+@file:When(!(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS) && BuildTarget.Feature("web"))
 
 /// No-op internal-error logger on targets without a process/thread runtime.
 fun LogWebInternalError(method: String, path: String, detail: String) {

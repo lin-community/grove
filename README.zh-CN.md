@@ -4,7 +4,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.6.2` — **26 模块 / 精确 16/16 直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.7.0` — **26 模块 / 精确 16/16 可选直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.7.0` 引入 Lin 原生 `[features]`（14 个领域特性、全部 16 个外部依赖均为 `optional = true`，传 `features = []` / `--features=` 即得零外部依赖核）并全量升级至 Lin `>=0.22.0`（`0` 告警）。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -17,14 +17,35 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 | `grove.xml` | `xml` | `lin-community/xml` |
 | `grove.gm` | `gm` | `lin-community/gm`（SM2/SM3/SM4） |
 
-## 安装
+## 安装与原生 `[features]` 按需裁剪
 
-需要 Lin `>=0.21.0`，已使用官方 Lin `0.21.0` 验证。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，全部直接依赖均从公开 registry 解析（精确 16/16 直接依赖）。
+需要 Lin `>=0.22.0`。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，16 个直接依赖均已标记为 `optional = true`。
+
+- **开箱即用默认模式**（省略 `features` 即启用 `[features].default` 全部 14 个特性）：
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.6.0"
+"lin-community/grove" = ">=0.7.0"
 ```
+
+- **按需裁剪模式**（Lin 原生语义：显式声明 `features = [...]` 即替换 `"default"`，**无需也不应写** `default-features = false`）：
+
+```toml
+[dependencies]
+# 零外部依赖核心（err、limits、fs、id、html、tmpl、csv、validate、testing、task、tls、log、datetime 公历/RFC3339）：
+grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
+
+# 或仅启用所需领域特性（多边自动取并集）：
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http", "datetime"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["web"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["webview"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
+```
+
+可用特性：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
+
+> **7 处刻意保留的自包含平行实现**：为保持依赖图极简并统一接入 `grove.err` / `grove.limits` 安全上限，以下 7 处轻量实现内联保留而非引入额外 L3 依赖：`archive/zip.lin`（对比 `lin-community/zip`）、`config/dotenv_parse.lin`（对比 `dotenv`）、`cli/ansi_internal.lin`（对比 `ansi`）、`task/resilience.lin`（对比 `resilience`）、`crypto/auth.lin`（对比 `jwt`）、`csv`（对比 `lin-community/csv`）与 `id`（对比 `uuid`/`ulid`/`snowflake`）。
 
 ## 模块
 

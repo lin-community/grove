@@ -1,18 +1,13 @@
 //! HTTP request execution, redirect handling, and convenience helpers for `grove.http`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
-import grove.limits
-import grove.tls as gtls
-import std.crypto as stdcrypto
-import std.encoding
 import std.hash
 import std.json
 import std.net
 import std.strings
-import std.time
 import std.tls as stdtls
 import url
 
@@ -47,7 +42,7 @@ fun PoolKeyForProxy(
 	opts: ClientOptions,
 	proxyNorm: String,
 	ioTimeoutMs: I64,
-	connectTimeoutMs: I64
+	connectTimeoutMs: I64,
 ) -> String {
 	var sb = StringBuilder.WithCapacity(parsed.scheme.Len() + parsed.host.Len() + proxyNorm.Len() + 48)
 	AppendAsciiLower(var sb, parsed.scheme)
@@ -81,7 +76,7 @@ fun ExecuteOnce(
 	outgoing: Headers,
 	body: List[U8],
 	ioTimeoutMs: I64,
-	connectTimeoutMs: I64
+	connectTimeoutMs: I64,
 ) -> Response ! err.GroveError {
 	let proxyOpt = try ResolveProxyForTarget(parsed, client.opts)
 	let proxyNorm = match proxyOpt {
@@ -180,7 +175,7 @@ fun ExecuteOnce(
 			client.opts.maxHeaderBytes,
 			client.opts.maxResponseBytes,
 			client.opts.autoDecompress,
-			meta
+			meta,
 		)
 		match result {
 			.Ok(resp) => {
@@ -281,7 +276,7 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 			currentUrl,
 			carried,
 			if hasBody { body.Len() } else { 0 },
-			hasBody
+			hasBody,
 		) {
 			.Ok(h) => h
 			.Err(e) => return .Err(e)
@@ -326,7 +321,7 @@ fun SendWithClient(client: Client, builder: RequestBuilder) -> Response ! err.Gr
 				return .Err(err.GroveError.New(
 					.Http,
 					"http.redirect",
-					"maximum redirects exceeded (" + client.opts.maxRedirects.ToString() + ")"
+					"maximum redirects exceeded (" + client.opts.maxRedirects.ToString() + ")",
 				))
 			}
 			let location = locOpt ?? ""
@@ -448,7 +443,7 @@ pub fun GetText(rawUrl: String) -> String ! err.GroveError {
 }
 
 /// Performs a default-client GET and decodes the response body as JSON (fails on non-2xx or invalid JSON).
-pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError {
+pub fun GetJson(rawUrl: String) -> json.Value ! err.GroveError {
 	let client = Client.Default()
 	defer {
 		client.CloseIdleConnections()
@@ -459,7 +454,7 @@ pub fun GetJson(rawUrl: String) -> json.JsonValue ! err.GroveError {
 }
 
 /// Performs a default-client POST with a JSON body and decodes the response body as JSON.
-pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.JsonValue ! err.GroveError {
+pub fun PostJsonDecode(rawUrl: String, jsonBody: String) -> json.Value ! err.GroveError {
 	let client = Client.Default()
 	defer {
 		client.CloseIdleConnections()

@@ -4,10 +4,10 @@ import std.testing
 
 @Bench
 fun BenchIdUuidV7Generate(b: ^testing.Bench) {
-	b.Iter(() => {
+	b.Iter { =>
 		match UuidV7() {
 			.Ok(id) => b.Keep(id.Len())
 			.Err(_) => panic "id bench: UuidV7 failed"
 		}
-	})
+	}
 }

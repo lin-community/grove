@@ -1,10 +1,10 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("decimal"))
 
 import std.testing
 
 @Bench
 fun BenchDecimalCalcAndFormat(b: ^testing.Bench) {
-	b.Iter(() => {
+	b.Iter { =>
 		let unitPrice = match ParseDecimal("199.95") {
 			.Ok(v) => v
 			.Err(_) => panic "decimal bench: ParseDecimal unitPrice failed"
@@ -38,7 +38,7 @@ fun BenchDecimalCalcAndFormat(b: ^testing.Bench) {
 			.Err(_) => panic "decimal bench: FormatMoney failed"
 		}
 		b.Keep(formatted.Len())
-	})
+	}
 }
 
 @Bench
@@ -55,7 +55,7 @@ fun BenchDecimalArithmeticRound(b: ^testing.Bench) {
 		.Ok(v) => v
 		.Err(_) => panic "decimal bench: setup fee failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let prod = match price.Mul(mult) {
 			.Ok(v) => v
 			.Err(_) => panic "decimal bench: Mul failed"
@@ -69,5 +69,5 @@ fun BenchDecimalArithmeticRound(b: ^testing.Bench) {
 			.Err(_) => panic "decimal bench: RoundHalfEven failed"
 		}
 		b.Keep(rounded.ToString().Len())
-	})
+	}
 }

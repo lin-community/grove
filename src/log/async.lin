@@ -2,7 +2,6 @@
 
 import grove.err
 import std.io
-import std.sync
 
 /// Configuration for `AsyncRingWriter`.
 pub struct AsyncRingOptions {
@@ -30,7 +29,7 @@ pub struct AsyncRingWriter {
 }
 
 fun WriteAllAsync(writer: dyn io.Writer, data: Slice[U8]) {
-	var w = writer
+	let w = writer
 	var pos: I64 = 0
 	let total = data.Len()
 	for pos < total {
@@ -75,13 +74,13 @@ def AsyncRingWriter {
 
 	/// Returns the total number of records dropped while the ring buffer was full.
 	pub fun DroppedCount(self) -> I64 {
-		self.state.With((st) => (*st).dropped)
+		self.state.With(st => (*st).dropped)
 	}
 
 	/// Drains all currently queued records into the inner writer (writing outside the lock).
 	pub fun Flush(self) {
 		let batch: List[List[U8]] = []
-		let sink = self.state.With((st) => {
+		let sink = self.state.With { st =>
 			var i: I64 = 0
 			for i < (*st).count {
 				let idx = ((*st).head + i) % (*st).buf.Len()
@@ -92,7 +91,7 @@ def AsyncRingWriter {
 			(*st).head = 0
 			(*st).count = 0
 			(*st).inner
-		})
+		}
 		for rec in batch {
 			WriteAllAsync(sink, rec.AsSlice())
 		}
@@ -101,7 +100,7 @@ def AsyncRingWriter {
 	/// Flushes all queued records and rejects subsequent writes. Idempotent.
 	pub fun Close(self) {
 		let batch: List[List[U8]] = []
-		let sink = self.state.With((st) => {
+		let sink = self.state.With { st =>
 			(*st).closed = true
 			var i: I64 = 0
 			for i < (*st).count {
@@ -113,7 +112,7 @@ def AsyncRingWriter {
 			(*st).head = 0
 			(*st).count = 0
 			(*st).inner
-		})
+		}
 		for rec in batch {
 			WriteAllAsync(sink, rec.AsSlice())
 		}
@@ -128,7 +127,7 @@ def AsyncRingWriter: io.Writer {
 		if n > 0 {
 			copy.AppendSlice(data)
 		}
-		self.state.With((st) => {
+		self.state.With { st =>
 			if (*st).closed {
 				(*st).dropped += 1
 				return .()
@@ -145,7 +144,7 @@ def AsyncRingWriter: io.Writer {
 			}
 			(*st).count += 1
 			.()
-		})
+		}
 		.Ok(n)
 	}
 }

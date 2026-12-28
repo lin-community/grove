@@ -49,14 +49,14 @@ fun ValidateRelativePath(relPath: String) -> String ! err.GroveError {
 			return .Err(err.GroveError.New(
 				.InvalidInput,
 				"testing.workspace.path",
-				"path traversal '..' is not allowed: " + relPath
+				"path traversal '..' is not allowed: " + relPath,
 			))
 		}
 		if firstKept && seg.Contains(":") {
 			return .Err(err.GroveError.New(
 				.InvalidInput,
 				"testing.workspace.path",
-				"drive-qualified or colon path is not allowed: " + relPath
+				"drive-qualified or colon path is not allowed: " + relPath,
 			))
 		}
 		firstKept = false

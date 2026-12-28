@@ -14,6 +14,8 @@
 //! - Pure Lin only: no FFI, no external packages beyond the pure registry dependency
 //!   `lin-community/router`, zero-copy `String` body storage, and no hard-coded logo assets.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import grove.limits
 import std.json

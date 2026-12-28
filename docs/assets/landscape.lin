@@ -78,7 +78,7 @@ def Scene {
 				y + 2 + self.Rand(5),
 				self.Rand(size * 2),
 				1,
-				Alpha(light, 190)
+				Alpha(light, 190),
 			)
 		}
 	}
@@ -91,7 +91,7 @@ def Scene {
 			WATER,
 			self.Ink(0x55bafa, 0x081635),
 			self.Ink(0xf2fffd, 0x6885ca),
-			false
+			false,
 		)
 		if self.night {
 			for _ in 0..230 {
@@ -135,7 +135,7 @@ def Scene {
 		// Broken snow lines on the two high peaks above the lake.
 		let ridge: List[I64] = [
 			106, 92, 104, 85, 97, 87, 104, 96, 87, 107, 101, 81, 73, 85, 95, 77, 61, 75, 53, 71, 88,
-			94, 80, 71, 95, 74, 93, 84, 79, 62, 85, 78, 84
+			94, 80, 71, 95, 74, 93, 84, 79, 62, 85, 78, 84,
 		]
 		var off = 0
 		for x in 0..W {
@@ -184,19 +184,19 @@ def Scene {
 			[112, 82, 103, 94, 110, 99, 129, 108, 89, 122, 99, 107, 86, 111, 98, 88, 100],
 			6,
 			self.Ink(0x5a99cc, 0x243b70),
-			self.Ink(0xafe2fa, 0x4d76aa)
+			self.Ink(0xafe2fa, 0x4d76aa),
 		)
 		self.Ridge(
 			[118, 99, 106, 126, 116, 127, 143, 133, 125, 108, 125, 120, 108, 139, 125, 111, 112],
 			11,
 			self.Ink(0x307fb1, 0x132d61),
-			self.Ink(0x8ad3e9, 0x326198)
+			self.Ink(0x8ad3e9, 0x326198),
 		)
 		self.Ridge(
 			[122, 102, 114, 118, 126, 138, 149, 146, 152, 129, 111, 114, 109, 120, 130, 128, 130],
 			15,
 			self.Ink(0x176987, 0x0b2449),
-			self.Ink(0x53abc4, 0x2c4a77)
+			self.Ink(0x53abc4, 0x2c4a77),
 		)
 		let view = try self.canvas.ToImage()
 		self.canvas.FillLinearGradient(
@@ -206,7 +206,7 @@ def Scene {
 			H - WATER,
 			self.Ink(0x91e3ef, 0x35619c),
 			self.Ink(0x087db2, 0x082049),
-			false
+			false,
 		)
 		for y in WATER..H {
 			var x = 0
@@ -230,7 +230,7 @@ def Scene {
 					y,
 					1 + self.Rand(9),
 					1,
-					Alpha(self.Ink(0xffffe5, 0xddf9ff), self.Rand(255))
+					Alpha(self.Ink(0xffffe5, 0xddf9ff), self.Rand(255)),
 				)
 			}
 		}
@@ -285,7 +285,7 @@ def Scene {
 						18 + j / 2 + self.Rand(25),
 						self.Ink(0x105173, 0x092047),
 						self.Ink(0x256e84, 0x162e5c),
-						self.Ink(0x39949c, 0x244876)
+						self.Ink(0x39949c, 0x244876),
 					)
 				}
 				self.canvas.FillRect(x - 1, y + 1, 3, self.Rand(9), Alpha(self.Ink(0x146580, 0x0b1b36), 115))
@@ -305,7 +305,7 @@ def Scene {
 				h,
 				self.Ink(0x0c475b, 0x0b1d3b),
 				self.Ink(0x166475, 0x122d55),
-				self.Ink(0x368e8c, 0x255080)
+				self.Ink(0x368e8c, 0x255080),
 			)
 		}
 		let near: List[I64] = [324, 299, 446, 474, 508]
@@ -321,7 +321,7 @@ def Scene {
 				h,
 				self.Ink(0x06334a, 0x06122b),
 				self.Ink(0x085060, 0x0d2044),
-				self.Ink(0x167576, 0x133869)
+				self.Ink(0x167576, 0x133869),
 			)
 		}
 	}
@@ -425,7 +425,7 @@ def Scene {
 				389 + i * i / 3,
 				58 - i * 5,
 				3 + i / 2,
-				Alpha(self.Ink(0xffffff, 0x9ec9fa), 160 - i * 18)
+				Alpha(self.Ink(0xffffff, 0x9ec9fa), 160 - i * 18),
 			)
 		}
 		// Veranda, railing and wooden steps.
@@ -504,7 +504,7 @@ def Scene {
 				y,
 				2 + self.Rand(11),
 				1,
-				Alpha(self.Ink(0xffe39e, 0x83a2be), 135)
+				Alpha(self.Ink(0xffe39e, 0x83a2be), 135),
 			)
 		}
 		for i in 0..24 {
@@ -535,7 +535,7 @@ def Scene {
 			165,
 			self.Ink(0x04293b, 0x050e22),
 			self.Ink(0x074152, 0x0a1833),
-			self.Ink(0x0c695d, 0x0d2e4d)
+			self.Ink(0x0c695d, 0x0d2e4d),
 		)
 		self.Pine(
 			501,
@@ -543,7 +543,7 @@ def Scene {
 			227,
 			self.Ink(0x052337, 0x040d1e),
 			self.Ink(0x063a41, 0x081633),
-			self.Ink(0x12524d, 0x132e4b)
+			self.Ink(0x12524d, 0x132e4b),
 		)
 	}
 
@@ -584,7 +584,8 @@ def Scene {
 		let blue: List[img.Color] = [
 			self.Ink(0x71e3ff, 0x4ad5ff), self.Ink(0x39c8ff, 0x21aeff),
 			self.Ink(0x17afff, 0x118cfa), self.Ink(0x068ffc, 0x0967e9),
-			self.Ink(0x006fe0, 0x0a4bcc), self.Ink(0x0051b8, 0x0e3396), self.Ink(0x00377f, 0x102769)
+			self.Ink(0x006fe0, 0x0a4bcc), self.Ink(0x0051b8, 0x0e3396),
+			self.Ink(0x00377f, 0x102769),
 		]
 		for col in 0..97 {
 			let dx = col - 48

@@ -2,13 +2,13 @@
 //!
 //! Rooms, PubSub, and long-polling fallbacks remain in `engine-io` / `socket-io`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("ws"))
 
 import grove.err
 import grove.tls
 import std.http
 import std.strings
-import ws as wscore
+import dep_ws as wscore
 
 /// Resource limits enforced on WebSocket frames, messages, and handshakes.
 pub struct WsLimits {
@@ -225,7 +225,7 @@ pub fun AcceptHijacked(
 	conn: http.Conn,
 	req: http.Request,
 	leftover: List[U8],
-	opts: UpgradeOptions
+	opts: UpgradeOptions,
 ) -> WsConn ! err.GroveError {
 	let subproto = try ValidateUpgradeRequest(req, opts)
 	match wscore.AcceptHijackedWithProtocol(conn, req, leftover, subproto) {

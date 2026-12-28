@@ -1,6 +1,6 @@
 //! Process-threaded internal-error logging helper for `grove.web`.
 
-@file:When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
 
 import grove.log
 

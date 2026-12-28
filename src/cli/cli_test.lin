@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("cli"))
 
 import grove.err
 import grove.limits
@@ -202,29 +202,35 @@ fun CliRunErrHandler(m: Matches) -> I64 ! err.GroveError {
 
 @Test
 fun TestCliParseFlagsPositionalsAndSubcommands(t: ^testing.Test) {
-	let app = App.New("tool", "1.2.3", "Build and run things").Flag(FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "Verbose output"
-	}).Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		defaultVal: "8080"
-		help: "Port"
-	}).Arg(ArgSpec{ name: "input"; required: true; help: "Input file" }).Subcommand(Command.New("build", "Build a target").Flag(FlagSpec{
-		name: "target"
-		short: "t"
-		kind: .Str
-		defaultVal: "debug"
-		help: "Target"
-	}).Arg(ArgSpec{
-		name: "dir"
-		required: false
-		defaultVal: "."
-		help: "Directory"
-	}))
+	let app = App.New("tool", "1.2.3", "Build and run things")
+		.Flag(FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "Verbose output"
+		})
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			defaultVal: "8080"
+			help: "Port"
+		})
+		.Arg(ArgSpec{ name: "input"; required: true; help: "Input file" })
+		.Subcommand(Command.New("build", "Build a target")
+			.Flag(FlagSpec{
+				name: "target"
+				short: "t"
+				kind: .Str
+				defaultVal: "debug"
+				help: "Target"
+			})
+			.Arg(ArgSpec{
+				name: "dir"
+				required: false
+				defaultVal: "."
+				help: "Directory"
+			}))
 
 	let m1 = match app.ParseArgs(["--verbose", "--port", "9000", "file.txt"]) {
 		.Ok(m) => m
@@ -272,35 +278,40 @@ fun TestCliParseFlagsPositionalsAndSubcommands(t: ^testing.Test) {
 
 @Test
 fun TestCliShortFlagsEqualsDoubleDashAndDefaults(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Short flag tests").Flag(FlagSpec{
-		name: "quiet"
-		short: "q"
-		kind: .Bool
-		help: "Quiet"
-	}).Flag(FlagSpec{
-		name: "loud"
-		short: "l"
-		kind: .Bool
-		help: "Loud"
-	}).Flag(FlagSpec{
-		name: "name"
-		short: "n"
-		kind: .Str
-		defaultVal: "anon"
-		help: "Name"
-	}).Flag(FlagSpec{
-		name: "count"
-		short: "c"
-		kind: .Int
-		defaultVal: "3"
-		help: "Count"
-	}).Flag(FlagSpec{
-		name: "ratio"
-		short: "r"
-		kind: .Float
-		defaultVal: "1.5"
-		help: "Ratio"
-	})
+	let app = App.New("tool", "1.0.0", "Short flag tests")
+		.Flag(FlagSpec{
+			name: "quiet"
+			short: "q"
+			kind: .Bool
+			help: "Quiet"
+		})
+		.Flag(FlagSpec{
+			name: "loud"
+			short: "l"
+			kind: .Bool
+			help: "Loud"
+		})
+		.Flag(FlagSpec{
+			name: "name"
+			short: "n"
+			kind: .Str
+			defaultVal: "anon"
+			help: "Name"
+		})
+		.Flag(FlagSpec{
+			name: "count"
+			short: "c"
+			kind: .Int
+			defaultVal: "3"
+			help: "Count"
+		})
+		.Flag(FlagSpec{
+			name: "ratio"
+			short: "r"
+			kind: .Float
+			defaultVal: "1.5"
+			help: "Ratio"
+		})
 
 	let defaults = match app.ParseArgs([]) {
 		.Ok(m) => m
@@ -365,28 +376,33 @@ fun TestCliShortFlagsEqualsDoubleDashAndDefaults(t: ^testing.Test) {
 
 @Test
 fun TestCliMissingRequiredAndInvalidIntErrors(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Error tests").Flag(FlagSpec{
-		name: "token"
-		kind: .Str
-		required: true
-		help: "Auth token"
-	}).Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		defaultVal: "8080"
-		help: "Port"
-	}).Flag(FlagSpec{
-		name: "ratio"
-		kind: .Float
-		defaultVal: "1.0"
-		help: "Ratio"
-	}).Flag(FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "Verbose"
-	}).Arg(ArgSpec{ name: "file"; required: true; help: "Input file" })
+	let app = App.New("tool", "1.0.0", "Error tests")
+		.Flag(FlagSpec{
+			name: "token"
+			kind: .Str
+			required: true
+			help: "Auth token"
+		})
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			defaultVal: "8080"
+			help: "Port"
+		})
+		.Flag(FlagSpec{
+			name: "ratio"
+			kind: .Float
+			defaultVal: "1.0"
+			help: "Ratio"
+		})
+		.Flag(FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "Verbose"
+		})
+		.Arg(ArgSpec{ name: "file"; required: true; help: "Input file" })
 
 	let e1 = CliExpectMatchesErr(t, app.ParseArgs(["--port", "9000", "in.txt"]), "missing required flag")
 	t.Equal(e1.kind, err.GroveErrorKind.InvalidInput)
@@ -436,30 +452,35 @@ fun TestCliMissingRequiredAndInvalidIntErrors(t: ^testing.Test) {
 
 @Test
 fun TestCliHelpAndVersionGeneration(t: ^testing.Test) {
-	let app = App.New("tool", "2.0.0", "A helpful tool").Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		defaultVal: "8080"
-		required: false
-		help: "Port to bind"
-	}).Arg(ArgSpec{
-		name: "file"
-		required: false
-		defaultVal: "app.toml"
-		help: "Config file"
-	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
-		name: "target"
-		short: "t"
-		kind: .Str
-		defaultVal: "debug"
-		help: "Build target"
-	}).Arg(ArgSpec{
-		name: "dir"
-		required: false
-		defaultVal: "."
-		help: "Source directory"
-	}))
+	let app = App.New("tool", "2.0.0", "A helpful tool")
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			defaultVal: "8080"
+			required: false
+			help: "Port to bind"
+		})
+		.Arg(ArgSpec{
+			name: "file"
+			required: false
+			defaultVal: "app.toml"
+			help: "Config file"
+		})
+		.Subcommand(Command.New("build", "Build project")
+			.Flag(FlagSpec{
+				name: "target"
+				short: "t"
+				kind: .Str
+				defaultVal: "debug"
+				help: "Build target"
+			})
+			.Arg(ArgSpec{
+				name: "dir"
+				required: false
+				defaultVal: "."
+				help: "Source directory"
+			}))
 
 	let help = app.HelpText()
 	t.Assert(help.Contains("tool 2.0.0"))
@@ -556,7 +577,7 @@ fun TestCliRenderTableAndStyledMessages(t: ^testing.Test) {
 	let rows: List[List[String]] = [
 		["苹果", "红色水果", "1"],
 		["香蕉", "黄色水果", "22"],
-		["中文宽字符测试", "mix 中英 text", "333"]
+		["中文宽字符测试", "mix 中英 text", "333"],
 	]
 	let rendered = RenderTable(headers, rows)
 	t.Assert(rendered.Contains("名称"))
@@ -662,28 +683,28 @@ fun TestCliHeadlessPrompts(t: ^testing.Test) {
 	var sw0 = CliTestWriter.New()
 	t.Equal(
 		CliExpectSelectErr(t, SelectWith("Pick", items, var sr0, var sw0), "select zero").kind,
-		err.GroveErrorKind.InvalidInput
+		err.GroveErrorKind.InvalidInput,
 	)
 
 	var sr4 = CliTestReader.FromString("4\n", 1)
 	var sw4 = CliTestWriter.New()
 	t.Equal(
 		CliExpectSelectErr(t, SelectWith("Pick", items, var sr4, var sw4), "select oob").kind,
-		err.GroveErrorKind.InvalidInput
+		err.GroveErrorKind.InvalidInput,
 	)
 
 	var srabc = CliTestReader.FromString("abc\n", 1)
 	var swabc = CliTestWriter.New()
 	t.Equal(
 		CliExpectSelectErr(t, SelectWith("Pick", items, var srabc, var swabc), "select nan").kind,
-		err.GroveErrorKind.InvalidInput
+		err.GroveErrorKind.InvalidInput,
 	)
 
 	var srempty = CliTestReader.FromString("\n", 1)
 	var swempty = CliTestWriter.New()
 	t.Equal(
 		CliExpectSelectErr(t, SelectWith("Pick", items, var srempty, var swempty), "select empty").kind,
-		err.GroveErrorKind.InvalidInput
+		err.GroveErrorKind.InvalidInput,
 	)
 
 	let noItems: List[String] = []
@@ -691,28 +712,31 @@ fun TestCliHeadlessPrompts(t: ^testing.Test) {
 	var swnone = CliTestWriter.New()
 	t.Equal(
 		CliExpectSelectErr(t, SelectWith("Pick", noItems, var srnone, var swnone), "select no items").kind,
-		err.GroveErrorKind.InvalidInput
+		err.GroveErrorKind.InvalidInput,
 	)
 }
 
 @Test
 fun TestCliBoolNegationAndDoubleDashRest(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Edge cases").Flag(FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "Verbose"
-	}).Flag(FlagSpec{
-		name: "color"
-		kind: .Bool
-		defaultVal: "true"
-		help: "Color"
-	}).Arg(ArgSpec{
-		name: "input"
-		required: false
-		defaultVal: "-"
-		help: "Input"
-	})
+	let app = App.New("tool", "1.0.0", "Edge cases")
+		.Flag(FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "Verbose"
+		})
+		.Flag(FlagSpec{
+			name: "color"
+			kind: .Bool
+			defaultVal: "true"
+			help: "Color"
+		})
+		.Arg(ArgSpec{
+			name: "input"
+			required: false
+			defaultVal: "-"
+			help: "Input"
+		})
 
 	let m1 = match app.ParseArgs(["--verbose", "--", "--verbose", "-x", "pos"]) {
 		.Ok(m) => m
@@ -767,23 +791,27 @@ fun TestCliBoolNegationAndDoubleDashRest(t: ^testing.Test) {
 
 @Test
 fun TestCliMatchLookupHelpersAndSubcommandGlobals(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Lookup helpers").Flag(FlagSpec{
-		name: "global"
-		short: "g"
-		kind: .Bool
-		help: "Global"
-	}).Subcommand(Command.New("run", "Run something").Flag(FlagSpec{
-		name: "ratio"
-		short: "r"
-		kind: .Float
-		defaultVal: "0.5"
-		help: "Ratio"
-	}).Arg(ArgSpec{
-		name: "cmd"
-		required: false
-		defaultVal: "echo"
-		help: "Command"
-	}))
+	let app = App.New("tool", "1.0.0", "Lookup helpers")
+		.Flag(FlagSpec{
+			name: "global"
+			short: "g"
+			kind: .Bool
+			help: "Global"
+		})
+		.Subcommand(Command.New("run", "Run something")
+			.Flag(FlagSpec{
+				name: "ratio"
+				short: "r"
+				kind: .Float
+				defaultVal: "0.5"
+				help: "Ratio"
+			})
+			.Arg(ArgSpec{
+				name: "cmd"
+				required: false
+				defaultVal: "echo"
+				help: "Command"
+			}))
 
 	let m = match app.ParseArgs(["--global", "run", "-r", "1.25", "hello"]) {
 		.Ok(v) => v
@@ -819,7 +847,7 @@ fun TestCliProgressBarAndSpinnerHelpers(t: ^testing.Test) {
 	t.Assert(rendered.Contains("download"))
 	t.Assert(rendered.Contains("50"))
 
-	var spin = NewSpinner("working")
+	let spin = NewSpinner("working")
 	t.Equal(spin.message, "working")
 	let spinText = spin.Render()
 	t.Assert(spinText.Contains("working"))
@@ -827,18 +855,20 @@ fun TestCliProgressBarAndSpinnerHelpers(t: ^testing.Test) {
 
 @Test
 fun TestCliSubcommandHelpRequested(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Subcommand help").Flag(FlagSpec{
-		name: "global"
-		short: "g"
-		kind: .Bool
-		help: "Global"
-	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
-		name: "target"
-		short: "t"
-		kind: .Str
-		defaultVal: "debug"
-		help: "Build target"
-	}))
+	let app = App.New("tool", "1.0.0", "Subcommand help")
+		.Flag(FlagSpec{
+			name: "global"
+			short: "g"
+			kind: .Bool
+			help: "Global"
+		})
+		.Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+			name: "target"
+			short: "t"
+			kind: .Str
+			defaultVal: "debug"
+			help: "Build target"
+		}))
 
 	let m1 = match app.ParseArgs(["build", "--help"]) {
 		.Ok(m) => m
@@ -886,13 +916,15 @@ fun TestCliSubcommandHelpRequested(t: ^testing.Test) {
 
 @Test
 fun TestCliOptionValueLooksLikeHelpOrVersion(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Option values").Flag(FlagSpec{
-		name: "name"
-		short: "n"
-		kind: .Str
-		defaultVal: "anon"
-		help: "Name"
-	}).Subcommand(Command.New("build", "Build project"))
+	let app = App.New("tool", "1.0.0", "Option values")
+		.Flag(FlagSpec{
+			name: "name"
+			short: "n"
+			kind: .Str
+			defaultVal: "anon"
+			help: "Name"
+		})
+		.Subcommand(Command.New("build", "Build project"))
 
 	let m1 = match app.ParseArgs(["--name", "-h"]) {
 		.Ok(m) => m
@@ -934,17 +966,20 @@ fun TestCliOptionValueLooksLikeHelpOrVersion(t: ^testing.Test) {
 
 @Test
 fun TestCliPositionalThenSubcommandNameNotSubcommand(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Positionals").Arg(ArgSpec{
-		name: "input"
-		required: false
-		defaultVal: ""
-		help: "Input"
-	}).Arg(ArgSpec{
-		name: "mode"
-		required: false
-		defaultVal: ""
-		help: "Mode"
-	}).Subcommand(Command.New("build", "Build project"))
+	let app = App.New("tool", "1.0.0", "Positionals")
+		.Arg(ArgSpec{
+			name: "input"
+			required: false
+			defaultVal: ""
+			help: "Input"
+		})
+		.Arg(ArgSpec{
+			name: "mode"
+			required: false
+			defaultVal: ""
+			help: "Mode"
+		})
+		.Subcommand(Command.New("build", "Build project"))
 
 	let m = match app.ParseArgs(["file.txt", "build"]) {
 		.Ok(v) => v
@@ -963,13 +998,15 @@ fun TestCliPositionalThenSubcommandNameNotSubcommand(t: ^testing.Test) {
 
 @Test
 fun TestCliHelpAndVersionPriorityOverParseErrors(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Priority").Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		required: true
-		help: "Port"
-	}).Subcommand(Command.New("build", "Build project"))
+	let app = App.New("tool", "1.0.0", "Priority")
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			required: true
+			help: "Port"
+		})
+		.Subcommand(Command.New("build", "Build project"))
 
 	let m1 = match app.ParseArgs(["--port", "bad", "--help"]) {
 		.Ok(m) => m
@@ -1115,7 +1152,7 @@ fun TestCliKeyValueAlignment(t: ^testing.Test) {
 	let pairs: List[KeyVal] = [
 		KeyVal{ key: "name"; value: "grove" },
 		KeyVal{ key: "中文键"; value: "值" },
-		KeyVal{ key: "version"; value: "0.2.0" }
+		KeyVal{ key: "version"; value: "0.2.0" },
 	]
 	let rendered = KeyValue(pairs)
 	let lines = rendered.Split("\n")
@@ -1173,24 +1210,27 @@ fun TestCliReadLineLimitEnforced(t: ^testing.Test) {
 @Test
 @When(BuildTarget.HAS_PROCESS)
 fun TestCliStyledHelpTextColorAndCompatibility(t: ^testing.Test) {
-	let app = App.New("tool", "2.0.0", "A helpful tool").Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		defaultVal: "8080"
-		help: "Port to bind"
-	}).Arg(ArgSpec{
-		name: "file"
-		required: false
-		defaultVal: "app.toml"
-		help: "Config file"
-	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
-		name: "target"
-		short: "t"
-		kind: .Str
-		defaultVal: "debug"
-		help: "Build target"
-	}))
+	let app = App.New("tool", "2.0.0", "A helpful tool")
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			defaultVal: "8080"
+			help: "Port to bind"
+		})
+		.Arg(ArgSpec{
+			name: "file"
+			required: false
+			defaultVal: "app.toml"
+			help: "Config file"
+		})
+		.Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+			name: "target"
+			short: "t"
+			kind: .Str
+			defaultVal: "debug"
+			help: "Build target"
+		}))
 
 	let prev = os.LookupEnv("NO_COLOR")
 	defer {
@@ -1213,19 +1253,21 @@ fun TestCliStyledHelpTextColorAndCompatibility(t: ^testing.Test) {
 
 @Test
 fun TestCliRunArgsWithControlAndHandlerBranches(t: ^testing.Test) {
-	let app = App.New("tool", "1.2.3", "Runner test").Flag(FlagSpec{
-		name: "port"
-		short: "p"
-		kind: .Int
-		defaultVal: "8080"
-		help: "Port"
-	}).Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
-		name: "target"
-		short: "t"
-		kind: .Str
-		defaultVal: "debug"
-		help: "Build target"
-	}))
+	let app = App.New("tool", "1.2.3", "Runner test")
+		.Flag(FlagSpec{
+			name: "port"
+			short: "p"
+			kind: .Int
+			defaultVal: "8080"
+			help: "Port"
+		})
+		.Subcommand(Command.New("build", "Build project").Flag(FlagSpec{
+			name: "target"
+			short: "t"
+			kind: .Str
+			defaultVal: "debug"
+			help: "Build target"
+		}))
 
 	var wParse = CliTestWriter.New()
 	let cParse = app.RunArgsWith(["--unknown"], var wParse, CliRunPortCodeHandler)
@@ -1283,18 +1325,20 @@ fun CliOutErrHandler2(m: Matches, var w: CliTestWriter) -> I64 ! err.GroveError 
 
 @Test
 fun TestCliMatchesProvidedExplicitVsDefault(t: ^testing.Test) {
-	let app = App.New("tool", "1.0.0", "Provided test").Flag(FlagSpec{
-		name: "format"
-		short: "f"
-		kind: .Str
-		defaultVal: "targz"
-		help: "Format"
-	}).Flag(FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "Verbose"
-	})
+	let app = App.New("tool", "1.0.0", "Provided test")
+		.Flag(FlagSpec{
+			name: "format"
+			short: "f"
+			kind: .Str
+			defaultVal: "targz"
+			help: "Format"
+		})
+		.Flag(FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "Verbose"
+		})
 	let defaults = CliOkMatches(t, app.ParseArgs([]), "defaults")
 	t.Assert(!defaults.Provided("format"), "default value must not count as provided")
 	t.Equal(defaults.StrOr("format", ""), "targz")

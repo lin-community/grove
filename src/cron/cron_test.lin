@@ -1,6 +1,6 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("cron"))
 
-import cron as croncore
+import dep_cron as croncore
 import grove.err
 import std.testing
 
@@ -74,12 +74,12 @@ fun TestCronParseNextAndErrorMapping(t: ^testing.Test) {
 fun TestCronSchedulerWhitelistConcurrency(t: ^testing.Test) {
 	let hits = Mutex[I64].New(0)
 	let handlers: Map[String, JobFn] = [:]
-	handlers.Set("ping", () => {
-		_ = hits.With((v) => {
+	handlers.Set("ping") { =>
+		_ = hits.With { v =>
 			*v = *v + 1
 			*v
-		})
-	})
+		}
+	}
 	let sched = NewScheduler(handlers, SchedulerOptions{ pollMs: 10 })
 	defer sched.Stop()
 

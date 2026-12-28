@@ -30,12 +30,12 @@ fun BenchTlsVerifyPeerPinning(b: ^testing.Bench) {
 	}
 	let nowUnix = time.SystemTime.Now().UnixMillis() / 1000
 	b.SetBytes(certDer.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match mtls.VerifyPeer(cert, nowUnix) {
 			.Ok(_) => b.Keep(1)
 			.Err(_) => panic "tls bench: VerifyPeer failed"
 		}
-	})
+	}
 }
 
 @Bench
@@ -53,12 +53,12 @@ fun BenchTlsCertStoreResolve(b: ^testing.Bench) {
 		store.Reload(h, bundle)
 	}
 	let idx = box 0
-	b.Iter(() => {
+	b.Iter { =>
 		let host = hosts[*idx & 3]
 		*idx += 1
 		match store.ResolveCert(host) {
 			.Ok(found) => b.Keep(found.notAfterUnix)
 			.Err(_) => panic "tls bench: ResolveCert failed"
 		}
-	})
+	}
 }

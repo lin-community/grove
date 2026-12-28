@@ -11,6 +11,8 @@
 //! 4. `argsJson` is capped by `WebViewLimits.maxCommandBodyBytes` before dispatch; unknown commands fail.
 //! 5. Command handlers and `ApprovalHook` execute lock-free outside the registry lock (P8).
 
+@file:When(BuildTarget.Feature("webview"))
+
 import core.atomic
 import grove.crypto
 import grove.err
@@ -294,7 +296,7 @@ def WebViewApp {
 		self,
 		name: String,
 		requiredCaps: List[Capability],
-		handler: CommandHandler
+		handler: CommandHandler,
 	) -> WebViewApp ! err.GroveError {
 		self.lock.Lock()
 		let lim = (*self.state).limits
@@ -309,7 +311,7 @@ def WebViewApp {
 		}
 		(*self.state).commands.Set(
 			name,
-			WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) }
+			WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
 		)
 		self.lock.Unlock()
 		.Ok(self)

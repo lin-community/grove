@@ -1,5 +1,7 @@
 //! Cookie lookup and safe `Set-Cookie` emission for `grove.web`.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import std.strings
 

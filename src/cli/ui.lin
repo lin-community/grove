@@ -1,5 +1,7 @@
 //! Terminal UI convenience helpers wrapping `table`, `progress`, built-in ANSI styling, and headless prompts.
 
+@file:When(BuildTarget.Feature("cli"))
+
 import grove.err
 import grove.limits
 import progress
@@ -315,7 +317,7 @@ fun UiReadLine[R](var r: R) -> String ! err.GroveError where R: io.Reader {
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				"cli.read",
-				"line exceeds max length of " + limits.DEFAULT_MAX_HEADER_BYTES.ToString() + " bytes"
+				"line exceeds max length of " + limits.DEFAULT_MAX_HEADER_BYTES.ToString() + " bytes",
 			))
 		}
 		sb.AppendByte(b)
@@ -354,7 +356,7 @@ pub fun AskWith[R, W](
 	question: String,
 	defaultVal: String,
 	var r: R,
-	var w: W
+	var w: W,
 ) -> String ! err.GroveError where R: io.Reader, W: io.Writer {
 	let prompt = if defaultVal.Len() > 0 {
 		question + " [" + defaultVal + "]: "
@@ -382,7 +384,7 @@ pub fun ConfirmWith[R, W](
 	question: String,
 	defaultYes: Bool,
 	var r: R,
-	var w: W
+	var w: W,
 ) -> Bool ! err.GroveError where R: io.Reader, W: io.Writer {
 	let hint = if defaultYes { "[Y/n]" } else { "[y/N]" }
 	let prompt = question + " " + hint + ": "
@@ -413,7 +415,7 @@ pub fun SelectWith[R, W](
 	question: String,
 	items: List[String],
 	var r: R,
-	var w: W
+	var w: W,
 ) -> I64 ! err.GroveError where R: io.Reader, W: io.Writer {
 	if items.Len() == 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "cli.select", "select prompt requires at least one item"))

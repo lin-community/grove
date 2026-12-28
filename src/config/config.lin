@@ -3,13 +3,13 @@
 //! Provides a `ConfigValue` tree wrapped by `Config`, dotted-path lookup with
 //! typed zero-boilerplate accessors, deep merge, and environment overrides.
 
+@file:When(BuildTarget.Feature("config"))
+
 import grove.err
 import grove.limits
 import toml
 import yaml
-import std.fs
 import std.json
-import std.os
 import std.path
 import std.strings
 
@@ -35,7 +35,7 @@ fun DepthLimitError(maxDepth: I64) -> err.GroveError {
 	err.GroveError.New(
 		.LimitExceeded,
 		"config.parse",
-		"config nesting exceeds maxDepth limit of " + maxDepth.ToString()
+		"config nesting exceeds maxDepth limit of " + maxDepth.ToString(),
 	)
 }
 
@@ -352,7 +352,7 @@ fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 				return .Err(DepthLimitError(maxDepth))
 			}
 			let ks = SortedConfigKeysFromToml(m)
-			var out: Map[String, ^ConfigValue] = [:]
+			let out: Map[String, ^ConfigValue] = [:]
 			for k in ks {
 				if let .Some(cv) = m.Get(k) {
 					let child = try TomlToConfigValue(cv, depth + 1, maxDepth)
@@ -365,13 +365,13 @@ fun TomlToConfigValue(v: toml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 }
 
 fun SortedConfigKeysFromToml(m: Map[String, toml.Value]) -> List[String] {
-	var ks = m.Keys()
+	let ks = m.Keys()
 	ks.Sort()
 	ks
 }
 
 fun SortedConfigKeysFromYaml(m: Map[String, yaml.Value]) -> List[String] {
-	var ks = m.Keys()
+	let ks = m.Keys()
 	ks.Sort()
 	ks
 }
@@ -401,7 +401,7 @@ fun YamlToConfigValue(v: yaml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 				return .Err(DepthLimitError(maxDepth))
 			}
 			let ks = SortedConfigKeysFromYaml(m)
-			var out: Map[String, ^ConfigValue] = [:]
+			let out: Map[String, ^ConfigValue] = [:]
 			for k in ks {
 				if let .Some(cv) = m.Get(k) {
 					let child = try YamlToConfigValue(cv, depth + 1, maxDepth)
@@ -413,7 +413,7 @@ fun YamlToConfigValue(v: yaml.Value, depth: I64, maxDepth: I64) -> ConfigValue !
 	}
 }
 
-fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {
+fun JsonToConfigValue(v: json.Value, depth: I64, maxDepth: I64) -> ConfigValue ! err.GroveError {
 	match v {
 		.Null => .Ok(.Null)
 		.Bool(b) => .Ok(.Bool(b))
@@ -437,9 +437,9 @@ fun JsonToConfigValue(v: json.JsonValue, depth: I64, maxDepth: I64) -> ConfigVal
 			if depth > maxDepth {
 				return .Err(DepthLimitError(maxDepth))
 			}
-			var ks = m.Keys()
+			let ks = m.Keys()
 			ks.Sort()
-			var out: Map[String, ^ConfigValue] = [:]
+			let out: Map[String, ^ConfigValue] = [:]
 			for k in ks {
 				if let .Some(cv) = m.Get(k) {
 					let child = try JsonToConfigValue(cv, depth + 1, maxDepth)
@@ -473,7 +473,7 @@ fun ParseYamlConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveE
 }
 
 fun ParseJsonConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveError {
-	let jsonVal = match json.JsonValue.Parse(src) {
+	let jsonVal = match json.Value.Parse(src) {
 		.Ok(v) => v
 		.Err(e) => return .Err(ParseError("json: " + e.ToString()))
 	}
@@ -482,9 +482,9 @@ fun ParseJsonConfig(src: String, lim: limits.Limits) -> ConfigValue ! err.GroveE
 
 fun ParseDotenvConfig(src: String) -> ConfigValue ! err.GroveError {
 	let parsed = try ParseDotenvStrict(src)
-	var ks = parsed.Keys()
+	let ks = parsed.Keys()
 	ks.Sort()
-	var out: Map[String, ^ConfigValue] = [:]
+	let out: Map[String, ^ConfigValue] = [:]
 	for k in ks {
 		if let .Some(v) = parsed.Get(k) {
 			out.Set(k, box ConfigValue.Str(v))
@@ -498,7 +498,7 @@ fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Conf
 		return .Err(err.GroveError.New(
 			.LimitExceeded,
 			"config.parse",
-			"config source exceeds maxBytes limit of " + lim.maxBytes.ToString()
+			"config source exceeds maxBytes limit of " + lim.maxBytes.ToString(),
 		))
 	}
 	var root: ConfigValue = .Null
@@ -519,7 +519,7 @@ fun ParseResolved(src: String, format: ConfigFormat, lim: limits.Limits) -> Conf
 			return .Err(err.GroveError.New(
 				.InvalidInput,
 				"config.parse",
-				"ConfigFormat.Auto requires a file path with a known extension"
+				"ConfigFormat.Auto requires a file path with a known extension",
 			))
 		}
 	}

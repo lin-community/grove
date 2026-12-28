@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("regex"))
 
 import std.testing
 
@@ -7,7 +7,7 @@ fun BenchRegexCompileAndMatch(b: ^testing.Bench) {
 	let pattern = "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
 	let input = "2026-07-15T14:30:45Z INFO user=alice.smith+ops@grove-lang.example.com status=200"
 	b.SetBytes(input.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let re = match CompiledRegex.Compile(pattern) {
 			.Ok(r) => r
 			.Err(_) => panic "regex bench: Compile failed"
@@ -18,7 +18,7 @@ fun BenchRegexCompileAndMatch(b: ^testing.Bench) {
 		}
 		let bit: I64 = if matched { 1 } else { 0 }
 		b.Keep(bit)
-	})
+	}
 }
 
 @Bench
@@ -39,10 +39,10 @@ fun BenchRegexFindAllPrecompiled(b: ^testing.Bench) {
 	}
 	let payload = sb.Build()
 	b.SetBytes(payload.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match re.FindAll(payload) {
 			.Ok(ms) => b.Keep(ms.Len())
 			.Err(_) => panic "regex bench: FindAll failed"
 		}
-	})
+	}
 }

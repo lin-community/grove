@@ -1,8 +1,8 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.Feature("ws"))
 
 import std.http
 import std.testing
-import ws as wscore
+import dep_ws as wscore
 
 fun WsBenchTextPayload(n: I64) -> String {
 	let sb = StringBuilder.WithCapacity(n)
@@ -34,7 +34,7 @@ fun WsBenchUpgradeReq() -> http.Request {
 fun BenchWsPreEncodeDecodeText1KiB(b: ^testing.Bench) {
 	let text = WsBenchTextPayload(1024)
 	b.SetBytes(text.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let frame = match PreEncodeServerText(text) {
 			.Ok(f) => f
 			.Err(_) => panic "ws bench: PreEncodeServerText failed"
@@ -43,7 +43,7 @@ fun BenchWsPreEncodeDecodeText1KiB(b: ^testing.Bench) {
 			.Ok(.Some(pair)) => b.Keep(pair.0.payload.Len())
 			_ => panic "ws bench: DecodeFrame failed"
 		}
-	})
+	}
 }
 
 @Bench
@@ -53,10 +53,10 @@ fun BenchWsValidateUpgradeRequest(b: ^testing.Bench) {
 		allowedOrigins: ["https://admin.example.com", "https://app.example.com"]
 		subprotocols: ["v1", "chat"]
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match ValidateUpgradeRequest(req, opts) {
 			.Ok(proto) => b.Keep(proto.Len())
 			.Err(_) => panic "ws bench: ValidateUpgradeRequest failed"
 		}
-	})
+	}
 }

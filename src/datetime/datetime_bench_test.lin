@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("datetime"))
 
 import std.testing
 
@@ -14,7 +14,7 @@ fun BenchDatetimeParseAndZoneConvert(b: ^testing.Bench) {
 	}
 	let input = "2026-07-15T14:30:45.123Z"
 	b.SetBytes(input.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let dt = match DateTime.ParseRfc3339(input) {
 			.Ok(v) => v
 			.Err(_) => panic "datetime bench: ParseRfc3339 failed"
@@ -22,7 +22,7 @@ fun BenchDatetimeParseAndZoneConvert(b: ^testing.Bench) {
 		let nyFmt = dt.InZone(ny).FormatRfc3339()
 		let shFmt = dt.InZone(sh).FormatRfc3339()
 		b.Keep(nyFmt.Len() + shFmt.Len())
-	})
+	}
 }
 
 @Bench
@@ -40,7 +40,7 @@ fun BenchDatetimeResolveLocalDst(b: ^testing.Bench) {
 		.Ok(t) => t
 		.Err(_) => panic "datetime bench: Time.New failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let earlier = match ResolveLocalInZone(ny, ovDate, ovTime, .Earlier) {
 			.Ok(dt) => dt
 			.Err(_) => panic "datetime bench: ResolveLocalInZone Earlier failed"
@@ -50,5 +50,5 @@ fun BenchDatetimeResolveLocalDst(b: ^testing.Bench) {
 			.Err(_) => panic "datetime bench: ResolveLocalInZone Later failed"
 		}
 		b.Keep(later.UnixSeconds() - earlier.UnixSeconds())
-	})
+	}
 }

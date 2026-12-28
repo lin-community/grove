@@ -452,7 +452,7 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 					p.pos += 1
 					let branches: List[^Branch] = []
 					let firstBody = try ParseNodes(var p, depth + 1, lim)
-					var firstBranch = Branch{ cond: box cond; body: firstBody.nodes }
+					let firstBranch = Branch{ cond: box cond; body: firstBody.nodes }
 					branches.Push(box firstBranch)
 					var term = firstBody.term
 					var elseBody: List[^Node] = []
@@ -467,7 +467,7 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 							let elifCond = try ParseExprRange(elifToks, 1, lim.maxDepth)
 							p.pos += 1
 							let elifBody = try ParseNodes(var p, depth + 1, lim)
-							var elifBranch = Branch{ cond: box elifCond; body: elifBody.nodes }
+							let elifBranch = Branch{ cond: box elifCond; body: elifBody.nodes }
 							branches.Push(box elifBranch)
 							term = elifBody.term
 						} else if term == "else" {
@@ -524,7 +524,7 @@ fun ParseNodes(var p: Parser, depth: I64, lim: limits.Limits) -> BlockResult ! e
 					let iterExpr = try ParseExprRange(etoks, 3, lim.maxDepth)
 					p.pos += 1
 					let bodyRes = try ParseNodes(var p, depth + 1, lim)
-					var bodyNodes = bodyRes.nodes
+					let bodyNodes = bodyRes.nodes
 					var elseNodes: List[^Node] = []
 					var term = bodyRes.term
 					if term == "else" {

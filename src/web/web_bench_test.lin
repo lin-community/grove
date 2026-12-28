@@ -1,4 +1,5 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS &&
+	BuildTarget.HAS_PROCESS && BuildTarget.Feature("web") && BuildTarget.Feature("http"))
 
 import grove.http as gh
 import grove.log
@@ -16,11 +17,11 @@ fun B_App() -> App {
 	}
 }
 
-fun B_JsonResponse(label: String) -> json.JsonValue {
-	let obj: Map[String, json.JsonValue] = [:]
-	obj.Set("status", json.JsonValue.Str("ok"))
-	obj.Set("label", json.JsonValue.Str(label))
-	json.JsonValue.Obj(obj)
+fun B_JsonResponse(label: String) -> json.Value {
+	let obj: Map[String, json.Value] = [:]
+	obj.Set("status", json.Value.Str("ok"))
+	obj.Set("label", json.Value.Str(label))
+	json.Value.Obj(obj)
 }
 
 /// Zero-port `App.Dispatch` of a simple JSON route (routing + middleware-free pipeline).
@@ -33,10 +34,10 @@ fun BenchWebDispatchJsonRoute(b: ^testing.Bench) {
 		.Ok(.())
 	})
 	let req = TestRequest{ method: "GET"; path: "/api/health" }
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.Dispatch(req)
 		b.Keep(resp.status)
-	})
+	}
 }
 
 /// `App.Dispatch` of a parameterized route reading `:id` and a query parameter.
@@ -48,10 +49,10 @@ fun BenchWebDispatchParamRoute(b: ^testing.Bench) {
 		.Ok(.())
 	})
 	let req = TestRequest{ method: "GET"; path: "/api/items/42?q=bench" }
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.Dispatch(req)
 		b.Keep(resp.status)
-	})
+	}
 }
 
 /// Full middleware chain hot path: RequestId + SecurityHeaders + AccessLog (NDJSON).
@@ -70,10 +71,10 @@ fun BenchWebMiddlewareChain(b: ^testing.Bench) {
 		.Ok(.())
 	})
 	let req = TestRequest{ method: "GET"; path: "/api/ping" }
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.Dispatch(req)
 		b.Keep(resp.status)
-	})
+	}
 }
 
 /// Static file hot path: component `Lstat` walk, bounded read, content-type mapping.
@@ -108,10 +109,10 @@ fun BenchWebStaticFileServe(b: ^testing.Bench) {
 	}
 	let req = TestRequest{ method: "GET"; path: "/assets/bench.txt" }
 	b.SetBytes(512)
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.Dispatch(req)
 		b.Keep(resp.body.Len())
-	})
+	}
 }
 
 /// Not-found dispatch path with router normalization and synthesized JSON 404.
@@ -123,10 +124,10 @@ fun BenchWebDispatchNotFound(b: ^testing.Bench) {
 		.Ok(.())
 	})
 	let req = TestRequest{ method: "GET"; path: "/missing/path/resource" }
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.Dispatch(req)
 		b.Keep(resp.status)
-	})
+	}
 }
 
 /// Parses a 64 KiB `multipart/form-data` payload with one text field and one binary part.
@@ -148,12 +149,12 @@ fun BenchParseMultipart64KB(b: ^testing.Bench) {
 	let ct = "multipart/form-data; boundary=" + boundary
 	let opts = MultipartOptions{}
 	b.SetBytes(body.Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match ParseMultipartBody(body, ct, opts) {
 			.Ok(form) => b.Keep(form.files.Len())
 			.Err(_) => panic "bench parse multipart failed"
 		}
-	})
+	}
 }
 
 /// Formats 100 SSE events with `AppendSseEvent` and round-trips them via `http.ParseSseStream`.
@@ -170,7 +171,7 @@ fun BenchFormatParseSse100(b: ^testing.Bench) {
 		})
 		i += 1
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		var sb = StringBuilder.WithCapacity(8192)
 		var j: I64 = 0
 		for j < events.Len() {
@@ -184,7 +185,7 @@ fun BenchFormatParseSse100(b: ^testing.Bench) {
 			.Ok(parsed) => b.Keep(parsed.Len())
 			.Err(_) => panic "bench parse sse failed"
 		}
-	})
+	}
 }
 
 /// Static file `206 Partial Content` byte-range slice + `304 Not Modified` ETag round-trip.
@@ -228,9 +229,9 @@ fun BenchWebRangeAndEtag304(b: ^testing.Bench) {
 		path: "/assets/asset.txt"
 		headers: ["Range": "bytes=100-355"]
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let r304 = app.Dispatch(req304)
 		let r206 = app.Dispatch(req206)
 		b.Keep(r304.status + r206.status + r206.body.Len())
-	})
+	}
 }

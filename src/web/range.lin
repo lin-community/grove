@@ -1,5 +1,7 @@
 //! HTTP single-byte `Range` parsing and weak `ETag` matching for `grove.web`.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import grove.limits
 import std.fs

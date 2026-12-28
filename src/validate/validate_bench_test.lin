@@ -5,7 +5,7 @@ import std.testing
 @Bench
 fun BenchValidateSanitizeAndCase1k(b: ^testing.Bench) {
 	let names = ["../../CON.txt", "my report:final?.pdf", "HelloWorldHTTPServer", "user_profile_id"]
-	b.Iter(() => {
+	b.Iter { =>
 		var acc: I64 = 0
 		var i: I64 = 0
 		for i < 250 {
@@ -16,5 +16,5 @@ fun BenchValidateSanitizeAndCase1k(b: ^testing.Bench) {
 			i += 1
 		}
 		b.Keep(acc)
-	})
+	}
 }

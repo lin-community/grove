@@ -1,6 +1,6 @@
 //! Loopback `grove.web` runner for `grove.webview.WebViewApp.RunWith`.
 
-@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("webview"))
 
 import core.atomic
 import grove.crypto
@@ -173,7 +173,7 @@ def WebViewApp {
 			let token = WebViewHeaderOrEmpty(ctx, "X-Lin-Token")
 			let host = WebViewHeaderOrEmpty(ctx, "Host")
 			let origin = WebViewHeaderOrEmpty(ctx, "Origin")
-			let parsed = match json.JsonValue.Parse(rawBody) {
+			let parsed = match json.Value.Parse(rawBody) {
 				.Ok(v) => v
 				.Err(e) => return .Err(err.GroveError.New(.Parse, "webview.invoke", e.ToString()))
 			}
@@ -207,13 +207,13 @@ def WebViewApp {
 				token,
 				host,
 				origin,
-				InvokeRequest{ id: reqId; command: cmdName; argsJson: argsJson }
+				InvokeRequest{ id: reqId; command: cmdName; argsJson: argsJson },
 			)
-			let out: Map[String, json.JsonValue] = [:]
-			out.Set("id", json.JsonValue.Str(resp.id))
-			out.Set("ok", json.JsonValue.Bool(resp.ok))
-			out.Set("dataJson", json.JsonValue.Str(resp.dataJson))
-			out.Set("error", json.JsonValue.Str(resp.error))
+			let out: Map[String, json.Value] = [:]
+			out.Set("id", json.Value.Str(resp.id))
+			out.Set("ok", json.Value.Bool(resp.ok))
+			out.Set("dataJson", json.Value.Str(resp.dataJson))
+			out.Set("error", json.Value.Str(resp.error))
 			let status: I64 = if resp.ok {
 				200
 			} else if resp.error.StartsWith("forbidden:") {
@@ -225,7 +225,7 @@ def WebViewApp {
 			} else {
 				400
 			}
-			ctx.Json(status, json.JsonValue.Obj(out))
+			ctx.Json(status, json.Value.Obj(out))
 			.Ok(.())
 		})
 
@@ -327,7 +327,7 @@ def WebViewApp {
 					}
 				}
 				.Ok(.())
-			}
+			},
 		)
 
 		mi = 0
@@ -342,7 +342,7 @@ def WebViewApp {
 				let res = selfApp.ServeEmbeddedAsset(
 					"/",
 					WebViewHeaderOrEmpty(ctx, "If-None-Match"),
-					WebViewHeaderOrEmpty(ctx, "Range")
+					WebViewHeaderOrEmpty(ctx, "Range"),
 				)
 				WebViewServeAssetToCtx(ctx, res)
 				.Ok(.())
@@ -356,7 +356,7 @@ def WebViewApp {
 				let res = selfApp.ServeEmbeddedAsset(
 					p,
 					WebViewHeaderOrEmpty(ctx, "If-None-Match"),
-					WebViewHeaderOrEmpty(ctx, "Range")
+					WebViewHeaderOrEmpty(ctx, "Range"),
 				)
 				WebViewServeAssetToCtx(ctx, res)
 				.Ok(.())

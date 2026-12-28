@@ -1,5 +1,7 @@
 //! Request/response `Context` accessors, status mapping, and query decoding for `grove.web`.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import grove.limits
 import std.json
@@ -318,7 +320,7 @@ fun NewWebContext(
 	params: ?Map[String, String],
 	headers: ?Map[String, String],
 	body: String,
-	bodyLimit: I64
+	bodyLimit: I64,
 ) -> ^Context {
 	box Context{
 		method: method
@@ -536,7 +538,7 @@ def Context {
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				"web.body",
-				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"
+				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes",
 			))
 		}
 		.Ok(WebCopyBytes(self.body.Bytes()))
@@ -548,19 +550,19 @@ def Context {
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				"web.body",
-				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes"
+				"request body exceeds limit of " + self.bodyLimit.ToString() + " bytes",
 			))
 		}
 		.Ok(self.body)
 	}
 
-	/// Strictly parses the request body as RFC 8259 JSON (`std.json.JsonValue.Parse`).
+	/// Strictly parses the request body as RFC 8259 JSON (`std.json.Value.Parse`).
 	///
 	/// Duplicate keys, trailing commas, raw control bytes, and trailing garbage are rejected
 	/// with `.Err(.Parse)`.
-	pub fun BodyJson(self) -> json.JsonValue ! err.GroveError {
+	pub fun BodyJson(self) -> json.Value ! err.GroveError {
 		let text = try self.BodyText()
-		match json.JsonValue.Parse(text) {
+		match json.Value.Parse(text) {
 			.Ok(v) => .Ok(v)
 			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "web.body_json", "invalid JSON request body", e.ToString()))
 		}
@@ -635,13 +637,13 @@ def Context {
 	}
 
 	/// Serializes `val` with strict `std.json` and writes a JSON response (`application/json`).
-	pub fun Json(var self, code: I64, val: json.JsonValue) {
+	pub fun Json(var self, code: I64, val: json.Value) {
 		// `StringifyWith` is infallible (non-finite floats and excess depth become `null`),
 		// producing strict RFC 8259 output compatible with strict `JsonValue.Parse`.
 		let raw: String = match val {
 			.Null => "null"
 			.Bool(b) => if b { "true" } else { "false" }
-			_ => val.StringifyWith(json.StringifyOptions{})
+			_ => val.StringifyWith(json.StringifyConfig{})
 		}
 		self.JsonRaw(code, raw)
 	}

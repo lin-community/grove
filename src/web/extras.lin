@@ -3,6 +3,8 @@
 //! Includes `GzipMiddleware`, `BearerAuthMiddleware`, `BasicAuthMiddleware`,
 //! `RateLimitOptions`/`RateLimitMiddleware`, and `HealthHandler`.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import gzip
 import std.encoding
@@ -330,7 +332,7 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 	let mw: Middleware = (ctx: ^Context, next: Handler) => {
 		let key = WebRateLimitKey(ctx, snapshot)
 		let nowNs = time.NowNanos()
-		let allowed = mu.With((st) => {
+		let allowed = mu.With { st =>
 			let cur = match (*st).buckets.Get(key) {
 				.Some(b) => {
 					let dtNs = if nowNs > b.lastRefillNanos {
@@ -359,7 +361,7 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 				(*st).buckets.Set(key, cur)
 				false
 			}
-		})
+		}
 		if !allowed {
 			RespHeaderSet(ctx, "Retry-After", "1")
 			ctx.JsonRaw(429, WebDefaultErrorBody(429))
@@ -372,10 +374,10 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 
 /// Returns a standard health-check handler emitting `{"status":"ok","version":"<version>"}`.
 pub fun HealthHandler(version: String) -> Handler {
-	let obj: Map[String, json.JsonValue] = [:]
-	obj.Set("status", json.JsonValue.Str("ok"))
-	obj.Set("version", json.JsonValue.Str(version))
-	let payload = json.JsonValue.Obj(obj).StringifyWith(json.StringifyOptions{ sortKeys: true })
+	let obj: Map[String, json.Value] = [:]
+	obj.Set("status", json.Value.Str("ok"))
+	obj.Set("version", json.Value.Str(version))
+	let payload = json.Value.Obj(obj).StringifyWith(json.StringifyConfig{ sortKeys: true })
 	(ctx: ^Context) => {
 		ctx.JsonRaw(200, payload)
 		.Ok(.())

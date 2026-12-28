@@ -5,6 +5,8 @@
 //! bytes, and file bytes are all checked first; boundary and header injection are
 //! rejected with structured `GroveError` values.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import std.strings
 import url

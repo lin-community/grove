@@ -4,13 +4,19 @@ import grove.cli
 import grove.err
 
 fun Main() -> I64 {
-	let app = cli.App.New("notes", "0.2.0", "Tiny notes CLI").Flag(cli.FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "verbose output"
-	}).Subcommand(cli.Command.New("add", "Add a note").Flag(cli.FlagSpec{ name: "tag"; help: "Note tag" }).Arg(cli.ArgSpec{ name: "text"; help: "Note text" }))
-	app.RunArgs(["--verbose", "add", "--tag", "work", "buy milk"], (m) => {
+	let app = cli.App
+		.New("notes", "0.2.0", "Tiny notes CLI")
+		.Flag(cli.FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "verbose output"
+		})
+		.Subcommand(cli.Command
+			.New("add", "Add a note")
+			.Flag(cli.FlagSpec{ name: "tag"; help: "Note tag" })
+			.Arg(cli.ArgSpec{ name: "text"; help: "Note text" }))
+	app.RunArgs(["--verbose", "add", "--tag", "work", "buy milk"]) { m =>
 		let cmd = m.Subcommand() ?? "none"
 		let text = match m.Arg("text") {
 			.Ok(v) => v
@@ -20,9 +26,9 @@ fun Main() -> I64 {
 			cli.KeyVal{ key: "command"; value: cmd },
 			cli.KeyVal{ key: "tag"; value: m.StrOr("tag", "general") },
 			cli.KeyVal{ key: "verbose"; value: m.Bool("verbose").ToString() },
-			cli.KeyVal{ key: "text"; value: text }
+			cli.KeyVal{ key: "text"; value: text },
 		]
 		Println(cli.Panel("Summary", cli.KeyValue(pairs)))
 		.Ok(0)
-	})
+	}
 }

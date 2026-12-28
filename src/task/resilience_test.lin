@@ -71,7 +71,7 @@ fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
 	t.Equal(cb.State(), BreakerState.Closed, "starts Closed")
 
 	// Single failure keeps Closed.
-	match cb.Call(() => {
+	match cb.Call(=> {
 		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "fail 1"))
 		r
 	}) {
@@ -81,7 +81,7 @@ fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
 	t.Equal(cb.State(), BreakerState.Closed, "still Closed after 1 failure")
 
 	// Second failure trips to Open.
-	match cb.Call(() => {
+	match cb.Call(=> {
 		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "fail 2"))
 		r
 	}) {
@@ -92,7 +92,7 @@ fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
 
 	// Fast-fail while Open returns .LimitExceeded.
 	let called = box false
-	match cb.Call(() => {
+	match cb.Call(=> {
 		*called = true
 		.Ok(1)
 	}) {
@@ -106,7 +106,7 @@ fun TestCircuitBreakerLifecycleAndReentrancy(t: ^testing.Test) {
 	t.Equal(cb.State(), BreakerState.HalfOpen, "transitions to HalfOpen")
 
 	// Callback executes outside lock (P8): safely inspects breaker.State().
-	match cb.Call(() => {
+	match cb.Call(=> {
 		_ = cb.State()
 		.Ok(99)
 	}) {
@@ -141,13 +141,13 @@ fun TestResilienceConcurrentRace(t: ^testing.Test) {
 			var i: I64 = 0
 			for i < 100 {
 				_ = lim.Allow()
-				_ = cb.Call(() => {
+				_ = cb.Call { =>
 					if (i + wid) % 13 == 0 {
 						.Err(err.GroveError.New(.Network, "race", "err"))
 					} else {
 						.Ok(i)
 					}
-				})
+				}
 				_ = cb.State()
 				i += 1
 			}
@@ -171,7 +171,7 @@ fun TestCircuitBreakerHalfOpenPanicResets(t: ^testing.Test) {
 		}
 	}
 	// Trip Closed -> Open.
-	match cb.Call(() => {
+	match cb.Call(=> {
 		let r: I64 ! err.GroveError = .Err(err.GroveError.New(.Network, "op", "trip"))
 		r
 	}) {
@@ -183,12 +183,15 @@ fun TestCircuitBreakerHalfOpenPanicResets(t: ^testing.Test) {
 	// Wait until HalfOpen and trigger a panic inside the probe callback.
 	time.SleepMillis(45)
 	t.Equal(cb.State(), BreakerState.HalfOpen, "entered HalfOpen")
-	let panicked = match recover {
-		cb.Call(() => {
+	let fnProbe: () -> I64 ! err.GroveError = () => {
+		let shouldPanic = true
+		if shouldPanic {
 			panic "half-open probe boom"
-			let r: I64 ! err.GroveError = .Ok(1)
-			r
-		})
+		}
+		.Ok(1)
+	}
+	let panicked = match recover {
+		_ = cb.Call(fnProbe)
 	} {
 		.Ok(_) => false
 		.Err(_) => true
@@ -199,7 +202,7 @@ fun TestCircuitBreakerHalfOpenPanicResets(t: ^testing.Test) {
 	// After another cooldown, a fresh probe must be allowed and close the breaker.
 	time.SleepMillis(45)
 	t.Equal(cb.State(), BreakerState.HalfOpen, "cooldown reaches HalfOpen again")
-	match cb.Call(() => { .Ok(7) }) {
+	match cb.Call(=> { .Ok(7) }) {
 		.Ok(v) => t.Equal(v, 7)
 		.Err(e) => t.Fail("fresh probe should succeed after panic reset: " + e.ToString())
 	}

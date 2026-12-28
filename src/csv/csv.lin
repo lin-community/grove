@@ -1,4 +1,7 @@
 //! Strict RFC 4180 CSV / TSV parser and encoder for `grove.csv` (pure Sans-IO).
+//!
+//! Note: Intentional self-contained parallel CSV implementation kept in the zero-dependency
+//! `grove` core (for standalone streaming CSV tooling, see `lin-community/csv`).
 
 import grove.err
 
@@ -227,7 +230,7 @@ pub fun ParseEach(input: String, onRow: (Slice[String]) -> Unit ! err.GroveError
 pub fun ParseEachWith(
 	input: String,
 	opts: CsvOptions,
-	onRow: (Slice[String]) -> Unit ! err.GroveError
+	onRow: (Slice[String]) -> Unit ! err.GroveError,
 ) -> Unit ! err.GroveError {
 	try CsvValidateOptions(opts)
 	let bs = input.Bytes()

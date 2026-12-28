@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("http"))
 
 import grove.err
 import grove.http
@@ -51,7 +51,12 @@ fun TestLoopbackServerServesRoutesHeadersAndCount(t: ^testing.Test) {
 		.Err(e) => t.Fail("GET failed: " + e.ToString())
 	}
 
-	match http.Client.Default().Request("POST", base + "/echo").Header("X-Probe", "abc").JsonBody(#"{"a":1}"#).Send() {
+	match http.Client
+		.Default()
+		.Request("POST", base + "/echo")
+		.Header("X-Probe", "abc")
+		.JsonBody(#"{"a":1}"#)
+		.Send() {
 		.Ok(resp) => {
 			t.Equal(resp.status, 201, "POST status")
 			t.Equal(resp.Header("Content-Type"), .Some("application/json"), "POST content type override")

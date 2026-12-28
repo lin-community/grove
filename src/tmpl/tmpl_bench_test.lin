@@ -16,10 +16,10 @@ fun BenchTmplRenderList100(b: ^testing.Bench) {
 		.Ok(t) => t
 		.Err(_) => return
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match tpl.Render(ctx) {
 			.Ok(out) => b.Keep(out.Len())
 			.Err(_) => {}
 		}
-	})
+	}
 }

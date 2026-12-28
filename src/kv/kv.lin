@@ -1,9 +1,9 @@
 //! Thin pure-Lin facade for an embedded append-only key/value store backed by `lin-community/kv`.
 
-@file:When(BuildTarget.HAS_FS)
+@file:When(BuildTarget.HAS_FS && BuildTarget.Feature("kv"))
 
 import grove.err
-import kv as kvcore
+import dep_kv as kvcore
 import std.strings
 
 /// Embedded CRC32C-verified key/value store wrapping `kvcore.Kv`.

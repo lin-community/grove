@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("webview"))
 
 import std.testing
 
@@ -14,10 +14,10 @@ fun BenchWebViewInvokeDispatch(b: ^testing.Bench) {
 	}
 	let tok = app.LaunchToken()
 	let req = InvokeRequest{ id: "1"; command: "echo"; argsJson: #"{"n":1}"# }
-	b.Iter(() => {
+	b.Iter { =>
 		let resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", req)
 		b.Keep(resp.ok)
-	})
+	}
 }
 
 @Bench
@@ -44,12 +44,12 @@ fun BenchDispatchBinary64K(b: ^testing.Bench) {
 		i += 1
 	}
 	let sl = payload.AsSlice()
-	b.Iter(() => {
+	b.Iter { =>
 		match app.DispatchBinary(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", "echo", sl) {
 			.Ok(out) => b.Keep(out.Len())
 			.Err(_) => b.Keep(0)
 		}
-	})
+	}
 }
 
 @Bench
@@ -58,12 +58,12 @@ fun BenchEmitNoSub(b: ^testing.Bench) {
 		.Ok(a) => a
 		.Err(_) => panic "webview bench: New failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match app.Emit("token", #"{"t":"hi"}"#) {
 			.Ok(n) => b.Keep(n)
 			.Err(_) => b.Keep(-1)
 		}
-	})
+	}
 }
 
 @Bench
@@ -72,10 +72,10 @@ fun BenchMetricsSnapshot(b: ^testing.Bench) {
 		.Ok(a) => a
 		.Err(_) => panic "webview bench: New failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let m = app.Metrics()
 		b.Keep(m.invokeCount)
-	})
+	}
 }
 
 @Bench
@@ -94,8 +94,8 @@ fun BenchEmbeddedAssetHit(b: ^testing.Bench) {
 		.Ok(a) => a
 		.Err(_) => panic "webview bench: AddEmbeddedAsset failed"
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		let r = app.ServeEmbeddedAsset("/bundle.js", "", "bytes=0-255")
 		b.Keep(r.status)
-	})
+	}
 }

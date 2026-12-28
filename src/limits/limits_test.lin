@@ -79,28 +79,28 @@ fun TestLimitsValidateRejectsInvalidValues(t: ^testing.Test) {
 	t.Equal(T_ExpectUnitErr(t, Limits{ maxBytes: -1 }.Validate(), "maxBytes<0").kind, err.GroveErrorKind.InvalidConfig)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ maxHeaderBytes: 0 }.Validate(), "maxHeaderBytes=0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(T_ExpectUnitErr(t, Limits{ maxDepth: 0 }.Validate(), "maxDepth=0").kind, err.GroveErrorKind.InvalidConfig)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ maxImageDim: 0 }.Validate(), "maxImageDim=0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ maxImagePixels: -5 }.Validate(), "maxImagePixels<0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ connectTimeoutMs: 0 }.Validate(), "connectTimeoutMs=0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ ioTimeoutMs: 0 }.Validate(), "ioTimeoutMs=0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectUnitErr(t, Limits{ maxRedirects: -1 }.Validate(), "maxRedirects<0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 
 	// Zero redirects disables redirects and is a valid configuration.

@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("config"))
 
 import grove.err
 import grove.limits
@@ -254,7 +254,7 @@ fun TestConfigMergeAndEnvPrefixOverride(t: ^testing.Test) {
 	t.Equal(T_Str(t, base, "db.name"), "main")
 	t.Assert(!overlay.Has("server.host"), "overlay not mutated by merge")
 
-	var envMap: Map[String, String] = [:]
+	let envMap: Map[String, String] = [:]
 	envMap.Set("APP_SERVER__PORT", "7777")
 	envMap.Set("APP_SERVER__HOST", "env.example")
 	envMap.Set("APP_SERVER__ENABLED", "0")
@@ -287,7 +287,7 @@ fun TestConfigMergeAndEnvPrefixOverride(t: ^testing.Test) {
 	t.Assert(!merged.Has("new.nested.count"), "WithEnvMap does not mutate self")
 
 	// Existing non-string type with unparseable env value falls back to string.
-	var badMap: Map[String, String] = [:]
+	let badMap: Map[String, String] = [:]
 	badMap.Set("APP_SERVER__PORT", "not-an-int")
 	let badCfg = base.WithEnvMap("APP_", badMap)
 	t.Equal(T_Str(t, badCfg, "server.port"), "not-an-int")
@@ -520,13 +520,13 @@ fun TestConfigEnvOverridesRealProcessEnv(t: ^testing.Test) {
 	let base = T_Parse(
 		t,
 		"""
-			[server]
-			host = "localhost"
-			port = 8080
-			ratio = 0.5
-			tls = false
-			""",
-		.Toml
+		[server]
+		host = "localhost"
+		port = 8080
+		ratio = 0.5
+		tls = false
+		""",
+		.Toml,
 	)
 
 	let ePort = prefix + "SERVER__PORT"
@@ -675,7 +675,7 @@ fun TestConfigEmptyKeysAndValueVariants(t: ^testing.Test) {
 		t,
 		keys,
 		["arr_val", "bool_val", "float_val", "int_val", "null_val", "obj_val", "str_val"],
-		"sorted keys"
+		"sorted keys",
 	)
 	t.Assert(cfg.Has("null_val"), "null leaf present")
 	match cfg.Get("null_val") {
@@ -760,7 +760,7 @@ fun TestConfigEnvPathDepthLimitSkipsTooDeepPath(t: ^testing.Test) {
 		tooDeepEnv = tooDeepEnv + "D"
 		i += 1
 	}
-	var envMap: Map[String, String] = [:]
+	let envMap: Map[String, String] = [:]
 	envMap.Set(tooDeepEnv, "1")
 	envMap.Set("APP_OK", "yes")
 	let cfg = Config.Empty().WithEnvMap("APP_", envMap)
@@ -780,7 +780,7 @@ fun TestConfigEnvPathDepthLimitSkipsTooDeepPath(t: ^testing.Test) {
 		atLimitEnv = atLimitEnv + "D"
 		i += 1
 	}
-	var atLimitMap: Map[String, String] = [:]
+	let atLimitMap: Map[String, String] = [:]
 	atLimitMap.Set(atLimitEnv, "2")
 	let atLimitCfg = Config.Empty().WithEnvMap("APP_", atLimitMap)
 	t.Equal(T_Int(t, atLimitCfg, atLimitDotted), 2)
@@ -871,22 +871,22 @@ fun TestConfigStrictAccessorsMissingInvalidAndWhitespace(t: ^testing.Test) {
 	let cfg = T_Parse(
 		t,
 		"""
-			port = 8080
-			ratio = 1.5
-			enabled = true
-			label = "abc"
-			tags = ["a"]
-			ws_int = " 42 "
-			ws_bool = " true "
-			ws_float = " 1.5 "
-			bad_int = "abc"
-			bad_bool = "yes"
-			bad_float = "x1"
-			str_int = "42"
-			str_bool = "0"
+		port = 8080
+		ratio = 1.5
+		enabled = true
+		label = "abc"
+		tags = ["a"]
+		ws_int = " 42 "
+		ws_bool = " true "
+		ws_float = " 1.5 "
+		bad_int = "abc"
+		bad_bool = "yes"
+		bad_float = "x1"
+		str_int = "42"
+		str_bool = "0"
 
-			""",
-		.Toml
+		""",
+		.Toml,
 	)
 
 	// Missing -> Ok(None)

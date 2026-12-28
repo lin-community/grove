@@ -1,5 +1,7 @@
 //! Core HTTP value types shared by the `grove.http` wire codec and client.
 
+@file:When(BuildTarget.Feature("http"))
+
 import grove.err
 import grove.limits
 import std.json
@@ -254,12 +256,12 @@ def Response {
 		out
 	}
 
-	/// Strictly parses the response body as RFC 8259 JSON via `std.json.JsonValue.Parse`.
+	/// Strictly parses the response body as RFC 8259 JSON via `std.json.Value.Parse`.
 	///
 	/// Duplicate object keys, trailing commas, raw control bytes, and trailing garbage are rejected.
-	pub fun Json(self) -> json.JsonValue ! err.GroveError {
+	pub fun Json(self) -> json.Value ! err.GroveError {
 		let text = self.Text()
-		match json.JsonValue.Parse(text) {
+		match json.Value.Parse(text) {
 			.Ok(v) => .Ok(v)
 			.Err(e) => .Err(err.GroveError.Wrap(.Parse, "http.json", "invalid JSON response body", e.ToString()))
 		}

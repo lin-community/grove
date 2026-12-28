@@ -1,6 +1,9 @@
 //! Zero-dependency resilience primitives for `grove.task`:
 //! token-bucket [`RateLimiter`] and three-state [`CircuitBreaker`].
 //!
+//! Note: Intentional self-contained parallel resilience subset kept in the zero-dependency
+//! `grove` core (for standalone bulkhead/hedge/retry combinators, see `lin-community/resilience`).
+//!
 //! All user callbacks execute strictly outside internal locks (P8).
 
 import grove.err

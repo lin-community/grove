@@ -1,7 +1,7 @@
 //! Native WebSocket (`ResponseWriter.Hijack`) and streaming SSE (`ResponseWriter.BeginSse`)
 //! route integration for `grove.web` (`Lin 0.21.0`).
 
-@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
 
 import grove.err
 import grove.ws as gws
@@ -71,7 +71,7 @@ fun BuildContextFromHttpReq(req: http.Request, maxBodyBytes: I64) -> ^Context {
 		.None,
 		headersOpt,
 		req.body,
-		maxBodyBytes
+		maxBodyBytes,
 	)
 }
 
@@ -81,7 +81,7 @@ fun RunWriterDispatch(
 	sseRoutes: List[SseRoute],
 	opts: ServerOptions,
 	req: http.Request,
-	rw: ^http.ResponseWriter
+	rw: ^http.ResponseWriter,
 ) {
 	var pathOnly = req.path
 	if let .Some(q) = req.path.IndexOf("?") {
@@ -156,8 +156,8 @@ fun RunWriterDispatch(
 }
 
 def App {
-	/// Configures native TLS 1.3 (`std.http.ServerOptions.tlsConfig`) for `Start()` and `Serve()`.
-	pub fun WithTls(var self, cfg: stdtls.TlsServerConfig) {
+	/// Configures native TLS 1.3 (`std.http.ServerConfig.tlsConfig`) for `Start()` and `Serve()`.
+	pub fun WithTls(var self, cfg: stdtls.ServerConfig) {
 		self.tlsConfig = .Some(cfg)
 	}
 

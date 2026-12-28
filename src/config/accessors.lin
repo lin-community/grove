@@ -1,5 +1,7 @@
 //! Config merging, env overlay, file loading, and typed accessors for `grove.config`.
 
+@file:When(BuildTarget.Feature("config"))
+
 import grove.err
 import grove.limits
 import toml
@@ -15,7 +17,7 @@ fun MergeConfigValue(base: ConfigValue, overlay: ConfigValue) -> ConfigValue {
 		.Obj(baseMap) => {
 			match overlay {
 				.Obj(overlayMap) => {
-					var out: Map[String, ^ConfigValue] = [:]
+					let out: Map[String, ^ConfigValue] = [:]
 					let baseKeys = SortedConfigKeys(baseMap)
 					var i = 0
 					for i < baseKeys.Len() {
@@ -76,7 +78,7 @@ fun ApplyEnvToValue(v: ConfigValue, path: List[String], prefix: String) -> Confi
 	let original = v
 	match v {
 		.Obj(m) => {
-			var out: Map[String, ^ConfigValue] = [:]
+			let out: Map[String, ^ConfigValue] = [:]
 			let ks = SortedConfigKeys(m)
 			for k in ks {
 				if let .Some(child) = m.Get(k) {
@@ -186,7 +188,7 @@ def Config {
 	/// Applies environment overrides from an explicit map using `prefix` and `__` nesting.
 	pub fun WithEnvMap(self, prefix: String, envMap: Map[String, String]) -> Config {
 		var root = self.root
-		var keys = envMap.Keys()
+		let keys = envMap.Keys()
 		keys.Sort()
 		var i = 0
 		for i < keys.Len() {

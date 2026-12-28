@@ -4,6 +4,8 @@
 //! `(^Context, Handler) -> Unit ! err.GroveError`. Middleware pre-processes the request,
 //! invokes the downstream handler, and may post-process the shared context response.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import grove.log
 import std.time
@@ -13,10 +15,10 @@ const WEB_REQ_ID_LIMIT: I64 = 128
 let WEB_REQ_SEQ_LOCK: Mutex[I64] = Mutex[I64].New(0)
 
 fun NextRequestSeq() -> I64 {
-	WEB_REQ_SEQ_LOCK.With((v) => {
+	WEB_REQ_SEQ_LOCK.With { v =>
 		*v = *v + 1
 		*v
-	})
+	}
 }
 
 fun WebIsSafeRequestId(s: String) -> Bool {
@@ -99,14 +101,14 @@ fun ValidateCorsOptions(opts: CorsOptions) -> Unit ! err.GroveError {
 			return .Err(err.GroveError.New(
 				.InvalidConfig,
 				"web.cors",
-				"allowOrigins '*' cannot be combined with allowCredentials = true"
+				"allowOrigins '*' cannot be combined with allowCredentials = true",
 			))
 		}
 		if ListContainsWildcard(opts.allowMethods) || ListContainsWildcard(opts.allowHeaders) {
 			return .Err(err.GroveError.New(
 				.InvalidConfig,
 				"web.cors",
-				"wildcard methods/headers cannot be combined with allowCredentials = true"
+				"wildcard methods/headers cannot be combined with allowCredentials = true",
 			))
 		}
 	}
@@ -126,7 +128,7 @@ fun ValidateCorsOptions(opts: CorsOptions) -> Unit ! err.GroveError {
 				return .Err(err.GroveError.New(
 					.InvalidConfig,
 					"web.cors",
-					"allowOrigins entry contains whitespace or control bytes"
+					"allowOrigins entry contains whitespace or control bytes",
 				))
 			}
 			j += 1
@@ -232,7 +234,7 @@ pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware {
 						log.Str("path", ctx.Path()),
 						log.Int("status", status),
 						log.Int("latency_ms", elapsed),
-						log.Str("req_id", reqId)
+						log.Str("req_id", reqId),
 					)
 					.Ok(.())
 				}
@@ -244,7 +246,7 @@ pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware {
 						log.Str("path", ctx.Path()),
 						log.Int("status", status),
 						log.Int("latency_ms", elapsed),
-						log.Str("req_id", reqId)
+						log.Str("req_id", reqId),
 					)
 					.Err(e)
 				}
@@ -256,7 +258,7 @@ pub fun AccessLogMiddleware(logger: log.Logger) -> Middleware {
 					log.Str("path", ctx.Path()),
 					log.Int("status", 500),
 					log.Int("latency_ms", elapsed),
-					log.Str("req_id", reqId)
+					log.Str("req_id", reqId),
 				)
 				panic panicMsg
 			}
@@ -367,7 +369,7 @@ pub fun BodyLimitMiddleware(maxBytes: I64) -> Middleware ! err.GroveError {
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					"web.body_limit",
-					"request body exceeds limit of " + maxBytes.ToString() + " bytes"
+					"request body exceeds limit of " + maxBytes.ToString() + " bytes",
 				))
 			}
 		}
@@ -375,7 +377,7 @@ pub fun BodyLimitMiddleware(maxBytes: I64) -> Middleware ! err.GroveError {
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				"web.body_limit",
-				"request body exceeds limit of " + maxBytes.ToString() + " bytes"
+				"request body exceeds limit of " + maxBytes.ToString() + " bytes",
 			))
 		}
 		ctx.SetBodyLimit(maxBytes)

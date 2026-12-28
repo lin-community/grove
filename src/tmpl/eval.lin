@@ -95,7 +95,7 @@ fun EvalPath(
 	locals: Map[String, Value],
 	root: String,
 	segs: List[String],
-	strict: Bool
+	strict: Bool,
 ) -> Value ! err.GroveError {
 	let localOpt = locals.Get(root)
 	match localOpt {
@@ -186,7 +186,7 @@ fun EvalExpr(
 	ctx: Context,
 	locals: Map[String, Value],
 	strict: Bool,
-	maxBytes: I64
+	maxBytes: I64,
 ) -> EvalResult ! err.GroveError {
 	match *expr {
 		.Lit(v) => .Ok(EvalResult{ value: v; safe: false })
@@ -212,7 +212,7 @@ fun EvalUnary(
 	ctx: Context,
 	locals: Map[String, Value],
 	strict: Bool,
-	maxBytes: I64
+	maxBytes: I64,
 ) -> EvalResult ! err.GroveError {
 	let res = try EvalExpr(operand, ctx, locals, strict, maxBytes)
 	match op {
@@ -234,7 +234,7 @@ fun EvalBinary(
 	ctx: Context,
 	locals: Map[String, Value],
 	strict: Bool,
-	maxBytes: I64
+	maxBytes: I64,
 ) -> EvalResult ! err.GroveError {
 	match op {
 		.And => {
@@ -296,7 +296,7 @@ fun EvalStringArg(
 	ctx: Context,
 	locals: Map[String, Value],
 	strict: Bool,
-	maxBytes: I64
+	maxBytes: I64,
 ) -> String ! err.GroveError {
 	let res = try EvalExpr(expr, ctx, locals, strict, maxBytes)
 	.Ok(ValueToString(res.value))
@@ -353,7 +353,7 @@ fun EvalFilter(
 	ctx: Context,
 	locals: Map[String, Value],
 	strict: Bool,
-	maxBytes: I64
+	maxBytes: I64,
 ) -> EvalResult ! err.GroveError {
 	var b = EvalResult{ value: .Null; safe: false }
 	let baseRes = EvalExpr(base, ctx, locals, strict, maxBytes)
@@ -453,7 +453,7 @@ fun AppendOutput(out: StringBuilder, text: String, maxBytes: I64) -> Unit ! err.
 		return .Err(err.GroveError.New(
 			.LimitExceeded,
 			"tmpl.render",
-			"rendered output exceeds maxBytes limit of " + maxBytes.ToString()
+			"rendered output exceeds maxBytes limit of " + maxBytes.ToString(),
 		))
 	}
 	out.Append(text)
@@ -539,7 +539,7 @@ fun RenderNodes(
 	locals: Map[String, Value],
 	opts: RenderOptions,
 	maxBytes: I64,
-	out: StringBuilder
+	out: StringBuilder,
 ) -> Unit ! err.GroveError {
 	var i: I64 = 0
 	for i < nodes.Len() {

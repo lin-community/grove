@@ -1,5 +1,7 @@
 //! Headless `MockWebViewDriver` and deterministic JSONL trace recorder for `grove.webview`.
 
+@file:When(BuildTarget.Feature("webview"))
+
 import grove.err
 import std.json
 
@@ -98,9 +100,9 @@ def MockWebViewDriver {
 			sb.Append(#"{"seq":"#)
 			sb.AppendI64(i)
 			sb.Append(#","kind":"#)
-			sb.Append(json.JsonValue.Str(ev.kind).Stringify())
+			sb.Append(json.Value.Str(ev.kind).Stringify())
 			sb.Append(#","detail":"#)
-			sb.Append(json.JsonValue.Str(ev.detail).Stringify())
+			sb.Append(json.Value.Str(ev.detail).Stringify())
 			sb.Append("}\n")
 			i += 1
 		}

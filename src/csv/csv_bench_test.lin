@@ -16,12 +16,12 @@ fun BenchCsvParse1kRows(b: ^testing.Bench) {
 	}
 	let data = sb.Build()
 	b.SetBytes(data.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		match Parse(data) {
 			.Ok(rows) => b.Keep(rows.Len())
 			.Err(_) => panic "csv bench: Parse failed"
 		}
-	})
+	}
 }
 
 @Bench
@@ -38,7 +38,7 @@ fun BenchCsvParseEach1kRows(b: ^testing.Bench) {
 	}
 	let data = sb.Build()
 	b.SetBytes(data.Bytes().Len())
-	b.Iter(() => {
+	b.Iter { =>
 		let rows = box 0
 		let cols = box 0
 		match ParseEach(data, (row: Slice[String]) => {
@@ -49,5 +49,5 @@ fun BenchCsvParseEach1kRows(b: ^testing.Bench) {
 			.Ok(_) => b.Keep(*rows + *cols)
 			.Err(_) => panic "csv bench: ParseEach failed"
 		}
-	})
+	}
 }

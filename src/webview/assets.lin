@@ -1,6 +1,8 @@
 //! Embedded single-file frontend asset table with mount-time MIME/ETag precomputation,
 //! traversal rejection, and `Range 206/416` + `ETag 304` reuse from `grove.web`.
 
+@file:When(BuildTarget.Feature("webview"))
+
 import grove.err
 import grove.web
 
@@ -185,7 +187,7 @@ def WebViewApp {
 		self,
 		reqPath: String,
 		ifNoneMatch: String,
-		rangeHeader: String
+		rangeHeader: String,
 	) -> WebViewAssetResponse {
 		let norm = match WebViewNormalizeAssetPath(reqPath) {
 			.Ok(p) => p

@@ -1,5 +1,7 @@
 //! Server-Sent Events (SSE) formatting and response helpers for `grove.web`.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 
 /// One server-sent event frame.

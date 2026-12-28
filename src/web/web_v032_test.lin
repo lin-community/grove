@@ -1,8 +1,43 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS &&
+	BuildTarget.HAS_PROCESS && BuildTarget.Feature("web"))
 
 import grove.err
 import std.fs
+import std.process
 import std.testing
+
+fun W_ToWinSlashes(s: String) -> String {
+	let sb = StringBuilder.New()
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		sb.AppendByte(if b == b'/' { b'\\' } else { b })
+		i += 1
+	}
+	sb.Build()
+}
+
+fun W_MakeSymlink(target: String, linkPath: String) -> Bool {
+	if BuildTarget.OS == .Windows {
+		var cmd = process.Command.New("cmd")
+		let args = ["/c", "mklink", "/J", W_ToWinSlashes(linkPath), W_ToWinSlashes(target)]
+		cmd.Args(args.AsSlice())
+		if let .Ok(out) = cmd.Output() {
+			return out.IsSuccess()
+		}
+		return false
+	}
+	if BuildTarget.IS_UNIX {
+		var cmd = process.Command.New("ln")
+		let args = ["-s", target, linkPath]
+		cmd.Args(args.AsSlice())
+		if let .Ok(out) = cmd.Output() {
+			return out.IsSuccess()
+		}
+		return false
+	}
+	false
+}
 
 @Test
 fun TestWebStrictParamAndQueryParsers(t: ^testing.Test) {
@@ -72,7 +107,7 @@ fun TestWebStrictParamAndQueryParsers(t: ^testing.Test) {
 		"/items/1?active=True",
 		"/items/1?active=%20true%20",
 		"/items/1?active=yes",
-		"/items/1?active=2"
+		"/items/1?active=2",
 	]
 	var i: I64 = 0
 	for i < badPaths.Len() {
@@ -163,7 +198,7 @@ fun TestWebParseSingleByteRangeUnitAndAdversarial(t: ^testing.Test) {
 		"bytes=-99999999999999999999999",
 		"bytes=0-99999999999999999999999",
 		"bytes=0-9\r\nX-Injected: 1",
-		"bytes=0-9\0"
+		"bytes=0-9\0",
 	]
 	i = 0
 	for i < ignoreHeaders.Len() {
@@ -282,7 +317,7 @@ fun TestWebStaticSpaSendFileEtag304Range206And416(t: ^testing.Test) {
 
 	// 5. Multi-range & malformed Range -> 200 OK fallback.
 	let fallbackRanges: List[String] = [
-		"bytes=0-1, 3-4", "bytes=-", "bytes=5-2", "bytes=abc", "items=0-4", "bytes=0-5\r\nX-Bad: 1"
+		"bytes=0-1, 3-4", "bytes=-", "bytes=5-2", "bytes=abc", "items=0-4", "bytes=0-5\r\nX-Bad: 1",
 	]
 	i = 0
 	for i < fallbackRanges.Len() {
@@ -383,10 +418,10 @@ fun TestWebAppendSseEventParityAndAtomicity(t: ^testing.Test) {
 			data: "a\nb\r\nc\rd\n"
 			retryMs: 0
 		},
-		SseEvent{ data: "plain" }
+		SseEvent{ data: "plain" },
 	]
 	var combined = StringBuilder.New()
-	var expected = StringBuilder.New()
+	let expected = StringBuilder.New()
 	var i: I64 = 0
 	for i < events.Len() {
 		let formatted = match FormatSseEvent(events[i]) {
@@ -418,7 +453,7 @@ fun TestWebAppendSseEventParityAndAtomicity(t: ^testing.Test) {
 	let badEvents: List[SseEvent] = [
 		SseEvent{ event: "bad\r\nev"; data: "x" },
 		SseEvent{ id: "bad\0id"; data: "x" },
-		SseEvent{ data: "x"; retryMs: -1 }
+		SseEvent{ data: "x"; retryMs: -1 },
 	]
 	i = 0
 	for i < badEvents.Len() {

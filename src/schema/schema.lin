@@ -3,6 +3,8 @@
 //! Maps `json_schema.SchemaError` into `grove.err.GroveError`. Remote `$ref` fetching is
 //! disabled (SSRF-safe); non-local references must be explicitly registered in `SchemaRegistry`.
 
+@file:When(BuildTarget.Feature("schema"))
+
 import grove.err
 import json_schema as jscore
 import std.json
@@ -61,19 +63,19 @@ pub fun CompileWithRegistry(schemaJson: String, registry: SchemaRegistry) -> Com
 	}
 }
 
-/// Validates a parsed `std.json.JsonValue` against a compiled schema using default options.
-pub fun Validate(compiled: CompiledSchema, value: json.JsonValue) -> ValidationResult ! err.GroveError {
+/// Validates a parsed `std.json.Value` against a compiled schema using default options.
+pub fun Validate(compiled: CompiledSchema, value: json.Value) -> ValidationResult ! err.GroveError {
 	match jscore.Validate(compiled, value) {
 		.Ok(r) => .Ok(r)
 		.Err(e) => .Err(MapSchemaError("schema.validate", e))
 	}
 }
 
-/// Validates a parsed `std.json.JsonValue` against a compiled schema with explicit options.
+/// Validates a parsed `std.json.Value` against a compiled schema with explicit options.
 pub fun ValidateWith(
 	compiled: CompiledSchema,
-	value: json.JsonValue,
-	opts: ValidateOptions
+	value: json.Value,
+	opts: ValidateOptions,
 ) -> ValidationResult ! err.GroveError {
 	match jscore.ValidateWith(compiled, value, opts) {
 		.Ok(r) => .Ok(r)
@@ -93,7 +95,7 @@ pub fun ValidateJson(compiled: CompiledSchema, jsonText: String) -> ValidationRe
 pub fun ValidateJsonWith(
 	compiled: CompiledSchema,
 	jsonText: String,
-	opts: ValidateOptions
+	opts: ValidateOptions,
 ) -> ValidationResult ! err.GroveError {
 	match jscore.ValidateJsonWith(compiled, jsonText, opts) {
 		.Ok(r) => .Ok(r)
@@ -110,7 +112,7 @@ pub fun ValidateText(schemaJson: String, jsonText: String) -> ValidationResult !
 }
 
 /// Resolves an RFC 6901 JSON Pointer against a parsed JSON value.
-pub fun ResolvePointer(root: json.JsonValue, pointer: String) -> json.JsonValue ! err.GroveError {
+pub fun ResolvePointer(root: json.Value, pointer: String) -> json.Value ! err.GroveError {
 	match jscore.ResolvePointer(root, pointer) {
 		.Ok(v) => .Ok(v)
 		.Err(e) => .Err(MapSchemaError("schema.resolve_pointer", e))

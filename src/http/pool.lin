@@ -5,7 +5,7 @@
 //! other coroutines. Connections are isolated by a strict pool key that includes the
 //! origin, TLS verification policy, custom CA bundle hash, and socket timeouts.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import std.time
 
@@ -53,7 +53,7 @@ fun PoolBorrow(state: ^PoolState, key: String) -> ?^HttpConn {
 	let now = PoolNowMs()
 	let expiredBox = box Option[List[PooledConn]].None
 	let found = box Option[^HttpConn].None
-	state.mu.With((inner) => {
+	state.mu.With { inner =>
 		let idle = (*inner).idle
 		if idle.Len() == 0 {
 			return
@@ -95,7 +95,7 @@ fun PoolBorrow(state: ^PoolState, key: String) -> ?^HttpConn {
 			}
 			_ = idle.Pop()
 		}
-	})
+	}
 	match *expiredBox {
 		.Some(xs) => ClosePooledItems(xs)
 		.None => {}
@@ -119,7 +119,7 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 	let timeout = state.opts.idleTimeoutMs
 	let now = PoolNowMs()
 	let toCloseBox = box Option[List[PooledConn]].None
-	state.mu.With((inner) => {
+	state.mu.With { inner =>
 		let idle = (*inner).idle
 		var i: I64 = idle.Len() - 1
 		for i >= 0 {
@@ -204,7 +204,7 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 			_ = idle.Pop()
 		}
 		idle.Push(PooledConn{ key: key; conn: conn; idleSinceMs: now })
-	})
+	}
 	match *toCloseBox {
 		.Some(xs) => ClosePooledItems(xs)
 		.None => {}
@@ -214,14 +214,14 @@ fun PoolReturn(state: ^PoolState, key: String, conn: ^HttpConn) {
 /// Drains and closes every idle connection (used by `Client.CloseIdleConnections`).
 fun PoolDrain(state: ^PoolState) {
 	let drained: List[PooledConn] = []
-	state.mu.With((inner) => {
+	state.mu.With { inner =>
 		var i: I64 = 0
 		for i < (*inner).idle.Len() {
 			drained.Push((*inner).idle[i])
 			i += 1
 		}
 		(*inner).idle.Clear()
-	})
+	}
 	ClosePooledItems(drained)
 }
 
@@ -231,7 +231,7 @@ fun PoolCount(state: ^PoolState) -> I64 {
 	let now = PoolNowMs()
 	let expired: List[PooledConn] = []
 	let count = box 0
-	state.mu.With((inner) => {
+	state.mu.With { inner =>
 		let kept: List[PooledConn] = []
 		var i: I64 = 0
 		for i < (*inner).idle.Len() {
@@ -246,7 +246,7 @@ fun PoolCount(state: ^PoolState) -> I64 {
 		}
 		*count = kept.Len()
 		(*inner).idle = kept
-	})
+	}
 	ClosePooledItems(expired)
 	*count
 }

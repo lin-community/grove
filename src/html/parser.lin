@@ -322,7 +322,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					return .Err(err.GroveError.New(
 						.LimitExceeded,
 						"html.parse",
-						"HTML nesting exceeds maxDepth limit of " + lim.maxDepth.ToString()
+						"HTML nesting exceeds maxDepth limit of " + lim.maxDepth.ToString(),
 					))
 				}
 				let parentId = stack[stack.Len() - 1]

@@ -13,10 +13,10 @@ fun BenchTaskTtlCacheHit(b: ^testing.Bench) {
 		cache.Set("key-" + k.ToString(), k)
 		k += 1
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		match cache.Get("key-7") {
 			.Some(v) => b.Keep(v)
 			.None => panic "task bench: missing key"
 		}
-	})
+	}
 }

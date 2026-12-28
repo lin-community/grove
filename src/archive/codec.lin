@@ -1,11 +1,11 @@
 //! TAR/GZ archive decoding, packing, directory walking, and safe extraction for `grove.archive`.
 
-import core.bits
+@file:When(BuildTarget.Feature("archive"))
+
 import grove.err
 import grove.limits
 import gzip
 import std.fs
-import std.hash
 import std.path
 import tar
 
@@ -22,7 +22,7 @@ fun DecodeTarEntries(archiveBytes: List[U8], opts: ExtractOptions, op: String) -
 		return .Err(err.GroveError.New(
 			.LimitExceeded,
 			op,
-			"archive entry count exceeds maxEntries limit of " + opts.maxEntries.ToString()
+			"archive entry count exceeds maxEntries limit of " + opts.maxEntries.ToString(),
 		))
 	}
 	var declaredTotal: I64 = 0
@@ -49,14 +49,14 @@ fun DecodeTarEntries(archiveBytes: List[U8], opts: ExtractOptions, op: String) -
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"entry exceeds maxEntryBytes limit of " + opts.maxEntryBytes.ToString() + ": " + clean
+					"entry exceeds maxEntryBytes limit of " + opts.maxEntryBytes.ToString() + ": " + clean,
 				))
 			}
 			if len > opts.maxTotalBytes || declaredTotal > opts.maxTotalBytes - len {
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"archive size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString()
+					"archive size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString(),
 				))
 			}
 			declaredTotal += len
@@ -95,7 +95,7 @@ fun DecodeGzEntries(
 	data: List[U8],
 	opts: ExtractOptions,
 	op: String,
-	fallback: String
+	fallback: String,
 ) -> List[ArchiveEntry] ! err.GroveError {
 	if opts.maxEntries < 1 {
 		return .Err(GzEntryLimitError(op, opts.maxEntries))
@@ -110,7 +110,7 @@ fun DecodeGzEntries(
 			data: data
 			isDir: false
 			mode: 420
-		}
+		},
 	]
 	.Ok(out)
 }
@@ -119,7 +119,7 @@ fun UnpackGz(
 	archiveBytes: List[U8],
 	opts: ExtractOptions,
 	op: String,
-	fallback: String
+	fallback: String,
 ) -> List[ArchiveEntry] ! err.GroveError {
 	if opts.maxEntries < 1 {
 		return .Err(GzEntryLimitError(op, opts.maxEntries))
@@ -137,7 +137,7 @@ fun TarBytesFromResolved(
 	archiveBytes: List[U8],
 	resolved: ResolvedArchive,
 	opts: ExtractOptions,
-	op: String
+	op: String,
 ) -> List[U8] ! err.GroveError {
 	if resolved.hasDecompressed {
 		return .Ok(resolved.decompressed)
@@ -150,7 +150,7 @@ fun GzEntriesFromResolved(
 	resolved: ResolvedArchive,
 	opts: ExtractOptions,
 	op: String,
-	fallback: String
+	fallback: String,
 ) -> List[ArchiveEntry] ! err.GroveError {
 	if resolved.hasDecompressed {
 		return DecodeGzEntries(archiveBytes, resolved.decompressed, opts, op, fallback)
@@ -163,7 +163,7 @@ fun UnpackResolved(
 	resolved: ResolvedArchive,
 	opts: ExtractOptions,
 	op: String,
-	gzFallback: String
+	gzFallback: String,
 ) -> List[ArchiveEntry] ! err.GroveError {
 	match resolved.fmt {
 		.Zip => UnpackZip(archiveBytes, opts, op)
@@ -235,14 +235,14 @@ fun ValidatePackEntries(entries: List[ArchiveEntry], op: String) -> List[String]
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"entry exceeds maxEntryBytes limit of " + limits.DEFAULT_MAX_BYTES.ToString() + ": " + clean
+					"entry exceeds maxEntryBytes limit of " + limits.DEFAULT_MAX_BYTES.ToString() + ": " + clean,
 				))
 			}
 			if len > ARCHIVE_DEFAULT_MAX_TOTAL || total > ARCHIVE_DEFAULT_MAX_TOTAL - len {
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"archive size exceeds maxTotalBytes limit of " + ARCHIVE_DEFAULT_MAX_TOTAL.ToString()
+					"archive size exceeds maxTotalBytes limit of " + ARCHIVE_DEFAULT_MAX_TOTAL.ToString(),
 				))
 			}
 			total += len
@@ -290,7 +290,7 @@ pub fun PackBytes(entries: List[ArchiveEntry], fmt: ArchiveFormat) -> List[U8] !
 		return .Err(err.GroveError.New(
 			.InvalidInput,
 			"archive.pack",
-			"cannot pack with Auto format; specify Zip, Tar, TarGz, or Gz"
+			"cannot pack with Auto format; specify Zip, Tar, TarGz, or Gz",
 		))
 	}
 	let op = "archive.pack"
@@ -311,7 +311,7 @@ pub fun PackBytes(entries: List[ArchiveEntry], fmt: ArchiveFormat) -> List[U8] !
 pub fun UnpackBytes(
 	archiveBytes: List[U8],
 	fmt: ArchiveFormat,
-	opts: ExtractOptions
+	opts: ExtractOptions,
 ) -> List[ArchiveEntry] ! err.GroveError {
 	try ValidateOptions(opts)
 	let resolved = try ResolveWithBudget(archiveBytes, fmt, "", opts, "archive.unpack")
@@ -336,14 +336,14 @@ fun PackDirWalkBudget(
 	depth: I64,
 	maxEntryBytes: I64,
 	maxTotalBytes: I64,
-	var state: DirWalkState
+	var state: DirWalkState,
 ) -> Unit ! err.GroveError {
 	let op = "archive.pack_dir"
 	if depth > limits.DEFAULT_MAX_DEPTH {
 		return .Err(err.GroveError.New(
 			.LimitExceeded,
 			op,
-			"directory depth exceeds limit of " + limits.DEFAULT_MAX_DEPTH.ToString()
+			"directory depth exceeds limit of " + limits.DEFAULT_MAX_DEPTH.ToString(),
 		))
 	}
 	let dirPath = if relDir.Len() == 0 {
@@ -381,7 +381,7 @@ fun PackDirWalkBudget(
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"directory depth exceeds limit of " + limits.DEFAULT_MAX_DEPTH.ToString()
+					"directory depth exceeds limit of " + limits.DEFAULT_MAX_DEPTH.ToString(),
 				))
 			}
 			try PackDirWalkBudget(root, rel, depth + 1, maxEntryBytes, maxTotalBytes, var state)
@@ -390,7 +390,7 @@ fun PackDirWalkBudget(
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"directory entry count exceeds limit of " + ARCHIVE_DEFAULT_MAX_ENTRIES.ToString()
+					"directory entry count exceeds limit of " + ARCHIVE_DEFAULT_MAX_ENTRIES.ToString(),
 				))
 			}
 			let remaining = maxTotalBytes - state.totalBytes
@@ -398,7 +398,7 @@ fun PackDirWalkBudget(
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"archive size exceeds maxTotalBytes limit of " + maxTotalBytes.ToString()
+					"archive size exceeds maxTotalBytes limit of " + maxTotalBytes.ToString(),
 				))
 			}
 			let fileLimit = MinI64(maxEntryBytes, remaining)

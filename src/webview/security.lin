@@ -1,6 +1,8 @@
 //! Security validators, capability checks, approval hook wrapper, and idempotent JS bridge builder
 //! for `grove.webview`.
 
+@file:When(BuildTarget.Feature("webview"))
+
 import grove.err
 import std.json
 import std.strings
@@ -221,7 +223,7 @@ fun WebViewValidateLimits(l: WebViewLimits) -> Unit ! err.GroveError {
 }
 
 fun BuildWebViewBridgeScript(tok: String) -> String {
-	let tokJson = json.JsonValue.Str(tok).Stringify()
+	let tokJson = json.Value.Str(tok).Stringify()
 	let sb = StringBuilder.WithCapacity(4096)
 	sb.Append("(function(){\n")
 	sb.Append("  if (window.__lin && window.__lin.__v === 2) return;\n")

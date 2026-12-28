@@ -103,7 +103,7 @@ pub fun FormatDurationHuman(ms: I64) -> String {
 		return "0ms"
 	}
 	let neg = ms < 0
-	var rem: U64 = if neg {
+	let rem: U64 = if neg {
 		if ms == -9223372036854775808 {
 			9223372036854775808u64
 		} else {

@@ -11,7 +11,7 @@ version = "0.3.5"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "cron"
+name = "dep_cron"
 git = "https://github.com/lin-community/cron.git"
 requested = "version:>=0.1.1"
 rev = "91c041f0aed27e966d98d4c7f5edda0976113a6a"
@@ -20,12 +20,39 @@ version = "0.1.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
-name = "decimal"
+name = "dep_decimal"
 git = "https://github.com/lin-community/decimal.git"
 requested = "version:>=0.2.0"
 rev = "840e8620760288dfcc365675f69b61a3be9cf70a"
 pkg = "lin-community/decimal"
 version = "0.2.0"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "dep_kv"
+git = "https://github.com/lin-community/kv.git"
+requested = "version:>=0.2.2"
+rev = "5bba239c7182d0a6765165242dbeca335bb95bcc"
+pkg = "lin-community/kv"
+version = "0.2.2"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "dep_regex"
+git = "https://github.com/lin-community/regex.git"
+requested = "version:>=0.1.1"
+rev = "97f5b4a6be38617ad8f474e3aba696ead9b66451"
+pkg = "lin-community/regex"
+version = "0.1.2"
+registry = "https://linlang-dev.github.io/packages"
+
+[[package]]
+name = "dep_ws"
+git = "https://github.com/lin-community/ws.git"
+requested = "version:>=0.5.0"
+rev = "ef32b148ce1dbf5f091cafc5a57c722485bb5cbc"
+pkg = "lin-community/ws"
+version = "0.5.1"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -36,6 +63,7 @@ rev = "6de29c4e14087dd100a5890bad74c37620bd4688"
 pkg = "lin-community/gzip"
 version = "0.3.0"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["bytes"]
 
 [[package]]
 name = "json_schema"
@@ -45,15 +73,7 @@ rev = "48212a9b6adfe79249c2bc8ae4b762ad33e1927e"
 pkg = "lin-community/json-schema"
 version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "kv"
-git = "https://github.com/lin-community/kv.git"
-requested = "version:>=0.2.2"
-rev = "5bba239c7182d0a6765165242dbeca335bb95bcc"
-pkg = "lin-community/kv"
-version = "0.2.2"
-registry = "https://linlang-dev.github.io/packages"
+deps = ["regex"]
 
 [[package]]
 name = "progress"
@@ -99,6 +119,7 @@ rev = "095577b17394c616452491781780721e31507fa5"
 pkg = "lin-community/tar"
 version = "0.2.0"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["bytes"]
 
 [[package]]
 name = "toml"
@@ -125,15 +146,6 @@ requested = "version:>=0.2.0"
 rev = "9f918ecf22f204428eea828b0cc914df23879339"
 pkg = "lin-community/url"
 version = "0.2.0"
-registry = "https://linlang-dev.github.io/packages"
-
-[[package]]
-name = "ws"
-git = "https://github.com/lin-community/ws.git"
-requested = "version:>=0.5.0"
-rev = "e149769e4071638a7d76e41d725168cd7662ea60"
-pkg = "lin-community/ws"
-version = "0.5.0"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]

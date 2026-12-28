@@ -1,3 +1,5 @@
+@file:When(BuildTarget.Feature("config"))
+
 // Unified configuration value tree and scalar/path conversion helpers.
 
 /// A dynamically typed configuration value tree node.
@@ -41,7 +43,7 @@ fun NewEmptyObjValue() -> ConfigValue {
 }
 
 fun SortedConfigKeys(m: Map[String, ^ConfigValue]) -> List[String] {
-	var ks = m.Keys()
+	let ks = m.Keys()
 	ks.Sort()
 	ks
 }
@@ -294,7 +296,7 @@ fun SetPathValue(root: ConfigValue, segs: List[String], idx: I64, val: ConfigVal
 		return val
 	}
 	let seg = segs[idx]
-	var out: Map[String, ^ConfigValue] = [:]
+	let out: Map[String, ^ConfigValue] = [:]
 	match root {
 		.Obj(m) => {
 			let ks = SortedConfigKeys(m)

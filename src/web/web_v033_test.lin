@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
 
 import gzip
 import std.encoding
@@ -97,7 +97,7 @@ fun TestWebHeadOptionsGzipAuthRateLimitHealth(t: ^testing.Test) {
 	gzApp.Get("/img", (ctx: ^Context) => {
 		ctx.Bytes(200, "image/png", [
 			1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
-			17u8, 18u8
+			17u8, 18u8,
 		])
 		.Ok(.())
 	})

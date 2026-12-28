@@ -3,7 +3,9 @@
 //! Maps `cron.CronError` into `grove.err.GroveError` while keeping the explicit
 //! handler whitelist scheduler model (no dynamic eval or string reflection).
 
-import cron as croncore
+@file:When(BuildTarget.Feature("cron"))
+
+import dep_cron as croncore
 import grove.err
 
 /// Re-exported immutable parsed cron schedule.

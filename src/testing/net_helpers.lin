@@ -63,7 +63,7 @@ pub fun WaitPortReady(host: String, port: I64, timeoutMs: I64) -> Unit ! err.Gro
 		} else {
 			50
 		}
-		match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(probeMs) }) {
+		match net.TcpStream.ConnectWith(addr, net.ConnectConfig{ timeout: time.Duration.FromMillis(probeMs) }) {
 			.Ok(s0) => {
 				var s = s0
 				s.Close()
@@ -75,7 +75,7 @@ pub fun WaitPortReady(host: String, port: I64, timeoutMs: I64) -> Unit ! err.Gro
 					return .Err(err.GroveError.New(
 						.Timeout,
 						"testing.wait_port_ready",
-						"timed out waiting for " + host + ":" + port.ToString()
+						"timed out waiting for " + host + ":" + port.ToString(),
 					))
 				}
 				time.SleepMillis(10)

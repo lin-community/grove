@@ -409,7 +409,7 @@ fun FormatPrettyDirect(
 	colorEnabled: Bool,
 	level: Level,
 	msg: String,
-	extra: Slice[Field]
+	extra: Slice[Field],
 ) -> String {
 	let sb = StringBuilder.WithCapacity(192)
 	if colorEnabled {
@@ -459,7 +459,7 @@ fun FormatPrettyRecord(
 	level: Level,
 	msg: String,
 	base: List[Field],
-	extra: Slice[Field]
+	extra: Slice[Field],
 ) -> String {
 	if base.Len() == 0 {
 		return FormatPrettyDirect(dt, colorEnabled, level, msg, extra)

@@ -1,6 +1,6 @@
 //! HTTP chunked body streaming, Content-Length parsing, and response metadata reader for `grove.http`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
@@ -8,7 +8,6 @@ import gzip
 import std.io
 import std.net
 import std.strings
-import std.time
 import std.tls as stdtls
 
 fun FindCrlf(buf: List[U8], from: I64) -> I64 {
@@ -41,7 +40,7 @@ fun ReadChunkedBody(
 	initial: Slice[U8],
 	maxBytes: I64,
 	maxTrailerBytes: I64,
-	extraBytes: ^Bool
+	extraBytes: ^Bool,
 ) -> List[U8] ! err.GroveError {
 	let buf: List[U8] = List[U8].WithCapacity(if initial.Len() > 16384 {
 		initial.Len()
@@ -209,7 +208,7 @@ fun ReadHttpResponseMeta(
 	maxHeaderBytes: I64,
 	maxBodyBytes: I64,
 	autoDecompress: Bool,
-	meta: ^HttpReadMeta
+	meta: ^HttpReadMeta,
 ) -> Response ! err.GroveError {
 	let buf = (*conn).readBuf
 	buf.Clear()
@@ -392,7 +391,7 @@ fun ReadHttpResponseMeta(
 						return .Err(err.GroveError.New(
 							.LimitExceeded,
 							"http.response",
-							"Content-Length exceeds maxResponseBytes limit"
+							"Content-Length exceeds maxResponseBytes limit",
 						))
 					}
 					if initialLen > cl {
@@ -423,7 +422,7 @@ fun ReadHttpResponseMeta(
 						return .Err(err.GroveError.New(
 							.LimitExceeded,
 							"http.response",
-							"response body exceeds maxResponseBytes limit"
+							"response body exceeds maxResponseBytes limit",
 						))
 					}
 					if initialLen > 0 {
@@ -448,7 +447,7 @@ fun ReadHttpResponseMeta(
 							return .Err(err.GroveError.New(
 								.LimitExceeded,
 								"http.response",
-								"response body exceeds maxResponseBytes limit"
+								"response body exceeds maxResponseBytes limit",
 							))
 						}
 						if body.Len() == beforeLen {
@@ -480,7 +479,7 @@ fun ReadHttpResponseMeta(
 							return .Err(err.GroveError.New(
 								.LimitExceeded,
 								"http.decompress",
-								"decompressed response exceeds maxResponseBytes limit"
+								"decompressed response exceeds maxResponseBytes limit",
 							))
 						}
 						return .Err(err.GroveError.New(.Http, "http.decompress", e.ToString()))

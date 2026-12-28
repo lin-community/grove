@@ -83,7 +83,7 @@ fun TaskJitterFactor(ratio: F64) -> F64 {
 		return 1.0
 	}
 	let clamped = if ratio > 1.0 { 1.0 } else { ratio }
-	let u = match rand.RandomU64() {
+	let u = match rand.U64() {
 		.Ok(v) => v
 		.Err(_) => return 1.0
 	}
@@ -180,7 +180,7 @@ struct MapSlotState[R] {
 pub fun MapConcurrent[T, R](
 	items: List[T],
 	concurrency: I64,
-	fn: (T) -> R ! err.GroveError
+	fn: (T) -> R ! err.GroveError,
 ) -> List[R] ! err.GroveError {
 	if concurrency < 1 {
 		return .Err(err.GroveError.New(.InvalidConfig, "task.map_concurrent", "concurrency must be >= 1"))

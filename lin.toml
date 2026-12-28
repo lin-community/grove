@@ -1,27 +1,46 @@
 [package]
 name = "grove"
-version = "0.6.2"
-lin = ">=0.21.0"
+version = "0.7.0"
+lin = ">=0.22.0"
 entry = "src"
-description = "Pure-Lin batteries-included standard extension kit (26 modules, 16 direct deps, zero FFI): structured logging, web framework with native HTTPS/SSE/WS, HTTP/HTTPS client, unified config, CLI toolkit, datetime with embedded IANA zones (tzdb), HTML, templates, testing with net helpers, crypto/JWT, safe archives, fs, id, csv, task with RateLimiter/CircuitBreaker, webview shell core, validate, regex, ws, tls, decimal, kv store, cron scheduler, and JSON Schema validator."
-description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件（26 模块、16 直接依赖、零 FFI）：结构化日志、支持原生 HTTPS/SSE/WS 的 Web 框架、HTTP/HTTPS 客户端、统一配置、CLI 工具箱、含内嵌 IANA 时区（tzdb）的日期时间、HTML、模板、含网络助手的测试断言、密码学/JWT、安全归档、fs、id、csv、含限流与熔断器的 task、webview 宿主核心、validate、regex、ws、tls、decimal、kv 嵌入式存储、cron 定时调度与 JSON Schema 校验。"
+description = "Pure-Lin batteries-included standard extension kit (26 modules, 16 optional direct deps, zero FFI) with native Lin [features] for zero-dependency core builds or modular opt-in."
+description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件（26 模块、16 可选直接依赖、零 FFI），支持原生 Lin [features] 按需裁剪与零外部依赖核构建。"
 license = "Apache-2.0"
 
+[features]
+default = ["http", "web", "webview", "ws", "cli", "config", "archive", "datetime", "decimal", "kv", "cron", "regex", "schema", "crypto"]
+http = ["bytes", "gzip", "url"]
+web = ["router", "url", "gzip", "ws", "datetime"]
+webview = ["web", "crypto"]
+ws = ["dep_ws"]
+cli = ["progress", "table"]
+config = ["toml", "yaml"]
+archive = ["gzip", "tar"]
+datetime = ["tzdb"]
+decimal = ["dep_decimal"]
+kv = ["dep_kv"]
+cron = ["dep_cron"]
+regex = ["dep_regex"]
+schema = ["json_schema"]
+crypto = ["bytes"]
+
 [dependencies]
-# Exact 16 pure-Lin direct registry dependencies (0 extra transitive deps, 0 FFI).
-"lin-community/bytes" = ">=0.3.5"
-"lin-community/cron" = ">=0.1.1"
-"lin-community/decimal" = ">=0.2.0"
-"lin-community/gzip" = ">=0.3.0"
-json_schema = { pkg = "lin-community/json-schema", version = ">=0.1.2" }
-"lin-community/kv" = ">=0.2.2"
-"lin-community/progress" = ">=0.1.7"
-"lin-community/regex" = ">=0.1.1"
-"lin-community/router" = ">=0.1.10"
-"lin-community/table" = ">=0.1.6"
-"lin-community/tar" = ">=0.2.0"
-"lin-community/toml" = ">=0.2.0"
-"lin-community/tzdb" = ">=0.1.1"
-"lin-community/url" = ">=0.2.0"
-"lin-community/ws" = ">=0.5.0"
-"lin-community/yaml" = ">=0.2.0"
+# Exact 16 pure-Lin optional direct registry dependencies (0 extra transitive deps, 0 FFI).
+# Five dependencies share names with public features and use distinct `dep_*` aliases
+# to avoid Lin `[features]` name-shadowing.
+bytes = { pkg = "lin-community/bytes", version = ">=0.3.5", optional = true }
+dep_cron = { pkg = "lin-community/cron", version = ">=0.1.1", optional = true }
+dep_decimal = { pkg = "lin-community/decimal", version = ">=0.2.0", optional = true }
+gzip = { pkg = "lin-community/gzip", version = ">=0.3.0", optional = true }
+json_schema = { pkg = "lin-community/json-schema", version = ">=0.1.2", optional = true }
+dep_kv = { pkg = "lin-community/kv", version = ">=0.2.2", optional = true }
+progress = { pkg = "lin-community/progress", version = ">=0.1.7", optional = true }
+dep_regex = { pkg = "lin-community/regex", version = ">=0.1.1", optional = true }
+router = { pkg = "lin-community/router", version = ">=0.1.10", optional = true }
+table = { pkg = "lin-community/table", version = ">=0.1.6", optional = true }
+tar = { pkg = "lin-community/tar", version = ">=0.2.0", optional = true }
+toml = { pkg = "lin-community/toml", version = ">=0.2.0", optional = true }
+tzdb = { pkg = "lin-community/tzdb", version = ">=0.1.1", optional = true }
+url = { pkg = "lin-community/url", version = ">=0.2.0", optional = true }
+dep_ws = { pkg = "lin-community/ws", version = ">=0.5.0", optional = true }
+yaml = { pkg = "lin-community/yaml", version = ">=0.2.0", optional = true }

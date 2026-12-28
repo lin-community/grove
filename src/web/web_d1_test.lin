@@ -1,4 +1,5 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.HAS_PROCESS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS &&
+	BuildTarget.HAS_PROCESS && BuildTarget.Feature("web"))
 
 import grove.err
 import std.fs
@@ -84,7 +85,7 @@ fun TestWebCookieAdversarialRejection(t: ^testing.Test) {
 				value: "1"
 				sameSite: .None
 				secure: false
-			}
+			},
 		]
 		var rejected: I64 = 0
 		var i: I64 = 0

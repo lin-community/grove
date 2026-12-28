@@ -4,7 +4,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.6.2` — **26 modules / exact 16/16 direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.6.2` replaces 10ms SSE polling in `grove.webview` with `Channel` wakeups. Release `0.6.1` adds multiplexed SSE per `windowId` with exponential backoff (`200ms → 5000ms`). Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.7.0` — **26 modules / exact 16/16 optional direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.7.0` introduces native Lin `[features]` (14 domain features, all 16 external dependencies optional — pass `features = []` / `--features=` for a zero-external-dependency core) and migrates all modules to Lin `>=0.22.0` (`0` warnings). Release `0.6.2` replaces 10ms SSE polling in `grove.webview` with `Channel` wakeups. Release `0.6.1` adds multiplexed SSE per `windowId` with exponential backoff (`200ms → 5000ms`). Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Migration (`0.4.x` → `0.5.0`)
 
@@ -17,14 +17,35 @@ Four vertical modules were extracted so `grove` stays lean (`28/19 → 26/16`). 
 | `grove.xml` | `xml` | `lin-community/xml` |
 | `grove.gm` | `gm` | `lin-community/gm` (SM2/SM3/SM4) |
 
-## Installation
+## Installation & Native `[features]`
 
-Requires Lin `>=0.21.0`; validated with official Lin `0.21.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and every direct dependency resolves from the public registry (exact 16/16 direct dependencies).
+Requires Lin `>=0.22.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and all 16 direct dependencies are marked `optional = true` under `[features]`.
+
+- **Batteries-included default** (omitting `features` enables `[features].default` = all 14 domain features):
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.6.0"
+"lin-community/grove" = ">=0.7.0"
 ```
+
+- **Slim opt-in via native Lin `[features]`** (in Lin, passing explicit `features = [...]` replaces `"default"` — do **not** write `default-features = false`):
+
+```toml
+[dependencies]
+# Zero-external-dependency core (err, limits, fs, id, html, tmpl, csv, validate, testing, task, tls, log, datetime civil/RFC3339):
+grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
+
+# Or pick only the domain features you need (additive union across edges):
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http", "datetime"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["web"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["webview"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
+```
+
+Available features: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
+
+> **Intentional self-contained parallel subsets (7)**: To keep the core dependency graph minimal and unified under `grove.err` / `grove.limits`, seven focused subsets live inline instead of pulling L3 packages: `archive/zip.lin` (vs `lin-community/zip`), `config/dotenv_parse.lin` (vs `dotenv`), `cli/ansi_internal.lin` (vs `ansi`), `task/resilience.lin` (vs `resilience`), `crypto/auth.lin` (vs `jwt`), `csv` (vs `lin-community/csv`), and `id` (vs `uuid`/`ulid`/`snowflake`).
 
 ## Modules
 

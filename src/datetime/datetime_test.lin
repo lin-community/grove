@@ -436,7 +436,7 @@ fun TestInvalidDatesRejected(t: ^testing.Test) {
 		"2024-1-01T00:00:00Z",
 		"2024-01-01T00:00Z",
 		"2024-01-01X00:00:00Z",
-		"not-a-date"
+		"not-a-date",
 	]
 	var i: I64 = 0
 	for i < invalidRfc.Len() {
@@ -475,7 +475,7 @@ fun TestInvalidDatesRejected(t: ^testing.Test) {
 	_ = T_OffsetHoursMinutesErr(t, -5, -1)
 
 	let badOffsets: List[String] = [
-		"", "UTC", "+8:00", "+08:60", "+24:00", "+08:00:00", "08:00", "Z8", "+", "-", "++08:00"
+		"", "UTC", "+8:00", "+08:60", "+24:00", "+08:00:00", "08:00", "Z8", "+", "-", "++08:00",
 	]
 	var oi: I64 = 0
 	for oi < badOffsets.Len() {
@@ -835,7 +835,7 @@ fun TestDateAndTimeAndSpanTypes(t: ^testing.Test) {
 			second: 0
 			nanos: 0
 		}.IsValid(),
-		"invalid Time struct IsValid"
+		"invalid Time struct IsValid",
 	)
 
 	let zero = Span.Zero()

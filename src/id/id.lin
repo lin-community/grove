@@ -1,6 +1,9 @@
 //! Cryptographically strong identifiers and tokens for `grove.id`.
 //!
-//! Uses `std.rand.RandomBytes` (OS CSPRNG) across every generator, heap-boxed monotonic
+//! Note: Intentional self-contained parallel UUID/ULID/NanoId implementation kept in the
+//! zero-dependency `grove` core (for standalone UUID/ULID/Snowflake packages, see `lin-community/uuid` / `ulid` / `snowflake`).
+//!
+//! Uses `std.rand.Bytes` (OS CSPRNG) across every generator, heap-boxed monotonic
 //! state protected by a `Channel[Bool](1)` lock for `UuidV7` and `Ulid`, rejection
 //! sampling for unbiased `NanoId`, and zero-allocation `@NoGC` validators.
 
@@ -10,19 +13,19 @@ import std.rand
 import std.time
 
 const ID_HEX_ALPHA: Slice[U8] = [
-	b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f'
+	b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd', b'e', b'f',
 ]
 
 const ID_CROCKFORD_ALPHA: Slice[U8] = [
 	b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'A', b'B', b'C', b'D', b'E', b'F',
-	b'G', b'H', b'J', b'K', b'M', b'N', b'P', b'Q', b'R', b'S', b'T', b'V', b'W', b'X', b'Y', b'Z'
+	b'G', b'H', b'J', b'K', b'M', b'N', b'P', b'Q', b'R', b'S', b'T', b'V', b'W', b'X', b'Y', b'Z',
 ]
 
 const ID_NANOID_DEFAULT: Slice[U8] = [
 	b'_', b'-', b'0', b'1', b'2', b'3', b'4', b'5', b'6', b'7', b'8', b'9', b'a', b'b', b'c', b'd',
 	b'e', b'f', b'g', b'h', b'i', b'j', b'k', b'l', b'm', b'n', b'o', b'p', b'q', b'r', b's', b't',
 	b'u', b'v', b'w', b'x', b'y', b'z', b'A', b'B', b'C', b'D', b'E', b'F', b'G', b'H', b'I', b'J',
-	b'K', b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z'
+	b'K', b'L', b'M', b'N', b'O', b'P', b'Q', b'R', b'S', b'T', b'U', b'V', b'W', b'X', b'Y', b'Z',
 ]
 
 struct UuidV7State {
@@ -81,7 +84,7 @@ fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
-	UUIDV7_STATE_SINGLE.With((st) => {
+	UUIDV7_STATE_SINGLE.With { st =>
 		var outTs = ts
 		var seq: I64 = 0
 		if outTs > (*st).lastMs {
@@ -97,7 +100,7 @@ fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
 		(*st).lastMs = outTs
 		(*st).seq = seq
 		.(outTs, seq)
-	})
+	}
 }
 
 @When(BuildTarget.HAS_THREADS)
@@ -131,7 +134,7 @@ fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
-	ULID_STATE_SINGLE.With((st) => {
+	ULID_STATE_SINGLE.With { st =>
 		var outTs = ts
 		var outHi = rHi
 		var outLo = rLo
@@ -154,7 +157,7 @@ fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
 		(*st).randHi = outHi
 		(*st).randLo = outLo
 		.(outTs, outHi, outLo)
-	})
+	}
 }
 
 @When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))
@@ -168,7 +171,7 @@ fun IdNowUnixMillis() -> I64 {
 }
 
 fun IdCsprng(n: I64, op: String) -> List[U8] ! err.GroveError {
-	match rand.RandomBytes(n) {
+	match rand.Bytes(n) {
 		.Ok(bs) => .Ok(bs)
 		.Err(e) => .Err(err.GroveError.New(.Internal, op, "CSPRNG failed: " + e.ToString()))
 	}
@@ -200,7 +203,7 @@ pub fun UuidV7() -> String ! err.GroveError {
 	let ts = pair.0
 	let seq = pair.1
 
-	var raw: Array[U8, 16] = [
+	let raw: Array[U8, 16] = [
 		((ts >> 40) & 0xFF) as U8,
 		((ts >> 32) & 0xFF) as U8,
 		((ts >> 24) & 0xFF) as U8,
@@ -216,7 +219,7 @@ pub fun UuidV7() -> String ! err.GroveError {
 		r[6],
 		r[7],
 		r[8],
-		r[9]
+		r[9],
 	]
 	let view = raw.AsSlice()
 	.Ok(IdFormatUuid(view))
@@ -225,9 +228,9 @@ pub fun UuidV7() -> String ! err.GroveError {
 /// Generates a random RFC 9562 UUIDv4 string using the OS CSPRNG.
 pub fun UuidV4() -> String ! err.GroveError {
 	let r = try IdCsprng(16, "id.uuid_v4")
-	var raw: Array[U8, 16] = [
+	let raw: Array[U8, 16] = [
 		r[0], r[1], r[2], r[3], r[4], r[5], (r[6] & 0x0Fu8) | 0x40u8, r[7],
-		(r[8] & 0x3Fu8) | 0x80u8, r[9], r[10], r[11], r[12], r[13], r[14], r[15]
+		(r[8] & 0x3Fu8) | 0x80u8, r[9], r[10], r[11], r[12], r[13], r[14], r[15],
 	]
 	let view = raw.AsSlice()
 	.Ok(IdFormatUuid(view))
@@ -249,7 +252,7 @@ pub fun Ulid() -> String ! err.GroveError {
 	let rHiFinal = triple.1
 	let rLoFinal = triple.2
 
-	var raw: Array[U8, 16] = [
+	let raw: Array[U8, 16] = [
 		((ts >> 40) & 0xFF) as U8,
 		((ts >> 32) & 0xFF) as U8,
 		((ts >> 24) & 0xFF) as U8,
@@ -265,7 +268,7 @@ pub fun Ulid() -> String ! err.GroveError {
 		((rLoFinal >> 24u64) & 0xFFu64) as U8,
 		((rLoFinal >> 16u64) & 0xFFu64) as U8,
 		((rLoFinal >> 8u64) & 0xFFu64) as U8,
-		(rLoFinal & 0xFFu64) as U8
+		(rLoFinal & 0xFFu64) as U8,
 	]
 	let sb = StringBuilder.WithCapacity(26)
 	// First 10 chars encode 48-bit timestamp (top 2 bits zero so first char <= '7').

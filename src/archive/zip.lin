@@ -1,13 +1,15 @@
 //! ZIP container parsing, bounded extraction, and writing helpers for `grove.archive`.
+//!
+//! Note: Intentional self-contained parallel ZIP implementation integrated with `grove.err`
+//! and `grove.limits` budgets (for standalone streaming ZIP archives, see `lin-community/zip`).
+
+@file:When(BuildTarget.Feature("archive"))
 
 import core.bits
 import grove.err
-import grove.limits
 import gzip
-import std.fs
 import std.hash
 import std.path
-import tar
 
 fun ZipU16LE(data: List[U8], off: I64) -> U16 {
 	match bits.ReadU16LE(data.AsSlice(), off) {
@@ -187,7 +189,7 @@ fun PrecheckZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> Lis
 		return .Err(err.GroveError.New(
 			.LimitExceeded,
 			op,
-			"archive entry count exceeds maxEntries limit of " + opts.maxEntries.ToString()
+			"archive entry count exceeds maxEntries limit of " + opts.maxEntries.ToString(),
 		))
 	}
 	var declaredTotal: I64 = 0
@@ -208,14 +210,14 @@ fun PrecheckZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> Lis
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"entry exceeds maxEntryBytes limit of " + opts.maxEntryBytes.ToString() + ": " + clean
+					"entry exceeds maxEntryBytes limit of " + opts.maxEntryBytes.ToString() + ": " + clean,
 				))
 			}
 			if declared > opts.maxTotalBytes || declaredTotal > opts.maxTotalBytes - declared {
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					op,
-					"archive declared size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString()
+					"archive declared size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString(),
 				))
 			}
 			declaredTotal += declared
@@ -234,7 +236,7 @@ fun ReadZipEntryBounded(
 	archiveBytes: List[U8],
 	entry: ZipCdEntry,
 	maxBytes: I64,
-	op: String
+	op: String,
 ) -> List[U8] ! err.GroveError {
 	try ValidateZipLocalHeader(archiveBytes, entry, op)
 	let lfhOff = entry.localHeaderOffset
@@ -296,7 +298,7 @@ fun UnpackZip(archiveBytes: List[U8], opts: ExtractOptions, op: String) -> List[
 			return .Err(err.GroveError.New(
 				.LimitExceeded,
 				op,
-				"archive size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString()
+				"archive size exceeds maxTotalBytes limit of " + opts.maxTotalBytes.ToString(),
 			))
 		}
 		let remaining = opts.maxTotalBytes - actualTotal

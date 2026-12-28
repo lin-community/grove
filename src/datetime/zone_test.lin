@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("datetime"))
 
 import grove.err
 import std.testing
@@ -130,7 +130,7 @@ fun TestDateTimeNewYorkDstGapAndOverlap(t: ^testing.Test) {
 		t,
 		ResolveLocalInZone(ny, Date{ year: 2026; month: 13; day: 1 }, ovTime, .Earlier),
 		.InvalidInput,
-		"invalid date"
+		"invalid date",
 	)
 	ZT_ExpectErr(
 		t,
@@ -143,10 +143,10 @@ fun TestDateTimeNewYorkDstGapAndOverlap(t: ^testing.Test) {
 				second: 0
 				nanos: 0
 			},
-			.Earlier
+			.Earlier,
 		),
 		.InvalidInput,
-		"invalid time"
+		"invalid time",
 	)
 }
 

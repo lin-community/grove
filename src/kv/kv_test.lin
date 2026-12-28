@@ -1,7 +1,7 @@
-@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS)
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS && BuildTarget.Feature("kv"))
 
 import grove.err
-import kv as kvcore
+import dep_kv as kvcore
 import std.fs
 import std.testing
 
@@ -133,7 +133,7 @@ fun TestKvErrorMappingAndCorruptFile(t: ^testing.Test) {
 	let corruptPath = dir + "/corrupt.kv"
 	let garbage: List[U8] = [
 		0xDEu8, 0xADu8, 0xBEu8, 0xEFu8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8, 0x07u8,
-		0x08u8, 0x09u8, 0x0Au8, 0x0Bu8, 0x0Cu8
+		0x08u8, 0x09u8, 0x0Au8, 0x0Bu8, 0x0Cu8,
 	]
 	match fs.WriteBytes(corruptPath, garbage.AsSlice()) {
 		.Ok(_) => .()
@@ -146,7 +146,7 @@ fun TestKvErrorMappingAndCorruptFile(t: ^testing.Test) {
 		t,
 		Store.OpenWith(path, kvcore.KvOptions{ maxKeyBytes: 0; maxValueBytes: 100; readOnly: false }),
 		.InvalidConfig,
-		"invalid options"
+		"invalid options",
 	)
 
 	let smallOpts = kvcore.KvOptions{ maxKeyBytes: 4; maxValueBytes: 4; readOnly: false }

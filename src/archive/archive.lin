@@ -5,12 +5,11 @@
 //! rejected. Symlink entries are always rejected. Entry counts and both declared and actual
 //! expanded byte totals are bounded by `ExtractOptions`.
 
-import core.bits
+@file:When(BuildTarget.Feature("archive"))
+
 import grove.err
 import grove.limits
 import gzip
-import std.fs
-import std.hash
 import std.path
 import tar
 
@@ -191,7 +190,7 @@ fun ValidateOptions(opts: ExtractOptions) -> Unit ! err.GroveError {
 		return .Err(err.GroveError.New(
 			.Unsupported,
 			"archive.options",
-			"allowSymlinks is not supported; symlink entries are always rejected"
+			"allowSymlinks is not supported; symlink entries are always rejected",
 		))
 	}
 	.Ok(.())
@@ -256,7 +255,7 @@ fun ValidateRelPath(raw: String, isDir: Bool) -> String ! err.GroveError {
 					return .Err(err.GroveError.New(
 						.InvalidInput,
 						"archive.path",
-						"path traversal '..' segment is not allowed: " + raw
+						"path traversal '..' segment is not allowed: " + raw,
 					))
 				}
 				if seg != "." {
@@ -264,7 +263,7 @@ fun ValidateRelPath(raw: String, isDir: Bool) -> String ! err.GroveError {
 						return .Err(err.GroveError.New(
 							.InvalidInput,
 							"archive.path",
-							"colon/drive prefix is not allowed in archive path: " + raw
+							"colon/drive prefix is not allowed in archive path: " + raw,
 						))
 					}
 					segments.Push(seg)
@@ -398,7 +397,7 @@ fun ResolveWithBudget(
 	fmt: ArchiveFormat,
 	hint: String,
 	opts: ExtractOptions,
-	op: String
+	op: String,
 ) -> ResolvedArchive ! err.GroveError {
 	if fmt != .Auto {
 		return .Ok(ResolvedArchive{ fmt: fmt })

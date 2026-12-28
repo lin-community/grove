@@ -7,7 +7,7 @@
 //! so CORS, security headers, request ids, body limits, recovery, and access logging
 //! apply consistently to every response.
 
-@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
 
 import core.atomic
 import grove.err
@@ -36,7 +36,7 @@ pub struct App {
 	dispatchCookies: Mutex[Map[String, ?List[String]]]
 	wsRoutes: List[WsRoute]
 	sseRoutes: List[SseRoute]
-	tlsConfig: ?stdtls.TlsServerConfig = .None
+	tlsConfig: ?stdtls.ServerConfig = .None
 }
 
 struct StaticMountFast {
@@ -84,13 +84,13 @@ def RunningServer {
 	/// Gracefully closes the official `std.http.Server` listener and waits for the accept
 	/// loop to exit. Idempotent and completes in well under 500 ms even with zero requests.
 	pub fun Close(self) {
-		let already = self.closed.With((b) => {
+		let already = self.closed.With { b =>
 			if *b {
 				return true
 			}
 			*b = true
 			false
-		})
+		}
 		if already {
 			return
 		}
@@ -295,7 +295,7 @@ fun ContextFromRouter(rctx: router.Context, opts: ServerOptions) -> struct(^Cont
 		paramsOpt,
 		headers,
 		rctx.req.body,
-		opts.maxBodyBytes
+		opts.maxBodyBytes,
 	)
 	.(ctx, dispatchId)
 }
@@ -304,7 +304,7 @@ fun RecordDispatchCookies(
 	dispatchCookies: Mutex[Map[String, ?List[String]]],
 	dispatchCookiesCount: atomic.I64,
 	dispatchId: String,
-	cookiesOpt: ?List[String]
+	cookiesOpt: ?List[String],
 ) {
 	if dispatchId.Len() == 0 {
 		return
@@ -319,7 +319,7 @@ fun RecordDispatchCookies(
 	let snapshot: List[String] = List[String].WithCapacity(cookies.Len())
 	snapshot.AppendAll(cookies)
 	_ = dispatchCookiesCount.FetchAdd(1)
-	dispatchCookies.With((m) => { (*m).Set(dispatchId, .Some(snapshot)) })
+	dispatchCookies.With { m => (*m).Set(dispatchId, .Some(snapshot)) }
 }
 
 fun BuildHttpResponse(ctx: ^Context) -> http.Response {
@@ -338,7 +338,7 @@ fun ExecuteWebPipelineOnContext(
 	appMws: List[Middleware],
 	groupMws: List[Middleware],
 	target: Handler,
-	opts: ServerOptions
+	opts: ServerOptions,
 ) {
 	let appLen = appMws.Len()
 	let groupLen = groupMws.Len()
@@ -348,7 +348,7 @@ fun ExecuteWebPipelineOnContext(
 				.Err(err.GroveError.New(
 					.LimitExceeded,
 					"web.body",
-					"request body exceeds limit of " + ctx.EffectiveBodyLimit().ToString() + " bytes"
+					"request body exceeds limit of " + ctx.EffectiveBodyLimit().ToString() + " bytes",
 				))
 			} else {
 				target(ctx)
@@ -377,7 +377,7 @@ fun ExecuteWebPipelineOnContext(
 				return .Err(err.GroveError.New(
 					.LimitExceeded,
 					"web.body",
-					"request body exceeds limit of " + c.EffectiveBodyLimit().ToString() + " bytes"
+					"request body exceeds limit of " + c.EffectiveBodyLimit().ToString() + " bytes",
 				))
 			}
 			target(c)
@@ -403,7 +403,7 @@ fun RunWebPipeline(
 	target: Handler,
 	opts: ServerOptions,
 	dispatchCookies: Mutex[Map[String, ?List[String]]],
-	dispatchCookiesCount: atomic.I64
+	dispatchCookiesCount: atomic.I64,
 ) -> http.Response {
 	let built = ContextFromRouter(rctx, opts)
 	let ctx = built.0
@@ -438,7 +438,7 @@ fun EnsureMethodFallback(
 	patternMethods: Map[String, List[String]],
 	patternFallbacks: Map[String, Bool],
 	dispatchCookies: Mutex[Map[String, ?List[String]]],
-	dispatchCookiesCount: atomic.I64
+	dispatchCookiesCount: atomic.I64,
 ) {
 	if patternFallbacks.Has(fullPattern) {
 		return
@@ -455,7 +455,7 @@ fun EnsureMethodFallback(
 		target,
 		opts,
 		dispatchCookies,
-		dispatchCookiesCount
+		dispatchCookiesCount,
 	)
 	r.Handle("*", pattern, handler)
 }
@@ -472,7 +472,7 @@ fun RegisterWebRoute(
 	patternFallbacks: Map[String, Bool],
 	dispatchCookies: Mutex[Map[String, ?List[String]]],
 	dispatchCookiesCount: atomic.I64,
-	target: Handler
+	target: Handler,
 ) {
 	let full = WebJoinPattern(prefix, pattern)
 	RecordPatternMethod(patternMethods, full, method)
@@ -484,7 +484,7 @@ fun RegisterWebRoute(
 		target,
 		opts,
 		dispatchCookies,
-		dispatchCookiesCount
+		dispatchCookiesCount,
 	)
 	r.Handle(method, pattern, handler)
 	EnsureMethodFallback(
@@ -497,7 +497,7 @@ fun RegisterWebRoute(
 		patternMethods,
 		patternFallbacks,
 		dispatchCookies,
-		dispatchCookiesCount
+		dispatchCookiesCount,
 	)
 }
 

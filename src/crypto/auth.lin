@@ -1,4 +1,9 @@
 //! Password hashing, Base64 thin wrappers, and algorithm-locked JWT helpers (`grove.crypto`).
+//!
+//! Note: Intentional self-contained lightweight HS256/EdDSA JWT subset integrated with `grove.err`
+//! (for full RFC 7519/7515/7517 JWS/JWKS/RS256/ES256/PS256 support, see `lin-community/jwt`).
+
+@file:When(BuildTarget.Feature("crypto"))
 
 import bytes as byteutil
 import std.crypto as stdcrypto
@@ -128,7 +133,7 @@ fun JwtDecodePart(part: String, op: String) -> List[U8] ! err.GroveError {
 }
 
 fun JwtCheckClaims(payloadJson: String, nowUnixSec: I64, op: String) -> Unit ! err.GroveError {
-	let parsed = match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+	let parsed = match json.Value.ParseWith(payloadJson, json.ParseConfig{ allowDuplicateKeys: false; maxDepth: 64 }) {
 		.Ok(v) => v
 		.Err(e) => return .Err(InvalidInput(op, "invalid JWT payload JSON: " + e.ToString()))
 	}
@@ -169,7 +174,7 @@ fun JwtCheckClaims(payloadJson: String, nowUnixSec: I64, op: String) -> Unit ! e
 }
 
 fun JwtCheckAlgLock(headerJson: String, expectedAlg: String, op: String) -> Unit ! err.GroveError {
-	let parsed = match json.JsonValue.ParseWith(headerJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 16 }) {
+	let parsed = match json.Value.ParseWith(headerJson, json.ParseConfig{ allowDuplicateKeys: false; maxDepth: 16 }) {
 		.Ok(v) => v
 		.Err(_) => return .Err(InvalidInput(op, "invalid JWT header"))
 	}
@@ -194,7 +199,7 @@ pub fun JwtSignHs256(secret: Slice[U8], payloadJson: String) -> String ! err.Gro
 	if secret.Len() == 0 {
 		return .Err(InvalidInput("crypto.jwt_sign_hs256", "secret must not be empty"))
 	}
-	match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+	match json.Value.ParseWith(payloadJson, json.ParseConfig{ allowDuplicateKeys: false; maxDepth: 64 }) {
 		.Ok(.Obj(_)) => {}
 		_ => return .Err(InvalidInput("crypto.jwt_sign_hs256", "payloadJson must be a valid JSON object"))
 	}
@@ -241,7 +246,7 @@ pub fun JwtSignEdDsa(seed32: Slice[U8], payloadJson: String) -> String ! err.Gro
 	if seed32.Len() != ED25519_SEED_SIZE {
 		return .Err(InvalidInput("crypto.jwt_sign_eddsa", "seed must be 32 bytes"))
 	}
-	match json.JsonValue.ParseWith(payloadJson, json.ParseOptions{ allowDuplicateKeys: false; maxDepth: 64 }) {
+	match json.Value.ParseWith(payloadJson, json.ParseConfig{ allowDuplicateKeys: false; maxDepth: 64 }) {
 		.Ok(.Obj(_)) => {}
 		_ => return .Err(InvalidInput("crypto.jwt_sign_eddsa", "payloadJson must be a valid JSON object"))
 	}

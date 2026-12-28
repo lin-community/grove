@@ -1,5 +1,7 @@
 //! Zero-Base64 binary IPC command registration and dispatch for `grove.webview`.
 
+@file:When(BuildTarget.Feature("webview"))
+
 import grove.crypto
 import grove.err
 
@@ -9,7 +11,7 @@ def WebViewApp {
 		self,
 		name: String,
 		requiredCaps: List[Capability],
-		handler: BinaryHandler
+		handler: BinaryHandler,
 	) -> WebViewApp ! err.GroveError {
 		self.lock.Lock()
 		let lim = (*self.state).limits
@@ -24,7 +26,7 @@ def WebViewApp {
 		}
 		(*self.state).binaryCommands.Set(
 			name,
-			WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) }
+			WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
 		)
 		self.lock.Unlock()
 		.Ok(self)
@@ -38,7 +40,7 @@ def WebViewApp {
 		host: String,
 		origin: String,
 		command: String,
-		payload: Slice[U8]
+		payload: Slice[U8],
 	) -> List[U8] ! err.GroveError {
 		_ = (*self.state).invokeCount.FetchAdd(1)
 		self.lock.Lock()
@@ -92,7 +94,7 @@ def WebViewApp {
 				hook,
 				command,
 				"binary:" + payload.Len().ToString() + "B",
-				entry.requiredCaps
+				entry.requiredCaps,
 			)
 			if let .Some(drv) = trace {
 				drv.RecordTrace("approval", command)

@@ -276,7 +276,7 @@ fun ValidateLogOptions(opts: LogOptions) -> Unit ! err.GroveError {
 }
 
 fun WriteRecordToDynWriter(writer: dyn io.Writer, data: Slice[U8]) {
-	var w = writer
+	let w = writer
 	var pos: I64 = 0
 	let total = data.Len()
 	for pos < total {
@@ -473,18 +473,22 @@ unsafe var LOG_DEFAULT: ?Logger = .None
 
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 fun TakeDefaultLogger() -> Logger {
-	let existing: ?Logger = LOG_DEFAULT_LOCK.With((_state) => {
-		// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
-		let cur: ?Logger = unsafe { LOG_DEFAULT }
+	let existing: ?Logger = LOG_DEFAULT_LOCK.With { _state =>
+		let cur: ?Logger = unsafe {
+			// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
+			LOG_DEFAULT
+		}
 		cur
-	})
+	}
 	match existing {
 		.Some(l) => l
 		.None => {
 			let created = NewLoggerUnchecked(LogOptions.Default(), DefaultStderrWriter())
-			let chosen: Logger = LOG_DEFAULT_LOCK.With((_state) => {
-				// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
-				let cur: ?Logger = unsafe { LOG_DEFAULT }
+			let chosen: Logger = LOG_DEFAULT_LOCK.With { _state =>
+				let cur: ?Logger = unsafe {
+					// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
+					LOG_DEFAULT
+				}
 				match cur {
 					.Some(l) => l
 					.None => {
@@ -495,7 +499,7 @@ fun TakeDefaultLogger() -> Logger {
 						created
 					}
 				}
-			})
+			}
 			chosen
 		}
 	}
@@ -505,11 +509,11 @@ fun TakeDefaultLogger() -> Logger {
 @When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
 pub fun SetDefault(logger: Logger) {
 	// SAFETY: access to LOG_DEFAULT global is serialized under LOG_DEFAULT_LOCK.
-	LOG_DEFAULT_LOCK.With((_state) => {
+	LOG_DEFAULT_LOCK.With { _state =>
 		unsafe {
 			LOG_DEFAULT = .Some(logger)
 		}
-	})
+	}
 }
 
 /// Logs at `TRACE` through the process-wide default logger.

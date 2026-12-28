@@ -7,10 +7,11 @@
 //! directories are never listed, and file reads are bounded by the effective
 //! `maxBodyBytes` cap.
 
+@file:When(BuildTarget.Feature("web"))
+
 import grove.err
 import grove.limits
 import std.fs
-import std.hash
 
 /// Outcome of parsing a single HTTP byte `Range` request header against a known entity length.
 /// Validates and normalizes a static root directory, rejecting missing roots and
@@ -437,7 +438,7 @@ def Context {
 		data: List[U8],
 		disposition: String,
 		noCache: Bool,
-		setContentLengthOn200: Bool
+		setContentLengthOn200: Bool,
 	) {
 		let total = data.Len()
 		let etag = StaticWeakEtag(data.AsSlice())

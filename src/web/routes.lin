@@ -1,6 +1,6 @@
 //! `App` and `Group` route registration, static mounts, dispatch, and server startup for `grove.web`.
 
-@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
 
 import core.atomic
 import grove.err
@@ -10,7 +10,6 @@ import std.http
 import std.json
 import std.net
 import std.time
-import std.tls as stdtls
 
 def App {
 	/// Creates an application with default `ServerOptions` (`127.0.0.1:8080`,
@@ -99,7 +98,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("GET", pattern), h)
@@ -122,7 +121,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("POST", pattern), h)
@@ -145,7 +144,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("PUT", pattern), h)
@@ -168,7 +167,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("PATCH", pattern), h)
@@ -191,7 +190,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("DELETE", pattern), h)
@@ -214,7 +213,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("HEAD", pattern), h)
@@ -237,7 +236,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 		if WebPatternIsStaticExact(pattern) {
 			self.fastExactRoutes.Set(WebFastExactKey("OPTIONS", pattern), h)
@@ -268,7 +267,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			handler
+			handler,
 		)
 		let normPrefix = router.CleanPath(urlPrefix)
 		if normPrefix != "/" {
@@ -300,7 +299,7 @@ def App {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			handler
+			handler,
 		)
 		self.hasNonStaticRoutes.Store(true)
 		.Ok(.())
@@ -449,7 +448,7 @@ def App {
 			let empty: List[String] = []
 			empty
 		} else {
-			let captured: ?List[String] = self.dispatchCookies.With((m) => {
+			let captured: ?List[String] = self.dispatchCookies.With { m =>
 				match (*m).Get(dispatchId) {
 					.Some(.Some(cs)) => {
 						_ = (*m).Delete(dispatchId)
@@ -457,7 +456,7 @@ def App {
 					}
 					_ => Option[List[String]].None
 				}
-			})
+			}
 			match captured {
 				.Some(cs) => {
 					_ = self.dispatchCookiesCount.FetchSub(1)
@@ -491,7 +490,7 @@ def App {
 	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 	pub fun Start(self) -> RunningServer ! err.GroveError {
 		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.start")
-		let httpOpts = http.ServerOptions{
+		let httpOpts = http.ServerConfig{
 			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
 			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
 			maxHeaderBytes: self.opts.limits.maxHeaderBytes
@@ -544,7 +543,7 @@ def App {
 	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 	pub fun Serve(self) -> Unit ! err.GroveError {
 		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.serve")
-		let httpOpts = http.ServerOptions{
+		let httpOpts = http.ServerConfig{
 			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
 			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
 			maxHeaderBytes: self.opts.limits.maxHeaderBytes
@@ -613,7 +612,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -632,7 +631,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -651,7 +650,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -670,7 +669,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -689,7 +688,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -708,7 +707,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 
@@ -727,7 +726,7 @@ def Group {
 			self.patternFallbacks,
 			self.dispatchCookies,
 			self.dispatchCookiesCount,
-			h
+			h,
 		)
 	}
 }

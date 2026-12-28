@@ -1,7 +1,7 @@
 //! HTTP/1.1 wire encoding, streaming header/body parsing, incremental RFC 9112 chunked decoding,
 //! bounded decompression, and transport helpers over `std.net.TcpStream` and `std.tls.TlsStream`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
@@ -15,7 +15,7 @@ import std.tls as stdtls
 /// Internal closed transport union; never exposed publicly.
 enum HttpConnKind {
 	Plain(net.TcpStream)
-	Tls(stdtls.TlsStream)
+	Tls(stdtls.Stream)
 }
 
 /// Internal connection wrapper carrying a reusable connection-level read buffer.
@@ -29,7 +29,7 @@ def HttpConn {
 		HttpConn{ kind: .Plain(tcp); readBuf: List[U8].WithCapacity(16384) }
 	}
 
-	fun Tls(stream: stdtls.TlsStream) -> HttpConn {
+	fun Tls(stream: stdtls.Stream) -> HttpConn {
 		HttpConn{ kind: .Tls(stream); readBuf: List[U8].WithCapacity(16384) }
 	}
 }
@@ -249,7 +249,7 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = io.WriteAll[stdtls.TlsStream](var s, text.Bytes())
+			let res = io.WriteAll[stdtls.Stream](var s, text.Bytes())
 			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
@@ -272,7 +272,7 @@ fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = io.WriteAll[stdtls.TlsStream](var s, data.AsSlice())
+			let res = io.WriteAll[stdtls.Stream](var s, data.AsSlice())
 			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
@@ -358,7 +358,7 @@ fun SendHttpRequest(
 	method: String,
 	target: String,
 	headers: Headers,
-	body: List[U8]
+	body: List[U8],
 ) -> Unit ! err.GroveError {
 	let head = match EncodeRequestHead(method, target, headers) {
 		.Ok(h) => h

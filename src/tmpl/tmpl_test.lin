@@ -69,7 +69,7 @@ fun TestTmplAutoEscapeHtmlAndSafeFilter(t: ^testing.Test) {
 	t.Equal(
 		textEscaped,
 		"&lt;script&gt;alert(&#39;x&#39;&amp;&quot;y&quot;)&lt;/script&gt;",
-		"escape filter works in text mode"
+		"escape filter works in text mode",
 	)
 	let escapedOnce = T_Render(t, "{{ tag | escape }}", ctx, "escape filter no double escape")
 	t.Equal(escapedOnce, "&lt;b&gt;hi&lt;/b&gt;", "escape filter result is marked safe")
@@ -99,12 +99,12 @@ fun TestTmplIfElifElseAndBooleanLogic(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{% if age >= 18 && name == "bob" %}adult{% else %}minor{% endif %}"#, ctx, "if &&"),
 		"adult",
-		"numeric/string comparison &&"
+		"numeric/string comparison &&",
 	)
 	t.Equal(
 		T_Render(t, "{% if admin %}admin{% elif age == 20 %}twenty{% else %}other{% endif %}", ctx, "elif"),
 		"twenty",
-		"elif branch"
+		"elif branch",
 	)
 	t.Equal(T_Render(t, "{% if admin || age < 10 %}yes{% else %}no{% endif %}", ctx, "||"), "no", "or false")
 	t.Equal(T_Render(t, "{% if admin or age == 20 %}yes{% else %}no{% endif %}", ctx, "or"), "yes", "word or true")
@@ -112,12 +112,12 @@ fun TestTmplIfElifElseAndBooleanLogic(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{% if (age == 20 || admin) && name != "alice" %}paren{% endif %}"#, ctx, "paren"),
 		"paren",
-		"parentheses and precedence"
+		"parentheses and precedence",
 	)
 	t.Equal(
 		T_Render(t, "{% if age > 10 && age <= 20 && age != 19 %}range{% endif %}", ctx, "range ops"),
 		"range",
-		"ordering operators"
+		"ordering operators",
 	)
 	t.Equal(T_Render(t, "{% if zero %}T{% else %}F{% endif %}", ctx, "zero"), "F", "int 0 falsy")
 	t.Equal(T_Render(t, "{% if fzero %}T{% else %}F{% endif %}", ctx, "fzero"), "F", "float 0.0 falsy")
@@ -130,7 +130,7 @@ fun TestTmplIfElifElseAndBooleanLogic(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{% if name == "alice" %}a{% elif name == "bob" %}b{% else %}c{% endif %}"#, ctx, "multi elif"),
 		"b",
-		"second condition branch"
+		"second condition branch",
 	)
 }
 
@@ -143,17 +143,17 @@ fun TestTmplForLoopWithLoopVarsAndEmptyElse(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, src, ctx, "loop vars"),
 		"1:0:a:true:false:3;2:1:b:false:false:3;3:2:c:false:true:3;",
-		"loop metadata"
+		"loop metadata",
 	)
 	t.Equal(
 		T_Render(t, "{% for item in empty %}{{ item }}{% else %}none{% endfor %}", ctx, "empty else"),
 		"none",
-		"else branch for empty array"
+		"else branch for empty array",
 	)
 	t.Equal(
 		T_Render(t, "{% for item in missing %}{{ item }}{% else %}none{% endfor %}", ctx, "missing else"),
 		"none",
-		"non-strict missing iterable triggers else"
+		"non-strict missing iterable triggers else",
 	)
 	let nested = "{% for o in outer %}{% for i in items %}{{ o }}{{ i }}{% endfor %}[{{ loop.index }}]{% endfor %}"
 	ctx.SetList("outer", [.Str("x"), .Str("y")])
@@ -172,7 +172,7 @@ fun TestTmplFiltersChainingAndDefault(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{{ title | default("Untitled") }}"#, ctx, "default missing"),
 		"Untitled",
-		"default on missing variable"
+		"default on missing variable",
 	)
 	var nullCtx = Context.New()
 	nullCtx.SetValue("title", .Null)
@@ -181,29 +181,29 @@ fun TestTmplFiltersChainingAndDefault(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{{ title | default("Untitled") }}"#, ctx, "default present"),
 		"Hello",
-		"default keeps present value"
+		"default keeps present value",
 	)
 	t.Equal(
 		T_Render(t, #"{{ missing | default("untitled") | upper }}"#, ctx, "default chain"),
 		"UNTITLED",
-		"default then upper"
+		"default then upper",
 	)
 	t.Equal(T_Render(t, #"{{ items | join(", ") }}"#, ctx, "join"), "a, b, c", "join array")
 	t.Equal(T_Render(t, #"{{ "a-b-c" | replace("-", ":") }}"#, ctx, "replace"), "a:b:c", "replace all")
 	t.Equal(
 		T_Render(t, #"{{ "  x-y  " | trim | replace("-", "_") | upper }}"#, ctx, "replace chain"),
 		"X_Y",
-		"multi filter chain"
+		"multi filter chain",
 	)
 	t.Equal(
 		T_Render(t, "{% if items | length == 3 %}three{% endif %}", ctx, "filter in condition"),
 		"three",
-		"filter result in comparison"
+		"filter result in comparison",
 	)
 	t.Equal(
 		T_Render(t, #"{{ missing | default("fallback") }}"#, ctx, "default on missing"),
 		"fallback",
-		"default missing again"
+		"default missing again",
 	)
 }
 
@@ -219,7 +219,7 @@ fun TestTmplWhitespaceTrimAndComments(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, "line1\n  {%- if show -%}\n  X\n  {%- endif -%}\nline2", ctx, "newline trim"),
 		"line1Xline2",
-		"trim across newlines"
+		"trim across newlines",
 	)
 	t.Equal(T_Render(t, "a{# {{ x }} {% if %} #}b", ctx, "comment content"), "ab", "comment ignores delimiters")
 	t.Equal(T_Render(t, "{% if show %}yes{% endif %}", ctx, "untrimmed"), "yes", "untrimmed block keeps no extra text")
@@ -363,7 +363,7 @@ fun TestTmplCompiledTemplateReusableAndContextUpdates(t: ^testing.Test) {
 @Test
 fun TestTmplDottedIndexPathsAndContextTypes(t: ^testing.Test) {
 	var ctx = Context.New()
-	var user: Map[String, Value] = [:]
+	let user: Map[String, Value] = [:]
 	user.Set("name", .Str("Alice"))
 	user.Set("age", .Int(30))
 	ctx.SetMap("user", user)
@@ -378,7 +378,7 @@ fun TestTmplDottedIndexPathsAndContextTypes(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{% if user.age == 30 && items.0 == "first" %}yes{% endif %}"#, ctx, "paths in condition"),
 		"yes",
-		"paths in condition"
+		"paths in condition",
 	)
 }
 
@@ -392,17 +392,17 @@ fun TestTmplFilterSafePropagationXssRegression(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, #"{{ a | escape | replace("X", untrusted) }}"#, ctx, "escape then replace"),
 		escapedPayload,
-		"replace after escape must re-escape"
+		"replace after escape must re-escape",
 	)
 	t.Equal(
 		T_Render(t, #"{{ a | safe | replace("X", untrusted) }}"#, ctx, "safe then replace"),
 		escapedPayload,
-		"replace after safe must re-escape"
+		"replace after safe must re-escape",
 	)
 	t.Equal(
 		T_Render(t, "{{ items | safe | join(untrusted) }}", ctx, "safe then join"),
 		"one&lt;img src=x onerror=1&gt;two",
-		"join after safe must re-escape"
+		"join after safe must re-escape",
 	)
 }
 
@@ -538,23 +538,23 @@ fun TestTmplContextImmutableWithChainNoAliasing(t: ^testing.Test) {
 
 	let withVal = Context.New().WithValue("v", .Str("val"))
 	let withList = withVal.WithList("items", [.Str("x"), .Int(3)])
-	var obj: Map[String, Value] = [:]
+	let obj: Map[String, Value] = [:]
 	obj.Set("a", .Int(1))
 	let withMap = withList.WithMap("m", obj)
 	t.Equal(
 		T_Render(t, "{{ v }}|{{ items.0 }}{{ items.1 }}|{{ m.a }}", withMap, "full chain"),
 		"val|x3|1",
-		"WithValue/WithList/WithMap chain"
+		"WithValue/WithList/WithMap chain",
 	)
 	t.Equal(
 		T_Render(t, "{{ v }}|{{ items.0 }}|{{ m.a }}", withVal, "value source"),
 		"val||",
-		"value source not mutated"
+		"value source not mutated",
 	)
 	t.Equal(
 		T_Render(t, "{{ v }}|{{ items.0 }}|{{ m.a }}", withList, "list source"),
 		"val|x|",
-		"list source not mutated"
+		"list source not mutated",
 	)
 	t.Equal(T_Render(t, "{{ k }}", withMap, "map source missing k"), "", "new context has no unrelated keys")
 }
@@ -568,13 +568,13 @@ fun TestTmplValueFromStrMapFromMapFromList(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, "{{ user.name }}|{{ user.raw }}", ctx, "FromStrMap escape"),
 		"Grove|&lt;script&gt;alert(1)&lt;/script&gt;",
-		"FromStrMap escaping"
+		"FromStrMap escaping",
 	)
 	let safeCtx = ctx.WithStr("unused", "x")
 	t.Equal(
 		T_Render(t, "{{ user.raw | safe }}", safeCtx, "FromStrMap safe"),
 		"<script>alert(1)</script>",
-		"FromStrMap safe filter"
+		"FromStrMap safe filter",
 	)
 
 	// Empty map/list round trip.
@@ -595,10 +595,10 @@ fun TestTmplValueFromStrMapFromMapFromList(t: ^testing.Test) {
 			t,
 			"{{ meta.n }}:{{ meta.ok }}|{% for r in rows %}{% if r.name %}{{ r.name }}={{ r.count }};{% else %}{{ r }};{% endif %}{% endfor %}",
 			ctx2,
-			"FromMap/FromList loop"
+			"FromMap/FromList loop",
 		),
 		"7:true|alpha=2;beta=5;tail;",
-		"FromMap/FromList rendering"
+		"FromMap/FromList rendering",
 	)
 
 	// Existing Context.WithMap/WithList APIs remain compatible.
@@ -606,6 +606,6 @@ fun TestTmplValueFromStrMapFromMapFromList(t: ^testing.Test) {
 	t.Equal(
 		T_Render(t, "{{ m.n }}{{ xs.0 }}{{ xs.1 }}", legacy, "legacy context chain"),
 		"7a1",
-		"legacy context APIs unchanged"
+		"legacy context APIs unchanged",
 	)
 }

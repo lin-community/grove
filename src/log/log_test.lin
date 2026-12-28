@@ -139,7 +139,7 @@ fun T_AssertCompactTimestamp(t: ^testing.Test, line: String, label: String) -> B
 	true
 }
 
-fun T_JsonStr(t: ^testing.Test, v: json.JsonValue, key: String) -> String {
+fun T_JsonStr(t: ^testing.Test, v: json.Value, key: String) -> String {
 	match v.GetStr(key) {
 		.Some(s) => s
 		.None => {
@@ -149,7 +149,7 @@ fun T_JsonStr(t: ^testing.Test, v: json.JsonValue, key: String) -> String {
 	}
 }
 
-fun T_JsonInt(t: ^testing.Test, v: json.JsonValue, key: String) -> I64 {
+fun T_JsonInt(t: ^testing.Test, v: json.Value, key: String) -> I64 {
 	match v.GetInt(key) {
 		.Some(n) => n
 		.None => {
@@ -159,7 +159,7 @@ fun T_JsonInt(t: ^testing.Test, v: json.JsonValue, key: String) -> I64 {
 	}
 }
 
-fun T_JsonFloat(t: ^testing.Test, v: json.JsonValue, key: String) -> F64 {
+fun T_JsonFloat(t: ^testing.Test, v: json.Value, key: String) -> F64 {
 	match v.GetFloat(key) {
 		.Some(n) => n
 		.None => {
@@ -169,7 +169,7 @@ fun T_JsonFloat(t: ^testing.Test, v: json.JsonValue, key: String) -> F64 {
 	}
 }
 
-fun T_JsonBool(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
+fun T_JsonBool(t: ^testing.Test, v: json.Value, key: String) -> Bool {
 	match v.GetBool(key) {
 		.Some(b) => b
 		.None => {
@@ -179,7 +179,7 @@ fun T_JsonBool(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
 	}
 }
 
-fun T_JsonNull(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
+fun T_JsonNull(t: ^testing.Test, v: json.Value, key: String) -> Bool {
 	match v.Get(key) {
 		.Some(val) => match val {
 			.Null => true
@@ -195,12 +195,12 @@ fun T_JsonNull(t: ^testing.Test, v: json.JsonValue, key: String) -> Bool {
 	}
 }
 
-fun T_ParseJsonLine(t: ^testing.Test, line: String, label: String) -> json.JsonValue {
-	match json.JsonValue.Parse(line) {
+fun T_ParseJsonLine(t: ^testing.Test, line: String, label: String) -> json.Value {
+	match json.Value.Parse(line) {
 		.Ok(v) => v
 		.Err(e) => {
 			t.Fail(label + ": invalid JSON: " + e.ToString() + " :: " + line)
-			json.JsonValue.Null
+			json.Value.Null
 		}
 	}
 }
@@ -211,7 +211,7 @@ fun T_ParseJsonLine(t: ^testing.Test, line: String, label: String) -> json.JsonV
 fun TestLogLevelFilterAndParse(t: ^testing.Test) {
 	let levels: List[struct(String, Level)] = [
 		.("trace", .Trace), .("DEBUG", .Debug), .("  Info  ", .Info), .("warn", .Warn),
-		.("WARNING", .Warn), .("error", .Error)
+		.("WARNING", .Warn), .("error", .Error),
 	]
 	var i: I64 = 0
 	for i < levels.Len() {
@@ -335,7 +335,7 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 		Float("posinf", posInf),
 		Float("neginf", negInf),
 		Str("ctl", "\0\x01\x1F\t"),
-		Str("cjk", "你好")
+		Str("cjk", "你好"),
 	)
 	let jsonText = T_Text(jsonCap)
 	t.Equal(T_CountByte(jsonText, b'\n'), 1, "single-line NDJSON")
@@ -368,7 +368,7 @@ fun TestLogPrettyAndJsonFormatAndInjectionEscape(t: ^testing.Test) {
 		Field{ key: "rawok"; value: "true"; isRawJson: true },
 		Field{ key: "rawbad"; value: "oops\"x"; isRawJson: true },
 		Field{ key: "rawleadzero"; value: "01"; isRawJson: true },
-		Field{ key: "rawplus"; value: "+1"; isRawJson: true }
+		Field{ key: "rawplus"; value: "+1"; isRawJson: true },
 	)
 	let rawText = T_Text(jsonCap)
 	let rawLine = rawText.Slice(0, rawText.Len() - 1)
@@ -552,29 +552,29 @@ fun TestLogNoColorAndRecordTruncationCap(t: ^testing.Test) {
 		T_ExpectLoggerErr(
 			t,
 			Logger.NewWithWriter(LogOptions{ maxRecordBytes: 0 }, T_CaptureWriter{ buf: box List[U8].New() }),
-			"max=0"
+			"max=0",
 		).kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectLoggerErr(
 			t,
 			Logger.NewWithWriter(LogOptions{ maxRecordBytes: -1 }, T_CaptureWriter{ buf: box List[U8].New() }),
-			"max=-1"
+			"max=-1",
 		).kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectLoggerErr(t, Logger.New(LogOptions{ maxRecordBytes: 0 }), "New max=0").kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 	t.Equal(
 		T_ExpectLoggerErr(
 			t,
 			Logger.NewWithWriter(LogOptions{ offsetSec: 90000 }, T_CaptureWriter{ buf: box List[U8].New() }),
-			"bad offset"
+			"bad offset",
 		).kind,
-		err.GroveErrorKind.InvalidConfig
+		err.GroveErrorKind.InvalidConfig,
 	)
 }
 

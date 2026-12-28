@@ -1,5 +1,7 @@
 //! Lightweight declarative CLI argument parser with subcommands and automatic help.
 
+@file:When(BuildTarget.Feature("cli"))
+
 import grove.err
 import std.io
 import std.os
@@ -200,7 +202,7 @@ fun CliValidateFlagValue(spec: FlagSpec, raw: String) -> Unit ! err.GroveError {
 			.None => .Err(err.GroveError.New(
 				.InvalidInput,
 				"cli.parse",
-				"invalid boolean value for --" + spec.name + ": '" + raw + "'"
+				"invalid boolean value for --" + spec.name + ": '" + raw + "'",
 			))
 		}
 		.Int => match I64.Parse(raw) {
@@ -208,7 +210,7 @@ fun CliValidateFlagValue(spec: FlagSpec, raw: String) -> Unit ! err.GroveError {
 			.None => .Err(err.GroveError.New(
 				.InvalidInput,
 				"cli.parse",
-				"invalid integer value for --" + spec.name + ": '" + raw + "'"
+				"invalid integer value for --" + spec.name + ": '" + raw + "'",
 			))
 		}
 		.Float => match F64.Parse(raw) {
@@ -388,7 +390,7 @@ def Matches {
 				.None => .Err(err.GroveError.New(
 					.InvalidInput,
 					"cli.matches",
-					"invalid integer value for --" + name + ": '" + v + "'"
+					"invalid integer value for --" + name + ": '" + v + "'",
 				))
 			}
 			.None => .Err(err.GroveError.New(.NotFound, "cli.matches", "unknown flag: " + name))

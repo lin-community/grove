@@ -1,4 +1,4 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("cli"))
 
 import std.os
 import std.testing
@@ -25,10 +25,10 @@ fun TestCliTreeAndShellCompletions(t: ^testing.Test) {
 				label: "src"
 				children: [
 					TreeNode{ label: "fs"; children: [] },
-					TreeNode{ label: "id"; children: [] }
+					TreeNode{ label: "id"; children: [] },
 				]
 			},
-			TreeNode{ label: "lin.toml"; children: [] }
+			TreeNode{ label: "lin.toml"; children: [] },
 		]
 	}
 	let rendered = RenderTree(root)
@@ -40,12 +40,15 @@ fun TestCliTreeAndShellCompletions(t: ^testing.Test) {
 	// NO_COLOR=1 must emit zero ANSI escape sequences.
 	t.Assert(!rendered.Contains("\x1B["))
 
-	let app = App.New("sprout", "0.1.0", "Project scaffolder").Flag(FlagSpec{
-		name: "preset"
-		short: "p"
-		kind: .Str
-		help: "Template preset"
-	}).Subcommand(Command.New("new", "Create a project")).Subcommand(Command.New("doctor", "Check toolchain"))
+	let app = App.New("sprout", "0.1.0", "Project scaffolder")
+		.Flag(FlagSpec{
+			name: "preset"
+			short: "p"
+			kind: .Str
+			help: "Template preset"
+		})
+		.Subcommand(Command.New("new", "Create a project"))
+		.Subcommand(Command.New("doctor", "Check toolchain"))
 
 	let bash = GenerateCompletion(app, .Bash)
 	t.Assert(bash.Contains("complete -F _sprout_completions sprout"))

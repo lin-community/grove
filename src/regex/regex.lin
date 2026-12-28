@@ -2,8 +2,10 @@
 //!
 //! Uses a Thompson NFA / PikeVM engine guaranteed free of catastrophic backtracking.
 
+@file:When(BuildTarget.Feature("regex"))
+
 import grove.err
-import regex as regcore
+import dep_regex as regcore
 
 /// Resource budgets enforced before pattern compilation and input matching.
 pub struct RegexLimits {

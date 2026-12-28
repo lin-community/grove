@@ -1,12 +1,12 @@
 //! HKDF/PBKDF2 key derivation, Ed25519 signing/verification, and hex helpers for `grove.crypto`.
 
-import bytes as byteutil
+@file:When(BuildTarget.Feature("crypto"))
+
 import grove.err
 import std.crypto as stdcrypto
 import std.encoding
 import std.fs
 import std.hash
-import std.rand
 
 // --- 4. Key derivation ---
 /// Derives `length` bytes (1..8160) with HKDF-SHA256 from `ikm`, `salt`, and `info`.
@@ -14,7 +14,7 @@ pub fun DeriveKeyHkdf(ikm: List[U8], salt: List[U8], info: String, length: I64) 
 	if length <= 0 || length > HKDF_SHA256_MAX_LENGTH {
 		return .Err(InvalidInput("crypto.derive_key_hkdf", "length must be in 1..8160"))
 	}
-	var prk = stdcrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
+	let prk = stdcrypto.HkdfExtractSha256(salt.AsSlice(), ikm.AsSlice())
 	defer {
 		stdcrypto.Zeroize(prk.AsSlice())
 	}

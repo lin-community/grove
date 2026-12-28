@@ -260,7 +260,7 @@ fun ValueToStringDepth(v: Value, depth: I64) -> String {
 			sb.Build()
 		}
 		.Obj(m) => {
-			var ks = m.Keys()
+			let ks = m.Keys()
 			ks.Sort()
 			let sb = StringBuilder.New()
 			sb.Append("{")

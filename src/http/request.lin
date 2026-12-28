@@ -1,14 +1,12 @@
 //! HTTP request builder, cookie jar, URL resolution, and connection setup for `grove.http`.
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
-import grove.limits
 import grove.tls as gtls
 import std.crypto as stdcrypto
 import std.encoding
-import std.hash
 import std.json
 import std.net
 import std.strings
@@ -326,7 +324,7 @@ fun PrepareOutgoingHeaders(
 	target: url.Url,
 	baseHeaders: Headers,
 	bodyLen: I64,
-	hasBody: Bool
+	hasBody: Bool,
 ) -> Headers ! err.GroveError {
 	var h = CloneHeaders(baseHeaders)
 	if !h.Has("Host") {
@@ -385,7 +383,7 @@ fun ConnectHttp(
 	parsed: url.Url,
 	opts: ClientOptions,
 	ioTimeoutMs: I64,
-	connectTimeoutMs: I64
+	connectTimeoutMs: I64,
 ) -> HttpConn ! err.GroveError {
 	let host = parsed.host
 	let port = parsed.EffectivePort()
@@ -400,7 +398,7 @@ fun ConnectHttp(
 		return .Err(err.GroveError.New(.Network, "http.connect", "failed to resolve host " + host + ": no addresses returned"))
 	}
 	let addr = net.SocketAddr.New(addrs[0], port as U16)
-	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectOptions{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
+	var tcp = match net.TcpStream.ConnectWith(addr, net.ConnectConfig{ timeout: time.Duration.FromMillis(connectTimeoutMs) }) {
 		.Ok(s) => s
 		.Err(en) => {
 			let errMap = MapNetError("http.connect", en.ToString())
@@ -427,13 +425,13 @@ fun ConnectHttp(
 			let empty: List[stdcrypto.X509Cert] = []
 			empty
 		}
-		let cfg = stdtls.TlsConfig{
+		let cfg = stdtls.Config{
 			serverName: host
 			alpn: ["http/1.1"]
 			customRoots: roots
 			insecureSkipVerify: opts.insecureSkipVerify
 		}
-		match stdtls.TlsStream.ConnectWith(tcp, cfg) {
+		match stdtls.Stream.ConnectWith(tcp, cfg) {
 			.Ok(stream) => {
 				var s = stream
 				s.SetReadTimeout(time.Duration.FromMillis(ioTimeoutMs))

@@ -204,7 +204,7 @@ fun TestTempWorkspaceRejectsPathTraversalAndAbsolute(t: ^testing.Test) {
 	let nulByte = String.FromBytes([0 as U8])
 	let escapes: List[String] = [
 		"../escape.txt", "a/../../escape.txt", "..\\escape.txt", "/etc/passwd",
-		#"C:\Windows\temp\x.txt"#, "", "a/" + nulByte + "b"
+		#"C:\Windows\temp\x.txt"#, "", "a/" + nulByte + "b",
 	]
 	var i: I64 = 0
 	for i < escapes.Len() {

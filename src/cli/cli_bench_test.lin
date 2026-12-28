@@ -1,18 +1,22 @@
-@file:When(BuildTarget.IS_TEST)
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("cli"))
 
 import std.testing
 
 @Bench
 fun BenchCliParseAndRenderPanelTable(b: ^testing.Bench) {
-	let app = App.New("notes", "0.2.0", "Bench CLI").Flag(FlagSpec{
-		name: "verbose"
-		short: "v"
-		kind: .Bool
-		help: "verbose output"
-	}).Subcommand(Command.New("add", "Add a note").Flag(FlagSpec{ name: "tag"; help: "Note tag" }).Arg(ArgSpec{ name: "text"; help: "Note text" }))
+	let app = App.New("notes", "0.2.0", "Bench CLI")
+		.Flag(FlagSpec{
+			name: "verbose"
+			short: "v"
+			kind: .Bool
+			help: "verbose output"
+		})
+		.Subcommand(Command.New("add", "Add a note")
+			.Flag(FlagSpec{ name: "tag"; help: "Note tag" })
+			.Arg(ArgSpec{ name: "text"; help: "Note text" }))
 	let argv = ["add", "--tag", "work", "buy", "milk"]
 	b.SetBytes(4 + 5 + 4 + 3 + 4)
-	b.Iter(() => {
+	b.Iter { =>
 		match app.ParseArgs(argv) {
 			.Ok(m) => {
 				let cmd = match m.Subcommand() {
@@ -34,5 +38,5 @@ fun BenchCliParseAndRenderPanelTable(b: ^testing.Bench) {
 			}
 			.Err(_) => {}
 		}
-	})
+	}
 }

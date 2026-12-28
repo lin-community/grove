@@ -1,6 +1,6 @@
 //! Pure-Lin HTTP/1.1 and TLS 1.3 client (`Client`, `RequestBuilder`, and package-level helpers).
 
-@file:When(BuildTarget.HAS_NET)
+@file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
 import grove.err
@@ -199,10 +199,10 @@ def Client {
 		self,
 		rawUrl: String,
 		fields: Map[String, String],
-		files: List[MultipartPart]
+		files: List[MultipartPart],
 	) -> Response ! err.GroveError {
 		let parts: List[MultipartPart] = []
-		var keys = fields.Keys()
+		let keys = fields.Keys()
 		keys.Sort()
 		var i: I64 = 0
 		for i < keys.Len() {
@@ -243,7 +243,7 @@ def Client {
 }
 
 fun EncodeFormFields(fields: Map[String, String]) -> String {
-	var keys = fields.Keys()
+	let keys = fields.Keys()
 	keys.Sort()
 	let sb = StringBuilder.New()
 	var i: I64 = 0
@@ -278,7 +278,7 @@ fun EncodeMultipartBody(parts: List[MultipartPart]) -> struct(String, List[U8]) 
 	if parts.Len() == 0 {
 		return .Err("multipart requires at least one part")
 	}
-	let rawBoundary = match rand.RandomBytes(16) {
+	let rawBoundary = match rand.Bytes(16) {
 		.Ok(b) => b
 		.Err(e) => return .Err("failed to generate multipart boundary: " + e.ToString())
 	}
