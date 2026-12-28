@@ -3,6 +3,8 @@
 @file:When(BuildTarget.HAS_NET && BuildTarget.Feature("http"))
 
 import bytes as byteutil
+import core.bits
+import core.simd
 import grove.err
 import gzip
 import std.io
@@ -11,10 +13,31 @@ import std.strings
 import std.tls as stdtls
 
 fun FindCrlf(buf: List[U8], from: I64) -> I64 {
-	let n = buf.Len() - 1
+	let s = buf.AsSlice()
+	let total = s.Len()
 	var i = if from < 0 { 0 } else { from }
-	for i < n {
-		if buf[i] == b'\r' && buf[i + 1] == b'\n' {
+	if total - i >= 17 {
+		// SAFETY: loop checks overflow-safe `total - i >= 17`, so `p + i .. p + i + 15` and `p[idx + 1]` are in bounds.
+		fixed (s) {
+			unsafe {
+				let p = s.AsPtr()
+				let crVec = simd.U8x16.Splat(b'\r')
+				for total - i >= 17 {
+					var mask = simd.U8x16.Load(p + i).EqMask(crVec)
+					for mask != 0u32 {
+						let lane = bits.TrailingZeros32(mask)
+						if p[i + lane + 1] == b'\n' {
+							return i + lane
+						}
+						mask &= mask - 1u32
+					}
+					i += 16
+				}
+			}
+		}
+	}
+	for total - i >= 2 {
+		if s[i] == b'\r' && s[i + 1] == b'\n' {
 			return i
 		}
 		i += 1
@@ -23,10 +46,32 @@ fun FindCrlf(buf: List[U8], from: I64) -> I64 {
 }
 
 fun FindHeaderDelim(buf: List[U8], from: I64) -> I64 {
-	let n = buf.Len() - 3
+	let s = buf.AsSlice()
+	let total = s.Len()
 	var i = if from < 0 { 0 } else { from }
-	for i < n {
-		if buf[i] == b'\r' && buf[i + 1] == b'\n' && buf[i + 2] == b'\r' && buf[i + 3] == b'\n' {
+	if total - i >= 19 {
+		// SAFETY: loop checks overflow-safe `total - i >= 19`, so `p + i .. p + i + 15` and `+3` lookahead are in bounds.
+		fixed (s) {
+			unsafe {
+				let p = s.AsPtr()
+				let crVec = simd.U8x16.Splat(b'\r')
+				for total - i >= 19 {
+					var mask = simd.U8x16.Load(p + i).EqMask(crVec)
+					for mask != 0u32 {
+						let lane = bits.TrailingZeros32(mask)
+						let idx = i + lane
+						if p[idx + 1] == b'\n' && p[idx + 2] == b'\r' && p[idx + 3] == b'\n' {
+							return idx
+						}
+						mask &= mask - 1u32
+					}
+					i += 16
+				}
+			}
+		}
+	}
+	for total - i >= 4 {
+		if s[i] == b'\r' && s[i + 1] == b'\n' && s[i + 2] == b'\r' && s[i + 3] == b'\n' {
 			return i
 		}
 		i += 1

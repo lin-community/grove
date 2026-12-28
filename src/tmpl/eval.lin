@@ -44,7 +44,7 @@ fun PathDisplay(root: String, segs: List[String]) -> String {
 	sb.Build()
 }
 
-fun ResolvePath(rootVal: Value, segs: List[String], path: String, strict: Bool) -> Value ! err.GroveError {
+fun ResolvePath(rootVal: Value, root: String, segs: List[String], strict: Bool) -> Value ! err.GroveError {
 	var cur = rootVal
 	var missing = false
 	var i: I64 = 0
@@ -83,7 +83,7 @@ fun ResolvePath(rootVal: Value, segs: List[String], path: String, strict: Bool) 
 	}
 	if missing {
 		if strict {
-			return .Err(TmplUndefinedError(path))
+			return .Err(TmplUndefinedError(PathDisplay(root, segs)))
 		}
 		return .Ok(.Null)
 	}
@@ -103,8 +103,7 @@ fun EvalPath(
 			if segs.Len() == 0 {
 				return .Ok(v)
 			}
-			let path = PathDisplay(root, segs)
-			return ResolvePath(v, segs, path, strict)
+			return ResolvePath(v, root, segs, strict)
 		}
 		.None => {
 			let ctxOpt = ctx.vars.Get(root)
@@ -113,8 +112,7 @@ fun EvalPath(
 					if segs.Len() == 0 {
 						return .Ok(v)
 					}
-					let path = PathDisplay(root, segs)
-					return ResolvePath(v, segs, path, strict)
+					return ResolvePath(v, root, segs, strict)
 				}
 				.None => {
 					if strict {
@@ -549,13 +547,29 @@ fun RenderNodes(
 			}
 			.Interp(expr) => {
 				let res = try EvalExpr(expr, ctx, locals, opts.strictUndefined, maxBytes)
-				let raw = ValueToString(res.value)
-				let text = if opts.autoEscapeHtml && !res.safe {
-					HtmlEscape(raw)
-				} else {
-					raw
+				match res.value {
+					.Int(n) => {
+						let before = out.Len()
+						out.AppendI64(n)
+						if maxBytes > 0 && out.Len() > maxBytes {
+							return .Err(err.GroveError.New(.LimitExceeded, "tmpl.render", "rendered output exceeds maxBytes limit"))
+						}
+						_ = before
+					}
+					.Bool(b) => {
+						try AppendOutput(out, if b { "true" } else { "false" }, maxBytes)
+					}
+					.Null => {}
+					_ => {
+						let raw = ValueToString(res.value)
+						let text = if opts.autoEscapeHtml && !res.safe {
+							HtmlEscape(raw)
+						} else {
+							raw
+						}
+						try AppendOutput(out, text, maxBytes)
+					}
 				}
-				try AppendOutput(out, text, maxBytes)
 			}
 			.If(branches, elseBody) => {
 				var matched = false

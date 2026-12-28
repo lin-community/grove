@@ -382,8 +382,17 @@ fun ExecuteWebPipelineOnContext(
 			}
 			target(c)
 		}
-		let chain = ComposeWebChain(combined, guardedTarget)
-		let outcome = recover { chain(ctx) }
+		let outcome = if combined.Len() == 1 {
+			let mw0 = combined[0]
+			recover {
+				mw0(ctx, guardedTarget)
+			}
+		} else {
+			let chain = ComposeWebChain(combined, guardedTarget)
+			recover {
+				chain(ctx)
+			}
+		}
 		match outcome {
 			.Ok(inner) => match inner {
 				.Ok(_) => {}

@@ -427,7 +427,7 @@ fun MatchCompound(nodes: List[NodeData], elemId: I64, c: CompoundSelector) -> Bo
 	var i = 0
 	for i < c.ids.Len() {
 		let want = c.ids[i]
-		if let .Some(actual) = node.attrs.Get("id") {
+		if let .Some(actual) = NodeGetAttr(node, "id") {
 			if actual != want {
 				return false
 			}
@@ -446,7 +446,7 @@ fun MatchCompound(nodes: List[NodeData], elemId: I64, c: CompoundSelector) -> Bo
 	i = 0
 	for i < c.attrs.Len() {
 		let cond = c.attrs[i]
-		if let .Some(actual) = node.attrs.Get(cond.name) {
+		if let .Some(actual) = NodeGetAttr(node, cond.name) {
 			if !MatchAttrValue(cond, actual) {
 				return false
 			}
@@ -458,14 +458,58 @@ fun MatchCompound(nodes: List[NodeData], elemId: I64, c: CompoundSelector) -> Bo
 	true
 }
 
+/// Zero-allocation recursive backtracking matcher for short CSS selector chains (`<= 6` steps).
+fun MatchStepFast(nodes: List[NodeData], elemId: I64, steps: List[SelectorStep], stepIdx: I64) -> Bool {
+	if stepIdx == 0 {
+		return true
+	}
+	let comb = steps[stepIdx].combinator
+	let prev = stepIdx - 1
+	let c = steps[prev].compound
+	match comb {
+		.Child => {
+			let p = nodes[elemId].parent
+			p > 0 && MatchCompound(nodes, p, c) && MatchStepFast(nodes, p, steps, prev)
+		}
+		.Descendant => {
+			var p = nodes[elemId].parent
+			for p > 0 {
+				if MatchCompound(nodes, p, c) && MatchStepFast(nodes, p, steps, prev) {
+					return true
+				}
+				p = nodes[p].parent
+			}
+			false
+		}
+		.Adjacent => {
+			let s = nodes[elemId].prevElement
+			s > 0 && MatchCompound(nodes, s, c) && MatchStepFast(nodes, s, steps, prev)
+		}
+		.Sibling => {
+			var s = nodes[elemId].prevElement
+			for s > 0 {
+				if MatchCompound(nodes, s, c) && MatchStepFast(nodes, s, steps, prev) {
+					return true
+				}
+				s = nodes[s].prevElement
+			}
+			false
+		}
+	}
+}
+
 fun MatchGroup(nodes: List[NodeData], elemId: I64, group: SelectorGroup) -> Bool {
 	let steps = group.steps
-	if steps.Len() == 0 {
+	let stepCount = steps.Len()
+	if stepCount == 0 {
 		return false
 	}
-	let last = steps.Len() - 1
+	let last = stepCount - 1
 	if !MatchCompound(nodes, elemId, steps[last].compound) {
 		return false
+	}
+	if stepCount <= 3 {
+		return MatchStepFast(nodes, elemId, steps, last)
 	}
 	let n = nodes.Len()
 	let visited: Map[I64, Bool] = [:]

@@ -13,8 +13,8 @@ enum NodeKind {
 struct NodeData {
 	kind: NodeKind
 	tag: String
-	attrs: Map[String, String]
-	children: List[I64]
+	attrs: ?Map[String, String]
+	children: ?List[I64]
 	parent: I64
 	prevElement: I64
 	lastElementChild: I64
@@ -38,14 +38,11 @@ pub struct Element {
 	id: I64
 }
 
-fun EmptyAttrs() -> Map[String, String] {
-	let m: Map[String, String] = [:]
-	m
-}
-
-fun EmptyChildren() -> List[I64] {
-	let xs: List[I64] = []
-	xs
+fun NodeGetAttr(node: NodeData, key: String) -> ?String {
+	match node.attrs {
+		.Some(m) => m.Get(key)
+		.None => .None
+	}
 }
 
 fun IsHtmlSpace(b: U8) -> Bool {
@@ -58,24 +55,48 @@ fun IsAsciiLetter(b: U8) -> Bool {
 
 /// Escapes HTML text so it is safe to embed in element content or attributes.
 pub fun Escape(text: String) -> String {
-	let sb = StringBuilder.New()
-	var i = 0
-	for i < text.Len() {
-		let b = text.ByteAt(i)
-		if b == b'&' {
-			sb.Append("&amp;")
-		} else if b == b'<' {
-			sb.Append("&lt;")
-		} else if b == b'>' {
-			sb.Append("&gt;")
-		} else if b == b'"' {
-			sb.Append("&quot;")
-		} else if b == b'\'' {
-			sb.Append("&#39;")
-		} else {
-			sb.AppendByte(b)
+	let bs = text.Bytes()
+	let n = bs.Len()
+	var first: I64 = 0
+	for first < n {
+		let b = bs[first]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			break
+		}
+		first += 1
+	}
+	if first == n {
+		return text
+	}
+	let sb = StringBuilder.WithCapacity(n + 16)
+	if first > 0 {
+		sb.Append(text.Slice(0, first))
+	}
+	var segStart = first
+	var i = first
+	for i < n {
+		let b = bs[i]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			if i > segStart {
+				sb.Append(text.Slice(segStart, i))
+			}
+			if b == b'&' {
+				sb.Append("&amp;")
+			} else if b == b'<' {
+				sb.Append("&lt;")
+			} else if b == b'>' {
+				sb.Append("&gt;")
+			} else if b == b'"' {
+				sb.Append("&quot;")
+			} else {
+				sb.Append("&#39;")
+			}
+			segStart = i + 1
 		}
 		i += 1
+	}
+	if segStart < n {
+		sb.Append(text.Slice(segStart, n))
 	}
 	sb.Build()
 }
@@ -224,17 +245,40 @@ fun SplitClassTokens(raw: String) -> List[String] {
 }
 
 fun NodeHasClass(node: NodeData, cls: String) -> Bool {
-	if cls.Len() == 0 {
+	let clsLen = cls.Len()
+	if clsLen == 0 {
 		return false
 	}
-	if let .Some(raw) = node.attrs.Get("class") {
-		let tokens = SplitClassTokens(raw)
-		var i = 0
-		for i < tokens.Len() {
-			if tokens[i] == cls {
-				return true
+	if let .Some(raw) = NodeGetAttr(node, "class") {
+		let rbs = raw.Bytes()
+		let cbs = cls.Bytes()
+		let n = rbs.Len()
+		var i: I64 = 0
+		for i < n {
+			for i < n && IsHtmlSpace(rbs[i]) {
+				i += 1
 			}
-			i += 1
+			if i >= n {
+				break
+			}
+			let start = i
+			for i < n && !IsHtmlSpace(rbs[i]) {
+				i += 1
+			}
+			if i - start == clsLen {
+				var eq = true
+				var k: I64 = 0
+				for k < clsLen {
+					if rbs[start + k] != cbs[k] {
+						eq = false
+						break
+					}
+					k += 1
+				}
+				if eq {
+					return true
+				}
+			}
 		}
 	}
 	false
@@ -242,7 +286,14 @@ fun NodeHasClass(node: NodeData, cls: String) -> Bool {
 
 fun AppendNodeToArena(nodes: List[NodeData], parentId: I64, childId: I64) {
 	var parent = nodes[parentId]
-	parent.children.Push(childId)
+	match parent.children {
+		.Some(ch) => ch.Push(childId)
+		.None => {
+			let ch = List[I64].WithCapacity(4)
+			ch.Push(childId)
+			parent.children = .Some(ch)
+		}
+	}
 	let child = nodes[childId]
 	if child.kind == .Element {
 		parent.lastElementChild = childId
@@ -251,16 +302,17 @@ fun AppendNodeToArena(nodes: List[NodeData], parentId: I64, childId: I64) {
 }
 
 fun CollectElementIds(nodes: List[NodeData], startId: I64, includeStart: Bool) -> List[I64] {
-	let out: List[I64] = []
-	let stack: List[I64] = []
+	let out: List[I64] = List[I64].WithCapacity(16)
+	let stack: List[I64] = List[I64].WithCapacity(32)
 	if includeStart {
 		stack.Push(startId)
 	} else {
-		let children = nodes[startId].children
-		var j = children.Len() - 1
-		for j >= 0 {
-			stack.Push(children[j])
-			j -= 1
+		if let .Some(children) = nodes[startId].children {
+			var j = children.Len() - 1
+			for j >= 0 {
+				stack.Push(children[j])
+				j -= 1
+			}
 		}
 	}
 	for stack.Len() > 0 {
@@ -272,11 +324,12 @@ fun CollectElementIds(nodes: List[NodeData], startId: I64, includeStart: Bool) -
 		if node.kind == .Element && node.tag != "#document" {
 			out.Push(id)
 		}
-		let ch = node.children
-		var j = ch.Len() - 1
-		for j >= 0 {
-			stack.Push(ch[j])
-			j -= 1
+		if let .Some(ch) = node.children {
+			var j = ch.Len() - 1
+			for j >= 0 {
+				stack.Push(ch[j])
+				j -= 1
+			}
 		}
 	}
 	out
@@ -284,15 +337,16 @@ fun CollectElementIds(nodes: List[NodeData], startId: I64, includeStart: Bool) -
 
 fun CollectTextIn(nodes: List[NodeData], startId: I64, includeSelf: Bool) -> String {
 	let sb = StringBuilder.New()
-	let stack: List[I64] = []
+	let stack: List[I64] = List[I64].WithCapacity(32)
 	if includeSelf {
 		stack.Push(startId)
 	} else {
-		let ch = nodes[startId].children
-		var j = ch.Len() - 1
-		for j >= 0 {
-			stack.Push(ch[j])
-			j -= 1
+		if let .Some(ch) = nodes[startId].children {
+			var j = ch.Len() - 1
+			for j >= 0 {
+				stack.Push(ch[j])
+				j -= 1
+			}
 		}
 	}
 	for stack.Len() > 0 {
@@ -304,11 +358,12 @@ fun CollectTextIn(nodes: List[NodeData], startId: I64, includeSelf: Bool) -> Str
 		if node.kind == .Text {
 			sb.Append(node.text)
 		} else if node.kind == .Element {
-			let ch = node.children
-			var j = ch.Len() - 1
-			for j >= 0 {
-				stack.Push(ch[j])
-				j -= 1
+			if let .Some(ch) = node.children {
+				var j = ch.Len() - 1
+				for j >= 0 {
+					stack.Push(ch[j])
+					j -= 1
+				}
 			}
 		}
 	}
@@ -383,7 +438,7 @@ def Element {
 	/// Returns the decoded value of attribute `name`, if present.
 	pub fun Attr(self, name: String) -> ?String {
 		let node = self.doc.nodes[self.id]
-		node.attrs.Get(name.ToAsciiLower())
+		NodeGetAttr(node, name.ToAsciiLower())
 	}
 
 	/// Returns attribute `name`, or `fallback` when it is absent.
@@ -398,13 +453,15 @@ def Element {
 	pub fun Attrs(self) -> Map[String, String] {
 		let node = self.doc.nodes[self.id]
 		let out: Map[String, String] = [:]
-		let keys = node.attrs.Keys()
-		var i = 0
-		for i < keys.Len() {
-			if let .Some(v) = node.attrs.Get(keys[i]) {
-				out.Set(keys[i], v)
+		if let .Some(m) = node.attrs {
+			let keys = m.Keys()
+			var i = 0
+			for i < keys.Len() {
+				if let .Some(v) = m.Get(keys[i]) {
+					out.Set(keys[i], v)
+				}
+				i += 1
 			}
-			i += 1
 		}
 		out
 	}
@@ -478,14 +535,15 @@ def Element {
 	pub fun Children(self) -> List[Element] {
 		let node = self.doc.nodes[self.id]
 		let out: List[Element] = []
-		let ch = node.children
-		var i = 0
-		for i < ch.Len() {
-			let child = self.doc.nodes[ch[i]]
-			if child.kind == .Element {
-				out.Push(Element{ doc: self.doc; id: ch[i] })
+		if let .Some(ch) = node.children {
+			var i = 0
+			for i < ch.Len() {
+				let child = self.doc.nodes[ch[i]]
+				if child.kind == .Element {
+					out.Push(Element{ doc: self.doc; id: ch[i] })
+				}
+				i += 1
 			}
-			i += 1
 		}
 		out
 	}

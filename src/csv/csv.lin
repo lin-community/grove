@@ -3,7 +3,43 @@
 //! Note: Intentional self-contained parallel CSV implementation kept in the zero-dependency
 //! `grove` core (for standalone streaming CSV tooling, see `lin-community/csv`).
 
+import core.bits
+import core.simd
 import grove.err
+
+/// Scans an unquoted CSV field up to `limitEnd` (<= `bs.Len()`), stopping at `delim`, `\r`, `\n`, or `"`.
+/// Uses `U8x16` SIMD only when remaining bytes >= 16 so short fields incur zero SIMD setup overhead.
+fun CsvScanUnquotedEnd(bs: Slice[U8], start: I64, limitEnd: I64, delim: U8) -> I64 {
+	var i = start
+	if limitEnd - i >= 16 {
+		// SAFETY: `limitEnd <= bs.Len()`; loop checks overflow-safe `limitEnd - i >= 16` before `U8x16.Load`.
+		fixed (bs) {
+			unsafe {
+				let p = bs.AsPtr()
+				let dVec = simd.U8x16.Splat(delim)
+				let crVec = simd.U8x16.Splat(b'\r')
+				let lfVec = simd.U8x16.Splat(b'\n')
+				let qVec = simd.U8x16.Splat(b'"')
+				for limitEnd - i >= 16 {
+					let v = simd.U8x16.Load(p + i)
+					let mask = v.EqMask(dVec) | v.EqMask(crVec) | v.EqMask(lfVec) | v.EqMask(qVec)
+					if mask != 0u32 {
+						return i + bits.TrailingZeros32(mask)
+					}
+					i += 16
+				}
+			}
+		}
+	}
+	for i < limitEnd {
+		let ub = bs[i]
+		if ub == delim || ub == b'\r' || ub == b'\n' || ub == b'"' {
+			return i
+		}
+		i += 1
+	}
+	limitEnd
+}
 
 /// Configuration and hard safety budgets for CSV parsing and encoding.
 pub struct CsvOptions {
@@ -156,20 +192,22 @@ pub fun ParseWith(input: String, opts: CsvOptions) -> List[List[String]] ! err.G
 				return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected character after closing quote"))
 			}
 		} else {
-			// Unquoted field: scan straight to delimiter, newline, or illegal quote.
+			// Unquoted field: SIMD-accelerated scan to delimiter, newline, or illegal quote.
 			let start = i
-			for i < n {
+			let maxEnd = if opts.maxFieldBytes < n - start {
+				start + opts.maxFieldBytes
+			} else {
+				n
+			}
+			i = CsvScanUnquotedEnd(bs, start, maxEnd, delim)
+			if i < n {
 				let ub = bs[i]
-				if ub == delim || ub == b'\r' || ub == b'\n' {
-					break
-				}
 				if ub == b'"' {
 					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
 				}
-				if i - start >= opts.maxFieldBytes {
+				if ub != delim && ub != b'\r' && ub != b'\n' {
 					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
 				}
-				i += 1
 			}
 			if row.Len() >= opts.maxCols {
 				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))
@@ -343,18 +381,20 @@ pub fun ParseEachWith(
 			}
 		} else {
 			let start = i
-			for i < n {
+			let maxEnd = if opts.maxFieldBytes < n - start {
+				start + opts.maxFieldBytes
+			} else {
+				n
+			}
+			i = CsvScanUnquotedEnd(bs, start, maxEnd, delim)
+			if i < n {
 				let ub = bs[i]
-				if ub == delim || ub == b'\r' || ub == b'\n' {
-					break
-				}
 				if ub == b'"' {
 					return .Err(err.GroveError.New(.Parse, "csv.parse", "unexpected quote inside unquoted field"))
 				}
-				if i - start >= opts.maxFieldBytes {
+				if ub != delim && ub != b'\r' && ub != b'\n' {
 					return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "field exceeds maxFieldBytes"))
 				}
-				i += 1
 			}
 			if row.Len() >= opts.maxCols {
 				return .Err(err.GroveError.New(.LimitExceeded, "csv.parse", "column count exceeds maxCols"))

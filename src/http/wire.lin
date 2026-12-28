@@ -177,22 +177,29 @@ fun EncodeRequestHead(method: String, target: String, headers: Headers) -> Strin
 	if !ValidateRequestTarget(target) {
 		return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid request target"))
 	}
-	for e in headers.Entries() {
+	let entries = headers.entries
+	let count = entries.Len()
+	var estCap = method.Len() + target.Len() + 16
+	var vi: I64 = 0
+	for vi < count {
+		let e = entries[vi]
 		if !ValidateHeaderName(e.0) {
 			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header name"))
 		}
 		if !ValidateHeaderValue(e.1) {
 			return .Err(err.GroveError.New(.InvalidInput, "http.request", "invalid header value (CR/LF/NUL rejected)"))
 		}
+		estCap += e.0.Len() + e.1.Len() + 4
+		vi += 1
 	}
-	let sb = StringBuilder.WithCapacity(256)
+	let sb = StringBuilder.WithCapacity(estCap)
 	sb.Append(method)
 	sb.AppendByte(b' ')
 	sb.Append(target)
 	sb.Append(" HTTP/1.1\r\n")
 	var hi: I64 = 0
-	for hi < headers.entries.Len() {
-		let e = headers.entries[hi]
+	for hi < count {
+		let e = entries[hi]
 		sb.Append(e.0)
 		sb.Append(": ")
 		sb.Append(e.1)

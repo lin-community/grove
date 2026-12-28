@@ -157,35 +157,46 @@ fun WebDefaultErrorMessage(status: I64) -> String {
 
 /// Serializes a single-field JSON error object directly without building a `Map` or `JsonValue`.
 fun WebJsonErrorBody(message: String) -> String {
-	let sb = StringBuilder.WithCapacity(message.Len() + 16)
+	let bs = message.Bytes()
+	let n = bs.Len()
+	let sb = StringBuilder.WithCapacity(n + 16)
 	sb.Append(#"{"error":""#)
-	let n = message.Len()
+	var segStart: I64 = 0
 	var i: I64 = 0
 	for i < n {
-		let b = message.ByteAt(i)
-		if b == b'"' {
-			sb.Append(#"\""#)
-		} else if b == b'\\' {
-			sb.Append(#"\\"#)
-		} else if b == 8u8 {
-			sb.Append("\\b")
-		} else if b == 12u8 {
-			sb.Append("\\f")
-		} else if b == b'\n' {
-			sb.Append("\\n")
-		} else if b == b'\r' {
-			sb.Append("\\r")
-		} else if b == b'\t' {
-			sb.Append("\\t")
-		} else if b < 0x20u8 {
-			let hex = "0123456789abcdef"
-			sb.Append("\\u00")
-			sb.AppendByte(hex.ByteAt((b >> 4) as I64))
-			sb.AppendByte(hex.ByteAt((b & 0xFu8) as I64))
-		} else {
-			sb.AppendByte(b)
+		let b = bs[i]
+		if b == b'"' || b == b'\\' || b < 0x20u8 {
+			if i > segStart {
+				sb.Append(message.Slice(segStart, i))
+			}
+			if b == b'"' {
+				sb.Append(#"\""#)
+			} else if b == b'\\' {
+				sb.Append(#"\\"#)
+			} else if b == 8u8 {
+				sb.Append("\\b")
+			} else if b == 12u8 {
+				sb.Append("\\f")
+			} else if b == b'\n' {
+				sb.Append("\\n")
+			} else if b == b'\r' {
+				sb.Append("\\r")
+			} else if b == b'\t' {
+				sb.Append("\\t")
+			} else {
+				let hex = b"0123456789abcdef"
+				sb.Append("\\u00")
+				sb.AppendByte(hex[((b as I64) >> 4) & 15])
+				sb.AppendByte(hex[(b as I64) & 15])
+			}
+			segStart = i + 1
 		}
 		i += 1
+	}
+	if segStart == 0 {
+		sb.Append(message)
+	} else if segStart < n {
+		sb.Append(message.Slice(segStart, n))
 	}
 	sb.Append("\"}")
 	sb.Build()

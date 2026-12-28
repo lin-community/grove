@@ -455,3 +455,23 @@ fun TestHtmlTitleAndTextareaRcdataBoundaries(t: ^testing.Test) {
 	let docEof = T_Parse(t, "<title>open &amp; never closed")
 	t.Equal(docEof.Title(), "open & never closed")
 }
+
+@Test
+fun TestHtmlSimdFindByteBoundaryLengths(t: ^testing.Test) {
+	// Verify HtmlFindByte SIMD path across 0/1/7/8/15/16/17/31/32/33B text nodes and tag delimiters.
+	let lens: List[I64] = [0, 1, 7, 8, 15, 16, 17, 31, 32, 33]
+	for n in lens {
+		let sb = StringBuilder.WithCapacity(n + 16)
+		sb.Append("<p>")
+		var i: I64 = 0
+		for i < n {
+			sb.AppendByte((b'a' as I64 + i % 26) as U8)
+			i += 1
+		}
+		sb.Append("</p>")
+		let doc = T_Parse(t, sb.Build())
+		let ps = T_Select(t, doc, "p")
+		t.Equal(ps.Len(), 1)
+		t.Equal(ps[0].Text().Len(), n)
+	}
+}

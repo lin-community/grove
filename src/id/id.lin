@@ -178,18 +178,21 @@ fun IdCsprng(n: I64, op: String) -> List[U8] ! err.GroveError {
 }
 
 fun IdFormatUuid(bytes: Slice[U8]) -> String {
-	let sb = StringBuilder.WithCapacity(36)
+	var out: Array[U8, 36] = Array.Zero()
+	var pos: I64 = 0
 	var i: I64 = 0
 	for i < 16 {
 		if i == 4 || i == 6 || i == 8 || i == 10 {
-			sb.AppendByte(b'-')
+			out[pos] = b'-'
+			pos += 1
 		}
 		let v = bytes[i] as I64
-		sb.AppendByte(ID_HEX_ALPHA[(v >> 4) & 0xF])
-		sb.AppendByte(ID_HEX_ALPHA[v & 0xF])
+		out[pos] = ID_HEX_ALPHA[(v >> 4) & 0xF]
+		out[pos + 1] = ID_HEX_ALPHA[v & 0xF]
+		pos += 2
 		i += 1
 	}
-	sb.Build()
+	String.FromBytes(out.AsSlice())
 }
 
 /// Generates a monotonically increasing RFC 9562 UUIDv7 string using the OS CSPRNG.
@@ -270,37 +273,38 @@ pub fun Ulid() -> String ! err.GroveError {
 		((rLoFinal >> 8u64) & 0xFFu64) as U8,
 		(rLoFinal & 0xFFu64) as U8,
 	]
-	let sb = StringBuilder.WithCapacity(26)
-	// First 10 chars encode 48-bit timestamp (top 2 bits zero so first char <= '7').
+	// First 10 chars encode 48-bit timestamp (top 2 bits zero so first char <= '7'),
+	// remaining 16 chars encode 80 bits of randomness (10 bytes), directly into a stack Array[U8, 26].
 	let v = raw.AsSlice()
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[0] >> 5u8) & 0x07u8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[0] & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[1] >> 3u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[1] & 0x07u8) << 2u8) | (v[2] >> 6u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[2] >> 1u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[2] & 0x01u8) << 4u8) | (v[3] >> 4u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[3] & 0x0Fu8) << 1u8) | (v[4] >> 7u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[4] >> 2u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[4] & 0x03u8) << 3u8) | (v[5] >> 5u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[5] & 0x1Fu8) as I64])
-	// Remaining 16 chars encode 80 bits of randomness (10 bytes).
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[6] >> 3u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[6] & 0x07u8) << 2u8) | (v[7] >> 6u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[7] >> 1u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[7] & 0x01u8) << 4u8) | (v[8] >> 4u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[8] & 0x0Fu8) << 1u8) | (v[9] >> 7u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[9] >> 2u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[9] & 0x03u8) << 3u8) | (v[10] >> 5u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[10] & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[11] >> 3u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[11] & 0x07u8) << 2u8) | (v[12] >> 6u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[12] >> 1u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[12] & 0x01u8) << 4u8) | (v[13] >> 4u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[13] & 0x0Fu8) << 1u8) | (v[14] >> 7u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[((v[14] >> 2u8) & 0x1Fu8) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(((v[14] & 0x03u8) << 3u8) | (v[15] >> 5u8)) as I64])
-	sb.AppendByte(ID_CROCKFORD_ALPHA[(v[15] & 0x1Fu8) as I64])
-	.Ok(sb.Build())
+	let out: Array[U8, 26] = [
+		ID_CROCKFORD_ALPHA[((v[0] >> 5u8) & 0x07u8) as I64],
+		ID_CROCKFORD_ALPHA[(v[0] & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[((v[1] >> 3u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[1] & 0x07u8) << 2u8) | (v[2] >> 6u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[2] >> 1u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[2] & 0x01u8) << 4u8) | (v[3] >> 4u8)) as I64],
+		ID_CROCKFORD_ALPHA[(((v[3] & 0x0Fu8) << 1u8) | (v[4] >> 7u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[4] >> 2u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[4] & 0x03u8) << 3u8) | (v[5] >> 5u8)) as I64],
+		ID_CROCKFORD_ALPHA[(v[5] & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[((v[6] >> 3u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[6] & 0x07u8) << 2u8) | (v[7] >> 6u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[7] >> 1u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[7] & 0x01u8) << 4u8) | (v[8] >> 4u8)) as I64],
+		ID_CROCKFORD_ALPHA[(((v[8] & 0x0Fu8) << 1u8) | (v[9] >> 7u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[9] >> 2u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[9] & 0x03u8) << 3u8) | (v[10] >> 5u8)) as I64],
+		ID_CROCKFORD_ALPHA[(v[10] & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[((v[11] >> 3u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[11] & 0x07u8) << 2u8) | (v[12] >> 6u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[12] >> 1u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[12] & 0x01u8) << 4u8) | (v[13] >> 4u8)) as I64],
+		ID_CROCKFORD_ALPHA[(((v[13] & 0x0Fu8) << 1u8) | (v[14] >> 7u8)) as I64],
+		ID_CROCKFORD_ALPHA[((v[14] >> 2u8) & 0x1Fu8) as I64],
+		ID_CROCKFORD_ALPHA[(((v[14] & 0x03u8) << 3u8) | (v[15] >> 5u8)) as I64],
+		ID_CROCKFORD_ALPHA[(v[15] & 0x1Fu8) as I64],
+	]
+	.Ok(String.FromBytes(out.AsSlice()))
 }
 
 /// Generates a URL-safe NanoID of `length` (1..256) using the OS CSPRNG.
@@ -309,13 +313,13 @@ pub fun NanoId(length: I64) -> String ! err.GroveError {
 		return .Err(err.GroveError.New(.InvalidInput, "id.nanoid", "length must be in 1..256"))
 	}
 	let r = try IdCsprng(length, "id.nanoid")
-	let sb = StringBuilder.WithCapacity(length)
+	var out: Array[U8, 256] = Array.Zero()
 	var i: I64 = 0
 	for i < length {
-		sb.AppendByte(ID_NANOID_DEFAULT[(r[i] & 0x3Fu8) as I64])
+		out[i] = ID_NANOID_DEFAULT[(r[i] & 0x3Fu8) as I64]
 		i += 1
 	}
-	.Ok(sb.Build())
+	.Ok(String.FromBytes(out.AsSlice()[0..length]))
 }
 
 /// Generates a NanoID of `length` (1..256) from a custom ASCII `alphabet` (2..255 bytes)

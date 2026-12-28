@@ -156,3 +156,40 @@ fun TestCsvParseEachStreamingAndAdversarial(t: ^testing.Test) {
 		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
 	}
 }
+
+@Test
+fun TestCsvSimdScanBoundariesAndLimits(t: ^testing.Test) {
+	// Exercise CsvScanUnquotedEnd SIMD boundary lengths (0/1/7/8/15/16/17/31/32/33B).
+	let lens: List[I64] = [0, 1, 7, 8, 15, 16, 17, 31, 32, 33]
+	for n in lens {
+		let sb = StringBuilder.WithCapacity(n * 2 + 8)
+		var i: I64 = 0
+		for i < n {
+			sb.AppendByte((b'a' as I64 + i % 26) as U8)
+			i += 1
+		}
+		sb.Append(",ok\r\n")
+		let input = sb.Build()
+		let rows = match Parse(input) {
+			.Ok(rs) => rs
+			.Err(e) => {
+				t.Fail("Parse failed for len " + n.ToString() + ": " + e.ToString())
+				return
+			}
+		}
+		t.Equal(rows.Len(), 1)
+		t.Equal(rows[0].Len(), 2)
+		t.Equal(rows[0][0].Len(), n)
+		t.Equal(rows[0][1], "ok")
+	}
+	// Quote appearing at index 16 (SIMD chunk boundary) inside unquoted field must fail Parse.
+	match Parse("0123456789abcdef\"tail,x\n") {
+		.Ok(_) => t.Fail("expected Parse error for quote at byte 16")
+		.Err(e) => t.Equal(e.KindName(), "Parse")
+	}
+	// Field exceeding maxFieldBytes across SIMD boundary must fail LimitExceeded.
+	match ParseWith("0123456789abcdefg,ok\n", CsvOptions{ maxFieldBytes: 16 }) {
+		.Ok(_) => t.Fail("expected LimitExceeded at 17B > maxFieldBytes=16")
+		.Err(e) => t.Equal(e.KindName(), "LimitExceeded")
+	}
+}

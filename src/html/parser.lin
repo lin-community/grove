@@ -1,8 +1,52 @@
 //! Tolerant HTML5-style parser producing a `Document` arena tree.
 
+import core.bits
+import core.simd
 import grove.err
 import grove.limits
 import std.strings
+
+/// Finds the next occurrence of `target` in `bs[from..bs.Len()]` using `U8x16` SIMD when >= 16 bytes remain.
+fun HtmlFindByte(bs: Slice[U8], from: I64, target: U8) -> I64 {
+	let n = bs.Len()
+	var i = from
+	if n - i >= 16 {
+		// SAFETY: loop checks overflow-safe `n - i >= 16` before loading 16B via `U8x16.Load`.
+		fixed (bs) {
+			unsafe {
+				let p = bs.AsPtr()
+				let tv = simd.U8x16.Splat(target)
+				for n - i >= 16 {
+					let mask = simd.U8x16.Load(p + i).EqMask(tv)
+					if mask != 0u32 {
+						return i + bits.TrailingZeros32(mask)
+					}
+					i += 16
+				}
+			}
+		}
+	}
+	for i < n {
+		if bs[i] == target {
+			return i
+		}
+		i += 1
+	}
+	-1
+}
+
+/// Returns `html.Slice(start, end)` directly when already lowercase ASCII, avoiding allocation.
+fun SliceAsciiLowerFast(html: String, bs: Slice[U8], start: I64, end: I64) -> String {
+	var i = start
+	for i < end {
+		let b = bs[i]
+		if b >= b'A' && b <= b'Z' {
+			return html.Slice(start, end).ToAsciiLower()
+		}
+		i += 1
+	}
+	html.Slice(start, end)
+}
 
 /// Parses `html` with default Grove safety limits.
 pub fun Parse(html: String) -> Document ! err.GroveError {
@@ -93,17 +137,17 @@ fun CloseTopNodes(nodes: List[NodeData], stack: List[I64], upToLen: I64, boundar
 /// Parses `html` using caller-supplied safety limits.
 pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError {
 	try lim.Validate()
-	let n = html.Len()
+	let bs = html.Bytes()
+	let n = bs.Len()
 	if n > lim.maxBytes {
 		return .Err(err.GroveError.New(.LimitExceeded, "html.parse", "input exceeds maxBytes limit of " + lim.maxBytes.ToString()))
 	}
-	let nodes: List[NodeData] = []
-	let rootChildren = EmptyChildren()
+	let nodes = List[NodeData].WithCapacity(n / 24 + 8)
 	nodes.Push(NodeData{
 		kind: .Element
 		tag: "#document"
-		attrs: EmptyAttrs()
-		children: rootChildren
+		attrs: .None
+		children: .None
 		parent: -1
 		prevElement: -1
 		lastElementChild: -1
@@ -127,8 +171,8 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				nodes.Push(NodeData{
 					kind: .Comment
 					tag: ""
-					attrs: EmptyAttrs()
-					children: EmptyChildren()
+					attrs: .None
+					children: .None
 					parent: parentId
 					prevElement: -1
 					lastElementChild: -1
@@ -143,11 +187,11 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				continue
 			}
 			// Declaration or processing instruction: <!DOCTYPE ...>, <?...>
-			if i + 1 < n && (html.ByteAt(i + 1) == b'!' || html.ByteAt(i + 1) == b'?') {
-				let gtRel = html.Slice(i + 2, n).IndexOf(">") ?? -1
-				let endPos = if gtRel < 0 { n } else { i + 2 + gtRel + 1 }
+			if i + 1 < n && (bs[i + 1] == b'!' || bs[i + 1] == b'?') {
+				let gtPos = HtmlFindByte(bs, i + 2, b'>')
+				let endPos = if gtPos < 0 { n } else { gtPos + 1 }
 				let id = nodes.Len()
-				let kind: NodeKind = if html.ByteAt(i + 1) == b'!' {
+				let kind: NodeKind = if bs[i + 1] == b'!' {
 					.Doctype
 				} else {
 					.Comment
@@ -155,8 +199,8 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				nodes.Push(NodeData{
 					kind: kind
 					tag: ""
-					attrs: EmptyAttrs()
-					children: EmptyChildren()
+					attrs: .None
+					children: .None
 					parent: parentId
 					prevElement: -1
 					lastElementChild: -1
@@ -171,20 +215,20 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				continue
 			}
 			// Closing tag: </name ...>
-			if i + 1 < n && html.ByteAt(i + 1) == b'/' {
+			if i + 1 < n && bs[i + 1] == b'/' {
 				let closeStart = i
 				var p = i + 2
-				for p < n && IsHtmlSpace(html.ByteAt(p)) {
+				for p < n && IsHtmlSpace(bs[p]) {
 					p += 1
 				}
 				let nameStart = p
-				for p < n && IsTagNameByte(html.ByteAt(p)) {
+				for p < n && IsTagNameByte(bs[p]) {
 					p += 1
 				}
 				if p > nameStart {
-					let name = html.Slice(nameStart, p).ToAsciiLower()
-					let gtRel = html.Slice(p, n).IndexOf(">") ?? -1
-					let closeEnd = if gtRel < 0 { n } else { p + gtRel + 1 }
+					let name = SliceAsciiLowerFast(html, bs, nameStart, p)
+					let gtPos = HtmlFindByte(bs, p, b'>')
+					let closeEnd = if gtPos < 0 { n } else { gtPos + 1 }
 					// Find matching open element (never the synthetic root at index 0).
 					var matchIdx: I64 = -1
 					var s = stack.Len() - 1
@@ -210,15 +254,15 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 				}
 			}
 			// Opening tag: <name ...>
-			if i + 1 < n && IsAsciiLetter(html.ByteAt(i + 1)) {
+			if i + 1 < n && IsAsciiLetter(bs[i + 1]) {
 				let tagStart = i
 				var p = i + 1
 				let nameStart = p
-				for p < n && IsTagNameByte(html.ByteAt(p)) {
+				for p < n && IsTagNameByte(bs[p]) {
 					p += 1
 				}
-				let name = html.Slice(nameStart, p).ToAsciiLower()
-				let attrs = EmptyAttrs()
+				let name = SliceAsciiLowerFast(html, bs, nameStart, p)
+				var attrs: ?Map[String, String] = .None
 				var selfClosing = false
 				var openEnd = n
 				for true {
@@ -253,7 +297,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 						p += 1
 						continue
 					}
-					let attrName = html.Slice(anStart, p).ToAsciiLower()
+					let attrName = SliceAsciiLowerFast(html, bs, anStart, p)
 					for p < n && IsHtmlSpace(html.ByteAt(p)) {
 						p += 1
 					}
@@ -289,7 +333,14 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 							attrVal = Unescape(html.Slice(vs, p))
 						}
 					}
-					attrs.Set(attrName, attrVal)
+					match attrs {
+						.Some(m) => m.Set(attrName, attrVal)
+						.None => {
+							let m: Map[String, String] = [:]
+							m.Set(attrName, attrVal)
+							attrs = .Some(m)
+						}
+					}
 				}
 				// Basic HTML optional-end-tag recovery for common same-name siblings.
 				if stack.Len() > 1 {
@@ -335,7 +386,7 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 					kind: .Element
 					tag: name
 					attrs: attrs
-					children: EmptyChildren()
+					children: .None
 					parent: parentId
 					prevElement: prevElem
 					lastElementChild: -1
@@ -371,8 +422,8 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 						nodes.Push(NodeData{
 							kind: .Text
 							tag: ""
-							attrs: EmptyAttrs()
-							children: EmptyChildren()
+							attrs: .None
+							children: .None
 							parent: id
 							prevElement: -1
 							lastElementChild: -1
@@ -397,18 +448,18 @@ pub fun ParseWith(html: String, lim: limits.Limits) -> Document ! err.GroveError
 			}
 			// Bare '<' that does not start recognized markup is text.
 		}
-		// Text run until the next '<'.
+		// Text run until the next '<' (SIMD-accelerated byte scan).
 		let textStart = i
-		let relLt = html.Slice(i + 1, n).IndexOf("<") ?? -1
-		let textEnd = if relLt < 0 { n } else { i + 1 + relLt }
+		let nextLt = HtmlFindByte(bs, i + 1, b'<')
+		let textEnd = if nextLt < 0 { n } else { nextLt }
 		let parentId = stack[stack.Len() - 1]
 		let decoded = Unescape(html.Slice(textStart, textEnd))
 		let id = nodes.Len()
 		nodes.Push(NodeData{
 			kind: .Text
 			tag: ""
-			attrs: EmptyAttrs()
-			children: EmptyChildren()
+			attrs: .None
+			children: .None
 			parent: parentId
 			prevElement: -1
 			lastElementChild: -1

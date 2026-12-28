@@ -365,26 +365,50 @@ fun ValueEqual(a: Value, b: Value) -> Bool {
 	ValueEqualDepth(a, b, 0)
 }
 
-/// HTML-escapes `& < > " '` into entities.
+/// HTML-escapes `& < > " '` into entities (zero-allocation fast path when no special byte is present).
 fun HtmlEscape(s: String) -> String {
-	let sb = StringBuilder.New()
-	var i: I64 = 0
-	for i < s.Len() {
-		let b = s.ByteAt(i)
-		if b == b'&' {
-			sb.Append("&amp;")
-		} else if b == b'<' {
-			sb.Append("&lt;")
-		} else if b == b'>' {
-			sb.Append("&gt;")
-		} else if b == b'"' {
-			sb.Append("&quot;")
-		} else if b == b'\'' {
-			sb.Append("&#39;")
-		} else {
-			sb.AppendByte(b)
+	let bs = s.Bytes()
+	let n = bs.Len()
+	var first: I64 = 0
+	for first < n {
+		let b = bs[first]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			break
+		}
+		first += 1
+	}
+	if first == n {
+		return s
+	}
+	let sb = StringBuilder.WithCapacity(n + 16)
+	if first > 0 {
+		sb.Append(s.Slice(0, first))
+	}
+	var segStart = first
+	var i = first
+	for i < n {
+		let b = bs[i]
+		if b == b'&' || b == b'<' || b == b'>' || b == b'"' || b == b'\'' {
+			if i > segStart {
+				sb.Append(s.Slice(segStart, i))
+			}
+			if b == b'&' {
+				sb.Append("&amp;")
+			} else if b == b'<' {
+				sb.Append("&lt;")
+			} else if b == b'>' {
+				sb.Append("&gt;")
+			} else if b == b'"' {
+				sb.Append("&quot;")
+			} else {
+				sb.Append("&#39;")
+			}
+			segStart = i + 1
 		}
 		i += 1
+	}
+	if segStart < n {
+		sb.Append(s.Slice(segStart, n))
 	}
 	sb.Build()
 }
