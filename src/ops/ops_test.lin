@@ -46,6 +46,17 @@ fun TestOpsResilienceAndCache(t: ^testing.Test) {
 	let tlfu = t.AssertOk(NewTinyLfuCache[I64](4))
 	t.AssertOk(tlfu.Set("n", 99, 60_000))
 	t.Assert(tlfu.Get("n") == .Some(99))
+
+	// Lock-striped ShardedCache (LRU & W-TinyLFU)
+	let sharded = t.AssertOk(NewShardedLruCache[String](64, 8))
+	t.Equal(sharded.ShardCount(), 8)
+	t.AssertOk(sharded.Set("s1", "alpha", 60_000))
+	t.AssertOk(sharded.Set("s2", "beta", 60_000))
+	t.Assert(sharded.Get("s1") == .Some("alpha"))
+	t.Assert(sharded.Get("s2") == .Some("beta"))
+	let shardedTlfu = t.AssertOk(NewShardedTinyLfuCache[I64](32, 4))
+	t.AssertOk(shardedTlfu.Set("hits", 42, 60_000))
+	t.Assert(shardedTlfu.Get("hits") == .Some(42))
 }
 
 @Test

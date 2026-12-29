@@ -6,15 +6,15 @@
 
   const I18N = {
     en: {
-      "meta.title": "Grove 0.8.0 · Pure-Lin Batteries-Included Standard Extension Kit",
-      "meta.desc": "Pure-Lin ([pure], 0 FFI) batteries-included standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), smart-socket 2.78M RPS, smart-http 276k RPS, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3, and native SIGINT/SIGTERM graceful shutdown.",
+      "meta.title": "Grove 0.8.1 · Pure-Lin Batteries-Included Standard Extension Kit",
+      "meta.desc": "Pure-Lin ([pure], 0 FFI) batteries-included standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), smart-http 1.255M RPS (3.11× Go), smart-socket 2.14M RPS, TLS 1.3 4.0 GiB/s AES-GCM + PQC, BLAKE3 1,655 MiB/s NEON, regex 7,970 MiB/s, zstd 9.38% ratio, GM TLCP, and QUIC/HTTP/3.",
       "nav.skip": "Skip to content",
       "nav.builder": "Features",
       "nav.showcase": "Crown Jewels",
       "nav.modules": "Modules",
       "nav.benchmarks": "Benchmarks",
       "nav.api": "API Docs",
-      "hero.release": "v0.8.0 · 100% [pure] · 0 FFI",
+      "hero.release": "v0.8.1 · 100% [pure] · 0 FFI",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "Pure-Lin batteries-included standard extension kit.",
       "hero.lead": "32 modular packages with zero-dependency core builds (--features \"\"), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
@@ -22,7 +22,7 @@
       "hero.ctaApi": "API Docs",
       "kpi.modules": "Pure-Lin Modules",
       "kpi.pure": "100% [pure] Verified",
-      "kpi.rps": "smart-socket RPS",
+      "kpi.rps": "smart-http RPS (3.11× Go)",
       "kpi.core": "--features \"\" Core",
       "hero.tab.quickstart": "Quickstart",
       "hero.tab.smartTls": "Smart HTTP + TLS",
@@ -56,14 +56,14 @@
       "showcase.title": "Pure-Lin Crown Jewels & Clean Boundaries",
       "showcase.sub": "Zero C toolchains, zero unsafe FFI glue, and zero hidden transitive bloat. Every high-throughput transport, cryptographic standard, and observability engine ships in pure Lin.",
       "showcase.badge": "100% [pure] · --bare clean",
-      "jewel.1.desc": "High-throughput pure-Lin TCP/TLS event reactor featuring zero-copy WriteVectored, SendFile, and kernel SpliceTcp helpers under opt-in feature \"net\".",
-      "jewel.2.desc": "RFC 9112 hardened HTTP/1.1 keep-alive & pipelined server engine with router, middleware, SSE, static hosting, and native SIGINT/SIGTERM graceful shutdown.",
-      "jewel.3.desc": "Pure-Lin RFC 8448 / OpenSSL 3.5 verified TLS 1.3 with mTLS, ECDSA P-256, hybrid post-quantum X25519MLKEM768, SPKI pinning, and hot-reload cert stores.",
-      "jewel.4.desc": "Full Chinese commercial cryptography suite (SM2, SM3, SM4) and dual-certificate TLCP 1.1 transport handshake implemented in 100% pure Lin.",
-      "jewel.5.desc": "Pure-Lin RFC 9001 QUIC v1 transport, multiplexed streams, 0-RTT readiness, RFC 9114 HTTP/3 framing, and batch UDP packet I/O with zero native C dependencies.",
-      "jewel.6.desc": "Google libbrotli & libzstd interop with DecompressBounded bomb defense (zstd 0.2.5, brotli 0.1.4, lz4 0.1.4, gzip 0.3.2), plus RFC 9106 Argon2id & ES256/EdDSA JWT.",
+      "jewel.1.desc": "High-throughput pure-Lin TCP/TLS event reactor (2.14M RPS binary echo) featuring zero-alloc ByteTree (5.52×), WriteVectored, SendFile, and kernel SpliceTcp.",
+      "jewel.2.desc": "RFC 9112 hardened HTTP/1.1 keep-alive & pipelined server (1.255M RPS, 5.67 MiB binary) with router 0.1.13, middleware, SSE, static hosting, and graceful shutdown.",
+      "jewel.3.desc": "Pure-Lin RFC 8448 / OpenSSL 3.5 verified TLS 1.3 (4.0 GiB/s enc, 3.39 GiB/s dec 8.6×) with mTLS, ECDSA P-256, hybrid PQC X25519MLKEM768, and SPKI pinning.",
+      "jewel.4.desc": "Full Chinese commercial cryptography suite (SM2, SM3, 9.06× faster SM4-CBC/GCM) and GM/T 0024 dual-certificate TLCP 1.1 implemented in 100% pure Lin.",
+      "jewel.5.desc": "SIMD-accelerated linear-time regex 0.1.5 (7,970 MiB/s, 68× faster than Go regexp) and lock-striped ShardedCache (6.67M ops/s, 6.81×) with Prometheus & OTel.",
+      "jewel.6.desc": "Zstd 0.2.6 (9.38% beating C libzstd, 444 MiB/s dec 10.17×), LZ4 1,031 MiB/s, Brotli 252 MiB/s, zero-copy *Slice, plus 1,655 MiB/s NEON BLAKE3 & Ed25519Signer.",
       "interop.title": "RFC & Reference-Implementation Interop Verified",
-      "interop.pill": "30/30 Upgraded Deps · 0 FFI",
+      "interop.pill": "v0.8.1 Supercharged · 0 FFI",
       "arch.title": "Layered Acyclic Architecture",
       "arch.sub": "Import from the exact layer your project needs — inactive features compile to 0 bytes.",
       "arch.pill": "0 circular imports",
@@ -97,15 +97,19 @@
       "cat.core": "Core & Testing",
       "bench.eyebrow": "Verified Performance",
       "bench.title": "Native Throughput & Zero-Alloc Hot Paths",
-      "bench.sub": "Measured in pure Lin on Apple Silicon (macOS ARM64) with zero C FFI overhead. Run lin bench locally on any module.",
-      "bench.kpi.net": "Zero-copy TCP reactor throughput (WriteVectored / SendFile)",
-      "bench.kpi.http": "Pipelined HTTP/1.1 keep-alive throughput with pooled contexts",
-      "bench.kpi.crypto": "1 MB streaming SHA-256 hashing (3.0 ms, 3 allocs/op)",
-      "bench.kpi.log": "Disabled log level short-circuit with 0 B / 0 allocs",
-      "bench.details": "Expand 20 core micro-benchmark results (lin bench)",
+      "bench.sub": "Measured in pure Lin 0.22.0-rc.1 (--opt speed) on Apple M6 (macOS ARM64) with zero C FFI overhead. Run lin bench locally on any module.",
+      "bench.kpi.http": "c=64 p=16 HTTP/1.1 — 3.11× Go net/http (404k), 5.67 MiB binary",
+      "bench.kpi.net": "c=64 p=16 4B binary echo (3.11×) · ByteTree 0 B alloc (5.52×)",
+      "bench.kpi.tls": "32 Gbps AES-GCM EncryptRecordInto · 3.39 GiB/s decrypt (8.6×)",
+      "bench.kpi.regex": "1,853× speedup on [0-9]+\\.[0-9]+\\.[0-9]+ — 68× faster than Go regexp",
+      "bench.kpi.blake3": "4-way ARM64 NEON U32x4 SIMD (8.90×) + cached Ed25519Signer",
+      "bench.kpi.zstd": "Beats C libzstd lvl=3 (9.69%) · 444 MiB/s decode (10.17×)",
+      "bench.kpi.lz4": "LZ4 0.1.5 decode · Brotli 0.1.5 252 MiB/s (5.35×) · zero-copy *Slice",
+      "bench.kpi.cache": "ShardedCache 0.2.3 (6.81×) · gm 0.3.3 SM4-CBC (9.06×)",
+      "bench.details": "Expand 26 verified Lin 0.22.0-rc.1 benchmark results",
       "bench.colName": "Benchmark",
       "bench.colMod": "Module",
-      "bench.colMedian": "Median",
+      "bench.colMedian": "Median / Speed",
       "bench.colNotes": "Notes",
       "bench.footnote": "Run on any module with src/<mod>. Compare allocations first, as timings vary with system load.",
       "resources.eyebrow": "Docs & Ecosystem",
@@ -113,7 +117,7 @@
       "res.api.title": "Offline API Reference",
       "res.api.desc": "Source-generated HTML documentation covering every public type, trait, and function across all 32 modules.",
       "res.api.open": "Browse API Docs",
-      "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v0.8.0 feature flags, module signatures, and idioms.",
+      "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v0.8.1 feature flags, module signatures, and idioms.",
       "res.ai.open": "Open file",
       "res.ai.copy": "Copy URL",
       "res.eco.title": "Lin Ecosystem & Showcases",
@@ -128,15 +132,15 @@
       "toast.copyFail": "Select and copy manually"
     },
     zh: {
-      "meta.title": "Grove 0.8.0 · 面向 Lin 的纯 Lin 全能标准扩展套件",
-      "meta.desc": "100% 纯 Lin（[pure]，零 FFI）电池全含标准扩展套件：32 个模块化子包、零外部依赖核心（--features \"\"）、smart-socket 2.78M RPS、smart-http 276k RPS、TLS 1.3 + 抗量子 PQC、国密 TLCP、QUIC/HTTP/3 与原生 SIGINT/SIGTERM 优雅关机。",
+      "meta.title": "Grove 0.8.1 · 面向 Lin 的纯 Lin 全能标准扩展套件",
+      "meta.desc": "100% 纯 Lin（[pure]，零 FFI）电池全含标准扩展套件：32 个模块化子包、零外部依赖核心（--features \"\"）、smart-http 1.255M RPS（超越 Go 3.11×）、smart-socket 2.14M RPS、TLS 1.3 4.0 GiB/s AES-GCM + PQC、BLAKE3 1,655 MiB/s NEON、regex 7,970 MiB/s、zstd 9.38% 压缩率、国密 TLCP 与 QUIC/HTTP/3。",
       "nav.skip": "跳转到正文",
       "nav.builder": "特性配置器",
       "nav.showcase": "核心竞争力",
       "nav.modules": "全部模块",
       "nav.benchmarks": "性能基准",
       "nav.api": "API 文档",
-      "hero.release": "v0.8.0 · 100% [pure] · 零 FFI",
+      "hero.release": "v0.8.1 · 100% [pure] · 零 FFI",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "纯 Lin 打造的全能标准扩展套件。",
       "hero.lead": "32 个纯 Lin 模块开箱即用：支持 --features \"\" 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及纯 Lin 高性能网络、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
@@ -144,7 +148,7 @@
       "hero.ctaApi": "API 文档",
       "kpi.modules": "纯 Lin 模块",
       "kpi.pure": "100% [pure] 零 FFI",
-      "kpi.rps": "smart-socket 吞吐",
+      "kpi.rps": "smart-http 吞吐 (3.11× Go)",
       "kpi.core": "--features \"\" 核心",
       "hero.tab.quickstart": "快速上手",
       "hero.tab.smartTls": "Smart HTTP + TLS",
@@ -178,14 +182,14 @@
       "showcase.title": "纯 Lin 皇冠明珠与清晰生态边界",
       "showcase.sub": "无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。",
       "showcase.badge": "100% [pure] · --bare 零警告",
-      "jewel.1.desc": "高吞吐纯 Lin TCP/TLS 事件反应堆，内置零拷贝 WriteVectored、SendFile 与内核 SpliceTcp 辅助能力（按需开启 net 特性）。",
-      "jewel.2.desc": "经 RFC 9112 加固的 HTTP/1.1 长连接与管线化服务引擎，内置路由、中间件、SSE、静态资源与原生 SIGINT/SIGTERM 优雅停机。",
-      "jewel.3.desc": "经 RFC 8448 与 OpenSSL 3.5 互操作验证的纯 Lin TLS 1.3，支持双向 mTLS、ECDSA P-256、抗量子 X25519MLKEM768、SPKI 固定与证书热重载。",
-      "jewel.4.desc": "100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 1.1 传输握手能力。",
-      "jewel.5.desc": "纯 Lin RFC 9001 QUIC v1 传输层、多路复用流、0-RTT 就绪、RFC 9114 HTTP/3 帧编码与批量 UDP 收发，彻底告别原生 C 依赖。",
-      "jewel.6.desc": "通过 Google libbrotli 与 libzstd 互操作验证，全系编解码统一 DecompressBounded 炸弹防护，叠加 RFC 9106 Argon2id 与 ES256/EdDSA JWT。",
+      "jewel.1.desc": "高吞吐纯 Lin TCP/TLS 事件反应堆（2.14M RPS 二进制回显），内置零分配 ByteTree（5.52×）、WriteVectored、SendFile 与内核 SpliceTcp。",
+      "jewel.2.desc": "经 RFC 9112 加固的 HTTP/1.1 长连接与管线化引擎（1.255M RPS，超越 Go 3.11×，5.67 MiB 单文件），集成 router 0.1.13 与优雅停机。",
+      "jewel.3.desc": "经 RFC 8448 与 OpenSSL 3.5 验证的纯 Lin TLS 1.3（AES-GCM 加密 4.0 GiB/s、解密 3.39 GiB/s 提速 8.6×），支持 mTLS 与抗量子 X25519MLKEM768。",
+      "jewel.4.desc": "100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4-CBC 提速 9.06×）与 GM/T 0024 双证书 TLCP 1.1 传输握手能力。",
+      "jewel.5.desc": "SIMD 加速线性正则 regex 0.1.5（7,970 MiB/s，超越 Go regexp 68×）与分片并发缓存 ShardedCache（6.67M ops/s，6.81×），集成 Prometheus 与 OTel。",
+      "jewel.6.desc": "Zstd 0.2.6（9.38% 压缩率超越 C libzstd，444 MiB/s 解压 10.17×）、LZ4 1,031 MiB/s、Brotli 252 MiB/s 与零拷贝 *Slice，叠加 1,655 MiB/s NEON BLAKE3 与 Ed25519Signer。",
       "interop.title": "RFC 协议向量与官方参考实现互操作验证",
-      "interop.pill": "30/30 依赖全量焕新 · 零 FFI",
+      "interop.pill": "v0.8.1 全线性能跃升 · 零 FFI",
       "arch.title": "清晰无环的分层架构",
       "arch.sub": "按项目需求精准引入对应层级——未勾选特性零字节编译。",
       "arch.pill": "0 循环依赖",
@@ -219,15 +223,19 @@
       "cat.core": "核心与测试",
       "bench.eyebrow": "实测性能基准",
       "bench.title": "原生高吞吐与零分配热路径",
-      "bench.sub": "在 Apple Silicon（macOS ARM64）上以纯 Lin 零 FFI 实测；可使用 lin bench 在任意模块本地复现。",
-      "bench.kpi.net": "零拷贝 TCP 事件反应堆峰值吞吐（WriteVectored / SendFile）",
-      "bench.kpi.http": "HTTP/1.1 管线化长连接服务吞吐（上下文对象池复用）",
-      "bench.kpi.crypto": "1 MB 流式 SHA-256 哈希吞吐（3.0 ms，仅 3 次分配）",
-      "bench.kpi.log": "跳过未启用日志级别的快路径耗时，0 B / 0 分配",
-      "bench.details": "展开 20 项核心微基准测试结果（lin bench）",
+      "bench.sub": "在 Apple M6（macOS ARM64）上基于官方 Lin 0.22.0-rc.1（--opt speed）纯 Lin 零 FFI 实测；可在任意模块本地运行 lin bench 复现。",
+      "bench.kpi.http": "c=64 p=16 HTTP/1.1 —— 超越 Go net/http (404k) 3.11×，仅 5.67 MiB 单文件",
+      "bench.kpi.net": "c=64 p=16 4B 二进制回显 (3.11×) · ByteTree 0 B 分配 (5.52×)",
+      "bench.kpi.tls": "32 Gbps AES-GCM EncryptRecordInto · 解密 3.39 GiB/s (8.6×)",
+      "bench.kpi.regex": "[0-9]+\\.[0-9]+\\.[0-9]+ 提速 1,853× —— 超越 Go regexp 68×",
+      "bench.kpi.blake3": "ARM64 4 路 NEON U32x4 向量化 (8.90×) + 缓存 Ed25519Signer",
+      "bench.kpi.zstd": "压缩率超越 C libzstd lvl=3 (9.69%) · 解压 444 MiB/s (10.17×)",
+      "bench.kpi.lz4": "LZ4 0.1.5 解压 · Brotli 0.1.5 252 MiB/s (5.35×) · 零拷贝 *Slice",
+      "bench.kpi.cache": "ShardedCache 0.2.3 (6.81×) · gm 0.3.3 SM4-CBC (9.06×)",
+      "bench.details": "展开 26 项 Lin 0.22.0-rc.1 实测基准结果",
       "bench.colName": "基准项",
       "bench.colMod": "模块",
-      "bench.colMedian": "中位耗时",
+      "bench.colMedian": "耗时 / 吞吐",
       "bench.colNotes": "说明",
       "bench.footnote": "可通过 src/<mod> 单独运行任意模块基准。耗时会随系统负载变化，对比版本时可优先关注内存分配次数。",
       "resources.eyebrow": "文档与生态",
@@ -235,7 +243,7 @@
       "res.api.title": "离线 API 参考手册",
       "res.api.desc": "由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 32 个模块的公开类型、Trait 与函数签名。",
       "res.api.open": "浏览 API 文档",
-      "res.ai.desc": "将 Grove v0.8.0 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
+      "res.ai.desc": "将 Grove v0.8.1 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
       "res.ai.open": "打开文件",
       "res.ai.copy": "复制链接",
       "res.eco.title": "Lin 生态实战项目",
@@ -299,7 +307,7 @@ fun ServeSecure() -> Unit ! grove.GroveError {
 \t\tctx.Text(200, "pong")
 \t\t.Ok(.())
 \t})
-\t// High-throughput smart-http engine (276k RPS pipelined)
+\t// High-throughput smart-http engine (1.255M RPS pipelined, 3.11x Go)
 \tvar srv = try app.SmartHttpAdapter().ListenAndStart("0.0.0.0", 8080u16)
 \tdefer srv.Shutdown()
 \t.Ok(.())
@@ -353,17 +361,17 @@ fun RunCore() -> Unit ! grove.GroveError {
     }
   };
 
-  // Feature model aligned 1:1 with grove v0.8.0 [features]
+  // Feature model aligned 1:1 with grove v0.8.1 [features]
   const FEATURE_GROUPS = [
     {
       id: "grp.web",
       items: [
         { id: "http", subEn: "HTTP/1.1 client", subZh: "HTTP 客户端", implies: [] },
         { id: "web", subEn: "Router & SSE", subZh: "路由与 SSE", implies: ["ws", "datetime"] },
-        { id: "smart_http", subEn: "276k RPS engine", subZh: "276k RPS 引擎", implies: ["web"] },
+        { id: "smart_http", subEn: "1.255M RPS engine", subZh: "1.255M RPS 引擎", implies: ["web"] },
         { id: "ws", subEn: "RFC 6455 WS", subZh: "WebSocket", implies: [] },
         { id: "webview", subEn: "Desktop shell", subZh: "桌面 WebView", implies: ["web", "crypto"] },
-        { id: "net", subEn: "smart-socket 2.78M", subZh: "smart-socket 2.78M", implies: [], isNew: true },
+        { id: "net", subEn: "smart-socket 2.14M", subZh: "smart-socket 2.14M", implies: [], isNew: true },
         { id: "quic", subEn: "QUIC / HTTP/3", subZh: "QUIC / HTTP/3", implies: [], isNew: true }
       ]
     },
@@ -418,27 +426,27 @@ fun RunCore() -> Unit ! grove.GroveError {
   // Complete 32 pure-Lin modules (26 existing + 6 new v0.8 modules)
   const MODULES = [
     { id: "web", cat: "cat.web", gate: "web", en: "HTTP router, middleware, SSE, static hosting, smart-http engine, and native SIGINT/SIGTERM graceful shutdown.", zh: "HTTP 路由、中间件、SSE、静态资源托管、smart-http 引擎与原生 SIGINT/SIGTERM 优雅停机。", kw: "server router middleware cors sse smart_http shutdown graceful web 路由 中间件" },
-    { id: "net", cat: "cat.web", gate: "net", isNew: true, en: "High-throughput TCP/TLS reactor backed by smart-socket 0.2.4 (2.78M RPS) with zero-copy WriteVectored, SendFile, and SpliceTcp.", zh: "基于 smart-socket 0.2.4（2.78M RPS）的高性能 TCP/TLS 反应堆与零拷贝 WriteVectored/SendFile/SpliceTcp。", kw: "net smart-socket tcp reactor zero-copy sendfile splicetcp writevectored 网络 反应堆" },
+    { id: "net", cat: "cat.web", gate: "net", isNew: true, en: "High-throughput TCP/TLS reactor backed by smart-socket 0.2.5 (2.14M RPS) with zero-alloc ByteTree (5.52×), WriteVectored, SendFile, and SpliceTcp.", zh: "基于 smart-socket 0.2.5（2.14M RPS）的高性能 TCP/TLS 反应堆，内置零分配 ByteTree（5.52×）与零拷贝 WriteVectored/SendFile/SpliceTcp。", kw: "net smart-socket tcp reactor bytetree zero-copy sendfile splicetcp writevectored 网络 反应堆" },
     { id: "quic", cat: "cat.web", gate: "quic", isNew: true, en: "Pure-Lin RFC 9001 QUIC v1 transport (quic 0.1.1), HTTP/3 framing, multiplexed streams, and batch UDP packet I/O.", zh: "纯 Lin RFC 9001 QUIC v1 传输（quic 0.1.1）、HTTP/3 帧编码、多路复用流与批量 UDP 收发。", kw: "quic http3 h3 udp stream 0-rtt transport rfc9001 传输" },
     { id: "http", cat: "cat.web", gate: "http", en: "HTTP/1.1 & HTTPS client with pooled keep-alive reuse, streaming bodies, and typed JSON decoding.", zh: "HTTP/1.1 与 HTTPS 客户端，支持长连接池复用、流式请求体与 JSON 解析。", kw: "http https client keep-alive pool json request response 客户端" },
     { id: "ws", cat: "cat.web", gate: "ws", en: "Fail-closed RFC 6455 WebSocket client and Hijack server upgrade with broadcast pre-encoding.", zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端、服务端升级与广播帧预编码。", kw: "ws wss websocket frame broadcast hijack 长连接" },
     { id: "webview", cat: "cat.web", gate: "webview", en: "Pure-Lin desktop WebView shell core: fail-closed capabilities, launch token, guarded SSE, and binary IPC.", zh: "纯 Lin 桌面 WebView 宿主核心：零信任能力授权、启动令牌、鉴权 SSE 与二进制 IPC。", kw: "webview desktop tauri ipc bridge capability token 桌面 桥接" },
 
-    { id: "tls", cat: "cat.sec", gate: "core / tls-native", en: "TLS policy, SPKI pinning, cert hot-reload, plus opt-in pure-Lin TLS 1.3, mTLS, ECDSA P-256 & PQC X25519MLKEM768.", zh: "TLS 策略、SPKI 固定与证书热重载；开启 tls-native 可获纯 Lin TLS 1.3、mTLS 与抗量子 X25519MLKEM768。", kw: "tls mtls pqc mlkem768 x25519 ecdsa pinning spki x509 证书 抗量子" },
-    { id: "gm", cat: "cat.sec", gate: "gm", isNew: true, en: "Pure-Lin Chinese commercial cryptography (SM2/SM3/SM4) and GM/T 0024 dual-certificate TLCP transport.", zh: "100% 纯 Lin 国密套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 传输握手。", kw: "gm sm2 sm3 sm4 tlcp compliance 国密 合规 双证书" },
-    { id: "auth", cat: "cat.sec", gate: "auth", isNew: true, en: "RFC 9106 Argon2id password hashing (argon2 0.1.4), HS256/EdDSA/ES256 JWT & JWKS (jwt 0.4.2), and BLAKE3 audit digests.", zh: "RFC 9106 Argon2id 密码哈希（argon2 0.1.4）、HS256/EdDSA/ES256 JWT 与 JWKS 验签（jwt 0.4.2）及 BLAKE3 审计摘要。", kw: "auth jwt es256 eddsa jwks argon2 argon2id blake3 password token digest 鉴权 密码" },
+    { id: "tls", cat: "cat.sec", gate: "core / tls-native", en: "TLS policy, SPKI pinning, cert hot-reload, plus pure-Lin TLS 1.3 (tls 0.5.2, 4.0 GiB/s AES-GCM), mTLS, ECDSA P-256 & PQC X25519MLKEM768.", zh: "TLS 策略、SPKI 固定与证书热重载；开启 tls-native 可获纯 Lin TLS 1.3（tls 0.5.2，4.0 GiB/s AES-GCM）、mTLS 与抗量子 X25519MLKEM768。", kw: "tls mtls pqc mlkem768 x25519 ecdsa aes-gcm pinning spki x509 证书 抗量子" },
+    { id: "gm", cat: "cat.sec", gate: "gm", isNew: true, en: "Pure-Lin Chinese commercial cryptography (gm 0.3.3: SM2/SM3, 9.06× SM4-CBC/GCM) and GM/T 0024 dual-certificate TLCP 1.1 transport.", zh: "100% 纯 Lin 国密套件（gm 0.3.3：SM2 / SM3 / SM4-CBC 提速 9.06×）与 GM/T 0024 双证书 TLCP 1.1 传输握手。", kw: "gm sm2 sm3 sm4 tlcp compliance 国密 合规 双证书" },
+    { id: "auth", cat: "cat.sec", gate: "auth", isNew: true, en: "RFC 9106 Argon2id (argon2 0.1.4), HS256/EdDSA/ES256 JWT + cached Ed25519Signer (jwt 0.4.3), and 1,655 MiB/s NEON BLAKE3 (blake3 0.1.3).", zh: "RFC 9106 Argon2id（argon2 0.1.4）、HS256/EdDSA/ES256 JWT 与缓存 Ed25519Signer（jwt 0.4.3）及 1,655 MiB/s NEON BLAKE3（blake3 0.1.3）。", kw: "auth jwt es256 eddsa ed25519signer jwks argon2 argon2id blake3 neon password token digest 鉴权 密码" },
     { id: "crypto", cat: "cat.sec", gate: "crypto", en: "Streaming SHA-256/512, HMAC, AES-256-GCM, XChaCha20-Poly1305 AEAD, Ed25519, HKDF, and PBKDF2.", zh: "流式 SHA-256/512、HMAC、AES-256-GCM、XChaCha20-Poly1305、Ed25519 签名与密钥派生。", kw: "crypto sha256 hmac aead aes xchacha20 ed25519 hkdf 加密 签名" },
     { id: "id", cat: "cat.sec", gate: "core (0 deps)", en: "Monotonic OS-CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and cryptographically secure tokens.", zh: "基于系统 CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。", kw: "id uuid uuidv7 ulid nanoid token csprng 唯一标识" },
 
     { id: "kv", cat: "cat.data", gate: "kv", en: "Embedded CRC32C-verified append-only key/value storage engine with compaction and crash recovery.", zh: "嵌入式 CRC32C 校验追加写键值存储引擎，支持压缩整理与崩溃恢复。", kw: "kv database storage embedded crc32c persist 键值 存储" },
-    { id: "archive", cat: "cat.data", gate: "archive / compress-extra", en: "Path-safe ZIP/TAR/GZIP + opt-in Zstd 0.2.5, Brotli 0.1.4, LZ4 0.1.4, ZIP64 with unified DecompressBounded bomb defense.", zh: "路径安全 ZIP/TAR/GZIP 与按需 Zstd 0.2.5、Brotli 0.1.4、LZ4 0.1.4、ZIP64，全系内置 DecompressBounded 炸弹防护。", kw: "archive zip tar gzip zstd brotli lz4 decompressbounded bomb compress extract 压缩 解压 归档" },
+    { id: "archive", cat: "cat.data", gate: "archive / compress-extra", en: "Path-safe ZIP/TAR/GZIP + zero-copy *Slice + Zstd 0.2.6 (9.38% ratio, 444 MiB/s dec), LZ4 0.1.5 (1,031 MiB/s), Brotli 0.1.5 (252 MiB/s), DecompressBounded.", zh: "路径安全 ZIP/TAR/GZIP 与零拷贝 *Slice + Zstd 0.2.6（9.38% 压缩率，444 MiB/s 解压）、LZ4 0.1.5（1,031 MiB/s）、Brotli 0.1.5（252 MiB/s）与 DecompressBounded。", kw: "archive zip tar gzip zstd brotli lz4 slice decompressbounded bomb compress extract 压缩 解压 归档" },
     { id: "config", cat: "cat.data", gate: "config", en: "Layered TOML, YAML, JSON, and .env configuration loader with dotted-path queries and env overrides.", zh: "TOML、YAML、JSON 与 .env 分层配置解析，支持点分路径强类型查询与环境变量覆盖。", kw: "config toml yaml json dotenv env 配置 环境变量" },
     { id: "schema", cat: "cat.data", gate: "schema", en: "Compiled JSON Schema Draft 2020-12 strict validator and RFC 6901 JSON Pointer resolver.", zh: "预编译 JSON Schema Draft 2020-12 严格校验器与 RFC 6901 JSON Pointer 解析。", kw: "schema json draft 2020-12 pointer validate 校验" },
     { id: "decimal", cat: "cat.data", gate: "decimal", en: "Financial arbitrary-precision Decimal/BigInt arithmetic, banker's rounding, and currency formatting.", zh: "金融级任意精度 Decimal/BigInt 运算、银行家舍入与货币格式化。", kw: "decimal bigint finance money rounding 金融 高精度" },
     { id: "datetime", cat: "cat.data", gate: "datetime", en: "RFC 3339 dates, durations, UTC offsets, and embedded IANA tzdb timezone & DST overlap resolution.", zh: "RFC 3339 日期解析、时差计算与内嵌 IANA tzdb 时区及夏令时重叠解析。", kw: "datetime date time tzdb iana timezone dst rfc3339 日期 时区" },
     { id: "csv", cat: "cat.data", gate: "core (0 deps)", en: "Strict RFC 4180 CSV/TSV streaming parser, header record mapping, and injection-safe encoder.", zh: "严格 RFC 4180 CSV/TSV 流式解析、表头映射与安全编码。", kw: "csv tsv rfc4180 parse encode 表格" },
 
-    { id: "ops", cat: "cat.ops", gate: "ops", isNew: true, en: "Circuit breaker/retry, LRU cache, Prometheus metrics, OpenTelemetry tracing, and LIN_MEMLIMIT GC soft memory limit governance.", zh: "生产级熔断与退避重试、LRU 缓存、Prometheus 指标、OpenTelemetry 链路追踪与 LIN_MEMLIMIT 内存软上限治理。", kw: "ops resilience circuitbreaker retry cache prometheus otel tracing observability memlimit memorylimit 可观测 监控 熔断 内存上限" },
+    { id: "ops", cat: "cat.ops", gate: "ops", isNew: true, en: "Circuit breaker/retry, LRU/TinyLFU Cache & ShardedCache (6.67M ops/s, 6.81×), Prometheus metrics, OpenTelemetry tracing, and LIN_MEMLIMIT governance.", zh: "生产级熔断与重试、LRU/TinyLFU 与分片并发 ShardedCache（6.67M ops/s，6.81×）、Prometheus 指标、OpenTelemetry 追踪与 LIN_MEMLIMIT 治理。", kw: "ops resilience circuitbreaker retry cache shardedcache prometheus otel tracing observability memlimit memorylimit 可观测 监控 熔断 内存上限" },
     { id: "log", cat: "cat.ops", gate: "core (0 deps)", en: "Zero-alloc disabled-level fast path structured logger for pretty terminal, strict NDJSON, and rotating files.", zh: "未启用级别零分配快路径的结构化日志，支持终端 Pretty、严格 NDJSON 与文件轮转。", kw: "log logger ndjson pretty rotate structured 日志" },
     { id: "cli", cat: "cat.ops", gate: "cli", en: "Flags, subcommands, interactive prompts, bordered panels, tables, and progress bars with NO_COLOR support.", zh: "命令行参数与子命令解析，支持边框面板、表格、进度条与 NO_COLOR 规范。", kw: "cli terminal args flags table progress prompt 命令行" },
     { id: "fs", cat: "cat.ops", gate: "core (0 deps)", en: "Atomic rename writes, symlink-loop-safe WalkDir/CopyDir, linear DP GlobMatch, and scoped temp dirs.", zh: "原子重命名写入、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。", kw: "fs file atomic walkdir copydir glob tempdir 文件" },
@@ -448,7 +456,7 @@ fun RunCore() -> Unit ! grove.GroveError {
     { id: "render", cat: "cat.render", gate: "render", isNew: true, en: "Zero-CDN pure-Lin rendering suite: Markdown, syntax highlighting, SVG primitives, charts, and Loom UI components.", zh: "零 CDN 纯 Lin 渲染套件：Markdown、代码语法高亮、SVG 图形、数据图表与 Loom UI 组件。", kw: "render markdown highlight svg chart loom ui zero-cdn 渲染 图表" },
     { id: "html", cat: "cat.render", gate: "core (0 deps)", en: "Fault-tolerant HTML5 tokenizer, arena DOM tree, CSS selector querying, and entity escaping.", zh: "容错 HTML5 词法与 Arena DOM 解析，支持 CSS 选择器查询与实体转义。", kw: "html dom css selector parse escape 网页 解析" },
     { id: "tmpl", cat: "cat.render", gate: "core (0 deps)", en: "Compiled HTML templates with loops, conditionals, filters, and context-aware auto-escaping.", zh: "预编译 HTML 模板引擎，支持循环、条件、过滤器与自动转义。", kw: "tmpl template render escape filter 模板" },
-    { id: "regex", cat: "cat.render", gate: "regex", en: "Linear-time Thompson NFA regular expressions with safety budgets and common validation presets.", zh: "基于 Thompson NFA 的线性时间正则表达式，内置安全预算与常用校验预设。", kw: "regex regexp nfa pattern email url uuid 正则" },
+    { id: "regex", cat: "cat.render", gate: "regex", en: "SIMD-accelerated linear-time Thompson NFA regex 0.1.5 (7,970 MiB/s, 1,853× speedup, 68× faster than Go regexp) with safety budgets.", zh: "SIMD 加速线性时间 Thompson NFA 正则 regex 0.1.5（7,970 MiB/s，提速 1,853×，超越 Go regexp 68×），内置安全预算。", kw: "regex regexp nfa simd pattern email url uuid 正则" },
     { id: "validate", cat: "cat.render", gate: "core (0 deps)", en: "Email/URL/IP validation, safe filename sanitization, naming-case conversion, and secret masking.", zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感字段脱敏。", kw: "validate email url ip sanitize slug mask 校验 脱敏" },
 
     { id: "err", cat: "cat.core", gate: "core (0 deps)", en: "Unified GroveError type with structured error kinds, operation context, and diagnostic formatting.", zh: "统一 GroveError 错误模型，携带结构化错误类型、操作上下文与诊断输出。", kw: "err error kind context wrap 错误" },
@@ -457,6 +465,12 @@ fun RunCore() -> Unit ! grove.GroveError {
   ];
 
   const BENCH_ROWS = [
+    { name: "SmartHttp_C64_P16 (0.1.3)", mod: "web", median: "1.255M RPS", bytes: "5.67 MiB", allocs: "3.11× Go", good: true, en: "HTTP/1.1 pipelined server on Apple M6 (Lin 0.22.0-rc.1 --opt speed; Go net/http 404k RPS)", zh: "Apple M6 实测 HTTP/1.1 管线化服务（Lin 0.22.0-rc.1 --opt speed；Go net/http 404k RPS）" },
+    { name: "SmartSocket_Echo4B_C64_P16 (0.2.5)", mod: "net", median: "2.14M RPS", bytes: "0 B", allocs: "5.52× BT", good: true, zero: true, en: "4B binary echo reactor (3.11×) + frozen ByteTree 0 B alloc lookup (5.52×)", zh: "4B 二进制回显反应堆（3.11×）+ 冻结 ByteTree 零分配查表（5.52×）" },
+    { name: "TlsAesGcmEncryptRecordInto (0.5.2)", mod: "tls", median: "4.0 GiB/s", bytes: "0 B", allocs: "8.6× dec", good: true, zero: true, en: "32 Gbps pure-Lin TLS 1.3 AES-GCM encrypt · 3.39 GiB/s DecryptRecordInto (8.6×)", zh: "32 Gbps 纯 Lin TLS 1.3 AES-GCM 加密 · DecryptRecordInto 3.39 GiB/s（8.6×）" },
+    { name: "RegexFindAllVersion (0.1.5)", mod: "regex", median: "7,970 MiB/s", bytes: "0 B", allocs: "1,853×", good: true, zero: true, en: "[0-9]+\\.[0-9]+\\.[0-9]+ SIMD scan — 1,853× speedup, 68× faster than Go regexp", zh: "[0-9]+\\.[0-9]+\\.[0-9]+ SIMD 扫描提速 1,853×，超越 Go regexp 68×" },
+    { name: "Blake3Neon4Way_U32x4 (0.1.3)", mod: "auth", median: "1,655 MiB/s", bytes: "0 B", allocs: "8.90×", good: true, zero: true, en: "4-way ARM64 NEON U32x4 BLAKE3 (8.90×) + cached Ed25519Signer (jwt 0.4.3)", zh: "ARM64 4 路 NEON U32x4 BLAKE3（8.90×）+ 缓存 Ed25519Signer（jwt 0.4.3）" },
+    { name: "ZstdCompressAndDecode (0.2.6)", mod: "archive", median: "444 MiB/s", bytes: "9.38%", allocs: "10.17×", good: true, en: "9.38% ratio (beats C libzstd lvl=3 9.69%) · 444 MiB/s decode (10.17×); LZ4 1,031 MiB/s; Brotli 252 MiB/s (5.35×)", zh: "9.38% 压缩率超越 C libzstd lvl=3（9.69%）· 解压 444 MiB/s（10.17×）；LZ4 1,031 MiB/s；Brotli 252 MiB/s（5.35×）" },
     { name: "BenchSha256File1MB", mod: "crypto", median: "3.0 ms", bytes: "32.1 KB", allocs: "3", good: true, en: "335.9 MB/s streaming SHA-256 (hardware-accelerated std.crypto)", zh: "335.9 MB/s 流式 SHA-256（硬件加速 std.crypto）" },
     { name: "BenchXChaCha20EncryptDecrypt_4KiB", mod: "crypto", median: "118.0 µs", bytes: "12.3 KB", allocs: "8", good: true, en: "33.1 MB/s AEAD encrypt + decrypt round-trip", zh: "33.1 MB/s AEAD 加解密往返" },
     { name: "BenchZipUnpack", mod: "archive", median: "142.7 µs", bytes: "47.6 KB", allocs: "56", good: true, en: "109.5 MB/s pure-Lin ZIP extraction", zh: "109.5 MB/s 纯 Lin ZIP 解压" },
@@ -736,18 +750,18 @@ fun RunCore() -> Unit ! grove.GroveError {
     let cmd = "";
 
     if (activePreset === "default") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.1" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
       cmd = `$ lin check --deny-warnings\n$ lin test --no-cache`;
     } else if (activePreset === "minimal") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }\n# 0 external dependencies · 12 pure-Lin core modules`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.1", features = [] }\n# 0 external dependencies · 12 pure-Lin core modules`;
       cmd = `$ lin check --deny-warnings --features ""\n$ lin test --no-cache --features ""`;
     } else if (activePreset === "full") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.1", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI`;
       cmd = `$ lin check --deny-warnings --features full\n$ lin test --no-cache --features full`;
     } else {
       const featArr = explicitSorted.map(f => `"${f}"`).join(", ");
       const cliList = explicitSorted.join(",");
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [${featArr}] }`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.1", features = [${featArr}] }`;
       if (implied.size > 0) {
         const impliedList = ALL_FEATURES.map(f => f.id).filter(id => implied.has(id)).join(", ");
         toml += `\n# auto-enables transitive features: ${impliedList}`;
@@ -782,8 +796,8 @@ fun RunCore() -> Unit ! grove.GroveError {
       `<span class="cap-pill pure">100% [pure] · 0 FFI</span>`,
       `<span class="cap-pill">Core (12)</span>`
     ];
-    if (sorted.includes("net")) pills.push(`<span class="cap-pill">smart-socket 2.78M</span>`);
-    if (sorted.includes("smart_http")) pills.push(`<span class="cap-pill">smart-http 276k</span>`);
+    if (sorted.includes("net")) pills.push(`<span class="cap-pill">smart-socket 2.14M</span>`);
+    if (sorted.includes("smart_http")) pills.push(`<span class="cap-pill">smart-http 1.255M</span>`);
     if (sorted.includes("tls-native")) pills.push(`<span class="cap-pill">TLS 1.3 + PQC</span>`);
     if (sorted.includes("gm")) pills.push(`<span class="cap-pill">SM2/3/4 + TLCP</span>`);
     if (sorted.includes("quic")) pills.push(`<span class="cap-pill">QUIC / HTTP/3</span>`);

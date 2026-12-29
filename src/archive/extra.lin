@@ -74,6 +74,11 @@ pub fun ZstdCompress(data: List[U8]) -> List[U8] {
 	zstdcore.Compress(data)
 }
 
+/// Zero-copy slice entry point: compresses a read-only byte slice into a Zstandard frame.
+pub fun ZstdCompressSlice(data: Slice[U8]) -> List[U8] {
+	zstdcore.CompressSlice(data)
+}
+
 /// Compresses `data` into a Zstandard frame at `level` (`0..19`).
 pub fun ZstdCompressLevel(data: List[U8], level: I64) -> List[U8] ! err.GroveError {
 	if level < 0 || level > 19 {
@@ -96,6 +101,17 @@ pub fun ZstdDecompress(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveErr
 /// Decompresses a Zstandard frame with explicit decompression-bomb defense (`maxOutputBytes`).
 pub fun ZstdDecompressBounded(data: List[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
 	ZstdDecompress(data, maxOutputBytes)
+}
+
+/// Zero-copy slice entry point: decompresses a Zstandard frame slice with `maxOutputBytes` bomb defense.
+pub fun ZstdDecompressSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	if maxOutputBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.zstd_decompress_slice", "maxOutputBytes must be > 0"))
+	}
+	match zstdcore.DecompressSliceBounded(data, maxOutputBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapZstdError("archive.zstd_decompress_slice", e))
+	}
 }
 
 /// Inspects a Zstandard frame header without decompressing its payload.
@@ -163,6 +179,17 @@ pub fun Lz4DecompressFrameBounded(data: List[U8], maxOutputBytes: I64) -> List[U
 	Lz4DecompressFrame(data, maxOutputBytes)
 }
 
+/// Zero-copy slice entry point: decompresses a standard LZ4 frame slice with `maxOutputBytes` bomb defense.
+pub fun Lz4DecompressFrameSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	if maxOutputBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.lz4_decompress_slice", "maxOutputBytes must be > 0"))
+	}
+	match lz4core.DecompressBoundedSlice(data, maxOutputBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapLz4Error("archive.lz4_decompress_slice", e))
+	}
+}
+
 /// Compresses `data` into a raw LZ4 block (caller tracks original size).
 pub fun Lz4CompressBlock(data: Slice[U8]) -> List[U8] {
 	lz4core.CompressBlockSlice(data)
@@ -176,6 +203,17 @@ pub fun Lz4DecompressBlock(data: List[U8], maxBytes: I64) -> List[U8] ! err.Grov
 	match lz4core.DecompressBlock(data, maxBytes) {
 		.Ok(out) => .Ok(out)
 		.Err(e) => .Err(MapLz4Error("archive.lz4_block_decompress", e))
+	}
+}
+
+/// Zero-copy slice entry point: decompresses a raw LZ4 block slice with `maxOutputBytes` cap.
+pub fun Lz4DecompressBlockSlice(data: Slice[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	if maxOutputBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.lz4_block_decompress_slice", "maxOutputBytes must be > 0"))
+	}
+	match lz4core.DecompressBlockSlice(data, maxOutputBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapLz4Error("archive.lz4_block_decompress_slice", e))
 	}
 }
 

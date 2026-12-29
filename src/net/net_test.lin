@@ -27,6 +27,20 @@ fun TestNetOptionsAndBuffers(t: ^testing.Test) {
 	let hub = NewSessionHub()
 	t.Equal(hub.TotalGroups(), 0)
 
+	// Zero-alloc frozen ByteTree exact & ASCII case-insensitive lookup
+	let tree = NewAsciiFoldByteTree[I64]()
+	t.AssertOk(tree.InsertString("Content-Type", 1))
+	t.AssertOk(tree.InsertString("Host", 2))
+	tree.Freeze()
+	t.Assert(tree.IsFrozen())
+	t.Assert(tree.Match("content-type".Bytes()) == .Some(1))
+	t.Assert(tree.Match("HOST".Bytes()) == .Some(2))
+	t.Assert(tree.Match("missing".Bytes()) == .None)
+	let exactTree = NewByteTree[String]()
+	t.AssertOk(exactTree.InsertString("GET ", "get"))
+	exactTree.Freeze()
+	t.Assert(exactTree.Match("GET ".Bytes()) == .Some("get"))
+
 	_ = t.AssertOk(NewLengthFieldProtocol(4, false, 65_536))
 	_ = t.AssertErr(NewLengthFieldProtocol(3, false, 65_536))
 	_ = t.AssertOk(NewLineProtocol(4096))

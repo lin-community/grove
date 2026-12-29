@@ -36,6 +36,7 @@ pub alias CacheErrorKind = cachecore.CacheErrorKind
 pub alias CacheOptions = cachecore.CacheOptions
 pub alias CacheStats = cachecore.CacheStats
 pub alias EvictionPolicy = cachecore.EvictionPolicy
+pub alias ShardedCache[V] = cachecore.ShardedCache[V]
 pub alias Singleflight[V] = cachecore.Singleflight[V]
 
 /// Re-exported Prometheus metrics types.
@@ -183,6 +184,30 @@ pub fun NewCache[V](opts: cachecore.CacheOptions) -> cachecore.Cache[V] ! err.Gr
 	match cachecore.Cache[V].New(opts) {
 		.Ok(c) => .Ok(c)
 		.Err(e) => .Err(MapCacheError("ops.cache", e))
+	}
+}
+
+/// Creates a lock-striped concurrent `ShardedCache[V]` using LRU eviction across `shards` stripes.
+pub fun NewShardedLruCache[V](capacity: I64, shards: I64) -> cachecore.ShardedCache[V] ! err.GroveError {
+	match cachecore.ShardedCache[V].WithShards(cachecore.CacheOptions.Lru(capacity), shards) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.sharded_cache", e))
+	}
+}
+
+/// Creates a lock-striped concurrent `ShardedCache[V]` using W-TinyLFU eviction across `shards` stripes.
+pub fun NewShardedTinyLfuCache[V](capacity: I64, shards: I64) -> cachecore.ShardedCache[V] ! err.GroveError {
+	match cachecore.ShardedCache[V].WithShards(cachecore.CacheOptions.TinyLfu(capacity), shards) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.sharded_cache", e))
+	}
+}
+
+/// Creates a lock-striped concurrent `ShardedCache[V]` from explicit `CacheOptions` and `shards`.
+pub fun NewShardedCache[V](opts: cachecore.CacheOptions, shards: I64) -> cachecore.ShardedCache[V] ! err.GroveError {
+	match cachecore.ShardedCache[V].WithShards(opts, shards) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.sharded_cache", e))
 	}
 }
 

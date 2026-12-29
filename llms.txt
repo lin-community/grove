@@ -1,4 +1,4 @@
-# grove 0.8.0 — AI Reference (llms.txt)
+# grove 0.8.1 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (32 modules, 38 optional direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -26,8 +26,8 @@
 
 ## Module `grove` [Requires: `HAS_GC`]
 Grove — Pure-Lin batteries-included high-level toolkit (32 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.8.0`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.8.0`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.8.1`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.8.1`).
 - `pub import grove.err { GroveError }`
 - `pub import grove.err { GroveErrorKind }`
 - `pub import grove.id { IsValidUlid }`
@@ -500,6 +500,8 @@ Safe archive detection, packing, listing, and extraction for ZIP, TAR, TAR.GZ, a
 - `pub fun GzipBytes(data: List[U8]) -> List[U8]` — Compresses `data` into a raw RFC 1952 gzip stream.
 - `pub fun GunzipBytes(data: List[U8], maxBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a gzip stream, rejecting output larger than `maxBytes` with `.LimitExceeded`.
 - `pub fun GzipDecompressBounded(data: List[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses an RFC 1952 gzip stream with explicit decompression-bomb defense (`maxOutputBytes`).
+- `pub fun GzipCompressSlice(data: Slice[U8]) -> List[U8]` — Zero-copy slice entry point: compresses a read-only byte slice into an RFC 1952 gzip stream.
+- `pub fun GzipDecompressSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Zero-copy slice entry point: decompresses an RFC 1952 gzip byte slice with `maxOutputBytes` bomb defense.
 - `pub fun ListEntries(archiveBytes: List[U8], fmt: ArchiveFormat) -> Result[List[String],err.GroveError]` — Lists normalized entry paths without extracting anything to disk.
 - `pub fun PackBytes(entries: List[ArchiveEntry], fmt: ArchiveFormat) -> Result[List[U8],err.GroveError]` — Packs in-memory entries into a ZIP, TAR, TAR.GZ, or raw GZIP byte stream.
 - `pub fun UnpackBytes(archiveBytes: List[U8], fmt: ArchiveFormat, opts: ExtractOptions) -> Result[List[ArchiveEntry],err.GroveError]` — Unpacks archive bytes with two-phase validation and bounded expansion.
@@ -519,9 +521,11 @@ Safe archive detection, packing, listing, and extraction for ZIP, TAR, TAR.GZ, a
 - `pub alias Zip64Writer = zipcore.Writer`
 - `pub alias Zip64StreamWriter = zipcore.ZipStreamWriter`
 - `pub fun ZstdCompress(data: List[U8]) -> List[U8]` — Compresses `data` into a Zstandard frame at the default level (`3`) with checksum enabled.
+- `pub fun ZstdCompressSlice(data: Slice[U8]) -> List[U8]` — Zero-copy slice entry point: compresses a read-only byte slice into a Zstandard frame.
 - `pub fun ZstdCompressLevel(data: List[U8], level: I64) -> Result[List[U8],err.GroveError]` — Compresses `data` into a Zstandard frame at `level` (`0..19`).
 - `pub fun ZstdDecompress(data: List[U8], maxBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a Zstandard frame, rejecting expanded output larger than `maxBytes`.
 - `pub fun ZstdDecompressBounded(data: List[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a Zstandard frame with explicit decompression-bomb defense (`maxOutputBytes`).
+- `pub fun ZstdDecompressSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Zero-copy slice entry point: decompresses a Zstandard frame slice with `maxOutputBytes` bomb defense.
 - `pub fun ZstdInspectFrame(data: List[U8]) -> Result[zstdcore.FrameInfo,err.GroveError]` — Inspects a Zstandard frame header without decompressing its payload.
 - `pub fun BrotliCompress(data: Slice[U8]) -> Result[List[U8],err.GroveError]` — Compresses `data` into an RFC 7932 Brotli stream using default quality (`4`).
 - `pub fun BrotliCompressWith(data: Slice[U8], opts: brotlicore.CompressOptions) -> Result[List[U8],err.GroveError]` — Compresses `data` into an RFC 7932 Brotli stream using explicit `BrotliOptions`.
@@ -530,8 +534,10 @@ Safe archive detection, packing, listing, and extraction for ZIP, TAR, TAR.GZ, a
 - `pub fun Lz4CompressFrame(data: Slice[U8]) -> List[U8]` — Compresses `data` into a standard LZ4 frame with xxHash32 integrity checksums.
 - `pub fun Lz4DecompressFrame(data: List[U8], maxBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a standard LZ4 frame, rejecting output larger than `maxBytes`.
 - `pub fun Lz4DecompressFrameBounded(data: List[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a standard LZ4 frame with explicit decompression-bomb defense (`maxOutputBytes`).
+- `pub fun Lz4DecompressFrameSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Zero-copy slice entry point: decompresses a standard LZ4 frame slice with `maxOutputBytes` bomb defense.
 - `pub fun Lz4CompressBlock(data: Slice[U8]) -> List[U8]` — Compresses `data` into a raw LZ4 block (caller tracks original size).
 - `pub fun Lz4DecompressBlock(data: List[U8], maxBytes: I64) -> Result[List[U8],err.GroveError]` — Decompresses a raw LZ4 block, rejecting output larger than `maxBytes`.
+- `pub fun Lz4DecompressBlockSlice(data: Slice[U8], maxOutputBytes: I64) -> Result[List[U8],err.GroveError]` — Zero-copy slice entry point: decompresses a raw LZ4 block slice with `maxOutputBytes` cap.
 - `pub fun NewZip64Writer() -> zipcore.Writer` — Creates a ZIP64-capable archive writer.
 - `pub fun NewZip64StreamWriter() -> zipcore.ZipStreamWriter` — Creates a streaming ZIP64 archive writer using RFC Data Descriptors.
 - `pub fun OpenZip64(data: List[U8], limits: zipcore.SecurityLimits) -> Result[zipcore.Archive,err.GroveError]` — Opens a ZIP/ZIP64 archive in memory with Zip Slip and zip-bomb ratio enforcement.
@@ -1063,9 +1069,11 @@ Thin pure-Lin JSON Schema Draft 2020-12 facade backed by `lin-community/json-sch
 ## Module `grove.net` [Requires: `HAS_NET`]
 High-performance pure-Lin TCP/TLS reactor and zero-copy I/O helpers backed by
 - `pub alias BackpressurePolicy = ss.BackpressurePolicy` — Re-exported `smart-socket` reactor and framing types.
+- `pub alias ByteTree[V] = ss.ByteTree[V]` — Re-exported `smart-socket` reactor and framing types.
+- `pub alias ByteTreeMatch[V] = ss.ByteTreeMatch[V]` — Re-exported `smart-socket` reactor and framing types.
 - `pub alias CustomTransport = ss.CustomTransport` — Re-exported `smart-socket` reactor and framing types.
-- `pub alias HeartPlugin[T] = ss.HeartPlugin[T]` — Re-exported `smart-socket` reactor and framing types.
-- `pub alias HijackedConn = ss.HijackedConn` — Re-exported `smart-socket` reactor and framing types.
+- `pub alias HeartPlugin[T] = ss.HeartPlugin[T]`
+- `pub alias HijackedConn = ss.HijackedConn`
 - `pub alias MessageProcessor[T] = ss.MessageProcessor[T]`
 - `pub alias MonitorCounters = ss.MonitorCounters`
 - `pub alias MonitorPlugin[T] = ss.MonitorPlugin[T]`
@@ -1092,6 +1100,8 @@ High-performance pure-Lin TCP/TLS reactor and zero-copy I/O helpers backed by
 - `pub fun SharedBytesFromString(text: String) -> ss.SharedBytes` — Wraps a UTF-8 string into immutable `SharedBytes` for zero-copy multi-session broadcast.
 - `pub fun NewReadBuffer(initialCap: I64, maxBytes: I64) -> Result[ss.ReadBuffer,err.GroveError]` — Creates a bounded `ReadBuffer` rejecting allocations beyond `maxBytes`.
 - `pub fun NewSessionHub() -> ss.SessionHub` — Creates a new `SessionHub` for grouped zero-copy `SharedBytes` fan-out broadcasting.
+- `pub fun NewByteTree[V]() -> ss.ByteTree[V]` — Creates an empty zero-allocation (`@NoGC` on lookup) exact-matching radix `ByteTree[V]`.
+- `pub fun NewAsciiFoldByteTree[V]() -> ss.ByteTree[V]` — Creates an empty ASCII case-insensitive radix `ByteTree[V]` (ideal for HTTP headers/protocol keywords).
 - `pub fun NewLengthFieldProtocol(headerBytes: I64, includeHeaderLen: Bool, maxFrameBytes: I64) -> Result[ss.Protocol[List[U8]],err.GroveError]` — Creates a length-prefixed framing protocol (`headerBytes` in `{2, 4}`).
 - `pub fun NewLineProtocol(maxLineBytes: I64) -> Result[ss.Protocol[String],err.GroveError]` — Creates a newline-delimited UTF-8 line framing protocol bounded by `maxLineBytes`.
 - `pub fun NewDelimiterProtocol(delim: Slice[U8], maxFrameBytes: I64) -> Result[ss.Protocol[List[U8]],err.GroveError]` — Creates a delimiter-framed binary protocol bounded by `maxFrameBytes`.
@@ -1210,6 +1220,7 @@ Pure-Lin authentication, password hashing, JWT/JWS signing/verification, and BLA
 - `pub alias Claims = jwtcore.Claims` — Re-exported JWT / JWS types.
 - `pub alias ClaimsBuilder = jwtcore.ClaimsBuilder` — Re-exported JWT / JWS types.
 - `pub alias DecodedToken = jwtcore.DecodedToken` — Re-exported JWT / JWS types.
+- `pub alias Ed25519Signer = jwtcore.Ed25519Signer`
 - `pub alias Header = jwtcore.Header`
 - `pub alias Jwk = jwtcore.Jwk`
 - `pub alias JwkSet = jwtcore.JwkSet`
@@ -1237,6 +1248,7 @@ Pure-Lin authentication, password hashing, JWT/JWS signing/verification, and BLA
 - `pub fun SignJwtHs256(claims: jwtcore.Claims, secret: String) -> Result[String,err.GroveError]` — Signs `claims` with HS256 using `secret` (enforces minimum 32-byte key length).
 - `pub fun SignJwtHmac(alg: jwtcore.Alg, claims: jwtcore.Claims, secret: String, opts: jwtcore.SignOptions) -> Result[String,err.GroveError]` — Signs `claims` with an explicit HMAC algorithm (`HS256`/`HS384`/`HS512`) and `SignOptions`.
 - `pub fun SignJwtEdDsa(claims: jwtcore.Claims, seed32: List[U8], kid: String) -> Result[String,err.GroveError]` — Signs `claims` with EdDSA (Ed25519 32-byte seed) and optional `kid`.
+- `pub fun NewEd25519Signer(seed32: Slice[U8], kid: String) -> Result[jwtcore.Ed25519Signer,err.GroveError]` — Constructs a reusable cached `Ed25519Signer` that precomputes the public key and JWS header
 - `pub fun SignJwtEs256(claims: jwtcore.Claims, privKey32: List[U8], kid: String) -> Result[String,err.GroveError]` — Signs `claims` with ECDSA P-256 SHA-256 (`ES256`, RFC 6979 deterministic nonces) and optional `kid`.
 - `pub fun VerifyJwtHs256(token: String, secret: String) -> Result[jwtcore.Claims,err.GroveError]` — Verifies an HS256 JWT token with `secret` and returns its validated `Claims`.
 - `pub fun VerifyJwtHmac(token: String, secret: String, opts: jwtcore.VerifyOptions) -> Result[jwtcore.DecodedToken,err.GroveError]` — Verifies an HMAC JWT token with explicit `VerifyOptions` (algorithm pinning, exp/nbf/iss/aud).
@@ -1270,6 +1282,7 @@ Pure-Lin production operations primitives backed by `lin-community/resilience`,
 - `pub alias CacheOptions = cachecore.CacheOptions` — Re-exported cache types.
 - `pub alias CacheStats = cachecore.CacheStats`
 - `pub alias EvictionPolicy = cachecore.EvictionPolicy`
+- `pub alias ShardedCache[V] = cachecore.ShardedCache[V]`
 - `pub alias Singleflight[V] = cachecore.Singleflight[V]`
 - `pub alias Counter = promcore.Counter` — Re-exported Prometheus metrics types.
 - `pub alias Gauge = promcore.Gauge` — Re-exported Prometheus metrics types.
@@ -1311,6 +1324,9 @@ Pure-Lin production operations primitives backed by `lin-community/resilience`,
 - `pub fun NewLruCache[V](capacity: I64) -> Result[cachecore.Cache[V],err.GroveError]` — Creates a bounded LRU cache holding up to `capacity` entries.
 - `pub fun NewTinyLfuCache[V](capacity: I64) -> Result[cachecore.Cache[V],err.GroveError]` — Creates a bounded W-TinyLFU admission cache holding up to `capacity` entries.
 - `pub fun NewCache[V](opts: cachecore.CacheOptions) -> Result[cachecore.Cache[V],err.GroveError]` — Creates a `Cache[V]` from explicit `CacheOptions`.
+- `pub fun NewShardedLruCache[V](capacity: I64, shards: I64) -> Result[cachecore.ShardedCache[V],err.GroveError]` — Creates a lock-striped concurrent `ShardedCache[V]` using LRU eviction across `shards` stripes.
+- `pub fun NewShardedTinyLfuCache[V](capacity: I64, shards: I64) -> Result[cachecore.ShardedCache[V],err.GroveError]` — Creates a lock-striped concurrent `ShardedCache[V]` using W-TinyLFU eviction across `shards` stripes.
+- `pub fun NewShardedCache[V](opts: cachecore.CacheOptions, shards: I64) -> Result[cachecore.ShardedCache[V],err.GroveError]` — Creates a lock-striped concurrent `ShardedCache[V]` from explicit `CacheOptions` and `shards`.
 - `pub fun NewMetricsRegistry() -> promcore.Registry` — Creates a fresh Prometheus metrics `Registry`.
 - `pub fun NewNamespacedRegistry(namespace: String, constLabels: Map[String,String]) -> Result[promcore.Registry,err.GroveError]` — Creates a Prometheus `Registry` with a shared metric prefix `namespace` and constant labels.
 - `pub fun RegisterCounter(reg: promcore.Registry, name: String, help: String) -> Result[promcore.Counter,err.GroveError]` — Registers and returns a monotonic `Counter` on `reg`.

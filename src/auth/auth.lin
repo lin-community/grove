@@ -14,6 +14,7 @@ pub alias Alg = jwtcore.Alg
 pub alias Claims = jwtcore.Claims
 pub alias ClaimsBuilder = jwtcore.ClaimsBuilder
 pub alias DecodedToken = jwtcore.DecodedToken
+pub alias Ed25519Signer = jwtcore.Ed25519Signer
 pub alias Header = jwtcore.Header
 pub alias Jwk = jwtcore.Jwk
 pub alias JwkSet = jwtcore.JwkSet
@@ -145,6 +146,15 @@ pub fun SignJwtEdDsa(claims: jwtcore.Claims, seed32: List[U8], kid: String) -> S
 	match jwtcore.SignEdDsa(claims, seed32, kid) {
 		.Ok(tok) => .Ok(tok)
 		.Err(e) => .Err(MapJwtError("auth.jwt_sign_eddsa", e))
+	}
+}
+
+/// Constructs a reusable cached `Ed25519Signer` that precomputes the public key and JWS header
+/// for high-throughput EdDSA token issuance.
+pub fun NewEd25519Signer(seed32: Slice[U8], kid: String) -> jwtcore.Ed25519Signer ! err.GroveError {
+	match jwtcore.Ed25519Signer.New(seed32, kid) {
+		.Ok(signer) => .Ok(signer)
+		.Err(e) => .Err(MapJwtError("auth.jwt_ed25519_signer", e))
 	}
 }
 

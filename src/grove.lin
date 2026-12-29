@@ -38,8 +38,8 @@
 //! - `import grove.ops` (`ops` feature: circuit-breaker/retry, LRU cache, Prometheus, OTel)
 //! - `import grove.render` (`render` feature: Markdown, syntax highlight, SVG, charts, Loom UI)
 
-/// Package version aligned with `lin.toml` (`grove 0.8.0`).
-pub const VERSION: String = "0.8.0"
+/// Package version aligned with `lin.toml` (`grove 0.8.1`).
+pub const VERSION: String = "0.8.1"
 
 pub fun Version() -> String {
 	VERSION

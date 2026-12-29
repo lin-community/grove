@@ -449,3 +449,19 @@ pub fun GunzipBytes(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError 
 pub fun GzipDecompressBounded(data: List[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
 	GunzipBytes(data, maxOutputBytes)
 }
+
+/// Zero-copy slice entry point: compresses a read-only byte slice into an RFC 1952 gzip stream.
+pub fun GzipCompressSlice(data: Slice[U8]) -> List[U8] {
+	gzip.CompressSlice(data)
+}
+
+/// Zero-copy slice entry point: decompresses an RFC 1952 gzip byte slice with `maxOutputBytes` bomb defense.
+pub fun GzipDecompressSliceBounded(data: Slice[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	if maxOutputBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.gunzip_slice", "maxOutputBytes must be > 0"))
+	}
+	match gzip.DecompressSliceBounded(data, maxOutputBytes) {
+		.Ok(bytes) => .Ok(bytes)
+		.Err(e) => .Err(MapGzipError("archive.gunzip_slice", e))
+	}
+}

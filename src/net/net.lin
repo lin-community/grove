@@ -15,6 +15,8 @@ import std.tls as stdtls
 
 /// Re-exported `smart-socket` reactor and framing types.
 pub alias BackpressurePolicy = ss.BackpressurePolicy
+pub alias ByteTree[V] = ss.ByteTree[V]
+pub alias ByteTreeMatch[V] = ss.ByteTreeMatch[V]
 pub alias CustomTransport = ss.CustomTransport
 pub alias HeartPlugin[T] = ss.HeartPlugin[T]
 pub alias HijackedConn = ss.HijackedConn
@@ -96,6 +98,16 @@ pub fun NewReadBuffer(initialCap: I64, maxBytes: I64) -> ss.ReadBuffer ! err.Gro
 /// Creates a new `SessionHub` for grouped zero-copy `SharedBytes` fan-out broadcasting.
 pub fun NewSessionHub() -> ss.SessionHub {
 	ss.SessionHub.New()
+}
+
+/// Creates an empty zero-allocation (`@NoGC` on lookup) exact-matching radix `ByteTree[V]`.
+pub fun NewByteTree[V]() -> ss.ByteTree[V] {
+	ss.ByteTree[V].New()
+}
+
+/// Creates an empty ASCII case-insensitive radix `ByteTree[V]` (ideal for HTTP headers/protocol keywords).
+pub fun NewAsciiFoldByteTree[V]() -> ss.ByteTree[V] {
+	ss.ByteTree[V].NewAsciiFold()
 }
 
 /// Creates a length-prefixed framing protocol (`headerBytes` in `{2, 4}`).

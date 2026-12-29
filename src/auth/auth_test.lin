@@ -52,6 +52,14 @@ fun TestAuthJwtSignVerifyAndBearer(t: ^testing.Test) {
 	let edDec = t.AssertOk(VerifyJwsWithKey(edTok, .Ed25519Pub(edPub), [.EdDSA], JwsVerifyOptions.Default()))
 	t.Equal(edDec.claims.sub, "user-42")
 
+	// Cached reusable Ed25519Signer
+	var signer = t.AssertOk(NewEd25519Signer(seed.AsSlice(), "k-fast"))
+	let fastTok = signer.Sign(claims)
+	let fastDec = t.AssertOk(VerifyJwsWithKey(fastTok, .Ed25519Pub(signer.PublicKey()), [.EdDSA], JwsVerifyOptions.Default()))
+	t.Equal(fastDec.header.kid, "k-fast")
+	t.Equal(fastDec.claims.sub, "user-42")
+	signer.Zeroize()
+
 	// ES256 (ECDSA P-256) sign & verify round-trip (RFC 6979 deterministic)
 	let ecPriv = List[U8].WithCapacity(32)
 	ecPriv.AppendSlice(seedArr.AsSlice())
