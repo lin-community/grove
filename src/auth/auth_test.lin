@@ -51,6 +51,18 @@ fun TestAuthJwtSignVerifyAndBearer(t: ^testing.Test) {
 	let edTok = t.AssertOk(SignJwtEdDsa(claims, seed, "k1"))
 	let edDec = t.AssertOk(VerifyJwsWithKey(edTok, .Ed25519Pub(edPub), [.EdDSA], JwsVerifyOptions.Default()))
 	t.Equal(edDec.claims.sub, "user-42")
+
+	// ES256 (ECDSA P-256) sign & verify round-trip (RFC 6979 deterministic)
+	let ecPriv = List[U8].WithCapacity(32)
+	ecPriv.AppendSlice(seedArr.AsSlice())
+	let ecPub = t.AssertOk(crypto.EcdsaP256PublicKey(ecPriv.AsSlice()))
+	let esTok1 = t.AssertOk(SignJwtEs256(claims, ecPriv, "ec-1"))
+	let esTok2 = t.AssertOk(SignJwtEs256(claims, ecPriv, "ec-1"))
+	t.Equal(esTok1, esTok2)
+	let esDec = t.AssertOk(VerifyJwsWithKey(esTok1, .EcdsaP256Pub(ecPub), [.ES256], JwsVerifyOptions.Default()))
+	t.Equal(esDec.header.kid, "ec-1")
+	t.Equal(esDec.claims.sub, "user-42")
+	_ = t.AssertErr(SignJwtEs256(claims, [1u8, 2u8, 3u8], "ec-1"))
 }
 
 @Test

@@ -2,7 +2,6 @@
 
 import std.fs
 import std.net as stdnet
-import std.os
 import std.testing
 import std.time
 
@@ -123,13 +122,10 @@ fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 	}
 	t.AssertOk(WriteVectoredPairTcp(var tcp, "hello".Bytes(), "world".Bytes()))
 
-	// Zero-copy SendFileTcp of 16 bytes from a temp file
-	let tmpDir = os.TempDir()
+	// Zero-copy SendFileTcp of 16 bytes from an isolated temp file
+	let tmpDir = t.TempDir()
 	let tmpFile = tmpDir + "/grove_net_sendfile_test.txt"
 	t.AssertOk(fs.WriteText(tmpFile, "0123456789abcdef"))
-	defer {
-		_ = fs.Remove(tmpFile)
-	}
 	_ = t.AssertErr(SendFileTcp(var tcp, "", 0, 4))
 	_ = t.AssertErr(SendFileTcp(var tcp, tmpFile, -1, 4))
 	let sentBytes = t.AssertOk(SendFileTcp(var tcp, tmpFile, 0, 16))
@@ -139,4 +135,81 @@ fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 	acceptTask.Join()
 	t.Assert(echoed == .Some("helloworld0123456789abcdef"))
 	time.Sleep(time.Duration.FromMillis(5))
+}
+
+@Test
+fun TestNetSpliceTcpLoopback(t: ^testing.Test) {
+	let payload = "grove-zero-copy-splice-tcp-payload!"
+	var srcListener = t.AssertOk(stdnet.TcpListener.Listen(stdnet.SocketAddr.New(stdnet.IpAddr.LocalhostV4(), 0u16)))
+	defer {
+		srcListener.Close()
+	}
+	var dstListener = t.AssertOk(stdnet.TcpListener.Listen(stdnet.SocketAddr.New(stdnet.IpAddr.LocalhostV4(), 0u16)))
+	defer {
+		dstListener.Close()
+	}
+	let srcAddr = t.AssertOk(srcListener.LocalAddr())
+	let dstAddr = t.AssertOk(dstListener.LocalAddr())
+
+	let srcTask = spawn {
+		match srcListener.Accept() {
+			.Ok(conn0) => {
+				var conn = conn0
+				defer {
+					conn.Close()
+				}
+				_ = conn.Write(payload.Bytes())
+			}
+			.Err(_) => {}
+		}
+	}
+
+	let gotChan = Channel[String].New(1)
+	let dstTask = spawn {
+		match dstListener.Accept() {
+			.Ok(conn0) => {
+				var conn = conn0
+				defer {
+					conn.Close()
+				}
+				let buf: List[U8] = []
+				let sb = StringBuilder.WithCapacity(payload.Len())
+				for sb.Len() < payload.Len() {
+					buf.Clear()
+					match conn.Read(buf, payload.Len() - sb.Len()) {
+						.Ok(n) => {
+							if n <= 0 {
+								break
+							}
+							var i: I64 = 0
+							for i < n {
+								sb.AppendByte(buf[i])
+								i += 1
+							}
+						}
+						.Err(_) => break
+					}
+				}
+				_ = gotChan <- sb.Build()
+			}
+			.Err(_) => {
+				_ = gotChan <- ""
+			}
+		}
+	}
+
+	var srcConn = t.AssertOk(stdnet.TcpStream.Connect(srcAddr))
+	defer {
+		srcConn.Close()
+	}
+	var dstConn = t.AssertOk(stdnet.TcpStream.Connect(dstAddr))
+	defer {
+		dstConn.Close()
+	}
+	let spliced = t.AssertOk(SpliceTcp(var srcConn, var dstConn, payload.Len()))
+	t.Equal(spliced, payload.Len())
+	let got = <-gotChan
+	srcTask.Join()
+	dstTask.Join()
+	t.Assert(got == .Some(payload))
 }

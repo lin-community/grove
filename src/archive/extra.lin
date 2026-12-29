@@ -87,10 +87,15 @@ pub fun ZstdDecompress(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveErr
 	if maxBytes <= 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "archive.zstd_decompress", "maxBytes must be > 0"))
 	}
-	match zstdcore.DecompressWithLimit(data, maxBytes) {
+	match zstdcore.DecompressBounded(data, maxBytes) {
 		.Ok(out) => .Ok(out)
 		.Err(e) => .Err(MapZstdError("archive.zstd_decompress", e))
 	}
+}
+
+/// Decompresses a Zstandard frame with explicit decompression-bomb defense (`maxOutputBytes`).
+pub fun ZstdDecompressBounded(data: List[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	ZstdDecompress(data, maxOutputBytes)
 }
 
 /// Inspects a Zstandard frame header without decompressing its payload.
@@ -124,10 +129,15 @@ pub fun BrotliDecompress(data: Slice[U8], maxBytes: I64) -> List[U8] ! err.Grove
 	if maxBytes <= 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "archive.brotli_decompress", "maxBytes must be > 0"))
 	}
-	match brotlicore.DecompressWithLimit(data, maxBytes) {
+	match brotlicore.DecompressBounded(data, maxBytes) {
 		.Ok(out) => .Ok(out)
 		.Err(e) => .Err(MapBrotliError("archive.brotli_decompress", e))
 	}
+}
+
+/// Decompresses an RFC 7932 Brotli stream with explicit decompression-bomb defense (`maxOutputBytes`).
+pub fun BrotliDecompressBounded(data: Slice[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	BrotliDecompress(data, maxOutputBytes)
 }
 
 // --- LZ4 Block & Frame (pure Lin) ---
@@ -142,10 +152,15 @@ pub fun Lz4DecompressFrame(data: List[U8], maxBytes: I64) -> List[U8] ! err.Grov
 	if maxBytes <= 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "archive.lz4_decompress", "maxBytes must be > 0"))
 	}
-	match lz4core.DecompressWithLimit(data, maxBytes) {
+	match lz4core.DecompressBounded(data, maxBytes) {
 		.Ok(out) => .Ok(out)
 		.Err(e) => .Err(MapLz4Error("archive.lz4_decompress", e))
 	}
+}
+
+/// Decompresses a standard LZ4 frame with explicit decompression-bomb defense (`maxOutputBytes`).
+pub fun Lz4DecompressFrameBounded(data: List[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	Lz4DecompressFrame(data, maxOutputBytes)
 }
 
 /// Compresses `data` into a raw LZ4 block (caller tracks original size).

@@ -148,6 +148,14 @@ pub fun SignJwtEdDsa(claims: jwtcore.Claims, seed32: List[U8], kid: String) -> S
 	}
 }
 
+/// Signs `claims` with ECDSA P-256 SHA-256 (`ES256`, RFC 6979 deterministic nonces) and optional `kid`.
+pub fun SignJwtEs256(claims: jwtcore.Claims, privKey32: List[U8], kid: String) -> String ! err.GroveError {
+	match jwtcore.SignEs256(claims, privKey32, kid) {
+		.Ok(tok) => .Ok(tok)
+		.Err(e) => .Err(MapJwtError("auth.jwt_sign_es256", e))
+	}
+}
+
 /// Verifies an HS256 JWT token with `secret` and returns its validated `Claims`.
 pub fun VerifyJwtHs256(token: String, secret: String) -> jwtcore.Claims ! err.GroveError {
 	let opts = jwtcore.VerifyOptions.Hs256WithMinKeyBytes(32)
@@ -179,6 +187,27 @@ pub fun VerifyJwsWithKey(
 	match jwtcore.VerifyWithKey(token, key, allowedAlgs, opts) {
 		.Ok(dec) => .Ok(dec)
 		.Err(e) => .Err(MapJwtError("auth.jws_verify", e))
+	}
+}
+
+/// Parses an RFC 7517 JSON Web Key Set (`{"keys":[...]}`) for `kid`-based verification.
+pub fun ParseJwkSet(jwksJson: String) -> jwtcore.JwkSet ! err.GroveError {
+	match jwtcore.ParseJwkSet(jwksJson) {
+		.Ok(set) => .Ok(set)
+		.Err(e) => .Err(MapJwtError("auth.jwks_parse", e))
+	}
+}
+
+/// Verifies a JWS token against a `JwkSet` matched by header `kid` and pinned `allowedAlgs`.
+pub fun VerifyJwsWithJwks(
+	token: String,
+	jwks: jwtcore.JwkSet,
+	allowedAlgs: List[jwtcore.JwsAlg],
+	opts: jwtcore.JwsVerifyOptions,
+) -> jwtcore.JwsDecodedToken ! err.GroveError {
+	match jwtcore.VerifyWithJwks(token, jwks, allowedAlgs, opts) {
+		.Ok(dec) => .Ok(dec)
+		.Err(e) => .Err(MapJwtError("auth.jws_verify_jwks", e))
 	}
 }
 

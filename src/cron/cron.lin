@@ -12,18 +12,23 @@ import grove.err
 pub alias CronSchedule = croncore.CronSchedule
 
 /// Re-exported overlap control policy for scheduled tasks.
+@When(BuildTarget.HAS_THREADS)
 pub alias OverlapPolicy = croncore.OverlapPolicy
 
 /// Re-exported coroutine cron scheduler backed by an explicit handler whitelist.
+@When(BuildTarget.HAS_THREADS)
 pub alias Scheduler = croncore.Scheduler
 
 /// Re-exported configuration for [`Scheduler`].
+@When(BuildTarget.HAS_THREADS)
 pub alias SchedulerOptions = croncore.SchedulerOptions
 
 /// Re-exported execution counter snapshot for a scheduled task.
+@When(BuildTarget.HAS_THREADS)
 pub alias TaskStats = croncore.TaskStats
 
 /// Re-exported handler function type stored in the explicit whitelist.
+@When(BuildTarget.HAS_THREADS)
 pub alias JobFn = croncore.JobFn
 
 fun MapCronError(op: String, e: croncore.CronError) -> err.GroveError {
@@ -76,6 +81,7 @@ pub fun MatchesAt(expr: String, unixSec: I64) -> Bool {
 }
 
 /// Creates a scheduler with the OS wall clock and an explicit handler whitelist map.
+@When(BuildTarget.HAS_THREADS)
 pub fun NewScheduler(handlers: Map[String, JobFn], opts: SchedulerOptions) -> Scheduler {
 	croncore.NewScheduler(handlers, opts)
 }

@@ -459,9 +459,87 @@ def[V] TtlCache[V] {
 	}
 }
 
-/// Counting semaphore backed by a buffered `Channel[Bool]`.
-pub struct Semaphore {
+@When(BuildTarget.HAS_THREADS)
+struct SemaphoreBackend {
 	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def SemaphoreBackend {
+	fun New(permits: I64) -> SemaphoreBackend {
+		let ch: Channel[Bool] = Channel[Bool].New(permits)
+		var i: I64 = 0
+		for i < permits {
+			_ = ch.TrySend(true)
+			i += 1
+		}
+		SemaphoreBackend{ ch: ch }
+	}
+
+	fun Acquire(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun TryAcquire(self) -> Bool {
+		let ch = self.ch
+		match ch.TryRecv() {
+			.Ok(_) => true
+			.Empty => false
+			.Closed => false
+		}
+	}
+
+	fun Release(self) {
+		let ch = self.ch
+		_ = ch.TrySend(true)
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct SemaphoreState {
+	available: I64
+	permits: I64
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct SemaphoreBackend {
+	state: ^SemaphoreState
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def SemaphoreBackend {
+	fun New(permits: I64) -> SemaphoreBackend {
+		SemaphoreBackend{ state: box SemaphoreState{ available: permits; permits: permits } }
+	}
+
+	fun Acquire(self) {
+		let st = self.state
+		if st.available > 0 {
+			st.available = st.available - 1
+		}
+	}
+
+	fun TryAcquire(self) -> Bool {
+		let st = self.state
+		if st.available > 0 {
+			st.available = st.available - 1
+			return true
+		}
+		false
+	}
+
+	fun Release(self) {
+		let st = self.state
+		if st.available < st.permits {
+			st.available = st.available + 1
+		}
+	}
+}
+
+/// Counting semaphore backed by a buffered `Channel[Bool]` (with single-threaded fallback on `!HAS_THREADS`).
+pub struct Semaphore {
+	backend: SemaphoreBackend
 	permits: I64
 }
 
@@ -471,34 +549,21 @@ def Semaphore {
 		if permits < 1 {
 			return .Err(err.GroveError.New(.InvalidConfig, "task.semaphore", "permits must be >= 1"))
 		}
-		let ch: Channel[Bool] = Channel[Bool].New(permits)
-		var i: I64 = 0
-		for i < permits {
-			_ = ch.TrySend(true)
-			i += 1
-		}
-		.Ok(Semaphore{ ch: ch; permits: permits })
+		.Ok(Semaphore{ backend: SemaphoreBackend.New(permits); permits: permits })
 	}
 
 	/// Blocks until a permit is acquired.
 	pub fun Acquire(self) {
-		let ch = self.ch
-		_ = <-ch
+		self.backend.Acquire()
 	}
 
 	/// Attempts to acquire a permit without blocking.
 	pub fun TryAcquire(self) -> Bool {
-		let ch = self.ch
-		match ch.TryRecv() {
-			.Ok(_) => true
-			.Empty => false
-			.Closed => false
-		}
+		self.backend.TryAcquire()
 	}
 
 	/// Releases a permit back to the semaphore (never blocks if already full).
 	pub fun Release(self) {
-		let ch = self.ch
-		_ = ch.TrySend(true)
+		self.backend.Release()
 	}
 }

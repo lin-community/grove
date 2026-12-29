@@ -521,8 +521,7 @@ code, kbd, pre { font-family: var(--mono); }
 }
 .hero-code-card .code-body { min-height: 316px; }
 .code-window.compact .code-body { padding: 14px 18px; }
-#tomlOutput { white-space: pre-wrap; overflow-wrap: break-word; }
-.toml-line { display: block; padding-left: 2ch; text-indent: -2ch; }
+#tomlOutput { white-space: pre; overflow-x: auto; }
 #checkCmdOutput { white-space: pre; overflow-x: auto; font-size: 12.2px; }
 .window-foot {
   display: flex;
@@ -825,6 +824,52 @@ code, kbd, pre { font-family: var(--mono); }
 }
 .card-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 
+/* Security & Interop Verification Strip */
+.interop-strip {
+  padding: 18px 22px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
+  background: color-mix(in srgb, var(--brand-soft) 22%, var(--surface));
+  margin-bottom: 20px;
+}
+.interop-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.interop-head strong { font-size: 14.5px; font-weight: 720; color: var(--ink); letter-spacing: -0.015em; }
+.interop-badges {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.interop-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+}
+.interop-badge strong {
+  font-size: 12.4px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.3;
+}
+.interop-badge small {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--brand);
+  line-height: 1.35;
+}
+
 /* Layered Architecture Strip */
 .arch-panel {
   padding: 22px 24px;
@@ -881,7 +926,7 @@ code, kbd, pre { font-family: var(--mono); }
   color: var(--brand);
 }
 
-/* Grove vs Tram Boundary */
+/* Grove + Arbor Forest-Universe Companion Boundary */
 .boundary-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -899,8 +944,8 @@ code, kbd, pre { font-family: var(--mono); }
 .boundary-card.grove-side {
   border-top: 3px solid var(--brand);
 }
-.boundary-card.tram-side {
-  border-top: 3px solid var(--slate-accent);
+.boundary-card.arbor-side {
+  border-top: 3px solid var(--teal);
 }
 .boundary-head {
   display: flex;
@@ -911,11 +956,11 @@ code, kbd, pre { font-family: var(--mono); }
 }
 .boundary-title-row { display: inline-flex; align-items: center; gap: 9px; }
 .boundary-title-row h3 { font-size: 18px; font-weight: 740; letter-spacing: -0.02em; }
-.tram-dot {
+.arbor-dot {
   width: 12px;
   height: 12px;
   border-radius: 3px;
-  background: linear-gradient(135deg, #0284c7, #4f46e5);
+  background: linear-gradient(135deg, #0d9488, #047857);
 }
 .boundary-card p { font-size: 14px; line-height: 1.62; color: var(--text); margin-bottom: 14px; }
 .check-list {
@@ -939,8 +984,14 @@ code, kbd, pre { font-family: var(--mono); }
   color: var(--brand);
   font-weight: 750;
 }
-.boundary-link {
+.boundary-links {
   margin-top: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.boundary-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -958,7 +1009,7 @@ code, kbd, pre { font-family: var(--mono); }
   justify-content: space-between;
   gap: 16px;
 }
-.module-head h2 { display: inline-flex; align-items: center; gap: 10px; }
+.module-head h2 { display: flex; align-items: center; gap: 10px; }
 .count {
   display: inline-flex;
   align-items: center;
@@ -1258,7 +1309,7 @@ code, kbd, pre { font-family: var(--mono); }
 
 /* Responsive */
 @media (max-width: 1120px) {
-  .jewels-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jewels-grid, .interop-badges { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .bench-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .arch-flow { grid-template-columns: minmax(0, 1fr); }
   .arch-arrow { transform: rotate(90deg); }
@@ -1293,7 +1344,7 @@ code, kbd, pre { font-family: var(--mono); }
   .menu-btn { display: inline-flex; }
   .section { padding: 52px 0; }
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .preset-grid, .jewels-grid, .bench-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .preset-grid, .jewels-grid, .interop-badges, .bench-kpi-grid { grid-template-columns: minmax(0, 1fr); }
   .module-tools { width: 100%; }
   .search-wrap { flex: 1; width: auto; }
   .filters { display: none; }

@@ -254,3 +254,20 @@ pub fun SendFile(sess: ss.Session, path: String, offset: I64, count: I64) -> Uni
 		.Err(e) => .Err(MapSocketError("net.session.sendfile", e))
 	}
 }
+
+/// Zero-copy splices up to `maxBytes` (`< 0` = until EOF) directly from `src` to `dst` using
+/// kernel `TcpStream.SpliceTo` (`splice(2)` on Linux, pooled fallback on macOS/Windows).
+pub fun SpliceTcp(var src: stdnet.TcpStream, var dst: stdnet.TcpStream, maxBytes: I64) -> I64 ! err.GroveError {
+	match ss.SpliceTcp(var src, var dst, maxBytes) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapSocketError("net.splice_tcp", e))
+	}
+}
+
+/// Splices up to `maxBytes` (`< 0` = until EOF) from hijacked connection `src` into `dst`.
+pub fun SpliceHijacked(src: ss.HijackedConn, dst: ss.HijackedConn, maxBytes: I64) -> I64 ! err.GroveError {
+	match src.SpliceTo(dst, maxBytes) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapSocketError("net.splice_hijacked", e))
+	}
+}

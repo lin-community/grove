@@ -56,12 +56,14 @@
       "showcase.title": "Pure-Lin Crown Jewels & Clean Boundaries",
       "showcase.sub": "Zero C toolchains, zero unsafe FFI glue, and zero hidden transitive bloat. Every high-throughput transport, cryptographic standard, and observability engine ships in pure Lin.",
       "showcase.badge": "100% [pure] · --bare clean",
-      "jewel.1.desc": "High-throughput pure-Lin TCP/TLS event reactor featuring zero-copy WriteVectored & SendFile helpers under opt-in feature \"net\".",
-      "jewel.2.desc": "HTTP/1.1 keep-alive & pipelined server engine with router, middleware, SSE, static hosting, and native SIGINT/SIGTERM graceful shutdown.",
-      "jewel.3.desc": "Pure-Lin TLS 1.3 with mutual TLS (mTLS), ECDSA P-256, hybrid post-quantum X25519MLKEM768 key exchange, SPKI pinning, and hot-reload cert stores.",
-      "jewel.4.desc": "Full Chinese commercial cryptography suite (SM2, SM3, SM4) and dual-certificate TLCP transport handshake implemented in 100% pure Lin.",
-      "jewel.5.desc": "Pure-Lin QUIC v1 transport, multiplexed streams, 0-RTT readiness, HTTP/3 framing, and batch UDP packet I/O with zero native C dependencies.",
-      "jewel.6.desc": "Strict [pure] guarantee across all 32 modules and transitive dependencies, verified zero-warning --bare root checks, and ergonomic pub import root facade.",
+      "jewel.1.desc": "High-throughput pure-Lin TCP/TLS event reactor featuring zero-copy WriteVectored, SendFile, and kernel SpliceTcp helpers under opt-in feature \"net\".",
+      "jewel.2.desc": "RFC 9112 hardened HTTP/1.1 keep-alive & pipelined server engine with router, middleware, SSE, static hosting, and native SIGINT/SIGTERM graceful shutdown.",
+      "jewel.3.desc": "Pure-Lin RFC 8448 / OpenSSL 3.5 verified TLS 1.3 with mTLS, ECDSA P-256, hybrid post-quantum X25519MLKEM768, SPKI pinning, and hot-reload cert stores.",
+      "jewel.4.desc": "Full Chinese commercial cryptography suite (SM2, SM3, SM4) and dual-certificate TLCP 1.1 transport handshake implemented in 100% pure Lin.",
+      "jewel.5.desc": "Pure-Lin RFC 9001 QUIC v1 transport, multiplexed streams, 0-RTT readiness, RFC 9114 HTTP/3 framing, and batch UDP packet I/O with zero native C dependencies.",
+      "jewel.6.desc": "Google libbrotli & libzstd interop with DecompressBounded bomb defense (zstd 0.2.5, brotli 0.1.4, lz4 0.1.4, gzip 0.3.2), plus RFC 9106 Argon2id & ES256/EdDSA JWT.",
+      "interop.title": "RFC & Reference-Implementation Interop Verified",
+      "interop.pill": "30/30 Upgraded Deps · 0 FFI",
       "arch.title": "Layered Acyclic Architecture",
       "arch.sub": "Import from the exact layer your project needs — inactive features compile to 0 bytes.",
       "arch.pill": "0 circular imports",
@@ -72,13 +74,14 @@
       "bound.grove.desc": "Modular, unopinionated pure-Lin building blocks. Pick individual modules via [features] for CLIs, daemons, proxies, desktop WebView shells, crypto pipelines, or custom HTTP/QUIC servers.",
       "bound.grove.p1": "32 composable modules with zero-dep --features \"\" core",
       "bound.grove.p2": "Zero framework lock-in — import grove.gm, grove.ops, or grove.net standalone",
-      "bound.grove.p3": "100% [pure] verified across every transitive dependency",
-      "bound.tram.tag": "Full-Stack Web Framework",
-      "bound.tram.desc": "Opinionated, AI-native full-stack web framework built on top of Grove & smart-http. Choose Tram when you want vertical-slice scaffolding, database migrations, and built-in enterprise conventions.",
-      "bound.tram.p1": "Vertical-slice CLI, ORM & rolling migrations, Auth + PolicyEngine",
-      "bound.tram.p2": "Hardened /_install setup wizard & zero-CDN /_docs OpenAPI 3.1 UI",
-      "bound.tram.p3": "TRAM001–TRAM010 static guardrails for production web apps",
-      "bound.tram.link": "Explore Tram on GitHub",
+      "bound.grove.p3": "100% [pure] verified across every direct & transitive dependency",
+      "bound.arbor.tag": "Forest-Universe Companion",
+      "bound.arbor.desc": "Opinionated, AI-native full-stack web framework — Grove's forest-universe companion built on Lin 0.22 & smart-http. Choose Arbor for Single-Port 4-in-1 (HTTP/WS/SSE/MCP), compile-time codegen, and built-in enterprise conventions.",
+      "bound.arbor.p1": "Single-Port 4-in-1 (HTTP + WebSocket + SSE + MCP) & @Controller + std.gen codegen",
+      "bound.arbor.p2": "std.hot Ed25519 signed live-reload, @Embed SPA, /_install wizard & zero-CDN /_docs OpenAPI 3.1",
+      "bound.arbor.p3": "ARBOR001–ARBOR010 compile-time & static guardrails for production web apps",
+      "bound.arbor.site": "Arbor Developer Site",
+      "bound.arbor.link": "GitHub",
       "modules.eyebrow": "Complete Modular Index",
       "modules.title": "Modules",
       "modules.searchPlaceholder": "Search 32 modules or APIs",
@@ -175,12 +178,14 @@
       "showcase.title": "纯 Lin 皇冠明珠与清晰生态边界",
       "showcase.sub": "无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。",
       "showcase.badge": "100% [pure] · --bare 零警告",
-      "jewel.1.desc": "高吞吐纯 Lin TCP/TLS 事件反应堆，内置零拷贝 WriteVectored 与 SendFile 辅助能力（按需开启 net 特性）。",
-      "jewel.2.desc": "高并发 HTTP/1.1 长连接与管线化服务引擎，内置路由、中间件、SSE、静态资源与原生 SIGINT/SIGTERM 优雅停机。",
-      "jewel.3.desc": "纯 Lin TLS 1.3 协议栈，支持双向 mTLS、ECDSA P-256、抗量子混合密钥交换 X25519MLKEM768、SPKI 固定与证书热重载。",
-      "jewel.4.desc": "100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 传输握手能力。",
-      "jewel.5.desc": "纯 Lin QUIC v1 传输层、多路复用流、0-RTT 就绪、HTTP/3 帧编码与批量 UDP 收发，彻底告别原生 C 依赖。",
-      "jewel.6.desc": "32 个模块及全部传递依赖 100% 满足 [pure] 零 FFI 承诺，--bare 根检查零警告，并提供优雅的 pub import 根门面。",
+      "jewel.1.desc": "高吞吐纯 Lin TCP/TLS 事件反应堆，内置零拷贝 WriteVectored、SendFile 与内核 SpliceTcp 辅助能力（按需开启 net 特性）。",
+      "jewel.2.desc": "经 RFC 9112 加固的 HTTP/1.1 长连接与管线化服务引擎，内置路由、中间件、SSE、静态资源与原生 SIGINT/SIGTERM 优雅停机。",
+      "jewel.3.desc": "经 RFC 8448 与 OpenSSL 3.5 互操作验证的纯 Lin TLS 1.3，支持双向 mTLS、ECDSA P-256、抗量子 X25519MLKEM768、SPKI 固定与证书热重载。",
+      "jewel.4.desc": "100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 1.1 传输握手能力。",
+      "jewel.5.desc": "纯 Lin RFC 9001 QUIC v1 传输层、多路复用流、0-RTT 就绪、RFC 9114 HTTP/3 帧编码与批量 UDP 收发，彻底告别原生 C 依赖。",
+      "jewel.6.desc": "通过 Google libbrotli 与 libzstd 互操作验证，全系编解码统一 DecompressBounded 炸弹防护，叠加 RFC 9106 Argon2id 与 ES256/EdDSA JWT。",
+      "interop.title": "RFC 协议向量与官方参考实现互操作验证",
+      "interop.pill": "30/30 依赖全量焕新 · 零 FFI",
       "arch.title": "清晰无环的分层架构",
       "arch.sub": "按项目需求精准引入对应层级——未勾选特性零字节编译。",
       "arch.pill": "0 循环依赖",
@@ -192,12 +197,13 @@
       "bound.grove.p1": "32 个可组合模块，支持 --features \"\" 零依赖核心",
       "bound.grove.p2": "零框架绑定——可单独导入 grove.gm、grove.ops 或 grove.net",
       "bound.grove.p3": "所有直接与传递依赖 100% [pure] 零 FFI 验证",
-      "bound.tram.tag": "全栈 Web 应用框架",
-      "bound.tram.desc": "构建在 Grove 与 smart-http 之上的 AI-Native 全栈 Web 框架。当你需要纵向切片脚手架、数据库迁移与开箱即用的企业级规范时，直接选用 Tram。",
-      "bound.tram.p1": "纵向切片 CLI、ORM 与滚动迁移、认证与策略引擎",
-      "bound.tram.p2": "5 层加固 /_install 安装向导与零 CDN /_docs OpenAPI 3.1 调试页",
-      "bound.tram.p3": "内置 TRAM001–TRAM010 静态安全护栏，守护生产 Web 应用",
-      "bound.tram.link": "前往 GitHub 了解 Tram",
+      "bound.arbor.tag": "森林宇宙搭档框架",
+      "bound.arbor.desc": "Grove 的森林宇宙搭档：基于 Lin 0.22 与 smart-http 构建的 AI-Native 全栈 Web 框架。需要单端口四合一（HTTP/WS/SSE/MCP）、编译期零反射代码生成与企业级规范时，选用 Arbor。",
+      "bound.arbor.p1": "单端口四合一（HTTP + WebSocket + SSE + MCP）与 @Controller + std.gen 编译期路由生成",
+      "bound.arbor.p2": "std.hot Ed25519 签名热更新、@Embed 单文件 SPA、/_install 安装向导与零 CDN OpenAPI 3.1 调试页",
+      "bound.arbor.p3": "内置 ARBOR001–ARBOR010 编译期与静态安全护栏，守护生产 Web 应用",
+      "bound.arbor.site": "访问 Arbor 开发者官网",
+      "bound.arbor.link": "GitHub",
       "modules.eyebrow": "完整模块化索引",
       "modules.title": "全部模块",
       "modules.searchPlaceholder": "搜索 32 个模块或 API 符号",
@@ -412,20 +418,20 @@ fun RunCore() -> Unit ! grove.GroveError {
   // Complete 32 pure-Lin modules (26 existing + 6 new v0.8 modules)
   const MODULES = [
     { id: "web", cat: "cat.web", gate: "web", en: "HTTP router, middleware, SSE, static hosting, smart-http engine, and native SIGINT/SIGTERM graceful shutdown.", zh: "HTTP 路由、中间件、SSE、静态资源托管、smart-http 引擎与原生 SIGINT/SIGTERM 优雅停机。", kw: "server router middleware cors sse smart_http shutdown graceful web 路由 中间件" },
-    { id: "net", cat: "cat.web", gate: "net", isNew: true, en: "High-throughput TCP/TLS reactor backed by smart-socket (2.78M RPS) with zero-copy WriteVectored & SendFile.", zh: "基于 smart-socket（2.78M RPS）的高性能 TCP/TLS 事件反应堆与零拷贝 WriteVectored/SendFile。", kw: "net smart-socket tcp reactor zero-copy sendfile writevectored 网络 反应堆" },
-    { id: "quic", cat: "cat.web", gate: "quic", isNew: true, en: "Pure-Lin QUIC v1 transport, HTTP/3 framing, multiplexed streams, and batch UDP packet I/O.", zh: "纯 Lin QUIC v1 传输、HTTP/3 帧编码、多路复用流与批量 UDP 收发。", kw: "quic http3 h3 udp stream 0-rtt transport 传输" },
+    { id: "net", cat: "cat.web", gate: "net", isNew: true, en: "High-throughput TCP/TLS reactor backed by smart-socket 0.2.4 (2.78M RPS) with zero-copy WriteVectored, SendFile, and SpliceTcp.", zh: "基于 smart-socket 0.2.4（2.78M RPS）的高性能 TCP/TLS 反应堆与零拷贝 WriteVectored/SendFile/SpliceTcp。", kw: "net smart-socket tcp reactor zero-copy sendfile splicetcp writevectored 网络 反应堆" },
+    { id: "quic", cat: "cat.web", gate: "quic", isNew: true, en: "Pure-Lin RFC 9001 QUIC v1 transport (quic 0.1.1), HTTP/3 framing, multiplexed streams, and batch UDP packet I/O.", zh: "纯 Lin RFC 9001 QUIC v1 传输（quic 0.1.1）、HTTP/3 帧编码、多路复用流与批量 UDP 收发。", kw: "quic http3 h3 udp stream 0-rtt transport rfc9001 传输" },
     { id: "http", cat: "cat.web", gate: "http", en: "HTTP/1.1 & HTTPS client with pooled keep-alive reuse, streaming bodies, and typed JSON decoding.", zh: "HTTP/1.1 与 HTTPS 客户端，支持长连接池复用、流式请求体与 JSON 解析。", kw: "http https client keep-alive pool json request response 客户端" },
     { id: "ws", cat: "cat.web", gate: "ws", en: "Fail-closed RFC 6455 WebSocket client and Hijack server upgrade with broadcast pre-encoding.", zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端、服务端升级与广播帧预编码。", kw: "ws wss websocket frame broadcast hijack 长连接" },
     { id: "webview", cat: "cat.web", gate: "webview", en: "Pure-Lin desktop WebView shell core: fail-closed capabilities, launch token, guarded SSE, and binary IPC.", zh: "纯 Lin 桌面 WebView 宿主核心：零信任能力授权、启动令牌、鉴权 SSE 与二进制 IPC。", kw: "webview desktop tauri ipc bridge capability token 桌面 桥接" },
 
     { id: "tls", cat: "cat.sec", gate: "core / tls-native", en: "TLS policy, SPKI pinning, cert hot-reload, plus opt-in pure-Lin TLS 1.3, mTLS, ECDSA P-256 & PQC X25519MLKEM768.", zh: "TLS 策略、SPKI 固定与证书热重载；开启 tls-native 可获纯 Lin TLS 1.3、mTLS 与抗量子 X25519MLKEM768。", kw: "tls mtls pqc mlkem768 x25519 ecdsa pinning spki x509 证书 抗量子" },
     { id: "gm", cat: "cat.sec", gate: "gm", isNew: true, en: "Pure-Lin Chinese commercial cryptography (SM2/SM3/SM4) and GM/T 0024 dual-certificate TLCP transport.", zh: "100% 纯 Lin 国密套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 传输握手。", kw: "gm sm2 sm3 sm4 tlcp compliance 国密 合规 双证书" },
-    { id: "auth", cat: "cat.sec", gate: "auth", isNew: true, en: "Argon2id password hashing, JWT signing/verification, and high-speed BLAKE3 audit digests.", zh: "Argon2id 密码哈希、JWT 签发/验签与高速 BLAKE3 审计摘要。", kw: "auth jwt argon2 argon2id blake3 password token digest 鉴权 密码" },
+    { id: "auth", cat: "cat.sec", gate: "auth", isNew: true, en: "RFC 9106 Argon2id password hashing (argon2 0.1.4), HS256/EdDSA/ES256 JWT & JWKS (jwt 0.4.2), and BLAKE3 audit digests.", zh: "RFC 9106 Argon2id 密码哈希（argon2 0.1.4）、HS256/EdDSA/ES256 JWT 与 JWKS 验签（jwt 0.4.2）及 BLAKE3 审计摘要。", kw: "auth jwt es256 eddsa jwks argon2 argon2id blake3 password token digest 鉴权 密码" },
     { id: "crypto", cat: "cat.sec", gate: "crypto", en: "Streaming SHA-256/512, HMAC, AES-256-GCM, XChaCha20-Poly1305 AEAD, Ed25519, HKDF, and PBKDF2.", zh: "流式 SHA-256/512、HMAC、AES-256-GCM、XChaCha20-Poly1305、Ed25519 签名与密钥派生。", kw: "crypto sha256 hmac aead aes xchacha20 ed25519 hkdf 加密 签名" },
     { id: "id", cat: "cat.sec", gate: "core (0 deps)", en: "Monotonic OS-CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and cryptographically secure tokens.", zh: "基于系统 CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。", kw: "id uuid uuidv7 ulid nanoid token csprng 唯一标识" },
 
     { id: "kv", cat: "cat.data", gate: "kv", en: "Embedded CRC32C-verified append-only key/value storage engine with compaction and crash recovery.", zh: "嵌入式 CRC32C 校验追加写键值存储引擎，支持压缩整理与崩溃恢复。", kw: "kv database storage embedded crc32c persist 键值 存储" },
-    { id: "archive", cat: "cat.data", gate: "archive / compress-extra", en: "Path-safe ZIP/TAR/GZIP archiving plus opt-in compress-extra for pure-Lin Zstd, Brotli, LZ4, and ZIP codecs.", zh: "安全路径校验的 ZIP/TAR/GZIP 归档；开启 compress-extra 可扩展纯 Lin Zstd、Brotli、LZ4 与 ZIP。", kw: "archive zip tar gzip zstd brotli lz4 compress extract 压缩 解压 归档" },
+    { id: "archive", cat: "cat.data", gate: "archive / compress-extra", en: "Path-safe ZIP/TAR/GZIP + opt-in Zstd 0.2.5, Brotli 0.1.4, LZ4 0.1.4, ZIP64 with unified DecompressBounded bomb defense.", zh: "路径安全 ZIP/TAR/GZIP 与按需 Zstd 0.2.5、Brotli 0.1.4、LZ4 0.1.4、ZIP64，全系内置 DecompressBounded 炸弹防护。", kw: "archive zip tar gzip zstd brotli lz4 decompressbounded bomb compress extract 压缩 解压 归档" },
     { id: "config", cat: "cat.data", gate: "config", en: "Layered TOML, YAML, JSON, and .env configuration loader with dotted-path queries and env overrides.", zh: "TOML、YAML、JSON 与 .env 分层配置解析，支持点分路径强类型查询与环境变量覆盖。", kw: "config toml yaml json dotenv env 配置 环境变量" },
     { id: "schema", cat: "cat.data", gate: "schema", en: "Compiled JSON Schema Draft 2020-12 strict validator and RFC 6901 JSON Pointer resolver.", zh: "预编译 JSON Schema Draft 2020-12 严格校验器与 RFC 6901 JSON Pointer 解析。", kw: "schema json draft 2020-12 pointer validate 校验" },
     { id: "decimal", cat: "cat.data", gate: "decimal", en: "Financial arbitrary-precision Decimal/BigInt arithmetic, banker's rounding, and currency formatting.", zh: "金融级任意精度 Decimal/BigInt 运算、银行家舍入与货币格式化。", kw: "decimal bigint finance money rounding 金融 高精度" },
@@ -577,8 +583,8 @@ fun RunCore() -> Unit ! grove.GroveError {
 
   function highlightToml(src) {
     return src.split("\n").map(line => {
-      if (line.trim().startsWith("#")) return `<span class="toml-line tok-cm">${escapeHtml(line)}</span>`;
-      if (/^\s*\[[^\]]+\]\s*$/.test(line)) return `<span class="toml-line tok-sec">${escapeHtml(line)}</span>`;
+      if (line.trim().startsWith("#")) return `<span class="tok-cm">${escapeHtml(line)}</span>`;
+      if (/^\s*\[[^\]]+\]\s*$/.test(line)) return `<span class="tok-sec">${escapeHtml(line)}</span>`;
       const eq = line.indexOf("=");
       if (eq > 0) {
         const key = line.slice(0, eq);
@@ -586,10 +592,10 @@ fun RunCore() -> Unit ! grove.GroveError {
         const styledRest = escapeHtml(rest)
           .replace(/&quot;([^&]*)&quot;/g, '<span class="tok-str">&quot;$1&quot;</span>')
           .replace(/\b(true|false)\b/g, '<span class="tok-num">$1</span>');
-        return `<span class="toml-line"><span class="tok-key">${escapeHtml(key)}</span>${styledRest}</span>`;
+        return `<span class="tok-key">${escapeHtml(key)}</span>${styledRest}`;
       }
-      return `<span class="toml-line">${escapeHtml(line)}</span>`;
-    }).join("");
+      return escapeHtml(line);
+    }).join("\n");
   }
 
   function highlightShell(src) {
@@ -713,18 +719,18 @@ fun RunCore() -> Unit ! grove.GroveError {
     let cmd = "";
 
     if (activePreset === "default") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
       cmd = `$ lin check --deny-warnings\n$ lin test --no-cache`;
     } else if (activePreset === "minimal") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", default-features = false }\n# 0 external dependencies · 12 pure-Lin core modules`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }\n# 0 external dependencies · 12 pure-Lin core modules`;
       cmd = `$ lin check --deny-warnings --features ""\n$ lin test --no-cache --features ""`;
     } else if (activePreset === "full") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI`;
       cmd = `$ lin check --deny-warnings --features full\n$ lin test --no-cache --features full`;
     } else {
       const featArr = explicitSorted.map(f => `"${f}"`).join(", ");
       const cliList = explicitSorted.join(",");
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", default-features = false, features = [${featArr}] }`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [${featArr}] }`;
       if (implied.size > 0) {
         const impliedList = ALL_FEATURES.map(f => f.id).filter(id => implied.has(id)).join(", ");
         toml += `\n# auto-enables transitive features: ${impliedList}`;

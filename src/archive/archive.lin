@@ -431,7 +431,7 @@ pub fun GzipBytes(data: List[U8]) -> List[U8] {
 }
 
 fun GunzipInternal(data: List[U8], maxBytes: I64, op: String) -> List[U8] ! err.GroveError {
-	match gzip.GzipDecompressWithLimit(data, maxBytes) {
+	match gzip.DecompressBounded(data, maxBytes) {
 		.Ok(bytes) => .Ok(bytes)
 		.Err(e) => .Err(MapGzipError(op, e))
 	}
@@ -443,4 +443,9 @@ pub fun GunzipBytes(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError 
 		return .Err(err.GroveError.New(.InvalidInput, "archive.gunzip", "maxBytes must be > 0"))
 	}
 	GunzipInternal(data, maxBytes, "archive.gunzip")
+}
+
+/// Decompresses an RFC 1952 gzip stream with explicit decompression-bomb defense (`maxOutputBytes`).
+pub fun GzipDecompressBounded(data: List[U8], maxOutputBytes: I64) -> List[U8] ! err.GroveError {
+	GunzipBytes(data, maxOutputBytes)
 }

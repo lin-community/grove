@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate grove/llms.txt across the root module and all 26 submodules using `lin doc --format llms`."""
+"""Generate grove/llms.txt across the root module and all 32 submodules using `lin doc --format llms`."""
 
 from __future__ import annotations
 
@@ -38,6 +38,12 @@ MODULES = [
     "kv",
     "cron",
     "schema",
+    "net",
+    "gm",
+    "quic",
+    "auth",
+    "ops",
+    "render",
 ]
 
 
@@ -122,7 +128,7 @@ def main() -> int:
         sections.append(f"# grove {version} — AI Reference (llms.txt)")
         sections.append("")
         sections.append(
-            f"> Pure-Lin batteries-included standard extension kit ({len(MODULES)} modules, 16 direct deps, zero FFI). "
+            f"> Pure-Lin batteries-included standard extension kit ({len(MODULES)} modules, 38 optional direct deps, zero FFI). "
             "Generated from source by `lin doc --format llms`."
         )
         sections.append("")

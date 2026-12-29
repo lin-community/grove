@@ -30,22 +30,31 @@ fun TestArchiveExtraZstdBrotliLz4(t: ^testing.Test) {
 	let zstdBytes = ZstdCompress(sample)
 	let zstdInfo = t.AssertOk(ZstdInspectFrame(zstdBytes))
 	t.Assert(zstdInfo.hasContentSize)
-	let zstdOut = t.AssertOk(ZstdDecompress(zstdBytes, 4096))
+	let zstdOut = t.AssertOk(ZstdDecompressBounded(zstdBytes, 4096))
 	t.Assert(ExtraBytesEq(zstdOut, sample))
 	_ = t.AssertErr(ZstdDecompress(zstdBytes, 8))
+	_ = t.AssertErr(ZstdDecompressBounded(zstdBytes, 8))
 	_ = t.AssertErr(ZstdCompressLevel(sample, 99))
 
 	// Brotli
 	let brBytes = t.AssertOk(BrotliCompress(sample.AsSlice()))
-	let brOut = t.AssertOk(BrotliDecompress(brBytes.AsSlice(), 4096))
+	let brOut = t.AssertOk(BrotliDecompressBounded(brBytes.AsSlice(), 4096))
 	t.Assert(ExtraBytesEq(brOut, sample))
 	_ = t.AssertErr(BrotliDecompress(brBytes.AsSlice(), 8))
+	_ = t.AssertErr(BrotliDecompressBounded(brBytes.AsSlice(), 8))
 
 	// LZ4 frame & block
 	let lz4Frame = Lz4CompressFrame(sample.AsSlice())
-	let lz4Out = t.AssertOk(Lz4DecompressFrame(lz4Frame, 4096))
+	let lz4Out = t.AssertOk(Lz4DecompressFrameBounded(lz4Frame, 4096))
 	t.Assert(ExtraBytesEq(lz4Out, sample))
 	_ = t.AssertErr(Lz4DecompressFrame(lz4Frame, 8))
+	_ = t.AssertErr(Lz4DecompressFrameBounded(lz4Frame, 8))
+
+	// Gzip bounded helper
+	let gzBytes = GzipBytes(sample)
+	let gzOut = t.AssertOk(GzipDecompressBounded(gzBytes, 4096))
+	t.Assert(ExtraBytesEq(gzOut, sample))
+	_ = t.AssertErr(GzipDecompressBounded(gzBytes, 8))
 
 	let lz4Block = Lz4CompressBlock(sample.AsSlice())
 	let lz4BlockOut = t.AssertOk(Lz4DecompressBlock(lz4Block, 4096))
