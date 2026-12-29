@@ -2,7 +2,7 @@
   "use strict";
 
   const THEME_KEY = "lin-doc-theme";
-  const LANG_KEY = "grove-lang";
+  const LANG_KEY = "grove-doc-lang-v2";
 
   const I18N = {
     en: {
@@ -520,12 +520,29 @@ fun RunCore() -> Unit ! grove.GroveError {
   const benchBody = document.getElementById("benchBody");
   const toastEl = document.getElementById("toast");
 
+  function detectDefaultLang() {
+    if (typeof navigator !== "undefined") {
+      const langs = [
+        ...(Array.isArray(navigator.languages) ? navigator.languages : []),
+        navigator.language
+      ];
+      if (langs.some(l => typeof l === "string" && /^zh\b|^zh[-_]/i.test(l))) {
+        return "zh";
+      }
+    }
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (typeof tz === "string" && /^Asia\/(Shanghai|Chongqing|Harbin|Urumqi|Hong_Kong|Taipei|Macau)$/i.test(tz)) {
+        return "zh";
+      }
+    } catch {}
+    return "en";
+  }
+
   // State
   const urlParams = new URLSearchParams(location.search);
   const qLang = urlParams.get("lang");
-  const browserZh = typeof navigator !== "undefined" &&
-    /^zh\b/i.test(navigator.language || (navigator.languages && navigator.languages[0]) || "");
-  let lang = browserZh ? "zh" : "en";
+  let lang = detectDefaultLang();
   try {
     const saved = localStorage.getItem(LANG_KEY);
     if (saved === "zh" || saved === "en") lang = saved;
