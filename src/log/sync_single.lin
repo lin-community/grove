@@ -1,0 +1,16 @@
+//! Single-threaded mutex fallback for `grove.log` on targets without `BuildTarget.HAS_THREADS`.
+@file:When(!BuildTarget.HAS_THREADS)
+
+struct LogMutex[T] {
+	val: ^T
+}
+
+def[T] LogMutex[T] {
+	fun New(val: T) -> LogMutex[T] {
+		LogMutex[T]{ val: box val }
+	}
+
+	fun With[R](self, f: (^T) -> R) -> R {
+		f(self.val)
+	}
+}

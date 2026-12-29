@@ -3,7 +3,6 @@
 @file:When(BuildTarget.Feature("web"))
 
 import grove.err
-import grove.limits
 import std.json
 import std.strings
 

@@ -322,7 +322,7 @@ pub fun RateLimitMiddleware(opts: RateLimitOptions) -> Middleware ! err.GroveErr
 		return .Err(err.GroveError.New(.InvalidConfig, "web.rate_limit", "maxKeys must be > 0"))
 	}
 	let emptyBuckets: Map[String, RateBucket] = [:]
-	let mu = Mutex[RateLimiterState].New(RateLimiterState{
+	let mu = WebMutex[RateLimiterState].New(RateLimiterState{
 		rps: opts.requestsPerSecond
 		burst: opts.burst as F64
 		maxKeys: opts.maxKeys

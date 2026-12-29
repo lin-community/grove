@@ -6,19 +6,17 @@
 
 @file:When(BuildTarget.Feature("web"))
 
+import core.atomic
 import grove.err
 import grove.log
 import std.time
 
 const WEB_REQ_ID_LIMIT: I64 = 128
 
-let WEB_REQ_SEQ_LOCK: Mutex[I64] = Mutex[I64].New(0)
+let WEB_REQ_SEQ: atomic.I64 = atomic.I64.New(0)
 
 fun NextRequestSeq() -> I64 {
-	WEB_REQ_SEQ_LOCK.With { v =>
-		*v = *v + 1
-		*v
-	}
+	WEB_REQ_SEQ.FetchAdd(1) + 1
 }
 
 fun WebIsSafeRequestId(s: String) -> Bool {

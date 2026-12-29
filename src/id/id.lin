@@ -7,6 +7,7 @@
 //! state protected by a `Channel[Bool](1)` lock for `UuidV7` and `Ulid`, rejection
 //! sampling for unbiased `NanoId`, and zero-allocation `@NoGC` validators.
 
+import core.atomic
 import grove.err
 import std.encoding
 import std.rand
@@ -54,10 +55,19 @@ let ULID_STATE: Channel[UlidState] = {
 }
 
 @When(!BuildTarget.HAS_THREADS)
-let UUIDV7_STATE_SINGLE: Mutex[UuidV7State] = Mutex[UuidV7State].New(UuidV7State{ lastMs: -1; seq: 0 })
+let UUIDV7_LAST_MS_SINGLE: atomic.I64 = atomic.I64.New(-1)
 
 @When(!BuildTarget.HAS_THREADS)
-let ULID_STATE_SINGLE: Mutex[UlidState] = Mutex[UlidState].New(UlidState{ lastMs: -1; randHi: 0u16; randLo: 0u64 })
+let UUIDV7_SEQ_SINGLE: atomic.I64 = atomic.I64.New(0)
+
+@When(!BuildTarget.HAS_THREADS)
+let ULID_LAST_MS_SINGLE: atomic.I64 = atomic.I64.New(-1)
+
+@When(!BuildTarget.HAS_THREADS)
+let ULID_RAND_HI_SINGLE: atomic.I64 = atomic.I64.New(0)
+
+@When(!BuildTarget.HAS_THREADS)
+let ULID_RAND_LO_SINGLE: atomic.U64 = atomic.U64.New(0u64)
 
 @When(BuildTarget.HAS_THREADS)
 fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
@@ -84,23 +94,22 @@ fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun WithUuidV7State(ts: I64, rand0: U8, rand1: U8) -> struct(I64, I64) {
-	UUIDV7_STATE_SINGLE.With { st =>
-		var outTs = ts
-		var seq: I64 = 0
-		if outTs > (*st).lastMs {
-			seq = (((rand0 as I64) << 8) | (rand1 as I64)) & 0x0FFF
-		} else {
-			outTs = (*st).lastMs
-			seq = (*st).seq + 1
-			if seq > 0x0FFF {
-				outTs += 1
-				seq = 0
-			}
+	let lastMs = UUIDV7_LAST_MS_SINGLE.Load()
+	var outTs = ts
+	var seq: I64 = 0
+	if outTs > lastMs {
+		seq = (((rand0 as I64) << 8) | (rand1 as I64)) & 0x0FFF
+	} else {
+		outTs = lastMs
+		seq = UUIDV7_SEQ_SINGLE.Load() + 1
+		if seq > 0x0FFF {
+			outTs += 1
+			seq = 0
 		}
-		(*st).lastMs = outTs
-		(*st).seq = seq
-		.(outTs, seq)
 	}
+	UUIDV7_LAST_MS_SINGLE.Store(outTs)
+	UUIDV7_SEQ_SINGLE.Store(seq)
+	.(outTs, seq)
 }
 
 @When(BuildTarget.HAS_THREADS)
@@ -134,30 +143,29 @@ fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
 
 @When(!BuildTarget.HAS_THREADS)
 fun WithUlidState(ts: I64, rHi: U16, rLo: U64) -> struct(I64, U16, U64) {
-	ULID_STATE_SINGLE.With { st =>
-		var outTs = ts
-		var outHi = rHi
-		var outLo = rLo
-		if outTs <= (*st).lastMs {
-			outTs = (*st).lastMs
-			let nextLo = (*st).randLo + 1u64
-			var nextHi = (*st).randHi
-			if nextLo == 0u64 {
-				if nextHi == 0xFFFFu16 {
-					outTs += 1
-					nextHi = 0u16
-				} else {
-					nextHi = nextHi + 1u16
-				}
+	let lastMs = ULID_LAST_MS_SINGLE.Load()
+	var outTs = ts
+	var outHi = rHi
+	var outLo = rLo
+	if outTs <= lastMs {
+		outTs = lastMs
+		let nextLo = ULID_RAND_LO_SINGLE.Load() + 1u64
+		var nextHi = ULID_RAND_HI_SINGLE.Load() as U16
+		if nextLo == 0u64 {
+			if nextHi == 0xFFFFu16 {
+				outTs += 1
+				nextHi = 0u16
+			} else {
+				nextHi = nextHi + 1u16
 			}
-			outHi = nextHi
-			outLo = nextLo
 		}
-		(*st).lastMs = outTs
-		(*st).randHi = outHi
-		(*st).randLo = outLo
-		.(outTs, outHi, outLo)
+		outHi = nextHi
+		outLo = nextLo
 	}
+	ULID_LAST_MS_SINGLE.Store(outTs)
+	ULID_RAND_HI_SINGLE.Store(outHi as I64)
+	ULID_RAND_LO_SINGLE.Store(outLo)
+	.(outTs, outHi, outLo)
 }
 
 @When(BuildTarget.OS == .Windows || BuildTarget.IS_UNIX || (BuildTarget.ARCH == .Wasm32 && BuildTarget.OS == .Wasi))

@@ -25,7 +25,7 @@ struct AsyncRingState {
 /// stalling caller coroutines. Call `Flush()` or `Close()` to drain buffered records.
 pub struct AsyncRingWriter {
 	opts: AsyncRingOptions
-	state: Mutex[AsyncRingState]
+	state: LogMutex[AsyncRingState]
 }
 
 fun WriteAllAsync(writer: dyn io.Writer, data: Slice[U8]) {
@@ -60,7 +60,7 @@ def AsyncRingWriter {
 			return .Err(err.GroveError.New(.InvalidConfig, "log.async_ring", "flushIntervalMs must be >= 0"))
 		}
 		let empty: List[List[U8]] = List[List[U8]].WithCapacity(opts.capacity)
-		let state = Mutex[AsyncRingState].New(AsyncRingState{
+		let state = LogMutex[AsyncRingState].New(AsyncRingState{
 			buf: empty
 			head: 0
 			count: 0

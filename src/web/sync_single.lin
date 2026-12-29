@@ -1,0 +1,16 @@
+//! Single-threaded mutex fallback for `grove.web` on targets without `BuildTarget.HAS_THREADS`.
+@file:When(!BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
+
+struct WebMutex[T] {
+	val: ^T
+}
+
+def[T] WebMutex[T] {
+	fun New(val: T) -> WebMutex[T] {
+		WebMutex[T]{ val: box val }
+	}
+
+	fun With[R](self, f: (^T) -> R) -> R {
+		f(self.val)
+	}
+}
