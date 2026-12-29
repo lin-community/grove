@@ -83,14 +83,14 @@ pub struct WebViewMetricsSnapshot {
 }
 
 /// Command handler signature (receives JSON args string, returns JSON result string).
-pub type CommandHandler = (String) -> String ! err.GroveError
+pub alias CommandHandler = (String) -> String ! err.GroveError
 
 /// Raw binary IPC handler signature (zero Base64 overhead).
-pub type BinaryHandler = (Slice[U8]) -> List[U8] ! err.GroveError
+pub alias BinaryHandler = (Slice[U8]) -> List[U8] ! err.GroveError
 
 /// Fail-closed HITL approval hook invoked outside the registry lock:
 /// `(command, summary, requiredCaps) -> Bool`. Returning `false` or panicking denies with `403`.
-pub type ApprovalHook = (String, String, List[Capability]) -> Bool
+pub alias ApprovalHook = (String, String, List[Capability]) -> Bool
 
 /// Driver abstraction for native or headless WebView hosts (all `self` receivers for dyn-safety).
 pub trait WebViewDriver {

@@ -164,7 +164,7 @@ fun T_SendResponse(
 	T_SendAll(stream, raw)
 }
 
-fun T_ReadRequestTls(var stream: stdtls.Stream) -> struct(String, List[U8]) ! String {
+fun T_ReadRequestTls(var stream: stdtls.Stream[net.TcpStream]) -> struct(String, List[U8]) ! String {
 	let buf: List[U8] = []
 	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
 	var headerEnd: I64 = -1
@@ -220,14 +220,14 @@ fun T_ReadRequestTls(var stream: stdtls.Stream) -> struct(String, List[U8]) ! St
 }
 
 fun T_SendResponseTls(
-	var stream: stdtls.Stream,
+	var stream: stdtls.Stream[net.TcpStream],
 	status: I64,
 	reason: String,
 	headers: List[struct(String, String)],
 	body: List[U8],
 ) -> Unit ! String {
 	let raw = T_BuildResponseBytes(status, reason, headers, body)
-	match io.WriteAll[stdtls.Stream](var stream, raw.AsSlice()) {
+	match io.WriteAll[stdtls.Stream[net.TcpStream]](var stream, raw.AsSlice()) {
 		.Ok(_) => .Ok(.())
 		.Err(e) => .Err(e.ToString())
 	}
@@ -898,7 +898,7 @@ fun TestLoopbackHttpsTls13Get(t: ^testing.Test) {
 			T_H("Content-Length", b.Len().ToString()),
 		]
 		let raw = T_BuildResponseBytes(200, "OK", hs, b)
-		match io.WriteAll[stdtls.Stream](var conn, raw.AsSlice()) {
+		match io.WriteAll[stdtls.Stream[net.TcpStream]](var conn, raw.AsSlice()) {
 			.Ok(_) => .()
 			.Err(_) => {
 				conn.Close()

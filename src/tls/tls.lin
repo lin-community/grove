@@ -219,8 +219,8 @@ pub trait CertProvider {
 /// (such as `tlcp`, `acme`, `pqc`, or standard `std.tls`).
 @When(BuildTarget.HAS_NET)
 pub trait TlsTransport {
-	fun Connect(self, tcp: net.TcpStream, serverName: String) -> stdtls.Stream ! err.GroveError
-	fun Accept(self, tcp: net.TcpStream) -> stdtls.Stream ! err.GroveError
+	fun Connect(self, tcp: net.TcpStream, serverName: String) -> stdtls.Stream[net.TcpStream] ! err.GroveError
+	fun Accept(self, tcp: net.TcpStream) -> stdtls.Stream[net.TcpStream] ! err.GroveError
 }
 
 struct ExpiringHook {

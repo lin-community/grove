@@ -58,10 +58,10 @@ pub struct CorsOptions {
 }
 
 /// Request handler type receiving a shared mutable `Context`.
-pub type Handler = (^Context) -> Unit ! err.GroveError
+pub alias Handler = (^Context) -> Unit ! err.GroveError
 
 /// Middleware type receiving the current `Context` and the downstream handler.
-pub type Middleware = (^Context, Handler) -> Unit ! err.GroveError
+pub alias Middleware = (^Context, Handler) -> Unit ! err.GroveError
 
 /// In-memory request description used with `App.Dispatch` for zero-port tests.
 pub struct TestRequest {

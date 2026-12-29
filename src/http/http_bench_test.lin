@@ -40,7 +40,7 @@ fun BenchWritePlainOk(var s: net.TcpStream) -> Bool {
 	}
 }
 
-fun BenchReadTlsHead(var s: stdtls.Stream) -> String {
+fun BenchReadTlsHead(var s: stdtls.Stream[net.TcpStream]) -> String {
 	let buf: List[U8] = []
 	let delim: List[U8] = [b'\r', b'\n', b'\r', b'\n']
 	for true {
@@ -64,9 +64,9 @@ fun BenchReadTlsHead(var s: stdtls.Stream) -> String {
 	""
 }
 
-fun BenchWriteTlsOk(var s: stdtls.Stream) -> Bool {
+fun BenchWriteTlsOk(var s: stdtls.Stream[net.TcpStream]) -> Bool {
 	let raw = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
-	match io.WriteAll[stdtls.Stream](var s, raw.Bytes()) {
+	match io.WriteAll[stdtls.Stream[net.TcpStream]](var s, raw.Bytes()) {
 		.Ok(_) => true
 		.Err(_) => false
 	}

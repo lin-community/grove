@@ -15,7 +15,7 @@ import std.tls as stdtls
 /// Internal closed transport union; never exposed publicly.
 enum HttpConnKind {
 	Plain(net.TcpStream)
-	Tls(stdtls.Stream)
+	Tls(stdtls.Stream[net.TcpStream])
 }
 
 /// Internal connection wrapper carrying a reusable connection-level read buffer.
@@ -29,7 +29,7 @@ def HttpConn {
 		HttpConn{ kind: .Plain(tcp); readBuf: List[U8].WithCapacity(16384) }
 	}
 
-	fun Tls(stream: stdtls.Stream) -> HttpConn {
+	fun Tls(stream: stdtls.Stream[net.TcpStream]) -> HttpConn {
 		HttpConn{ kind: .Tls(stream); readBuf: List[U8].WithCapacity(16384) }
 	}
 }
@@ -256,7 +256,7 @@ fun ConnWriteString(conn: ^HttpConn, text: String) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = io.WriteAll[stdtls.Stream](var s, text.Bytes())
+			let res = io.WriteAll[stdtls.Stream[net.TcpStream]](var s, text.Bytes())
 			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())
@@ -279,7 +279,7 @@ fun ConnWriteBytes(conn: ^HttpConn, data: List[U8]) -> Unit ! err.GroveError {
 		}
 		.Tls(stream) => {
 			var s = stream
-			let res = io.WriteAll[stdtls.Stream](var s, data.AsSlice())
+			let res = io.WriteAll[stdtls.Stream[net.TcpStream]](var s, data.AsSlice())
 			(*conn).kind = .Tls(s)
 			match res {
 				.Ok(_) => .Ok(.())

@@ -7,10 +7,10 @@ import grove.err
 import std.strings
 
 /// Re-exported arbitrary-precision decimal type.
-pub type Decimal = deccore.Decimal
+pub alias Decimal = deccore.Decimal
 
 /// Re-exported arbitrary-precision signed integer type.
-pub type BigInt = deccore.BigInt
+pub alias BigInt = deccore.BigInt
 
 fun MapDecimalError(op: String, e: deccore.DecimalError) -> err.GroveError {
 	let kind: err.GroveErrorKind = match e.kind {

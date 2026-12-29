@@ -9,22 +9,22 @@ import dep_cron as croncore
 import grove.err
 
 /// Re-exported immutable parsed cron schedule.
-pub type CronSchedule = croncore.CronSchedule
+pub alias CronSchedule = croncore.CronSchedule
 
 /// Re-exported overlap control policy for scheduled tasks.
-pub type OverlapPolicy = croncore.OverlapPolicy
+pub alias OverlapPolicy = croncore.OverlapPolicy
 
 /// Re-exported coroutine cron scheduler backed by an explicit handler whitelist.
-pub type Scheduler = croncore.Scheduler
+pub alias Scheduler = croncore.Scheduler
 
 /// Re-exported configuration for [`Scheduler`].
-pub type SchedulerOptions = croncore.SchedulerOptions
+pub alias SchedulerOptions = croncore.SchedulerOptions
 
 /// Re-exported execution counter snapshot for a scheduled task.
-pub type TaskStats = croncore.TaskStats
+pub alias TaskStats = croncore.TaskStats
 
 /// Re-exported handler function type stored in the explicit whitelist.
-pub type JobFn = croncore.JobFn
+pub alias JobFn = croncore.JobFn
 
 fun MapCronError(op: String, e: croncore.CronError) -> err.GroveError {
 	let kind: err.GroveErrorKind = match e.kind {

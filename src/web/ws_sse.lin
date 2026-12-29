@@ -10,15 +10,15 @@ import std.http
 import std.tls as stdtls
 
 /// Handler signature for streaming Server-Sent Events routes (`App.Sse`).
-pub type SseStreamHandler = (^Context, ^http.SseWriter) -> Unit ! err.GroveError
+pub alias SseStreamHandler = (^Context, ^http.SseWriter) -> Unit ! err.GroveError
 
 /// Pre-upgrade guard for `App.SseGuarded`.
 /// Return `0` or `200` to allow the SSE stream upgrade; return `403`, `503`, or another
 /// 4xx/5xx HTTP status to reject BEFORE `200 text/event-stream` headers are flushed.
-pub type SseGuard = (^Context) -> I64
+pub alias SseGuard = (^Context) -> I64
 
 /// Handler signature for upgraded WebSocket routes (`App.Ws`).
-pub type WsHandler = (^Context, gws.WsConn) -> Unit ! err.GroveError
+pub alias WsHandler = (^Context, gws.WsConn) -> Unit ! err.GroveError
 
 struct WsRoute {
 	pattern: String

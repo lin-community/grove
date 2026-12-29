@@ -10,22 +10,22 @@ import json_schema as jscore
 import std.json
 
 /// Re-exported immutable compiled JSON Schema arena.
-pub type CompiledSchema = jscore.CompiledSchema
+pub alias CompiledSchema = jscore.CompiledSchema
 
 /// Re-exported explicit local `$ref` schema registry.
-pub type SchemaRegistry = jscore.SchemaRegistry
+pub alias SchemaRegistry = jscore.SchemaRegistry
 
 /// Re-exported resource budgets for schema compilation and validation.
-pub type SchemaLimits = jscore.SchemaLimits
+pub alias SchemaLimits = jscore.SchemaLimits
 
 /// Re-exported validation execution options (`failFast`, `assertFormat`, `limits`).
-pub type ValidateOptions = jscore.ValidateOptions
+pub alias ValidateOptions = jscore.ValidateOptions
 
 /// Re-exported validation outcome carrying `valid` and structured `errors`.
-pub type ValidationResult = jscore.ValidationResult
+pub alias ValidationResult = jscore.ValidationResult
 
 /// Re-exported single validation failure diagnostic.
-pub type ValidationError = jscore.ValidationError
+pub alias ValidationError = jscore.ValidationError
 
 fun MapSchemaError(op: String, e: jscore.SchemaError) -> err.GroveError {
 	let kind: err.GroveErrorKind = match e.kind {
