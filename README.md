@@ -45,7 +45,7 @@ grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
 # grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
 ```
 
-Available features: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
+Available features: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `smart_http` (`web`, `dep_smart_http` opt-in `SmartHttpServerAdapter`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
 
 > **Intentional self-contained parallel subsets (7)**: To keep the core dependency graph minimal and unified under `grove.err` / `grove.limits`, seven focused subsets live inline instead of pulling L3 packages: `archive/zip.lin` (vs `lin-community/zip`), `config/dotenv_parse.lin` (vs `dotenv`), `cli/ansi_internal.lin` (vs `ansi`), `task/resilience.lin` (vs `resilience`), `crypto/auth.lin` (vs `jwt`), `csv` (vs `lin-community/csv`), and `id` (vs `uuid`/`ulid`/`snowflake`).
 
@@ -68,7 +68,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.crypto` | Hashes, HMAC, OS CSPRNG, XChaCha20-Poly1305/AES-256-GCM AEAD, HKDF/PBKDF2, Ed25519 signatures, and strict hex helpers (`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`) |
 | `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets; built-in pure-Lin ZIP codec and real `fs.Lstat` symlink rejection |
 | `grove.log` | Zero-external-dependency structured logger: `Logger`/`Level`/`Field`/`LogOptions`, Pretty terminal output (compact timestamp, fixed 5-char semantic badges, soft `key=value`, `NO_COLOR` aligned) and strict NDJSON, immutable `With`, 8-coroutine safe |
-| `grove.web` | FastAPI/Flask-style web framework on `router` + `std.http.Server`: `App`/`Group`/`Context`, `HEAD`/`OPTIONS`, zero-port `App.Dispatch`, `Start`/`Serve`/`RunningServer`, middleware (`AccessLog`, `RequestId`, `SecurityHeaders`, strict `CORS`, `BodyLimit`, `Recovery`, `Gzip`, `BearerAuth`, `BasicAuth`, bounded `RateLimit`), `HealthHandler`, secure static files, 10 MiB body cap, hidden internal errors |
+| `grove.web` | FastAPI/Flask-style web framework on `router` + `std.http.Server` (with opt-in `SmartHttpServerAdapter` via feature `smart_http` on `smart-http ^0.1.0`): `App`/`Group`/`Context`, `HEAD`/`OPTIONS`, zero-port `App.Dispatch`, `Start`/`Serve`/`RunningServer`, `App.SmartHttpAdapter()`, middleware (`AccessLog`, `RequestId`, `SecurityHeaders`, strict `CORS`, `BodyLimit`, `Recovery`, `Gzip`, `BearerAuth`, `BasicAuth`, bounded `RateLimit`), `HealthHandler`, secure static files, 10 MiB body cap, hidden internal errors |
 | `grove.fs` | Pure Sans-IO DP `GlobMatch` (zero ReDoS) + `HAS_FS` `WriteAtomic`/`WriteTextAtomic` (C13), symlink-safe `WalkDir`/`CopyDir`, and idempotent `TempDir` |
 | `grove.id` | OS CSPRNG monotonic `UuidV7`, `UuidV4`, `Ulid`, unbiased rejection-sampled `NanoId`/`NanoIdWithAlphabet`, `SecureToken`, `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | Pure Sans-IO strict RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |

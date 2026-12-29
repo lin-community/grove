@@ -45,7 +45,7 @@ grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
 # grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
 ```
 
-可用特性：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
+可用特性：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`smart_http`（`web`/`dep_smart_http` 可选 `SmartHttpServerAdapter`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
 
 > **7 处刻意保留的自包含平行实现**：为保持依赖图极简并统一接入 `grove.err` / `grove.limits` 安全上限，以下 7 处轻量实现内联保留而非引入额外 L3 依赖：`archive/zip.lin`（对比 `lin-community/zip`）、`config/dotenv_parse.lin`（对比 `dotenv`）、`cli/ansi_internal.lin`（对比 `ansi`）、`task/resilience.lin`（对比 `resilience`）、`crypto/auth.lin`（对比 `jwt`）、`csv`（对比 `lin-community/csv`）与 `id`（对比 `uuid`/`ulid`/`snowflake`）。
 
@@ -68,7 +68,7 @@ grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
 | `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2、Ed25519 签名与严格 hex 助手（`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`） |
 | `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收 |
 | `grove.log` | 零外部依赖结构化日志：`Logger`/`Level`/`Field`/`LogOptions`，Pretty 终端输出（紧凑时间戳、固定 5 字符语义徽章、柔和 `key=value`、`NO_COLOR` 对齐）与严格 NDJSON，不可变 `With`，8 协程安全 |
-| `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架：`App`/`Group`/`Context`、`HEAD`/`OPTIONS`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`、`Gzip`、`BearerAuth`、`BasicAuth`、有界 `RateLimit`）、`HealthHandler`、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
+| `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架（并支持经 `smart_http` 特性按需启用基于 `smart-http ^0.1.0` 的 `SmartHttpServerAdapter`）：`App`/`Group`/`Context`、`HEAD`/`OPTIONS`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、`App.SmartHttpAdapter()`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`、`Gzip`、`BearerAuth`、`BasicAuth`、有界 `RateLimit`）、`HealthHandler`、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
 | `grove.fs` | 纯 Sans-IO DP `GlobMatch`（无 ReDoS）+ `HAS_FS` `WriteAtomic`/`WriteTextAtomic`（C13）、防符号链接环 `WalkDir`/`CopyDir` 与幂等 `TempDir` |
 | `grove.id` | OS CSPRNG 单调 `UuidV7`、`UuidV4`、`Ulid`、拒绝采样无偏 `NanoId`/`NanoIdWithAlphabet`、`SecureToken` 与 `@NoGC` `IsValidUuid`/`IsValidUlid` |
 | `grove.csv` | 纯 Sans-IO 严格 RFC 4180 CSV/TSV `Parse`/`ParseWith`/`ParseRecords`/`Encode`/`EncodeWith`/`EncodeRowInto` |

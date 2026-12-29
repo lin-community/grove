@@ -1,0 +1,232 @@
+//! Opt-in `smart-http ^0.1.0` server adapter for `grove.web.App` (gated behind the
+//! `smart_http` Cargo-style feature so `grove.web`'s `std.http` default and 0-cycle layout
+//! remain 100% intact).
+//!
+//! Bridges `grove.web.App` onto `smart_http.HttpHandler` and `smart_http.SmartHttpServer`
+//! with unlimited keep-alive (`maxKeepAliveRequests = 0`), strict RFC 9112 smuggling defense,
+//! multi-`Set-Cookie` preservation, and pooled `RequestCtx` zeroization.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("smart_http"))
+
+import dep_smart_http as smart_http
+import grove.err
+
+fun BuildGroveSmartHttpConfig(opts: ServerOptions) -> smart_http.HttpServerConfig {
+	var cfg = smart_http.HttpServerConfig.Default()
+	if opts.limits.maxHeaderBytes > 0 {
+		cfg.limits.maxHeaderBytes = opts.limits.maxHeaderBytes
+		if cfg.maxReadBufferBytes < opts.limits.maxHeaderBytes {
+			cfg.maxReadBufferBytes = opts.limits.maxHeaderBytes
+		}
+	}
+	if opts.maxBodyBytes > 0 {
+		cfg.limits.maxBodyBytes = opts.maxBodyBytes
+		cfg.limits.maxBufferedBodyBytes = opts.maxBodyBytes
+	}
+	if opts.readTimeoutMs > 0 {
+		cfg.readIdleMs = opts.readTimeoutMs
+	}
+	if opts.writeTimeoutMs > 0 {
+		cfg.writeIdleMs = opts.writeTimeoutMs
+	}
+	cfg
+}
+
+fun SplitSmartListenAddr(addr: String) -> struct(String, U16) ! err.GroveError {
+	let s = WebTrimAscii(addr)
+	if s.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "listen address must not be empty"))
+	}
+	if s.ByteAt(0) == b'[' {
+		var closeIdx: I64 = -1
+		var i: I64 = 1
+		for i < s.Len() {
+			if s.ByteAt(i) == b']' {
+				closeIdx = i
+				break
+			}
+			i += 1
+		}
+		if closeIdx <= 1 || closeIdx + 2 >= s.Len() || s.ByteAt(closeIdx + 1) != b':' {
+			return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "invalid bracketed IPv6 listen address"))
+		}
+		let host = s.Slice(1, closeIdx)
+		let port = match ParseWebPort(s.Slice(closeIdx + 2, s.Len())) {
+			.Some(p) => p
+			.None => return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "invalid port in listen address"))
+		}
+		return .Ok(.(host, port as U16))
+	}
+	var colon: I64 = -1
+	var ci: I64 = 0
+	for ci < s.Len() {
+		if s.ByteAt(ci) == b':' {
+			if colon >= 0 {
+				return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "unbracketed IPv6 address requires brackets"))
+			}
+			colon = ci
+		}
+		ci += 1
+	}
+	if colon <= 0 || colon + 1 >= s.Len() {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "listen address must be host:port"))
+	}
+	let host = s.Slice(0, colon)
+	let port = match ParseWebPort(s.Slice(colon + 1, s.Len())) {
+		.Some(p) => p
+		.None => return .Err(err.GroveError.New(.InvalidConfig, "web.smart_http.start", "invalid port in listen address"))
+	}
+	.Ok(.(host, port as U16))
+}
+
+/// Converts a pooled `smart_http.RequestCtx` into a `grove.web.TestRequest`.
+pub fun SmartCtxToGroveRequest(ctx: smart_http.RequestCtx) -> TestRequest {
+	let target = if ctx.RawTarget().Len() > 0 {
+		ctx.RawTarget()
+	} else if ctx.RawQuery().Len() > 0 {
+		ctx.Path() + "?" + ctx.RawQuery()
+	} else if ctx.Path().Len() > 0 {
+		ctx.Path()
+	} else {
+		"/"
+	}
+	let headers: Map[String, String] = [:]
+	let hdrs = ctx.Headers()
+	var i: I64 = 0
+	for i < hdrs.Len() {
+		let h = hdrs[i]
+		match HeaderGetCI(headers, h.name) {
+			.Some(existing) => {
+				let sep = if WebAsciiEqualFold(h.name, "cookie") {
+					"; "
+				} else {
+					", "
+				}
+				HeaderSetCI(headers, h.name, existing + sep + h.value)
+			}
+			.None => {
+				headers.Set(h.name, h.value)
+			}
+		}
+		i += 1
+	}
+	let rawBody = ctx.Body()
+	let body: List[U8] = if rawBody.Len() == 0 {
+		[]
+	} else {
+		WebCopyBytes(rawBody)
+	}
+	TestRequest{
+		method: ctx.Method().AsStr()
+		path: target
+		headers: headers
+		body: body
+	}
+}
+
+/// Writes a `grove.web.TestResponse` (including multiple `Set-Cookie` headers) onto `ctx`.
+pub fun WriteGroveResponseToSmartCtx(resp: TestResponse, var ctx: smart_http.RequestCtx) {
+	ctx.SetStatus(resp.status)
+	let hasMultiCookies = resp.cookies.Len() > 0
+	for k, v in resp.headers {
+		if hasMultiCookies && WebAsciiEqualFold(k, WEB_HEADER_SET_COOKIE) {
+			continue
+		}
+		ctx.SetHeader(k, v)
+	}
+	var i: I64 = 0
+	for i < resp.cookies.Len() {
+		ctx.AddHeader(WEB_HEADER_SET_COOKIE, resp.cookies[i])
+		i += 1
+	}
+	if resp.body.Len() > 0 {
+		ctx.WriteBytes(resp.body.AsSlice())
+	}
+}
+
+/// Opt-in `smart-http ^0.1.0` server adapter wrapping a `grove.web.App`.
+///
+/// Defaults to `maxKeepAliveRequests = 0`, maps `App`'s `ServerOptions` bounds directly into
+/// `smart_http.HttpLimits`, enforces RFC 9112 smuggling defense at the wire parser, and zeroizes
+/// pooled `RequestCtx` sensitive headers and bodies between keep-alive requests.
+pub struct SmartHttpServerAdapter {
+	app: App
+	cfg: smart_http.HttpServerConfig
+}
+
+def SmartHttpServerAdapter {
+	/// Wraps `app` with `smart-http` defaults aligned to `app`'s `ServerOptions`.
+	pub fun New(app: App) -> SmartHttpServerAdapter {
+		SmartHttpServerAdapter{ app: app; cfg: BuildGroveSmartHttpConfig(app.opts) }
+	}
+
+	/// Wraps `app` with an explicit `smart_http.HttpServerConfig`.
+	pub fun WithConfig(app: App, cfg: smart_http.HttpServerConfig) -> SmartHttpServerAdapter {
+		SmartHttpServerAdapter{ app: app; cfg: cfg }
+	}
+
+	/// Returns the underlying `grove.web.App`.
+	pub fun App(self) -> App {
+		self.app
+	}
+
+	/// Returns the active `smart_http.HttpServerConfig`.
+	pub fun Config(self) -> smart_http.HttpServerConfig {
+		self.cfg
+	}
+
+	/// Returns a `smart_http.HttpHandlerFn` closure backed by this adapter.
+	pub fun AsHandler(self) -> smart_http.HttpHandlerFn {
+		let adapter = self
+		(var ctx: smart_http.RequestCtx) => adapter.ServeHttp(var ctx)
+	}
+
+	/// Builds an unstarted `smart_http.SmartHttpServer` backed by this `grove.web.App`.
+	pub fun BuildServer(self) -> smart_http.SmartHttpServer {
+		smart_http.SmartHttpServer.New(self.cfg, self.AsHandler())
+	}
+
+	/// Binds and starts a `smart_http.SmartHttpServer` on `host:port` (pass `0u16` for ephemeral port).
+	pub fun ListenAndStart(self, host: String, port: U16) -> smart_http.SmartHttpServer ! err.GroveError {
+		var srv = self.BuildServer()
+		match srv.Listen(host, port) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(err.GroveError.New(.Network, "web.smart_http.listen", e.ToString()))
+		}
+		match srv.Start() {
+			.Ok(_) => {}
+			.Err(e) => {
+				srv.Shutdown()
+				return .Err(err.GroveError.New(.Network, "web.smart_http.start", e.ToString()))
+			}
+		}
+		.Ok(srv)
+	}
+
+	/// Binds and starts a `smart_http.SmartHttpServer` on `self.app`'s configured `ServerOptions.addr`.
+	pub fun Start(self) -> smart_http.SmartHttpServer ! err.GroveError {
+		let pair = try SplitSmartListenAddr(self.app.opts.addr)
+		self.ListenAndStart(pair.0, pair.1)
+	}
+}
+
+def SmartHttpServerAdapter: smart_http.HttpHandler {
+	/// Dispatches one pooled `smart_http.RequestCtx` through `grove.web.App.Dispatch`.
+	pub fun ServeHttp(self, var ctx: smart_http.RequestCtx) {
+		let req = SmartCtxToGroveRequest(ctx)
+		let resp = self.app.Dispatch(req)
+		WriteGroveResponseToSmartCtx(resp, var ctx)
+	}
+}
+
+def App {
+	/// Returns an opt-in `SmartHttpServerAdapter` bridging this `App` onto `smart-http`.
+	pub fun SmartHttpAdapter(self) -> SmartHttpServerAdapter {
+		SmartHttpServerAdapter.New(self)
+	}
+
+	/// Returns an opt-in `SmartHttpServerAdapter` with an explicit `smart_http.HttpServerConfig`.
+	pub fun SmartHttpAdapterWith(self, cfg: smart_http.HttpServerConfig) -> SmartHttpServerAdapter {
+		SmartHttpServerAdapter.WithConfig(self, cfg)
+	}
+}
