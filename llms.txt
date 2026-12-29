@@ -456,6 +456,7 @@ Pure-Lin Chinese national cryptography (SM2, SM3, SM4) and GM/T 0024-2014 dual-c
 - `pub alias TlcpServerConfig = tlcpcore.TlcpServerConfig`
 - `pub alias TlcpServerHandshake = tlcpcore.TlcpServerHandshake`
 - `pub alias TlcpSessionState = tlcpcore.TlcpSessionState`
+- `pub alias TlcpStream = tlcpcore.TlcpStream` [HAS_NET]
 - `pub alias TlcpSuite = tlcpcore.TlcpSuite`
 - `pub fun Sm3Sum(data: List[U8]) -> List[U8]` — Computes the 32-byte SM3 digest of `data`.
 - `pub fun Sm3Hex(data: List[U8]) -> String` — Computes the lowercase 64-hex-char SM3 digest of `data`.
@@ -713,8 +714,13 @@ High-performance pure-Lin TCP/TLS reactor and zero-copy I/O helpers backed by
 - `pub fun ConnectClient[T](var client: ss.QuickClient[T], addr: String) -> Result[ss.Session,err.GroveError]` — Connects `client` to `addr` (`host:port`) and returns the live `Session`.
 - `pub fun WriteVectoredTcp(var tcp: stdnet.TcpStream, bufs: Slice[Slice[U8]]) -> Result[I64,err.GroveError]` — Performs a single scatter-gather `writev` call on a TCP stream.
 - `pub fun WriteAllVectoredTcp(var tcp: stdnet.TcpStream, bufs: Slice[Slice[U8]]) -> Result[Unit,err.GroveError]` — Writes every slice in `bufs` to `tcp` using scatter-gather `writev` until complete.
+- `pub fun WriteVectoredPairTcp(var tcp: stdnet.TcpStream, head: Slice[U8], body: Slice[U8]) -> Result[Unit,err.GroveError]` — Zero-boilerplate 2-buffer scatter-gather `writev` (`head` + `body`) over a raw TCP stream.
 - `pub fun WriteAllVectoredTls(var stream: stdtls.Stream[stdnet.TcpStream], bufs: Slice[Slice[U8]]) -> Result[Unit,err.GroveError]` — Writes every slice in `bufs` to a `std.tls.Stream[TcpStream]` without intermediate copies.
+- `pub fun WriteVectoredSession(sess: ss.Session, bufs: Slice[Slice[U8]]) -> Result[Unit,err.GroveError]` — Enqueues a zero-copy scatter-gather write of `bufs` on a live reactor `Session`.
+- `pub fun WriteVectoredPair(sess: ss.Session, var head: List[U8], var body: List[U8]) -> Result[Unit,err.GroveError]` — Enqueues an owned header + body pair onto a live reactor `Session` via `writev` without
+- `pub fun WriteVectoredHeadShared(sess: ss.Session, var head: List[U8], body: ss.SharedBytes) -> Result[Unit,err.GroveError]` — Enqueues an owned header + immutable `SharedBytes` body onto a live reactor `Session`
 - `pub fun SendFileTcp(var tcp: stdnet.TcpStream, path: String, offset: I64, count: I64) -> Result[I64,err.GroveError]` — Zero-copy transmits up to `count` bytes from file `path` starting at `offset` over `tcp`.
+- `pub fun SendFile(sess: ss.Session, path: String, offset: I64, count: I64) -> Result[Unit,err.GroveError]` — Enqueues a zero-copy `sendfile` transfer of `count` bytes from `path` at `offset` on `sess`.
 
 ## Module `grove.ops`
 Pure-Lin production operations primitives backed by `lin-community/resilience`,
@@ -787,6 +793,14 @@ Pure-Lin production operations primitives backed by `lin-community/resilience`,
 - `pub fun FormatTraceparent(ctx: otelcore.SpanContext) -> String` — Formats a `SpanContext` as a W3C `traceparent` header string.
 - `pub fun InjectTraceHeaders(ctx: otelcore.SpanContext, headers: Map[String,String])` — Injects W3C `traceparent` / `tracestate` headers into `headers`.
 - `pub fun ExtractTraceHeaders(headers: Map[String,String]) -> otelcore.SpanContext` — Extracts a W3C `SpanContext` from incoming HTTP/RPC `headers`.
+- `pub const MEMORY_LIMIT_UNLIMITED: I64` — Sentinel disabling the GC soft memory limit (`I64.MAX`).
+- `pub const DEFAULT_MEMLIMIT_ENV: String` — Default environment variable name consulted by `ApplyMemoryLimitFromEnv`.
+- `pub fun ParseMemoryLimit(spec: String) -> Result[I64,err.GroveError]` — Parses a human-readable memory limit specification into bytes.
+- `pub fun CurrentMemoryLimit() -> I64` [HAS_GC] — Queries the active GC soft memory limit in bytes without mutating it.
+- `pub fun SetMemoryLimitBytes(limitBytes: I64) -> Result[I64,err.GroveError]` [HAS_GC] — Sets the GC soft memory limit in bytes (`limitBytes > 0`) and returns the previous limit.
+- `pub fun SetMemoryLimitMiB(limitMiB: I64) -> Result[I64,err.GroveError]` [HAS_GC] — Sets the GC soft memory limit in MiB (`limitMiB > 0`) and returns the previous limit in bytes.
+- `pub fun DisableMemoryLimit() -> I64` [HAS_GC] — Disables the GC soft memory limit (`MEMORY_LIMIT_UNLIMITED`) and returns the previous limit.
+- `pub fun ApplyMemoryLimitFromEnv(envVar: String) -> Result[Option[I64],err.GroveError]` [HAS_PROCESS] — Reads `envVar` (defaults to `"LIN_MEMLIMIT"` when empty), parses it with `ParseMemoryLimit`,
 
 ## Module `grove.quic`
 Pure-Lin RFC 9000/9001/9002 QUIC v1, RFC 9114 HTTP/3, and native batch UDP helpers backed
@@ -797,6 +811,7 @@ Pure-Lin RFC 9000/9001/9002 QUIC v1, RFC 9114 HTTP/3, and native batch UDP helpe
 - `pub alias H3Settings = qcore.H3Settings`
 - `pub alias InitialKeyPair = qcore.InitialKeyPair`
 - `pub alias MemoryLossyTransport = qcore.MemoryLossyTransport`
+- `pub alias NativeUdpTransport = qcore.NativeUdpTransport` [HAS_NET]
 - `pub alias OutboundDatagram = qcore.OutboundDatagram`
 - `pub alias QuicBatchUdpTransport = qcore.QuicBatchUdpTransport`
 - `pub alias QuicCipherSuite = qcore.QuicCipherSuite`
@@ -828,6 +843,8 @@ Pure-Lin RFC 9000/9001/9002 QUIC v1, RFC 9114 HTTP/3, and native batch UDP helpe
 - `pub fun BindUdp(listenAddr: String, readTimeoutMs: I64) -> Result[qcore.NativeUdpTransport,err.GroveError]` [HAS_NET] — Binds a native batch-capable UDP socket (`sendmmsg`/`recvmmsg` + optional GSO/GRO).
 - `pub fun SendUdpBatch(var udp: qcore.NativeUdpTransport, packets: Slice[Slice[U8]]) -> Result[I64,err.GroveError]` [HAS_NET] — Sends a batch of UDP datagrams on a connected `NativeUdpTransport`.
 - `pub fun RecvUdpBatch(var udp: qcore.NativeUdpTransport, bufs: Slice[List[U8]], maxPerPacket: I64) -> Result[I64,err.GroveError]` [HAS_NET] — Receives a batch of UDP datagrams into preallocated buffers on `NativeUdpTransport`.
+- `pub fun SendUdpToBatch(var udp: qcore.NativeUdpTransport, datagrams: Slice[qcore.OutboundDatagram]) -> Result[I64,err.GroveError]` [HAS_NET] — Sends a batch of addressed `OutboundDatagram` packets via `sendmmsg` / multi-peer batch UDP.
+- `pub fun RecvUdpFromBatch(var udp: qcore.NativeUdpTransport, bufs: Slice[List[U8]], maxPerPacket: I64, senders: List[String]) -> Result[I64,err.GroveError]` [HAS_NET] — Receives a batch of addressed UDP datagrams via `recvmmsg`, appending sender addresses to `senders`.
 
 ## Module `grove.regex`
 Bounded, linear-time regular expressions for Grove backed by `lin-community/regex`.
@@ -1047,11 +1064,16 @@ X.509 SPKI pinning, PEM helpers, DER builders, and local dev cert generation for
 - `pub alias TlsErrorKind = nativetls.TlsErrorKind`
 - `pub alias TlsServerCertificate = nativetls.TlsServerCertificate`
 - `pub alias TlsServerConfig = nativetls.TlsServerConfig`
+- `pub alias TlsStream = nativetls.TlsStream` [HAS_NET]
 - `pub alias X25519MlKem768KeyPair = nativetls.X25519MlKem768KeyPair`
 - `pub alias X25519MlKem768ServerResult = nativetls.X25519MlKem768ServerResult`
-- `pub fun NativeClientConfig(serverName: String, enablePostQuantum: Bool) -> nativetls.TlsClientConfig` — Builds a pure-Lin TLS 1.3 client config with post-quantum `X25519MLKEM768` enabled by default.
+- `pub fun NativeClientConfig(serverName: String, enablePostQuantum: Bool) -> nativetls.TlsClientConfig` — Builds a pure-Lin TLS 1.3 client config with configurable `X25519MLKEM768` post-quantum hybrid KEM.
+- `pub fun NativePqClientConfig(serverName: String) -> nativetls.TlsClientConfig` — Builds a pure-Lin TLS 1.3 client config with `X25519MLKEM768` post-quantum hybrid KEM enabled.
 - `pub fun NativeMtlsClientConfig(serverName: String, rootCaPem: String, clientCertPem: String, clientKeyPem: String, enablePostQuantum: Bool) -> Result[nativetls.TlsClientConfig,err.GroveError]` — Builds a pure-Lin TLS 1.3 mTLS client config with PEM client certificate and private key.
 - `pub fun NativeSelfSignedEcdsaP256Server(cn: String, sanDns: List[String], sanIps: List[String]) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Generates a self-signed pure-Lin ECDSA P-256 TLS 1.3 server config for local dev or mTLS tests.
+- `pub fun NativeSelfSignedP256PqServer(cn: String, sanDns: List[String], sanIps: List[String]) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Generates a self-signed pure-Lin ECDSA P-256 + `X25519MLKEM768` post-quantum hybrid TLS 1.3 server config.
+- `pub fun WithPostQuantum(cfg: nativetls.TlsServerConfig, enabled: Bool) -> nativetls.TlsServerConfig` — Returns a copy of `cfg` with `X25519MLKEM768` post-quantum hybrid key exchange enabled or disabled.
+- `pub fun NativeEcdsaP256ServerFromPem(certPem: String, keyPem: String) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Parses an ECDSA P-256 PEM certificate and private key directly into a native `TlsServerConfig`.
 - `pub fun NativeSelfSignedEd25519Server(cn: String, sanDns: List[String], sanIps: List[String]) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Generates a self-signed pure-Lin Ed25519 TLS 1.3 server config.
 - `pub fun NativeSelfSignedDualServer(cn: String, sanDns: List[String], sanIps: List[String]) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Generates a dual-certificate (ECDSA P-256 + Ed25519) pure-Lin TLS 1.3 server config.
 - `pub fun NativeServerConfigFromPem(certPem: String, keyPem: String) -> Result[nativetls.TlsServerConfig,err.GroveError]` — Parses a PEM certificate and ECDSA P-256 / Ed25519 private key into a native `TlsServerConfig`.

@@ -181,6 +181,15 @@ pub fun WriteAllVectoredTcp(var tcp: stdnet.TcpStream, bufs: Slice[Slice[U8]]) -
 	}
 }
 
+/// Zero-boilerplate 2-buffer scatter-gather `writev` (`head` + `body`) over a raw TCP stream.
+pub fun WriteVectoredPairTcp(var tcp: stdnet.TcpStream, head: Slice[U8], body: Slice[U8]) -> Unit ! err.GroveError {
+	if head.Len() == 0 && body.Len() == 0 {
+		return .Ok(.())
+	}
+	let parts: Array[Slice[U8], 2] = [head, body]
+	WriteAllVectoredTcp(var tcp, parts.AsSlice())
+}
+
 /// Writes every slice in `bufs` to a `std.tls.Stream[TcpStream]` without intermediate copies.
 pub fun WriteAllVectoredTls(
 	var stream: stdtls.Stream[stdnet.TcpStream],
@@ -192,13 +201,56 @@ pub fun WriteAllVectoredTls(
 	}
 }
 
+/// Enqueues a zero-copy scatter-gather write of `bufs` on a live reactor `Session`.
+pub fun WriteVectoredSession(sess: ss.Session, bufs: Slice[Slice[U8]]) -> Unit ! err.GroveError {
+	match sess.WriteAllVectored(bufs) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapSocketError("net.session.write_vectored", e))
+	}
+}
+
+/// Enqueues an owned header + body pair onto a live reactor `Session` via `writev` without
+/// concatenating buffers.
+pub fun WriteVectoredPair(sess: ss.Session, var head: List[U8], var body: List[U8]) -> Unit ! err.GroveError {
+	match sess.WriteVectoredPair(var head, var body) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapSocketError("net.session.write_vectored_pair", e))
+	}
+}
+
+/// Enqueues an owned header + immutable `SharedBytes` body onto a live reactor `Session`
+/// (ideal for fan-out broadcast frames with per-session headers).
+pub fun WriteVectoredHeadShared(sess: ss.Session, var head: List[U8], body: ss.SharedBytes) -> Unit ! err.GroveError {
+	match sess.WriteVectoredHeadShared(var head, body) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapSocketError("net.session.write_vectored_head_shared", e))
+	}
+}
+
 /// Zero-copy transmits up to `count` bytes from file `path` starting at `offset` over `tcp`.
 pub fun SendFileTcp(var tcp: stdnet.TcpStream, path: String, offset: I64, count: I64) -> I64 ! err.GroveError {
+	if path.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "net.sendfile", "path must not be empty"))
+	}
 	if offset < 0 || count < 0 {
 		return .Err(err.GroveError.New(.InvalidInput, "net.sendfile", "offset and count must be >= 0"))
 	}
 	match ss.SendFileTcp(var tcp, path, offset, count) {
 		.Ok(n) => .Ok(n)
 		.Err(e) => .Err(MapSocketError("net.sendfile", e))
+	}
+}
+
+/// Enqueues a zero-copy `sendfile` transfer of `count` bytes from `path` at `offset` on `sess`.
+pub fun SendFile(sess: ss.Session, path: String, offset: I64, count: I64) -> Unit ! err.GroveError {
+	if path.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "net.session.sendfile", "path must not be empty"))
+	}
+	if offset < 0 || count < 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "net.session.sendfile", "offset and count must be >= 0"))
+	}
+	match sess.SendFile(path, offset, count) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapSocketError("net.session.sendfile", e))
 	}
 }

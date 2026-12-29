@@ -34,9 +34,13 @@ fun TestNativeTlsConfigsAndPqcKem(t: ^testing.Test) {
 	t.Equal(mldec.Len(), 32)
 	t.Assert(NativeBytesEq(mldec, mlenc.sharedSecret))
 
-	// Self-signed ECDSA P-256, Ed25519, and Dual server configs
+	// Self-signed ECDSA P-256, PQ-hybrid P-256, Ed25519, and Dual server configs
 	let p256Cfg = t.AssertOk(NativeSelfSignedEcdsaP256Server("localhost", ["localhost"], ["127.0.0.1"]))
 	t.Assert(p256Cfg.certChainDer.Len() >= 1)
+	let pqCfg = t.AssertOk(NativeSelfSignedP256PqServer("localhost", ["localhost"], ["127.0.0.1"]))
+	t.Assert(pqCfg.enablePostQuantum)
+	let toggledOff = WithPostQuantum(pqCfg, false)
+	t.Assert(!toggledOff.enablePostQuantum)
 	let edCfg = t.AssertOk(NativeSelfSignedEd25519Server("localhost", ["localhost"], ["127.0.0.1"]))
 	t.Assert(edCfg.certChainDer.Len() >= 1)
 	let dualCfg = t.AssertOk(NativeSelfSignedDualServer("localhost", ["localhost"], ["127.0.0.1"]))
@@ -45,8 +49,12 @@ fun TestNativeTlsConfigsAndPqcKem(t: ^testing.Test) {
 	// Fail-closed mTLS validation
 	_ = t.AssertErr(WithNativeClientAuth(p256Cfg, ""))
 	_ = t.AssertErr(NativeMtlsClientConfig("localhost", "", "", "", true))
+	_ = t.AssertErr(NativeMtlsClientConfig("", "", "cert", "key", true))
 
-	// TlsPolicy bridge respects strict mode
+	// PQ client helper and TlsPolicy bridge
+	let pqCli = NativePqClientConfig("pq.example.com")
+	t.Equal(pqCli.serverName, "pq.example.com")
+	t.Assert(pqCli.enablePostQuantum)
 	let badPolicy = TlsPolicy{ strict: true; insecureSkipVerify: true }
 	_ = t.AssertErr(badPolicy.ToNativeClientConfig("localhost", true))
 	let goodPolicy = TlsPolicy.Strict()
@@ -58,8 +66,7 @@ fun TestNativeTlsConfigsAndPqcKem(t: ^testing.Test) {
 @When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
 @Test
 fun TestNativeTls13PqcLoopbackHandshake(t: ^testing.Test) {
-	var srvCfg = t.AssertOk(NativeSelfSignedEcdsaP256Server("localhost", ["localhost"], ["127.0.0.1"]))
-	srvCfg.enablePostQuantum = true
+	let srvCfg = t.AssertOk(NativeSelfSignedP256PqServer("localhost", ["localhost"], ["127.0.0.1"]))
 	var listener = t.AssertOk(net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)))
 	defer {
 		listener.Close()
@@ -97,7 +104,7 @@ fun TestNativeTls13PqcLoopbackHandshake(t: ^testing.Test) {
 		}
 	}
 
-	var cliCfg = NativeClientConfig("localhost", true)
+	var cliCfg = NativePqClientConfig("localhost")
 	cliCfg.insecureSkipVerify = true
 	let tcp = t.AssertOk(net.TcpStream.Connect(addr))
 	var stream = t.AssertOk(NativeHandshake(tcp, "localhost", cliCfg))

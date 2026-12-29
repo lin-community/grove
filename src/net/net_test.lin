@@ -1,6 +1,8 @@
 @file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("net"))
 
+import std.fs
 import std.net as stdnet
+import std.os
 import std.testing
 import std.time
 
@@ -37,11 +39,13 @@ fun TestNetOptionsAndBuffers(t: ^testing.Test) {
 @Test
 fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 	let proto = t.AssertOk(NewLineProtocol(4096))
-	let received = Channel[String].New(4)
+	let received = Channel[String].New(8)
 
 	var srv = NewServer[String](proto, (sess: Session, line: String) => {
-		let reply = "echo:" + line + "\n"
-		_ = sess.Write(reply.Bytes())
+		var head: List[U8] = []
+		head.AppendSlice("echo:".Bytes())
+		let tail = SharedBytesFromString(line + "\n")
+		_ = WriteVectoredHeadShared(sess, var head, tail)
 	})
 	srv = t.AssertOk(ListenAndStart[String](var srv, "127.0.0.1", 0u16))
 	defer {
@@ -59,17 +63,26 @@ fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 	}
 
 	let sess = t.AssertOk(ConnectClient[String](var cli, "127.0.0.1:" + (port as I64).ToString()))
-	t.AssertOk(sess.Write("grove-v08\n".Bytes()))
+	var reqHead: List[U8] = []
+	reqHead.AppendSlice("grove-".Bytes())
+	var reqBody: List[U8] = []
+	reqBody.AppendSlice("v08\n".Bytes())
+	t.AssertOk(WriteVectoredPair(sess, var reqHead, var reqBody))
 	let got = <-received
 	t.Assert(got == .Some("echo:grove-v08"))
 
-	// Also exercise scatter-gather WriteAllVectoredTcp on a raw loopback TCP pair.
+	// Validate SendFile argument guards on a live session
+	_ = t.AssertErr(SendFile(sess, "", 0, 10))
+	_ = t.AssertErr(SendFile(sess, "nonexistent.bin", -1, 10))
+
+	// Exercise WriteVectoredPairTcp and SendFileTcp on a raw loopback TCP pair.
 	var listener = t.AssertOk(stdnet.TcpListener.Listen(stdnet.SocketAddr.New(stdnet.IpAddr.LocalhostV4(), 0u16)))
 	defer {
 		listener.Close()
 	}
 	let rawAddr = t.AssertOk(listener.LocalAddr())
 	let done = Channel[String].New(1)
+	let expectedLen: I64 = 10 + 16
 	let acceptTask = spawn {
 		match listener.Accept() {
 			.Ok(conn0) => {
@@ -78,11 +91,11 @@ fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 					conn.Close()
 				}
 				let chunk: List[U8] = []
-				let sb = StringBuilder.WithCapacity(10)
+				let sb = StringBuilder.WithCapacity(expectedLen)
 				var total: I64 = 0
-				for total < 10 {
+				for total < expectedLen {
 					chunk.Clear()
-					match conn.Read(chunk, 10 - total) {
+					match conn.Read(chunk, expectedLen - total) {
 						.Ok(n) => {
 							if n <= 0 {
 								break
@@ -108,10 +121,22 @@ fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
 	defer {
 		tcp.Close()
 	}
-	let parts: List[Slice[U8]] = ["hello".Bytes(), "world".Bytes()]
-	t.AssertOk(WriteAllVectoredTcp(var tcp, parts.AsSlice()))
+	t.AssertOk(WriteVectoredPairTcp(var tcp, "hello".Bytes(), "world".Bytes()))
+
+	// Zero-copy SendFileTcp of 16 bytes from a temp file
+	let tmpDir = os.TempDir()
+	let tmpFile = tmpDir + "/grove_net_sendfile_test.txt"
+	t.AssertOk(fs.WriteText(tmpFile, "0123456789abcdef"))
+	defer {
+		_ = fs.Remove(tmpFile)
+	}
+	_ = t.AssertErr(SendFileTcp(var tcp, "", 0, 4))
+	_ = t.AssertErr(SendFileTcp(var tcp, tmpFile, -1, 4))
+	let sentBytes = t.AssertOk(SendFileTcp(var tcp, tmpFile, 0, 16))
+	t.Equal(sentBytes, 16)
+
 	let echoed = <-done
 	acceptTask.Join()
-	t.Assert(echoed == .Some("helloworld"))
+	t.Assert(echoed == .Some("helloworld0123456789abcdef"))
 	time.Sleep(time.Duration.FromMillis(5))
 }

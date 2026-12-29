@@ -219,6 +219,9 @@ pub fun UnpackZip64Bytes(data: List[U8], opts: ExtractOptions) -> List[ArchiveEn
 	let out: List[ArchiveEntry] = []
 	var totalBytes: I64 = 0
 	for entry in arch.Entries() {
+		if out.Len() >= opts.maxEntries {
+			return .Err(err.GroveError.New(.LimitExceeded, "archive.zip64_unpack", "archive entry count exceeds maxEntries"))
+		}
 		if entry.IsSymlink() {
 			return .Err(err.GroveError.New(.Unsupported, "archive.zip64_unpack", "symlink entries are rejected"))
 		}
@@ -236,10 +239,13 @@ pub fun UnpackZip64Bytes(data: List[U8], opts: ExtractOptions) -> List[ArchiveEn
 			.Ok(b) => b
 			.Err(e) => return .Err(MapZip64Error("archive.zip64_unpack", e))
 		}
-		totalBytes += payload.Len()
-		if totalBytes > opts.maxTotalBytes {
+		if payload.Len() > opts.maxEntryBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "archive.zip64_unpack", "entry exceeds maxEntryBytes"))
+		}
+		if payload.Len() > opts.maxTotalBytes - totalBytes {
 			return .Err(err.GroveError.New(.LimitExceeded, "archive.zip64_unpack", "archive total bytes exceed maxTotalBytes"))
 		}
+		totalBytes += payload.Len()
 		out.Push(ArchiveEntry{
 			path: clean
 			data: payload

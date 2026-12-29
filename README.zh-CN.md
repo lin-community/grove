@@ -94,11 +94,11 @@ grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }
 | `grove.kv` | 基于 `lin-community/kv` 的嵌入式 CRC32C 追加写键值存储门面（`Store`：`Open`、`OpenWith`、`Put`/`PutString`、`Get`/`GetString`、`Delete`、`Has`、`Keys`、`Len`、`Compact`、`Sync`、`Close`；`HAS_FS`） |
 | `grove.cron` | 纯 Lin Cron 表达式解析、确定性下一次触发计算与显式处理器白名单 `Scheduler`（`Parse`、`ParseWithOffset`、`NextAfter`、`NextN`、`MatchesAt`、`NewScheduler`），基于 `lin-community/cron` |
 | `grove.schema` | 纯 Lin JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 指针解析（`Compile`、`Validate`、`ValidateJson`、`ValidateText`、`ResolvePointer`），基于 `lin-community/json-schema` |
-| `grove.net` | 按需（`net`）：纯 Lin TCP/TLS 反应器（`QuickServer`、`QuickClient`、`SessionHub`、`SharedBytes`、帧协议）与零拷贝 `WriteVectoredTcp`/`WriteAllVectoredTls`/`SendFileTcp`，基于 `lin-community/smart-socket` |
+| `grove.net` | 按需（`net`）：纯 Lin TCP/TLS 反应器（`QuickServer`、`QuickClient`、`SessionHub`、`SharedBytes`、帧协议）与零拷贝 `WriteVectoredPair`/`WriteVectoredHeadShared`/`WriteVectoredPairTcp`/`WriteAllVectoredTls`/`SendFile`/`SendFileTcp`，基于 `lin-community/smart-socket` |
 | `grove.gm` | 按需（`gm`）：纯 Lin 国密 SM2/SM3/SM4 算法与 GM/T 0024-2014 双证书 TLCP 1.1 传输辅助，基于 `lin-community/gm` + `lin-community/tlcp` |
 | `grove.quic` | 按需（`quic`）：纯 Lin RFC 9000 QUIC v1、RFC 9114 HTTP/3、QPACK、Retry 令牌与原生批量 UDP（`BindUdp`/`SendUdpBatch`/`RecvUdpBatch`），基于 `lin-community/quic` |
 | `grove.auth` | 按需（`auth`）：纯 Lin Argon2id 密码哈希、RFC 7519/7515 JWT/JWS（`HS256`/`EdDSA` 与 `ExtractBearer`）及 BLAKE3 审计链摘要，基于 `argon2` + `jwt` + `blake3` |
-| `grove.ops` | 按需（`ops`）：纯 Lin 熔断器、指数退避重试、舱壁、按键限流、LRU/TinyLFU 缓存、Prometheus 指标与 OpenTelemetry W3C 链路追踪，基于 `resilience` + `cache` + `prometheus` + `otel` |
+| `grove.ops` | 按需（`ops`）：纯 Lin 熔断器、指数退避重试、舱壁、按键限流、LRU/TinyLFU 缓存、Prometheus 指标、OpenTelemetry W3C 链路追踪与 `std.runtime.SetMemoryLimit` / `LIN_MEMLIMIT` 内存软上限助手（`ParseMemoryLimit`、`SetMemoryLimitMiB`、`ApplyMemoryLimitFromEnv`），基于 `resilience` + `cache` + `prometheus` + `otel` |
 | `grove.render` | 按需（`render`）：纯 Lin 零 CDN CommonMark/GFM Markdown、语法高亮（HTML + 24-bit ANSI）、SVG 净化与 PNG 光栅化、SVG/PNG 图表与 Loom UI SSR 组件 |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.kv` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。

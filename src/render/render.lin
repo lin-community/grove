@@ -165,6 +165,9 @@ pub fun SanitizeSvg(input: String) -> String ! err.GroveError {
 
 /// Rasterizes SVG XML directly into an RGBA PNG byte stream (`bgColor` packed as `0xRRGGBBAA`).
 pub fun RenderSvgToPng(svgXml: String, width: I64, height: I64, bgColor: U32) -> List[U8] ! err.GroveError {
+	if width <= 0 || height <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "render.svg_png", "width and height must be > 0"))
+	}
 	match svgcore.RenderSvgToPng(svgXml, width, height, bgColor) {
 		.Ok(png) => .Ok(png)
 		.Err(e) => .Err(MapSvgError("render.svg_png", e))

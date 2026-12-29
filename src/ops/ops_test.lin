@@ -86,3 +86,44 @@ fun TestOpsPrometheusAndOtel(t: ^testing.Test) {
 	exp.Export(drained)
 	t.Equal(exp.Len(), 2)
 }
+
+@Test
+fun TestOpsMemoryLimitParsingAndRuntime(t: ^testing.Test) {
+	// ParseMemoryLimit unit & edge cases
+	t.Equal(t.AssertOk(ParseMemoryLimit("off")), MEMORY_LIMIT_UNLIMITED)
+	t.Equal(t.AssertOk(ParseMemoryLimit("UNLIMITED")), MEMORY_LIMIT_UNLIMITED)
+	t.Equal(t.AssertOk(ParseMemoryLimit("4096")), 4096)
+	t.Equal(t.AssertOk(ParseMemoryLimit("64KiB")), 64 * 1024)
+	t.Equal(t.AssertOk(ParseMemoryLimit("256MiB")), 256 * 1024 * 1024)
+	t.Equal(t.AssertOk(ParseMemoryLimit("2G")), 2 * 1024 * 1024 * 1024)
+	_ = t.AssertErr(ParseMemoryLimit(""))
+	_ = t.AssertErr(ParseMemoryLimit("0MiB"))
+	_ = t.AssertErr(ParseMemoryLimit("-16MiB"))
+	_ = t.AssertErr(ParseMemoryLimit("128XB"))
+	_ = t.AssertErr(ParseMemoryLimit("999999999999TiB"))
+
+	// Runtime SetMemoryLimitBytes / SetMemoryLimitMiB / DisableMemoryLimit round-trip
+	let orig = CurrentMemoryLimit()
+	defer {
+		if orig == MEMORY_LIMIT_UNLIMITED {
+			_ = DisableMemoryLimit()
+		} else {
+			_ = SetMemoryLimitBytes(orig)
+		}
+	}
+	_ = t.AssertErr(SetMemoryLimitBytes(0))
+	_ = t.AssertErr(SetMemoryLimitBytes(-5))
+	_ = t.AssertErr(SetMemoryLimitMiB(0))
+
+	let prev1 = t.AssertOk(SetMemoryLimitMiB(128))
+	t.Equal(prev1, orig)
+	t.Equal(CurrentMemoryLimit(), 128 * 1024 * 1024)
+
+	let prev2 = DisableMemoryLimit()
+	t.Equal(prev2, 128 * 1024 * 1024)
+	t.Equal(CurrentMemoryLimit(), MEMORY_LIMIT_UNLIMITED)
+
+	// Unset env var cleanly yields .None
+	let unsetRes = t.AssertOk(ApplyMemoryLimitFromEnv("GROVE_OPS_UNSET_MEMLIMIT_TEST_KEY"))
+	t.Assert(unsetRes == .None)
+}

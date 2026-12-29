@@ -96,4 +96,25 @@ fun TestQuicNativeUdpBatchLoopback(t: ^testing.Test) {
 	let recvBufs: List[List[U8]] = [[], []]
 	let recvd = t.AssertOk(RecvUdpBatch(var serverUdp, recvBufs.AsSlice(), 128))
 	t.Assert(recvd >= 1)
+
+	// Multi-peer addressed SendUdpToBatch / RecvUdpFromBatch loopback
+	var rx = t.AssertOk(BindUdp("127.0.0.1:0", 500))
+	defer {
+		rx.Close()
+	}
+	var tx = t.AssertOk(BindUdp("127.0.0.1:0", 500))
+	defer {
+		tx.Close()
+	}
+	let rxAddr = "127.0.0.1:" + (rx.Port() as I64).ToString()
+	let dgrams: List[OutboundDatagram] = [
+		OutboundDatagram{ peerAddr: rxAddr; bytes: [b'q', b'1'] },
+		OutboundDatagram{ peerAddr: rxAddr; bytes: [b'q', b'2'] },
+	]
+	t.Equal(t.AssertOk(SendUdpToBatch(var tx, dgrams.AsSlice())), 2)
+	let rxBufs: List[List[U8]] = [[], []]
+	let senders: List[String] = []
+	let gotAddr = t.AssertOk(RecvUdpFromBatch(var rx, rxBufs.AsSlice(), 128, senders))
+	t.Assert(gotAddr >= 1)
+	t.Equal(senders.Len(), gotAddr)
 }

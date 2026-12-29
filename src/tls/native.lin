@@ -21,6 +21,8 @@ pub alias TlsError = nativetls.TlsError
 pub alias TlsErrorKind = nativetls.TlsErrorKind
 pub alias TlsServerCertificate = nativetls.TlsServerCertificate
 pub alias TlsServerConfig = nativetls.TlsServerConfig
+@When(BuildTarget.HAS_NET)
+pub alias TlsStream = nativetls.TlsStream
 pub alias X25519MlKem768KeyPair = nativetls.X25519MlKem768KeyPair
 pub alias X25519MlKem768ServerResult = nativetls.X25519MlKem768ServerResult
 
@@ -34,12 +36,17 @@ fun MapNativeTlsError(op: String, e: nativetls.TlsError) -> err.GroveError {
 	err.GroveError.New(kind, op, e.ToString())
 }
 
-/// Builds a pure-Lin TLS 1.3 client config with post-quantum `X25519MLKEM768` enabled by default.
+/// Builds a pure-Lin TLS 1.3 client config with configurable `X25519MLKEM768` post-quantum hybrid KEM.
 pub fun NativeClientConfig(serverName: String, enablePostQuantum: Bool) -> nativetls.TlsClientConfig {
 	var cfg = nativetls.TlsClientConfig.Default()
 	cfg.serverName = serverName
 	cfg.enablePostQuantum = enablePostQuantum
 	cfg
+}
+
+/// Builds a pure-Lin TLS 1.3 client config with `X25519MLKEM768` post-quantum hybrid KEM enabled.
+pub fun NativePqClientConfig(serverName: String) -> nativetls.TlsClientConfig {
+	NativeClientConfig(serverName, true)
 }
 
 /// Builds a pure-Lin TLS 1.3 mTLS client config with PEM client certificate and private key.
@@ -50,6 +57,9 @@ pub fun NativeMtlsClientConfig(
 	clientKeyPem: String,
 	enablePostQuantum: Bool,
 ) -> nativetls.TlsClientConfig ! err.GroveError {
+	if serverName.Trim().Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "tls.native.mtls_client", "serverName must not be empty"))
+	}
 	if clientCertPem.Trim().Len() == 0 || clientKeyPem.Trim().Len() == 0 {
 		return .Err(err.GroveError.New(.InvalidConfig, "tls.native.mtls_client", "clientCertPem and clientKeyPem are required"))
 	}
@@ -74,6 +84,32 @@ pub fun NativeSelfSignedEcdsaP256Server(
 	match nativetls.TlsServerConfig.SelfSignedEcdsaP256Typed(cn, sanDns, sanIps) {
 		.Ok(cfg) => .Ok(cfg)
 		.Err(e) => .Err(MapNativeTlsError("tls.native.self_signed_p256", e))
+	}
+}
+
+/// Generates a self-signed pure-Lin ECDSA P-256 + `X25519MLKEM768` post-quantum hybrid TLS 1.3 server config.
+pub fun NativeSelfSignedP256PqServer(
+	cn: String,
+	sanDns: List[String],
+	sanIps: List[String],
+) -> nativetls.TlsServerConfig ! err.GroveError {
+	var cfg = try NativeSelfSignedEcdsaP256Server(cn, sanDns, sanIps)
+	cfg.enablePostQuantum = true
+	.Ok(cfg)
+}
+
+/// Returns a copy of `cfg` with `X25519MLKEM768` post-quantum hybrid key exchange enabled or disabled.
+pub fun WithPostQuantum(cfg: nativetls.TlsServerConfig, enabled: Bool) -> nativetls.TlsServerConfig {
+	var out = cfg
+	out.enablePostQuantum = enabled
+	out
+}
+
+/// Parses an ECDSA P-256 PEM certificate and private key directly into a native `TlsServerConfig`.
+pub fun NativeEcdsaP256ServerFromPem(certPem: String, keyPem: String) -> nativetls.TlsServerConfig ! err.GroveError {
+	match nativetls.TlsServerConfig.FromEcdsaP256PemTyped(certPem, keyPem) {
+		.Ok(cfg) => .Ok(cfg)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.server_p256_pem", e))
 	}
 }
 

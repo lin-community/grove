@@ -42,33 +42,43 @@ jobs:
       - name: Verify toolchain
         run: lin --version
 
-      - name: Fetch dependencies
-        run: lin fetch .
+      - name: Fetch dependencies (full)
+        run: lin fetch --features full .
 
       - name: Format check
-        run: lin fmt --check .
+        run: lin fmt --check src examples
 
-      - name: Type check root
-        run: lin check --deny-warnings .
-
-      - name: Type check bare
-        run: lin check --bare --deny-warnings .
-
-      - name: Check and test modules
+      - name: Type check root matrix (bare, zero-dep, default, full)
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
+          lin check --bare --deny-warnings .
+          lin check --deny-warnings --features "" .
+          lin check --deny-warnings --include-tests .
+          lin check --deny-warnings --include-tests --features full .
+
+      - name: Test root facade (default and full)
+        shell: bash
+        run: |
+          set -euo pipefail
+          lin test --no-cache -v .
+          lin test --no-cache -v --features full .
+
+      - name: Check and test all 32 modules (--features full)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema net gm quic auth ops render; do
             echo "==> src/$m"
-            lin check --deny-warnings "src/$m"
+            lin check --deny-warnings --include-tests --features full "src/$m"
             tmp=$(mktemp)
             if command -v timeout >/dev/null 2>&1; then
-              if ! timeout 120 lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+              if ! timeout 120 lin test --no-cache -v --features full "src/$m" 2>&1 | tee "$tmp"; then
                 rm -f "$tmp"
                 exit 1
               fi
             else
-              if ! lin test --no-cache -v "src/$m" 2>&1 | tee "$tmp"; then
+              if ! lin test --no-cache -v --features full "src/$m" 2>&1 | tee "$tmp"; then
                 rm -f "$tmp"
                 exit 1
               fi
@@ -81,12 +91,13 @@ jobs:
             fi
           done
 
-      - name: Check examples
+      - name: Check examples (default and full)
         shell: bash
         run: |
           set -euo pipefail
           for ex in examples/*.lin; do
             lin check --deny-warnings "$ex"
+            lin check --deny-warnings --features full "$ex"
           done
 
       - name: Race tests (Linux)
@@ -94,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do
+          for m in net tls gm quic auth ops archive render http crypto testing cli log web id task webview ws kv cron schema; do
             echo "==> race src/$m"
-            lin test --no-cache --race -v "src/$m"
+            lin test --no-cache --race -v --features full "src/$m"
           done

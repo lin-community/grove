@@ -14,6 +14,8 @@ pub alias H3Response = qcore.H3Response
 pub alias H3Settings = qcore.H3Settings
 pub alias InitialKeyPair = qcore.InitialKeyPair
 pub alias MemoryLossyTransport = qcore.MemoryLossyTransport
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub alias NativeUdpTransport = qcore.NativeUdpTransport
 pub alias OutboundDatagram = qcore.OutboundDatagram
 pub alias QuicBatchUdpTransport = qcore.QuicBatchUdpTransport
 pub alias QuicCipherSuite = qcore.QuicCipherSuite
@@ -183,5 +185,31 @@ pub fun RecvUdpBatch(
 	match udp.RecvBatch(bufs, maxPerPacket) {
 		.Ok(n) => .Ok(n)
 		.Err(e) => .Err(MapQuicError("quic.udp_recv_batch", e))
+	}
+}
+
+/// Sends a batch of addressed `OutboundDatagram` packets via `sendmmsg` / multi-peer batch UDP.
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub fun SendUdpToBatch(
+	var udp: qcore.NativeUdpTransport,
+	datagrams: Slice[qcore.OutboundDatagram],
+) -> I64 ! err.GroveError {
+	match udp.SendToBatch(datagrams) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapQuicError("quic.udp_send_to_batch", e))
+	}
+}
+
+/// Receives a batch of addressed UDP datagrams via `recvmmsg`, appending sender addresses to `senders`.
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub fun RecvUdpFromBatch(
+	var udp: qcore.NativeUdpTransport,
+	bufs: Slice[List[U8]],
+	maxPerPacket: I64,
+	senders: List[String],
+) -> I64 ! err.GroveError {
+	match udp.RecvFromBatch(bufs, maxPerPacket, senders) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapQuicError("quic.udp_recv_from_batch", e))
 	}
 }

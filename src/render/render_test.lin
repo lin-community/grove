@@ -47,6 +47,7 @@ fun TestRenderSvgChartAndLoomUi(t: ^testing.Test) {
 	t.Equal(png[1], b'P')
 	t.Equal(png[2], b'N')
 	t.Equal(png[3], b'G')
+	_ = t.AssertErr(RenderSvgToPng(cleanSvg, 0, 32, 0xFFFFFFFFu32))
 
 	// Chart SVG + PNG
 	let spec = ChartSpec{
