@@ -99,8 +99,16 @@ def ShutdownDoneSignal {
 		_ = <-ch
 	}
 
+	fun IsClosed(self) -> Bool {
+		match self.ch.TryRecv() {
+			.Closed => true
+			_ => false
+		}
+	}
+
 	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
-		if ctrl.IsTriggered() {
+		_ = ctrl
+		if self.IsClosed() {
 			return true
 		}
 		if timeoutMs <= 0 {
@@ -141,7 +149,7 @@ def ShutdownDoneSignal {
 		}
 		var c = cancelCh
 		c.Close()
-		woken || ctrl.IsTriggered()
+		woken || self.IsClosed()
 	}
 }
 
@@ -273,13 +281,11 @@ def ShutdownController {
 		r
 	}
 
-	/// Blocks until shutdown is triggered and returns the [`ShutdownReason`].
+	/// Blocks until shutdown is triggered and all registered shutdown hooks finish, then
+	/// returns the [`ShutdownReason`].
 	///
 	/// On `!HAS_THREADS` targets, returns the recorded reason (or `.Manual` if untriggered).
 	pub fun Wait(self) -> ShutdownReason {
-		if let .Some(r) = self.Reason() {
-			return r
-		}
 		self.done.Wait()
 		match self.Reason() {
 			.Some(r) => r
@@ -287,14 +293,11 @@ def ShutdownController {
 		}
 	}
 
-	/// Blocks up to `timeoutMs` milliseconds waiting for shutdown.
+	/// Blocks up to `timeoutMs` milliseconds waiting for shutdown and its hooks to finish.
 	///
 	/// Non-positive `timeoutMs` performs a non-blocking check. Returns `.Some(reason)`
-	/// if triggered before the deadline, or `.None` on timeout.
+	/// if shutdown completed before the deadline, or `.None` on timeout.
 	pub fun WaitTimeout(self, timeoutMs: I64) -> ?ShutdownReason {
-		if let .Some(r) = self.Reason() {
-			return .Some(r)
-		}
 		if !self.done.WaitTimeout(self, timeoutMs) {
 			return .None
 		}
