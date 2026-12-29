@@ -1,0 +1,99 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("quic"))
+
+import std.testing
+
+fun QuicBytesEq(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Test
+fun TestQuicSansIoAndHttp3Frames(t: ^testing.Test) {
+	let cliCfg = DefaultClientConfig("localhost")
+	t.AssertOk(ValidateConfig(cliCfg))
+
+	let seed: Array[U8, 32] = [
+		1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+		18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8,
+	]
+	let retryKey: Array[U8, 32] = [
+		32u8, 31u8, 30u8, 29u8, 28u8, 27u8, 26u8, 25u8, 24u8, 23u8, 22u8, 21u8, 20u8, 19u8, 18u8,
+		17u8, 16u8, 15u8, 14u8, 13u8, 12u8, 11u8, 10u8, 9u8, 8u8, 7u8, 6u8, 5u8, 4u8, 3u8, 2u8, 1u8,
+	]
+	let srvCfg = DefaultServerConfig(seed, retryKey)
+	t.AssertOk(ValidateConfig(srvCfg))
+
+	// RFC 9001 initial key derivation
+	let dcid: List[U8] = [0x83u8, 0x94u8, 0xc8u8, 0xf0u8, 0x3eu8, 0x51u8, 0x57u8, 0x08u8]
+	let initKeys = t.AssertOk(DeriveInitialKeys(dcid.AsSlice()))
+	t.Equal(initKeys.clientKeys.key.Len(), 16)
+	t.Equal(initKeys.serverKeys.key.Len(), 16)
+
+	// Retry token issue + verify
+	let codec = NewRetryTokenCodec(retryKey)
+	let tok = codec.Issue("127.0.0.1:4433", dcid.AsSlice(), 1000)
+	let origDcid = t.AssertOk(codec.Verify(tok.AsSlice(), "127.0.0.1:4433", 2000, 30_000))
+	t.Assert(QuicBytesEq(origDcid, dcid))
+
+	// HTTP/3 frame round-trip and request/response constructors
+	let req = H3Get("example.com", "/health")
+	t.Equal(req.method, "GET")
+	t.Equal(req.path, "/health")
+	let postReq = H3Post("example.com", "/echo", "text/plain", "hi".Bytes())
+	t.Equal(postReq.method, "POST")
+	let resp = H3JsonResponse(200, #"{"ok":true}"#)
+	t.Equal(resp.status, 200)
+	let textResp = H3TextResponse(201, "created")
+	t.Equal(textResp.status, 201)
+
+	let h3Buf: List[U8] = []
+	t.AssertOk(EncodeH3Frame(h3Buf, .Settings(H3Settings.Default())))
+	let decoded = t.AssertOk(DecodeH3Frame(h3Buf.AsSlice(), 0))
+	t.Assert(decoded.1 == h3Buf.Len())
+
+	// Sans-IO QUIC client/server state machines
+	var cli = t.AssertOk(NewClientConnection("127.0.0.1:4433", cliCfg, 11u64))
+	let srv = t.AssertOk(NewServerConnection("127.0.0.1:50000", srvCfg, 22u64))
+	t.Assert(!srv.IsEstablished())
+	let first = t.AssertOk(cli.PollTransmit(100))
+	t.Assert(first != .None)
+
+	let h3 = NewH3Connection()
+	_ = h3
+}
+
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@Test
+fun TestQuicNativeUdpBatchLoopback(t: ^testing.Test) {
+	var serverUdp = t.AssertOk(BindUdp("127.0.0.1:0", 500))
+	defer {
+		serverUdp.Close()
+	}
+	let port = serverUdp.Port()
+	t.Assert(port > 0u16)
+
+	var clientUdp = t.AssertOk(BindUdp("127.0.0.1:0", 500))
+	defer {
+		clientUdp.Close()
+	}
+	let cliPort = clientUdp.Port()
+	t.AssertOk(clientUdp.Connect("127.0.0.1:" + (port as I64).ToString()))
+	t.AssertOk(serverUdp.Connect("127.0.0.1:" + (cliPort as I64).ToString()))
+
+	let pkts: List[Slice[U8]] = ["quic-1".Bytes(), "quic-2".Bytes()]
+	let sent = t.AssertOk(SendUdpBatch(var clientUdp, pkts.AsSlice()))
+	t.Assert(sent >= 1)
+
+	let recvBufs: List[List[U8]] = [[], []]
+	let recvd = t.AssertOk(RecvUdpBatch(var serverUdp, recvBufs.AsSlice(), 128))
+	t.Assert(recvd >= 1)
+}

@@ -1,0 +1,232 @@
+//! Pure-Lin zero-CDN rendering helpers backed by `lin-community/markdown`,
+//! `lin-community/highlight`, `lin-community/svg`, `lin-community/chart`, and
+//! `lin-community/loom-ui` (enabled by the opt-in `render` feature).
+
+@file:When(BuildTarget.Feature("render"))
+
+import dep_chart as chartcore
+import dep_highlight as hlcore
+import dep_loom_ui as loomcore
+import dep_markdown as mdcore
+import dep_svg as svgcore
+import grove.err
+
+/// Re-exported Markdown types.
+pub alias MarkdownBlock = mdcore.Block
+pub alias MarkdownInline = mdcore.Inline
+pub alias MarkdownOptions = mdcore.RenderOptions
+pub alias MarkdownTableAlign = mdcore.TableAlign
+pub alias MarkdownTocEntry = mdcore.TocEntry
+
+/// Re-exported syntax highlighting types.
+pub alias HighlightError = hlcore.HighlightError
+pub alias HighlightLimits = hlcore.HighlightLimits
+pub alias HighlightOptions = hlcore.HighlightOptions
+pub alias HighlightTheme = hlcore.HighlightTheme
+pub alias HighlightToken = hlcore.Token
+pub alias HighlightTokenKind = hlcore.TokenKind
+
+/// Re-exported SVG types.
+pub alias Affine2D = svgcore.Affine2D
+pub alias SvgAttr = svgcore.SvgAttr
+pub alias SvgDocument = svgcore.SvgDocument
+pub alias SvgElement = svgcore.SvgElement
+pub alias SvgError = svgcore.SvgError
+pub alias SvgErrorKind = svgcore.SvgErrorKind
+
+/// Re-exported chart types.
+pub alias ChartError = chartcore.ChartError
+pub alias ChartErrorKind = chartcore.ChartErrorKind
+pub alias ChartKind = chartcore.ChartKind
+pub alias ChartLimits = chartcore.ChartLimits
+pub alias ChartSpec = chartcore.ChartSpec
+pub alias ChartTheme = chartcore.ChartTheme
+pub alias ChartSeries = chartcore.Series
+
+/// Re-exported Loom UI SSR types.
+pub alias UiAttr = loomcore.Attr
+pub alias BadgeTone = loomcore.BadgeTone
+pub alias ButtonProps = loomcore.ButtonProps
+pub alias ButtonSize = loomcore.ButtonSize
+pub alias ButtonVariant = loomcore.ButtonVariant
+pub alias ColumnAlign = loomcore.ColumnAlign
+pub alias DataTableProps = loomcore.DataTableProps
+pub alias MetricCardProps = loomcore.MetricCardProps
+pub alias MetricTrend = loomcore.MetricTrend
+pub alias SortDir = loomcore.SortDir
+pub alias TableColumn = loomcore.TableColumn
+pub alias TableRow = loomcore.TableRow
+pub alias ThemeMode = loomcore.ThemeMode
+pub alias ThemeTokens = loomcore.ThemeTokens
+pub alias VNode = loomcore.VNode
+
+fun MapHighlightError(op: String, e: hlcore.HighlightError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidConfig => .InvalidConfig
+		.LimitExceeded => .LimitExceeded
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapSvgError(op: String, e: svgcore.SvgError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.XmlParse => .Parse
+		.LimitExceeded => .LimitExceeded
+		_ => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapChartError(op: String, e: chartcore.ChartError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidConfig => .InvalidConfig
+		.LimitExceeded => .LimitExceeded
+		.EmptyData => .InvalidInput
+		.RenderFailed => .Internal
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+// --- Markdown (CommonMark + GFM, XSS-safe) ---
+
+/// Parses CommonMark/GFM Markdown into a block AST.
+pub fun ParseMarkdown(md: String) -> List[mdcore.Block] {
+	mdcore.Parse(md)
+}
+
+/// Renders Markdown to XSS-safe HTML with default options (unsafe URLs rejected).
+pub fun RenderMarkdownHtml(md: String) -> String {
+	mdcore.ToHtml(md)
+}
+
+/// Renders Markdown to XSS-safe HTML with explicit `MarkdownOptions` (e.g. `headingIds`).
+pub fun RenderMarkdownHtmlWith(md: String, opts: mdcore.RenderOptions) -> String {
+	mdcore.RenderHtml(mdcore.Parse(md), opts)
+}
+
+/// Extracts heading Table of Contents entries from Markdown source.
+pub fun ExtractMarkdownToc(md: String) -> List[mdcore.TocEntry] {
+	mdcore.ExtractToc(mdcore.Parse(md))
+}
+
+/// Extracts stripped plain text from Markdown source.
+pub fun MarkdownPlainText(md: String) -> String {
+	mdcore.ToPlainText(mdcore.Parse(md))
+}
+
+// --- Syntax Highlighting (Zero-CDN HTML & 24-bit ANSI) ---
+
+/// Tokenizes source code for `lang` (`"lin"`, `"rust"`, `"go"`, `"ts"`, `"py"`, `"json"`, etc.).
+pub fun TokenizeCode(lang: String, src: String) -> List[hlcore.Token] ! err.GroveError {
+	match hlcore.Tokenize(lang, src) {
+		.Ok(toks) => .Ok(toks)
+		.Err(e) => .Err(MapHighlightError("render.tokenize", e))
+	}
+}
+
+/// Renders syntax-highlighted XSS-safe HTML using `HighlightOptions`.
+pub fun HighlightHtml(lang: String, src: String, opts: hlcore.HighlightOptions) -> String ! err.GroveError {
+	match hlcore.HighlightHtml(lang, src, opts) {
+		.Ok(html) => .Ok(html)
+		.Err(e) => .Err(MapHighlightError("render.highlight_html", e))
+	}
+}
+
+/// Renders syntax-highlighted 24-bit ANSI terminal output (honoring `noColor`).
+pub fun HighlightAnsi(lang: String, src: String, noColor: Bool) -> String ! err.GroveError {
+	match hlcore.HighlightAnsi(lang, src, noColor) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapHighlightError("render.highlight_ansi", e))
+	}
+}
+
+/// Returns the standalone CSS stylesheet for a `HighlightTheme` (zero CDN).
+pub fun HighlightThemeCss(theme: hlcore.HighlightTheme) -> String {
+	hlcore.ThemeCss(theme)
+}
+
+// --- SVG Parse, Sanitize & Rasterization ---
+
+/// Parses an SVG document, stripping forbidden tags/scripts/SSRF URLs when `sanitize` is `true`.
+pub fun ParseSvg(input: String, sanitize: Bool) -> svgcore.SvgDocument ! err.GroveError {
+	match svgcore.ParseSvg(input, sanitize) {
+		.Ok(doc) => .Ok(doc)
+		.Err(e) => .Err(MapSvgError("render.svg_parse", e))
+	}
+}
+
+/// Sanitizes untrusted SVG XML against XSS/SSRF vectors and returns clean SVG markup.
+pub fun SanitizeSvg(input: String) -> String ! err.GroveError {
+	match svgcore.SanitizeSvg(input) {
+		.Ok(clean) => .Ok(clean)
+		.Err(e) => .Err(MapSvgError("render.svg_sanitize", e))
+	}
+}
+
+/// Rasterizes SVG XML directly into an RGBA PNG byte stream (`bgColor` packed as `0xRRGGBBAA`).
+pub fun RenderSvgToPng(svgXml: String, width: I64, height: I64, bgColor: U32) -> List[U8] ! err.GroveError {
+	match svgcore.RenderSvgToPng(svgXml, width, height, bgColor) {
+		.Ok(png) => .Ok(png)
+		.Err(e) => .Err(MapSvgError("render.svg_png", e))
+	}
+}
+
+// --- Charts (Pure-Lin SVG & Anti-Aliased PNG) ---
+
+/// Renders a `ChartSpec` to standalone, zero-CDN responsive or fixed SVG markup.
+pub fun RenderChartSvg(spec: chartcore.ChartSpec) -> String ! err.GroveError {
+	match chartcore.RenderSvg(spec) {
+		.Ok(svg) => .Ok(svg)
+		.Err(e) => .Err(MapChartError("render.chart_svg", e))
+	}
+}
+
+/// Renders a `ChartSpec` to an anti-aliased PNG image (pass empty `fontBytes` for built-in font).
+pub fun RenderChartPng(spec: chartcore.ChartSpec, fontBytes: Slice[U8]) -> List[U8] ! err.GroveError {
+	match chartcore.RenderPng(spec, fontBytes) {
+		.Ok(png) => .Ok(png)
+		.Err(e) => .Err(MapChartError("render.chart_png", e))
+	}
+}
+
+// --- Loom UI Zero-Trust SSR Components ---
+
+/// Renders a `loom-ui` `VNode` tree to XSS-escaped HTML.
+pub fun RenderVNode(node: loomcore.VNode) -> String {
+	loomcore.Render(node)
+}
+
+/// Generates CSS custom properties for `ThemeMode` (`Light` or `Dark`).
+pub fun LoomThemeCss(mode: loomcore.ThemeMode) -> String {
+	loomcore.GenerateThemeCss(mode)
+}
+
+/// Generates combined Lin Cyan light + dark dual-theme CSS (zero external CDN).
+pub fun LoomDualThemeCss() -> String {
+	loomcore.GenerateDualThemeCss()
+}
+
+/// Generates base component styles CSS for `loom-ui` widgets.
+pub fun LoomBaseStylesCss() -> String {
+	loomcore.GenerateBaseStylesCss()
+}
+
+/// Builds a `MetricCard` ops dashboard KPI widget `VNode`.
+pub fun UiMetricCard(props: loomcore.MetricCardProps) -> loomcore.VNode {
+	loomcore.MetricCard(props)
+}
+
+/// Builds a `DataTable` SSR widget `VNode`.
+pub fun UiDataTable(props: loomcore.DataTableProps) -> loomcore.VNode {
+	loomcore.DataTable(props)
+}
+
+/// Builds a semantic status `Badge` `VNode`.
+pub fun UiBadge(text: String, tone: loomcore.BadgeTone) -> loomcore.VNode {
+	loomcore.Badge(text, tone)
+}
+
+/// Builds an accessible `Button` `VNode`.
+pub fun UiButton(props: loomcore.ButtonProps) -> loomcore.VNode {
+	loomcore.Button(props)
+}

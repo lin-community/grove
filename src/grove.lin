@@ -1,4 +1,4 @@
-//! Grove — Pure-Lin batteries-included high-level toolkit (26 modules).
+//! Grove — Pure-Lin batteries-included high-level toolkit (32 modules).
 //!
 //! Root facade re-exports stable, zero-dependency core primitives via Lin `0.22`
 //! same-package `pub import` so callers can `import grove` directly without violating
@@ -15,9 +15,9 @@
 //! - `import grove.tmpl`
 //! - `import grove.testing`
 //! - `import grove.crypto`
-//! - `import grove.archive`
+//! - `import grove.archive` (`archive`, plus `compress-extra` for Zstd/Brotli/LZ4/ZIP64)
 //! - `import grove.log`
-//! - `import grove.web`
+//! - `import grove.web` (`web`, plus `smart_http`)
 //! - `import grove.fs`
 //! - `import grove.id`
 //! - `import grove.csv`
@@ -26,14 +26,20 @@
 //! - `import grove.validate`
 //! - `import grove.regex`
 //! - `import grove.ws`
-//! - `import grove.tls`
+//! - `import grove.tls` (core + `tls-native` for pure-Lin TLS 1.3 / mTLS / PQC)
 //! - `import grove.decimal`
 //! - `import grove.kv`
 //! - `import grove.cron`
 //! - `import grove.schema`
+//! - `import grove.net` (`net` feature: high-performance TCP/TLS reactor & zero-copy helpers)
+//! - `import grove.gm` (`gm` feature: SM2/SM3/SM4 & GM/T 0024 dual-certificate TLCP)
+//! - `import grove.quic` (`quic` feature: pure-Lin QUIC v1 / HTTP/3 & batch UDP helpers)
+//! - `import grove.auth` (`auth` feature: Argon2id passwords, JWT/JWS, BLAKE3 audit digests)
+//! - `import grove.ops` (`ops` feature: circuit-breaker/retry, LRU cache, Prometheus, OTel)
+//! - `import grove.render` (`render` feature: Markdown, syntax highlight, SVG, charts, Loom UI)
 
-/// Package version aligned with `lin.toml` (`grove 0.7.0`).
-pub const VERSION: String = "0.7.0"
+/// Package version aligned with `lin.toml` (`grove 0.8.0`).
+pub const VERSION: String = "0.8.0"
 
 pub fun Version() -> String {
 	VERSION

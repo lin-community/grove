@@ -1,0 +1,276 @@
+//! Pure-Lin production operations primitives backed by `lin-community/resilience`,
+//! `lin-community/cache`, `lin-community/prometheus`, and `lin-community/otel`
+//! (enabled by the opt-in `ops` feature).
+//!
+//! Unifies circuit breakers, retry backoff, bulkheads, keyed rate limiters, LRU/TinyLFU caches,
+//! Prometheus metrics registries, and OpenTelemetry tracing under `grove.err.GroveError`.
+
+@file:When(BuildTarget.Feature("ops"))
+
+import dep_cache as cachecore
+import dep_otel as otelcore
+import dep_prometheus as promcore
+import dep_resilience as rescore
+import grove.err
+
+/// Re-exported resilience types.
+pub alias BackoffKind = rescore.BackoffKind
+pub alias BreakerOptions = rescore.BreakerOptions
+pub alias BreakerState = rescore.BreakerState
+@When(BuildTarget.HAS_THREADS)
+pub alias Bulkhead = rescore.Bulkhead
+pub alias CircuitBreaker = rescore.CircuitBreaker
+pub alias CircuitBreakerCore = rescore.CircuitBreakerCore
+pub alias KeyedLimiter = rescore.KeyedLimiter
+pub alias ResilienceError = rescore.ResilienceError
+pub alias ResilienceErrorKind = rescore.ResilienceErrorKind
+pub alias RetryPolicy = rescore.RetryPolicy
+
+/// Re-exported cache types.
+pub alias Cache[V] = cachecore.Cache[V]
+pub alias CacheError = cachecore.CacheError
+pub alias CacheErrorKind = cachecore.CacheErrorKind
+pub alias CacheOptions = cachecore.CacheOptions
+pub alias CacheStats = cachecore.CacheStats
+pub alias EvictionPolicy = cachecore.EvictionPolicy
+pub alias Singleflight[V] = cachecore.Singleflight[V]
+
+/// Re-exported Prometheus metrics types.
+pub alias Counter = promcore.Counter
+pub alias Gauge = promcore.Gauge
+pub alias Histogram = promcore.Histogram
+pub alias LabelSet = promcore.LabelSet
+pub alias LabeledCounter = promcore.LabeledCounter
+pub alias LabeledGauge = promcore.LabeledGauge
+pub alias LabeledHistogram = promcore.LabeledHistogram
+pub alias PromError = promcore.PromError
+pub alias PromErrorKind = promcore.PromErrorKind
+pub alias Registry = promcore.Registry
+pub alias Summary = promcore.Summary
+
+/// Re-exported OpenTelemetry tracing types.
+pub alias AttrValue = otelcore.AttrValue
+pub alias Attribute = otelcore.Attribute
+pub alias InstrumentationScope = otelcore.InstrumentationScope
+pub alias MemorySpanExporter = otelcore.MemorySpanExporter
+pub alias OtelError = otelcore.OtelError
+pub alias OtelErrorKind = otelcore.OtelErrorKind
+pub alias Resource = otelcore.Resource
+pub alias Sampler = otelcore.Sampler
+pub alias Span = otelcore.Span
+pub alias SpanContext = otelcore.SpanContext
+pub alias SpanData = otelcore.SpanData
+pub alias SpanEvent = otelcore.SpanEvent
+pub alias SpanKind = otelcore.SpanKind
+pub alias SpanLink = otelcore.SpanLink
+pub alias SpanOptions = otelcore.SpanOptions
+pub alias SpanStatus = otelcore.SpanStatus
+pub alias TraceFlags = otelcore.TraceFlags
+pub alias TraceId = otelcore.TraceId
+pub alias TraceState = otelcore.TraceState
+pub alias Tracer = otelcore.Tracer
+pub alias TracerProvider = otelcore.TracerProvider
+
+fun MapResilienceError(op: String, e: rescore.ResilienceError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.Kind() {
+		.InvalidConfig => .InvalidConfig
+		.LimitExceeded => .LimitExceeded
+		.CircuitOpen => .LimitExceeded
+		.BulkheadFull => .LimitExceeded
+		.Timeout => .Timeout
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapCacheError(op: String, e: cachecore.CacheError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.Kind() {
+		.InvalidConfig => .InvalidConfig
+		.LimitExceeded => .LimitExceeded
+		.Closed => .InvalidInput
+		.Internal => .Internal
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapPromError(op: String, e: promcore.PromError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidConfig => .InvalidConfig
+		.LimitExceeded => .LimitExceeded
+		.Internal => .Internal
+		_ => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapOtelError(op: String, e: otelcore.OtelError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidConfig => .InvalidConfig
+		.Parse => .Parse
+		.LimitExceeded => .LimitExceeded
+		.Internal => .Internal
+		.InvalidInput => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+// --- Resilience ---
+
+/// Creates a three-state `CircuitBreaker` from validated `BreakerOptions`.
+pub fun NewCircuitBreaker(opts: rescore.BreakerOptions) -> rescore.CircuitBreaker ! err.GroveError {
+	match rescore.CircuitBreaker.New(opts) {
+		.Ok(cb) => .Ok(cb)
+		.Err(e) => .Err(MapResilienceError("ops.breaker", e))
+	}
+}
+
+/// Creates a default `CircuitBreaker` (`5` consecutive failures, `30s` open window).
+pub fun DefaultCircuitBreaker() -> rescore.CircuitBreaker {
+	rescore.CircuitBreaker.Default()
+}
+
+/// Creates an exponential-backoff retry policy with full jitter enabled.
+pub fun NewExponentialRetry(
+	baseDelayMs: I64,
+	maxDelayMs: I64,
+	maxAttempts: I64,
+) -> rescore.RetryPolicy ! err.GroveError {
+	match rescore.RetryPolicy.Exponential(baseDelayMs, maxDelayMs, maxAttempts) {
+		.Ok(p) => .Ok(p.WithJitter(true))
+		.Err(e) => .Err(MapResilienceError("ops.retry", e))
+	}
+}
+
+/// Creates a concurrency-limiting `Bulkhead` capped at `maxConcurrent` permits.
+@When(BuildTarget.HAS_THREADS)
+pub fun NewBulkhead(maxConcurrent: I64) -> rescore.Bulkhead ! err.GroveError {
+	match rescore.Bulkhead.New(maxConcurrent) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err(MapResilienceError("ops.bulkhead", e))
+	}
+}
+
+/// Creates a bounded per-key sliding-window rate limiter.
+pub fun NewKeyedLimiter(limit: I64, windowMs: I64, maxKeys: I64) -> rescore.KeyedLimiter ! err.GroveError {
+	match rescore.KeyedLimiter.New(limit, windowMs, maxKeys) {
+		.Ok(lim) => .Ok(lim)
+		.Err(e) => .Err(MapResilienceError("ops.limiter", e))
+	}
+}
+
+// --- Cache ---
+
+/// Creates a bounded LRU cache holding up to `capacity` entries.
+pub fun NewLruCache[V](capacity: I64) -> cachecore.Cache[V] ! err.GroveError {
+	match cachecore.Cache[V].New(cachecore.CacheOptions.Lru(capacity)) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.cache", e))
+	}
+}
+
+/// Creates a bounded W-TinyLFU admission cache holding up to `capacity` entries.
+pub fun NewTinyLfuCache[V](capacity: I64) -> cachecore.Cache[V] ! err.GroveError {
+	match cachecore.Cache[V].New(cachecore.CacheOptions.TinyLfu(capacity)) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.cache", e))
+	}
+}
+
+/// Creates a `Cache[V]` from explicit `CacheOptions`.
+pub fun NewCache[V](opts: cachecore.CacheOptions) -> cachecore.Cache[V] ! err.GroveError {
+	match cachecore.Cache[V].New(opts) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapCacheError("ops.cache", e))
+	}
+}
+
+// --- Prometheus Metrics ---
+
+/// Creates a fresh Prometheus metrics `Registry`.
+pub fun NewMetricsRegistry() -> promcore.Registry {
+	promcore.Registry.New()
+}
+
+/// Creates a Prometheus `Registry` with a shared metric prefix `namespace` and constant labels.
+pub fun NewNamespacedRegistry(
+	namespace: String,
+	constLabels: Map[String, String],
+) -> promcore.Registry ! err.GroveError {
+	match promcore.Registry.WithOptions(namespace, constLabels) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapPromError("ops.metrics.registry", e))
+	}
+}
+
+/// Registers and returns a monotonic `Counter` on `reg`.
+pub fun RegisterCounter(reg: promcore.Registry, name: String, help: String) -> promcore.Counter ! err.GroveError {
+	match reg.Counter(name, help) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapPromError("ops.metrics.counter", e))
+	}
+}
+
+/// Registers and returns a `Gauge` on `reg`.
+pub fun RegisterGauge(reg: promcore.Registry, name: String, help: String) -> promcore.Gauge ! err.GroveError {
+	match reg.Gauge(name, help) {
+		.Ok(g) => .Ok(g)
+		.Err(e) => .Err(MapPromError("ops.metrics.gauge", e))
+	}
+}
+
+/// Registers and returns a `Histogram` with Prometheus default latency buckets on `reg`.
+pub fun RegisterDefaultHistogram(
+	reg: promcore.Registry,
+	name: String,
+	help: String,
+) -> promcore.Histogram ! err.GroveError {
+	match reg.DefaultHistogram(name, help) {
+		.Ok(h) => .Ok(h)
+		.Err(e) => .Err(MapPromError("ops.metrics.histogram", e))
+	}
+}
+
+/// Renders all registered metrics in `reg` in Prometheus text exposition format.
+pub fun RenderMetrics(reg: promcore.Registry) -> String {
+	reg.Render()
+}
+
+// --- OpenTelemetry Tracing ---
+
+/// Creates a `TracerProvider` tagged with `serviceName` and `serviceVersion`.
+pub fun NewTracerProvider(serviceName: String, serviceVersion: String) -> otelcore.TracerProvider {
+	let res = otelcore.Resource.New(serviceName).WithServiceVersion(serviceVersion)
+	otelcore.TracerProvider.New(res)
+}
+
+/// Creates a `TracerProvider` wired to a `MemorySpanExporter` for in-process diagnostics and tests.
+pub fun NewMemoryTracerProvider(
+	serviceName: String,
+	serviceVersion: String,
+) -> struct(otelcore.TracerProvider, otelcore.MemorySpanExporter) {
+	let exp = otelcore.MemorySpanExporter.New()
+	let tp = NewTracerProvider(serviceName, serviceVersion).WithMemoryExporter(exp)
+	.(tp, exp)
+}
+
+/// Parses a W3C Trace Context `traceparent` header into a `SpanContext`.
+pub fun ParseTraceparent(header: String) -> otelcore.SpanContext ! err.GroveError {
+	match otelcore.ParseTraceparent(header) {
+		.Ok(ctx) => .Ok(ctx)
+		.Err(e) => .Err(MapOtelError("ops.trace.parse", e))
+	}
+}
+
+/// Formats a `SpanContext` as a W3C `traceparent` header string.
+pub fun FormatTraceparent(ctx: otelcore.SpanContext) -> String {
+	otelcore.FormatTraceparent(ctx)
+}
+
+/// Injects W3C `traceparent` / `tracestate` headers into `headers`.
+pub fun InjectTraceHeaders(ctx: otelcore.SpanContext, headers: Map[String, String]) {
+	otelcore.InjectHeaders(ctx, headers)
+}
+
+/// Extracts a W3C `SpanContext` from incoming HTTP/RPC `headers`.
+pub fun ExtractTraceHeaders(headers: Map[String, String]) -> otelcore.SpanContext {
+	otelcore.ExtractHeaders(headers)
+}

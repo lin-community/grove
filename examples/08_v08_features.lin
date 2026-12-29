@@ -1,0 +1,41 @@
+//! Demonstrate Grove v0.8.0 opt-in pure-Lin features: Argon2id/JWT/BLAKE3 (`auth`),
+//! resilience/cache/Prometheus/OTel (`ops`), and Markdown/Chart/Loom UI (`render`).
+//!
+//! Check with: `lin check --deny-warnings --features full examples/08_v08_features.lin`
+
+@file:When(BuildTarget.Feature("auth") && BuildTarget.Feature("ops") && BuildTarget.Feature("render"))
+
+import grove.auth
+import grove.err
+import grove.ops
+import grove.render
+
+fun RunShowcase() -> String ! err.GroveError {
+	// 1. Auth: Argon2id + JWT HS256 + BLAKE3 audit chain
+	let phc = try auth.HashPasswordWithParams("grove-v08-demo", auth.DevArgon2Params())
+	let verified = try auth.VerifyPassword("grove-v08-demo", phc)
+	var cb = auth.NewClaimsBuilder()
+	cb.SetIss("grove")
+	cb.SetSub("demo-user")
+	let token = try auth.SignJwtHs256(cb.Build(), "grove-v08-demo-signing-secret-32bytes!!")
+	let audit = auth.AuditChainDigest("genesis", "verified=" + verified.ToString())
+
+	// 2. Ops: Prometheus counter + LRU cache
+	let reg = ops.NewMetricsRegistry()
+	let hits = try ops.RegisterCounter(reg, "demo_hits_total", "Total demo invocations")
+	_ = hits.Add(1.0)
+	let cache = try ops.NewLruCache[String](16)
+	_ = cache.Set("last_token", token, 60_000)
+
+	// 3. Render: zero-CDN Markdown + SVG chart + Loom UI KPI badge
+	let html = render.RenderMarkdownHtml("# Grove 0.8.0\n\n**Pure Lin** zero-CDN stack.")
+	let badge = render.RenderVNode(render.UiBadge("pure-lin", .Success))
+	.Ok("audit=" + audit.Slice(0, 12) + " html_len=" + html.Len().ToString() + " badge=" + badge)
+}
+
+fun Main() {
+	match RunShowcase() {
+		.Ok(summary) => Println(summary)
+		.Err(e) => Println("error: " + e.ToString())
+	}
+}

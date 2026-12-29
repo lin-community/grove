@@ -6,7 +6,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.7.0` — **26 模块 / 精确 16/16 可选直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.7.0` 引入 Lin 原生 `[features]`（14 个领域特性、全部 16 个外部依赖均为 `optional = true`，传 `features = []` / `--features=` 即得零外部依赖核），全量升级至 Lin `>=0.22.0`（`0` 告警），并补充 `!HAS_THREADS` 的 `wasm32-wasi` 兼容回退及栈上 UUID/ULID、SIMD CSV/HTML/HTTP 扫描、惰性 DOM 属性与零分配选择器/模板路径优化。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.8.0` — **32 模块 / 38 可选直接纯 Lin 依赖**（`17` 默认层 + `21` 按需 `v0.8.0` 扩展：`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`，以及按需特性模块 `net`、`gm`、`quic`、`auth`、`ops`、`render`）。100% 纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用外部子进程。`0.8.0` 新增 8 个按需纯 Lin 核心竞争力特性（`net`、`tls-native`、`gm`、`quic`、`auth`、`ops`、`compress-extra`、`render`）与一键全量特性 `full`，同时保持 `default` 轻量向后兼容、`features = []` 零外部依赖核心构建，以及原生 / `x86_64-linux` / `--bare` 全 0 告警。`0.7.0` 引入 Lin 原生 `[features]` 与 Lin `>=0.22.0` 全量适配；`0.6.x` 完成 `grove.webview` `Channel` 唤醒与多路复用 SSE、CSPRNG boundary 与零债体检。全部非测试源文件均按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -21,31 +21,43 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ## 安装与原生 `[features]` 按需裁剪
 
-需要 Lin `>=0.22.0`。Grove 为纯 Lin 包，所有传递依赖均为纯 Lin，16 个直接依赖均已标记为 `optional = true`。
+需要 Lin `>=0.22.0-rc.1`。Grove 为 100% 纯 Lin 包，所有传递依赖均为纯 Lin（`"pure": true`、零 FFI），全部 38 个直接依赖均标记为 `optional = true`。
 
-- **开箱即用默认模式**（省略 `features` 即启用 `[features].default` 全部 14 个特性）：
+- **轻量默认模式**（省略 `features` 启用 `[features].default` 全部 15 个经典特性，保持构建轻快与向后兼容）：
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.7.0"
+"lin-community/grove" = ">=0.8.0"
 ```
 
-- **按需裁剪模式**（Lin 原生语义：显式声明 `features = [...]` 即替换 `"default"`，**无需也不应写** `default-features = false`）：
+- **全量纯 Lin 套件或按需裁剪模式**（Lin 原生语义：显式声明 `features = [...]` 即替换 `"default"`，**无需也不应写** `default-features = false`）：
 
 ```toml
 [dependencies]
 # 零外部依赖核心（err、limits、fs、id、html、tmpl、csv、validate、testing、task、tls、log、datetime 公历/RFC3339）：
-grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
+grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }
+
+# 一键全量（default + 全部 8 个 v0.8.0 纯 Lin 核心特性）：
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }
 
 # 或仅启用所需领域特性（多边自动取并集）：
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http", "datetime"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["web"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["webview"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["http", "tls-native", "auth", "ops"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["web", "net", "quic", "render"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["gm", "compress-extra"] }
 ```
 
-可用特性：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`smart_http`（`web`/`dep_smart_http` 可选 `SmartHttpServerAdapter`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
+**默认特性（15）**：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`smart_http`（`web`/`dep_smart_http` 可选 `SmartHttpServerAdapter`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
+
+**按需 `v0.8.0` 纯 Lin 特性（8 + `full`）**：
+- `net`（`lin-community/smart-socket`）：`grove.net` 高性能 TCP/TLS 反应器、`SessionHub`、`SharedBytes` 零拷贝广播与 `WriteVectored`/`SendFile`
+- `tls-native`（`lin-community/tls`）：`grove.tls` 原生纯 Lin RFC 8446 TLS 1.3、mTLS、ECDSA P-256 与 `X25519MLKEM768` 抗量子混合 KEM
+- `gm`（`lin-community/gm`、`lin-community/tlcp`）：`grove.gm` 国密 SM2/SM3/SM4 算法与 GM/T 0024-2014 双证书 TLCP 1.1
+- `quic`（`lin-community/quic`）：`grove.quic` 纯 Lin RFC 9000 QUIC v1、RFC 9114 HTTP/3、QPACK 与批量 UDP 辅助
+- `auth`（`lin-community/jwt`、`lin-community/argon2`、`lin-community/blake3`）：`grove.auth` Argon2id 密码哈希、JWT/JWS 签发与验签、BLAKE3 审计链摘要
+- `ops`（`lin-community/resilience`、`lin-community/cache`、`lin-community/prometheus`、`lin-community/otel`）：`grove.ops` 熔断器/重试/舱壁/限流、LRU/TinyLFU 缓存、Prometheus 指标与 OpenTelemetry 链路追踪
+- `compress-extra`（`archive`、`lin-community/zstd-pure`、`lin-community/brotli`、`lin-community/lz4`、`lin-community/zip`）：扩展 `grove.archive` 支持 Zstd、Brotli、LZ4 块/帧与流式 ZIP64
+- `render`（`lin-community/markdown`、`lin-community/highlight`、`lin-community/svg`、`lin-community/chart`、`lin-community/loom-ui`）：`grove.render` 零 CDN Markdown、语法高亮、SVG 净化与光栅化、SVG/PNG 图表与 Loom UI SSR 组件
+- `full`：一键启用 `default` 与全部 8 个 `v0.8.0` 按需特性。
 
 > **7 处刻意保留的自包含平行实现**：为保持依赖图极简并统一接入 `grove.err` / `grove.limits` 安全上限，以下 7 处轻量实现内联保留而非引入额外 L3 依赖：`archive/zip.lin`（对比 `lin-community/zip`）、`config/dotenv_parse.lin`（对比 `dotenv`）、`cli/ansi_internal.lin`（对比 `ansi`）、`task/resilience.lin`（对比 `resilience`）、`crypto/auth.lin`（对比 `jwt`）、`csv`（对比 `lin-community/csv`）与 `id`（对比 `uuid`/`ulid`/`snowflake`）。
 
@@ -66,7 +78,7 @@ grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
 | `grove.tmpl` | 模板引擎（`Template`、`Context`、`Value`），自动转义、循环、条件、过滤器、不可变 `With*` 构造器与 `Value.From*` 转换 |
 | `grove.testing` | 富诊断断言（`Eq`、`BytesEq`、`Ok`、`ErrKind` 等）、`TempWorkspace`、黄金快照 `AssertSnapshot`、`LoopbackServer` HTTP 夹具及 `HAS_NET` 助手（`FindFreePort`、`WaitPortReady`） |
 | `grove.crypto` | 哈希、HMAC、OS CSPRNG、XChaCha20-Poly1305/AES-256-GCM AEAD、HKDF/PBKDF2、Ed25519 签名与严格 hex 助手（`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`） |
-| `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收 |
+| `grove.archive` | 安全的 ZIP/TAR/TAR.GZ/GZIP 识别、列举、打包与解压，带路径校验与字节/条目预算；内置纯 Lin ZIP 编解码与真实 `fs.Lstat` 符号链接拒收；按需 `compress-extra` 扩展 Zstd、Brotli、LZ4 与流式 ZIP64 |
 | `grove.log` | 零外部依赖结构化日志：`Logger`/`Level`/`Field`/`LogOptions`，Pretty 终端输出（紧凑时间戳、固定 5 字符语义徽章、柔和 `key=value`、`NO_COLOR` 对齐）与严格 NDJSON，不可变 `With`，8 协程安全 |
 | `grove.web` | 基于 `router` + `std.http.Server` 的 FastAPI/Flask 风格 Web 框架（并支持经 `smart_http` 特性按需启用基于 `smart-http ^0.1.0` 的 `SmartHttpServerAdapter`）：`App`/`Group`/`Context`、`HEAD`/`OPTIONS`、零端口 `App.Dispatch`、`Start`/`Serve`/`RunningServer`、`App.SmartHttpAdapter()`、中间件（`AccessLog`、`RequestId`、`SecurityHeaders`、严格 `CORS`、`BodyLimit`、`Recovery`、`Gzip`、`BearerAuth`、`BasicAuth`、有界 `RateLimit`）、`HealthHandler`、安全静态文件、10 MiB 请求体上限与内部错误隐藏 |
 | `grove.fs` | 纯 Sans-IO DP `GlobMatch`（无 ReDoS）+ `HAS_FS` `WriteAtomic`/`WriteTextAtomic`（C13）、防符号链接环 `WalkDir`/`CopyDir` 与幂等 `TempDir` |
@@ -77,11 +89,17 @@ grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
 | `grove.validate` | 纯 Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`、Windows 安全 `SanitizeFilename`、`Slugify`、命名转换与 `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | 有界线性时间 Thompson NFA 正则（`RegexLimits`、`Preset`、`CompiledRegex`、`MatchPreset`） |
 | `grove.ws` | Fail-Closed RFC 6455 WebSocket（`WsLimits` 分离 `readTimeoutMs`/`writeTimeoutMs`、`DialOptions` 统一透传 `headers`、`PreEncodeServerText`/`Binary`、`SendBinarySlice`、`SendPreEncoded*`、`SendPong`、`Set*TimeoutMs`、`Shutdown`、`Raw`），底层直走 `std.tls` |
-| `grove.tls` | TLS 策略、mTLS（`std.crypto.PrivateKey.ParsePem`）、`CertBundle`、`CertProvider`/`TlsTransport` trait、P8 锁外 `HotReloadCertStore`、`SessionTicketCache`、`VerifyPeerPinning`、仅环回 `GenerateLocalDevCert` |
+| `grove.tls` | TLS 策略、mTLS（`std.crypto.PrivateKey.ParsePem`）、`CertBundle`、`CertProvider`/`TlsTransport` trait、P8 锁外 `HotReloadCertStore`、`SessionTicketCache`、`VerifyPeerPinning`、仅环回 `GenerateLocalDevCert`；按需 `tls-native` 增加纯 Lin TLS 1.3 + mTLS + ECDSA P-256 + `X25519MLKEM768` 抗量子混合 KEM |
 | `grove.decimal` | 任意精度 `Decimal`/`BigInt` 类型别名、`ParseDecimal`、`ParseBigInt`、`RoundHalfEven`、`FormatMoney` |
 | `grove.kv` | 基于 `lin-community/kv` 的嵌入式 CRC32C 追加写键值存储门面（`Store`：`Open`、`OpenWith`、`Put`/`PutString`、`Get`/`GetString`、`Delete`、`Has`、`Keys`、`Len`、`Compact`、`Sync`、`Close`；`HAS_FS`） |
 | `grove.cron` | 纯 Lin Cron 表达式解析、确定性下一次触发计算与显式处理器白名单 `Scheduler`（`Parse`、`ParseWithOffset`、`NextAfter`、`NextN`、`MatchesAt`、`NewScheduler`），基于 `lin-community/cron` |
 | `grove.schema` | 纯 Lin JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 指针解析（`Compile`、`Validate`、`ValidateJson`、`ValidateText`、`ResolvePointer`），基于 `lin-community/json-schema` |
+| `grove.net` | 按需（`net`）：纯 Lin TCP/TLS 反应器（`QuickServer`、`QuickClient`、`SessionHub`、`SharedBytes`、帧协议）与零拷贝 `WriteVectoredTcp`/`WriteAllVectoredTls`/`SendFileTcp`，基于 `lin-community/smart-socket` |
+| `grove.gm` | 按需（`gm`）：纯 Lin 国密 SM2/SM3/SM4 算法与 GM/T 0024-2014 双证书 TLCP 1.1 传输辅助，基于 `lin-community/gm` + `lin-community/tlcp` |
+| `grove.quic` | 按需（`quic`）：纯 Lin RFC 9000 QUIC v1、RFC 9114 HTTP/3、QPACK、Retry 令牌与原生批量 UDP（`BindUdp`/`SendUdpBatch`/`RecvUdpBatch`），基于 `lin-community/quic` |
+| `grove.auth` | 按需（`auth`）：纯 Lin Argon2id 密码哈希、RFC 7519/7515 JWT/JWS（`HS256`/`EdDSA` 与 `ExtractBearer`）及 BLAKE3 审计链摘要，基于 `argon2` + `jwt` + `blake3` |
+| `grove.ops` | 按需（`ops`）：纯 Lin 熔断器、指数退避重试、舱壁、按键限流、LRU/TinyLFU 缓存、Prometheus 指标与 OpenTelemetry W3C 链路追踪，基于 `resilience` + `cache` + `prometheus` + `otel` |
+| `grove.render` | 按需（`render`）：纯 Lin 零 CDN CommonMark/GFM Markdown、语法高亮（HTML + 24-bit ANSI）、SVG 净化与 PNG 光栅化、SVG/PNG 图表与 Loom UI SSR 组件 |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.kv` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
@@ -150,9 +168,9 @@ pub fun Main() -> I64 ! err.GroveError {
 	app.Use(web.RequestIdMiddleware())
 	app.Use(web.AccessLogMiddleware(logger))
 	app.Get("/health", (ctx: ^web.Context) => {
-		let obj: Map[String, json.JsonValue] = [:]
-		obj.Set("status", json.JsonValue.Str("ok"))
-		ctx.Json(200, json.JsonValue.Obj(obj))
+		let obj: Map[String, json.Value] = [:]
+		obj.Set("status", json.Value.Str("ok"))
+		ctx.Json(200, json.Value.Obj(obj))
 		.Ok(.())
 	})
 	// 零端口测试直调：
@@ -368,6 +386,7 @@ pub fun Main() -> I64 ! err.GroveError {
 - `examples/05_html_tmpl_datetime.lin` — HTML 解析、不可变 `Context.WithStr` 链与日期时间格式化
 - `examples/06_log.lin` — 结构化 `grove.log` Pretty/NDJSON 输出与派生字段
 - `examples/07_web.lin` — `grove.web` 路由、中间件、零端口 `Dispatch` 与优雅 `Close`
+- `examples/08_v08_features.lin` — `grove.auth`、`grove.ops` 与 `grove.render` 按需特性综合示例（`--features full`）
 
 面向 AI 编程请见 [`llms.txt`](llms.txt)（经源码核对的精简 API 签名与可跑食谱）。按模块导出完整文档：
 
@@ -393,20 +412,21 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 ## 开发门禁
 
 ```bash
-lin --version   # 需要 >= 0.22.0
-lin fetch .
-lin fmt --check .
-lin check --deny-warnings .
+lin --version   # 需要 >= 0.22.0-rc.1
+lin fetch --features full .
+lin fmt --check src examples
 lin check --bare --deny-warnings .
-for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
-  lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
+lin check --deny-warnings --features "" .
+lin check --deny-warnings --include-tests .
+lin check --deny-warnings --include-tests --features full .
+for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema net gm quic auth ops render; do
+  lin check --deny-warnings --include-tests --features full src/$m && lin test --no-cache --features full src/$m || exit 1
 done
-for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
-lin bench ./src/... --time 200ms --samples 5
-for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
+for m in net tls gm quic auth ops archive render web ws task log; do lin test --no-cache --race --features full src/$m || exit 1; done
+for ex in examples/*.lin; do lin check --deny-warnings --features full "$ex" || exit 1; done
 ```
 
-全部 **26 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`、`lin test --no-cache -v`、并发/IO 模块 `--race` 以及 `lin-audit@0.3.2` 零债核验（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。示例（`01`–`07`）在 `--deny-warnings` 下全部通过类型检查。
+全部 **32 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`（原生 + `x86_64-linux` + `--bare` + 零依赖 `--features ""`）、`lin test --no-cache` 及并发/IO 模块 `--race` 核验。示例（`01`–`08`）在 `--deny-warnings` 下全部通过类型检查。
 
 ## 性能基线
 

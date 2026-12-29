@@ -1,0 +1,99 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("gm"))
+
+import std.testing
+
+fun GmBytesEq(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Test
+fun TestGmSm3AndKdf(t: ^testing.Test) {
+	// Standard GB/T 32905 SM3 test vector for "abc"
+	t.Equal(Sm3HexString("abc"), "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0")
+	let key: List[U8] = [1u8, 2u8, 3u8, 4u8]
+	let msg: List[U8] = [b'g', b'r', b'o', b'v', b'e']
+	let mac = HmacSm3(key, msg)
+	t.Equal(mac.Len(), 32)
+	t.Assert(VerifyHmacSm3(key, msg, mac))
+	t.Equal(HmacSm3Hex(key, msg).Len(), 64)
+
+	let derived = t.AssertOk(HkdfSm3(key, msg, [b'i', b'n', b'f', b'o'], 32))
+	t.Equal(derived.Len(), 32)
+
+	// PBKDF2-SM3 rejects weak iteration counts
+	_ = t.AssertErr(Pbkdf2Sm3(key, msg, 100, 32))
+	let pb = t.AssertOk(Pbkdf2Sm3(key, msg, 10_000, 16))
+	t.Equal(pb.Len(), 16)
+}
+
+@Test
+fun TestGmSm4Modes(t: ^testing.Test) {
+	let key: List[U8] = [
+		0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8,
+	]
+	let nonce12: List[U8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8]
+	let iv16: List[U8] = [
+		1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8,
+	]
+	let pt: List[U8] = [b'h', b'e', b'l', b'l', b'o', b'-', b's', b'm', b'4']
+	let aad: List[U8] = [b'a', b'a', b'd']
+
+	let ct = t.AssertOk(Sm4GcmSeal(key, nonce12, pt, aad))
+	let dec = t.AssertOk(Sm4GcmOpen(key, nonce12, ct, aad))
+	t.Assert(GmBytesEq(dec, pt))
+	// Tampering AAD fails authentication
+	_ = t.AssertErr(Sm4GcmOpen(key, nonce12, ct, [b'b', b'a', b'd']))
+
+	let cbcCt = t.AssertOk(Sm4CbcEncrypt(key, iv16, pt))
+	let cbcPt = t.AssertOk(Sm4CbcDecrypt(key, iv16, cbcCt))
+	t.Assert(GmBytesEq(cbcPt, pt))
+
+	let ctrCt = t.AssertOk(Sm4CtrCrypt(key, iv16, pt))
+	let ctrPt = t.AssertOk(Sm4CtrCrypt(key, iv16, ctrCt))
+	t.Assert(GmBytesEq(ctrPt, pt))
+}
+
+@Test
+fun TestGmSm2AndTlcpWireHelpers(t: ^testing.Test) {
+	let sk = t.AssertOk(Sm2GenerateKey())
+	let pk = sk.PublicKey()
+	t.Assert(pk.IsValid())
+
+	let msg: List[U8] = [b't', b'l', b'c', b'p', b'-', b's', b'm', b'2']
+	let sig = t.AssertOk(Sm2Sign(sk, msg))
+	t.Assert(Sm2Verify(pk, msg, sig))
+	t.Assert(!Sm2Verify(pk, [b'x'], sig))
+
+	let ctRaw = t.AssertOk(Sm2Encrypt(pk, msg))
+	let pt = t.AssertOk(Sm2Decrypt(sk, ctRaw))
+	t.Assert(GmBytesEq(pt, msg))
+
+	// GM/T 0009 ASN.1 DER wire interop
+	let der = t.AssertOk(Sm2RawC1C3C2ToDer(ctRaw.AsSlice()))
+	let backRaw = t.AssertOk(Sm2DerToRawC1C3C2(der.AsSlice()))
+	t.Assert(GmBytesEq(backRaw, ctRaw))
+
+	let spki = t.AssertOk(BuildSm2SpkiDer(pk))
+	t.Equal(spki.Len(), 91)
+
+	// TLCP client/server config defaults and ClientHello generation
+	var cliCfg = DefaultTlcpClientConfig("gm.example.com")
+	cliCfg.insecureSkipVerify = true
+	var cliHs = t.AssertOk(NewTlcpClientHandshake(cliCfg, "gm.example.com", 1_700_000_000))
+	let ch = t.AssertOk(cliHs.Start())
+	t.Assert(ch.Len() > 40)
+	t.Assert(!cliHs.IsComplete())
+
+	let srvCfg = DefaultTlcpServerConfig()
+	t.Assert(srvCfg.suites.Len() >= 1)
+}

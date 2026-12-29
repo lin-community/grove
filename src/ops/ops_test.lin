@@ -1,0 +1,88 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("ops"))
+
+import std.testing
+
+@Test
+fun TestOpsResilienceAndCache(t: ^testing.Test) {
+	let cb = t.AssertOk(NewCircuitBreaker(BreakerOptions{
+		failureThreshold: 2
+		openDurationMs: 500
+		halfOpenMaxProbes: 1
+		successThreshold: 1
+	}))
+	t.Assert(cb.AllowAt(100))
+	cb.RecordFailureAt(100)
+	cb.RecordFailureAt(110)
+	t.Assert(!cb.AllowAt(120))
+	// After openDurationMs elapses, probe is admitted and success closes breaker
+	t.Assert(cb.AllowAt(700))
+	cb.RecordSuccessAt(700)
+	t.Assert(cb.AllowAt(710))
+
+	let retry = t.AssertOk(NewExponentialRetry(10, 200, 3))
+	t.Equal(retry.ComputeBaseDelayMs(0), 10)
+	_ = t.AssertErr(NewExponentialRetry(-1, 200, 3))
+
+	let bh = t.AssertOk(NewBulkhead(2))
+	t.Assert(bh.TryAcquire())
+	t.Assert(bh.TryAcquire())
+	t.Assert(!bh.TryAcquire())
+	bh.Release()
+	t.Equal(bh.Available(), 1)
+
+	let lim = t.AssertOk(NewKeyedLimiter(2, 1000, 16))
+	t.Assert(lim.AllowAt("tenant-a", 100))
+	t.Assert(lim.AllowAt("tenant-a", 200))
+	t.Assert(!lim.AllowAt("tenant-a", 300))
+
+	let lru = t.AssertOk(NewLruCache[String](2))
+	t.AssertOk(lru.Set("k1", "v1", 60_000))
+	t.AssertOk(lru.Set("k2", "v2", 60_000))
+	t.Assert(lru.Get("k1") == .Some("v1"))
+	t.AssertOk(lru.Set("k3", "v3", 60_000))
+	t.Equal(lru.Len(), 2)
+	t.Assert(lru.Get("k2") == .None)
+
+	let tlfu = t.AssertOk(NewTinyLfuCache[I64](4))
+	t.AssertOk(tlfu.Set("n", 99, 60_000))
+	t.Assert(tlfu.Get("n") == .Some(99))
+}
+
+@Test
+fun TestOpsPrometheusAndOtel(t: ^testing.Test) {
+	let labels: Map[String, String] = ["env": "test"]
+	let reg = t.AssertOk(NewNamespacedRegistry("grove", labels))
+	let reqs = t.AssertOk(RegisterCounter(reg, "http_requests_total", "Total HTTP requests"))
+	let inflight = t.AssertOk(RegisterGauge(reg, "http_inflight", "In-flight requests"))
+	let latency = t.AssertOk(RegisterDefaultHistogram(reg, "http_latency_seconds", "Request latency"))
+
+	t.AssertOk(reqs.Add(3.0))
+	inflight.Set(2.0)
+	latency.Observe(0.025)
+	let rendered = RenderMetrics(reg)
+	t.Assert(rendered.Contains("grove_http_requests_total"))
+	t.Assert(rendered.Contains("grove_http_inflight"))
+	t.Assert(rendered.Contains("grove_http_latency_seconds"))
+
+	let pair = NewMemoryTracerProvider("grove-svc", "0.8.0")
+	let tp = pair.0
+	let exp = pair.1
+	let tracer = tp.Tracer("grove.ops.test")
+	let root = tracer.StartSpan("http.request")
+	let child = tracer.StartChildSpan("db.query", root)
+	child.End()
+	root.End()
+
+	let ctx = root.Context()
+	let tpHeader = FormatTraceparent(ctx)
+	let parsed = t.AssertOk(ParseTraceparent(tpHeader))
+	t.Assert(parsed.IsValid())
+	let hdrs: Map[String, String] = [:]
+	InjectTraceHeaders(ctx, hdrs)
+	let extracted = ExtractTraceHeaders(hdrs)
+	t.Assert(extracted.IsValid())
+
+	let drained = tp.DrainAll()
+	exp.Export(drained)
+	t.Equal(exp.Len(), 2)
+}

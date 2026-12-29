@@ -1,0 +1,104 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("render"))
+
+import std.testing
+
+@Test
+fun TestRenderMarkdownAndHighlight(t: ^testing.Test) {
+	let md = """
+		# Grove v0.8
+
+		Safe [link](javascript:alert(1)) and **bold**.
+
+		## Features
+
+		- Zero CDN
+		"""
+	let html = RenderMarkdownHtml(md)
+	t.Assert(html.Contains("<h1>Grove v0.8</h1>"))
+	t.Assert(html.Contains("<strong>bold</strong>"))
+	t.Assert(!html.Contains("javascript:"))
+
+	let toc = ExtractMarkdownToc(md)
+	t.Equal(toc.Len(), 2)
+	t.Equal(toc[0].title, "Grove v0.8")
+	t.Equal(toc[1].title, "Features")
+	t.Assert(MarkdownPlainText(md).Contains("Zero CDN"))
+
+	let toks = t.AssertOk(TokenizeCode("lin", "pub fun Add(a: I64, b: I64) -> I64 { a + b }"))
+	t.Assert(toks.Len() > 5)
+	let hlHtml = t.AssertOk(HighlightHtml("lin", "pub fun Main() -> I64 { 0 }", HighlightOptions{}))
+	t.Assert(hlHtml.Contains("Main"))
+	let hlAnsi = t.AssertOk(HighlightAnsi("lin", "let x = 1", true))
+	t.Assert(hlAnsi.Contains("let"))
+	t.Assert(HighlightThemeCss(.LinCyanDark).Contains(".hl-"))
+}
+
+@Test
+fun TestRenderSvgChartAndLoomUi(t: ^testing.Test) {
+	// SVG sanitize + PNG rasterization
+	let dirtySvg = ##"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><script>alert(1)</script><rect x="2" y="2" width="28" height="28" fill="#06b6d4"/></svg>"##
+	let cleanSvg = t.AssertOk(SanitizeSvg(dirtySvg))
+	t.Assert(!cleanSvg.Contains("<script"))
+	let doc = t.AssertOk(ParseSvg(cleanSvg, true))
+	t.Assert(doc.ToSvgString().Contains("<rect"))
+	let png = t.AssertOk(RenderSvgToPng(cleanSvg, 32, 32, 0xFFFFFFFFu32))
+	t.Assert(png.Len() > 8)
+	t.Equal(png[0], 0x89u8)
+	t.Equal(png[1], b'P')
+	t.Equal(png[2], b'N')
+	t.Equal(png[3], b'G')
+
+	// Chart SVG + PNG
+	let spec = ChartSpec{
+		kind: .Bar
+		title: "Throughput"
+		labels: ["v0.7", "v0.8"]
+		series: [ChartSeries{ name: "QPS"; values: [120.0, 260.0] }]
+		width: 400
+		height: 240
+		responsive: true
+	}
+	let chartSvg = t.AssertOk(RenderChartSvg(spec))
+	t.Assert(chartSvg.Contains("<svg"))
+	t.Assert(chartSvg.Contains("Throughput"))
+	let emptyFont: List[U8] = []
+	let chartPng = t.AssertOk(RenderChartPng(spec, emptyFont.AsSlice()))
+	t.Assert(chartPng.Len() > 8)
+	t.Equal(chartPng[0], 0x89u8)
+
+	// Loom UI zero-trust SSR
+	t.Assert(LoomDualThemeCss().Contains("--"))
+	t.Assert(LoomBaseStylesCss().Len() > 0)
+	let badgeHtml = RenderVNode(UiBadge("<script>ok</script>", .Success))
+	t.Assert(!badgeHtml.Contains("<script>"))
+	t.Assert(badgeHtml.Contains("&lt;script&gt;"))
+	let cardHtml = RenderVNode(UiMetricCard(MetricCardProps{
+		label: "Latency p99"
+		value: "1.4"
+		unit: "ms"
+		delta: "-18%"
+		trend: .Up
+		statusLabel: "Healthy"
+		statusTone: .Success
+	}))
+	t.Assert(cardHtml.Contains("Latency p99"))
+	let tblHtml = RenderVNode(UiDataTable(DataTableProps{
+		id: "mods-table"
+		caption: "Modules"
+		columns: [
+			TableColumn{
+				key: "mod"
+				label: "Module"
+				align: .Left
+				sortable: true
+			},
+		]
+		rows: [TableRow{ id: "r1"; cells: ["grove.render"] }]
+		sortCol: 0
+		sortDir: .Asc
+		page: 1
+		pageSize: 10
+		emptyText: "No data"
+	}))
+	t.Assert(tblHtml.Contains("grove.render"))
+}

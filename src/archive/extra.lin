@@ -1,0 +1,251 @@
+//! Extended pure-Lin compression and streaming ZIP64 codecs for `grove.archive`, backed by
+//! `lin-community/zstd-pure`, `lin-community/brotli`, `lin-community/lz4`, and `lin-community/zip`
+//! (enabled by the opt-in `compress-extra` feature).
+
+@file:When(BuildTarget.Feature("compress-extra"))
+
+import dep_brotli as brotlicore
+import dep_lz4 as lz4core
+import dep_zip as zipcore
+import dep_zstd_pure as zstdcore
+import grove.err
+
+/// Re-exported extended codec option/inspection types.
+pub alias ZstdOptions = zstdcore.CompressOptions
+pub alias ZstdFrameInfo = zstdcore.FrameInfo
+pub alias ZstdStreamDecoder = zstdcore.StreamDecoder
+pub alias BrotliLimits = brotlicore.BrotliLimits
+pub alias BrotliOptions = brotlicore.CompressOptions
+pub alias Lz4BlockMaxSize = lz4core.BlockMaxSize
+pub alias Lz4FrameOptions = lz4core.FrameOptions
+pub alias Zip64Archive = zipcore.Archive
+pub alias Zip64Entry = zipcore.Entry
+pub alias Zip64SecurityLimits = zipcore.SecurityLimits
+pub alias Zip64Writer = zipcore.Writer
+pub alias Zip64StreamWriter = zipcore.ZipStreamWriter
+
+fun MapZstdError(op: String, e: zstdcore.ZstdError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e {
+		.OutputLimitExceeded(_, _) => .LimitExceeded
+		.BlockSizeExceeded(_) => .LimitExceeded
+		.WindowSizeTooLarge(_) => .LimitExceeded
+		.UnsupportedDictionary(_) => .Unsupported
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapBrotliError(op: String, e: brotlicore.BrotliError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.Kind() {
+		.LimitExceeded => .LimitExceeded
+		.InvalidConfig => .InvalidConfig
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapLz4Error(op: String, e: lz4core.Lz4Error) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.OutputTooLarge => .LimitExceeded
+		.InvalidArgument => .InvalidInput
+		.UnsupportedVersion => .Unsupported
+		.UnsupportedFeature => .Unsupported
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapZip64Error(op: String, e: zipcore.ZipError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.UnsafePath => .InvalidInput
+		.EntryNotFound => .NotFound
+		.UnsupportedMethod => .Unsupported
+		.ZipBomb => .LimitExceeded
+		.IoError => .Io
+		_ => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+// --- Zstandard (RFC 8878, pure Lin) ---
+
+/// Compresses `data` into a Zstandard frame at the default level (`3`) with checksum enabled.
+pub fun ZstdCompress(data: List[U8]) -> List[U8] {
+	zstdcore.Compress(data)
+}
+
+/// Compresses `data` into a Zstandard frame at `level` (`0..19`).
+pub fun ZstdCompressLevel(data: List[U8], level: I64) -> List[U8] ! err.GroveError {
+	if level < 0 || level > 19 {
+		return .Err(err.GroveError.New(.InvalidConfig, "archive.zstd_compress", "zstd level must be in 0..19"))
+	}
+	.Ok(zstdcore.CompressLevel(data, level))
+}
+
+/// Decompresses a Zstandard frame, rejecting expanded output larger than `maxBytes`.
+pub fun ZstdDecompress(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.zstd_decompress", "maxBytes must be > 0"))
+	}
+	match zstdcore.DecompressWithLimit(data, maxBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapZstdError("archive.zstd_decompress", e))
+	}
+}
+
+/// Inspects a Zstandard frame header without decompressing its payload.
+pub fun ZstdInspectFrame(data: List[U8]) -> zstdcore.FrameInfo ! err.GroveError {
+	match zstdcore.InspectFrame(data) {
+		.Ok(info) => .Ok(info)
+		.Err(e) => .Err(MapZstdError("archive.zstd_inspect", e))
+	}
+}
+
+// --- Brotli (RFC 7932, pure Lin) ---
+
+/// Compresses `data` into an RFC 7932 Brotli stream using default quality (`4`).
+pub fun BrotliCompress(data: Slice[U8]) -> List[U8] ! err.GroveError {
+	match brotlicore.Compress(data) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapBrotliError("archive.brotli_compress", e))
+	}
+}
+
+/// Compresses `data` into an RFC 7932 Brotli stream using explicit `BrotliOptions`.
+pub fun BrotliCompressWith(data: Slice[U8], opts: brotlicore.CompressOptions) -> List[U8] ! err.GroveError {
+	match brotlicore.CompressWithOptions(data, opts) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapBrotliError("archive.brotli_compress", e))
+	}
+}
+
+/// Decompresses a Brotli stream, rejecting output larger than `maxBytes`.
+pub fun BrotliDecompress(data: Slice[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.brotli_decompress", "maxBytes must be > 0"))
+	}
+	match brotlicore.DecompressWithLimit(data, maxBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapBrotliError("archive.brotli_decompress", e))
+	}
+}
+
+// --- LZ4 Block & Frame (pure Lin) ---
+
+/// Compresses `data` into a standard LZ4 frame with xxHash32 integrity checksums.
+pub fun Lz4CompressFrame(data: Slice[U8]) -> List[U8] {
+	lz4core.CompressSlice(data)
+}
+
+/// Decompresses a standard LZ4 frame, rejecting output larger than `maxBytes`.
+pub fun Lz4DecompressFrame(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.lz4_decompress", "maxBytes must be > 0"))
+	}
+	match lz4core.DecompressWithLimit(data, maxBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapLz4Error("archive.lz4_decompress", e))
+	}
+}
+
+/// Compresses `data` into a raw LZ4 block (caller tracks original size).
+pub fun Lz4CompressBlock(data: Slice[U8]) -> List[U8] {
+	lz4core.CompressBlockSlice(data)
+}
+
+/// Decompresses a raw LZ4 block, rejecting output larger than `maxBytes`.
+pub fun Lz4DecompressBlock(data: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
+	if maxBytes <= 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "archive.lz4_block_decompress", "maxBytes must be > 0"))
+	}
+	match lz4core.DecompressBlock(data, maxBytes) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapLz4Error("archive.lz4_block_decompress", e))
+	}
+}
+
+// --- ZIP64 & Streaming Data Descriptor ZIP (`lin-community/zip`) ---
+
+/// Creates a ZIP64-capable archive writer.
+pub fun NewZip64Writer() -> zipcore.Writer {
+	zipcore.Writer.NewZip64()
+}
+
+/// Creates a streaming ZIP64 archive writer using RFC Data Descriptors.
+pub fun NewZip64StreamWriter() -> zipcore.ZipStreamWriter {
+	zipcore.ZipStreamWriter.NewZip64()
+}
+
+/// Opens a ZIP/ZIP64 archive in memory with Zip Slip and zip-bomb ratio enforcement.
+pub fun OpenZip64(data: List[U8], limits: zipcore.SecurityLimits) -> zipcore.Archive ! err.GroveError {
+	match zipcore.Archive.OpenWithLimits(data, limits) {
+		.Ok(arch) => .Ok(arch)
+		.Err(e) => .Err(MapZip64Error("archive.zip64_open", e))
+	}
+}
+
+/// Packs `entries` into a ZIP64 archive using Deflate compression and validated relative paths.
+pub fun PackZip64Bytes(entries: List[ArchiveEntry]) -> List[U8] ! err.GroveError {
+	var w = zipcore.Writer.NewZip64()
+	for entry in entries {
+		let clean = try ValidateRelPath(entry.path, entry.isDir)
+		if entry.isDir {
+			match w.AddDir(clean) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(MapZip64Error("archive.zip64_pack", e))
+			}
+		} else {
+			match w.AddDeflate(clean, entry.data) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(MapZip64Error("archive.zip64_pack", e))
+			}
+		}
+	}
+	match w.Finish() {
+		.Ok(raw) => .Ok(raw)
+		.Err(e) => .Err(MapZip64Error("archive.zip64_pack", e))
+	}
+}
+
+/// Unpacks a ZIP/ZIP64 archive enforcing `ExtractOptions` (Zip Slip, symlink, and byte/entry caps).
+pub fun UnpackZip64Bytes(data: List[U8], opts: ExtractOptions) -> List[ArchiveEntry] ! err.GroveError {
+	try ValidateOptions(opts)
+	let lim = zipcore.SecurityLimits{
+		maxEntryBytes: opts.maxEntryBytes
+		maxTotalBytes: opts.maxTotalBytes
+		maxEntries: opts.maxEntries
+	}
+	let arch = try OpenZip64(data, lim)
+	let out: List[ArchiveEntry] = []
+	var totalBytes: I64 = 0
+	for entry in arch.Entries() {
+		if entry.IsSymlink() {
+			return .Err(err.GroveError.New(.Unsupported, "archive.zip64_unpack", "symlink entries are rejected"))
+		}
+		let clean = try ValidateRelPath(entry.name, entry.IsDir())
+		if entry.IsDir() {
+			out.Push(ArchiveEntry{
+				path: clean
+				data: []
+				isDir: true
+				mode: 493
+			})
+			continue
+		}
+		let payload = match arch.ReadEntrySecure(entry, lim) {
+			.Ok(b) => b
+			.Err(e) => return .Err(MapZip64Error("archive.zip64_unpack", e))
+		}
+		totalBytes += payload.Len()
+		if totalBytes > opts.maxTotalBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "archive.zip64_unpack", "archive total bytes exceed maxTotalBytes"))
+		}
+		out.Push(ArchiveEntry{
+			path: clean
+			data: payload
+			isDir: false
+			mode: 420
+		})
+	}
+	.Ok(out)
+}

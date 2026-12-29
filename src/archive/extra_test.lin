@@ -1,0 +1,82 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("compress-extra"))
+
+import std.testing
+
+fun ExtraBytesEq(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Test
+fun TestArchiveExtraZstdBrotliLz4(t: ^testing.Test) {
+	let sampleStr = "grove-v08-pure-lin-compression-payload! grove-v08-pure-lin-compression-payload! 0123456789"
+	let sample: List[U8] = []
+	var i: I64 = 0
+	for i < sampleStr.Len() {
+		sample.Push(sampleStr.ByteAt(i))
+		i += 1
+	}
+
+	// Zstandard
+	let zstdBytes = ZstdCompress(sample)
+	let zstdInfo = t.AssertOk(ZstdInspectFrame(zstdBytes))
+	t.Assert(zstdInfo.hasContentSize)
+	let zstdOut = t.AssertOk(ZstdDecompress(zstdBytes, 4096))
+	t.Assert(ExtraBytesEq(zstdOut, sample))
+	_ = t.AssertErr(ZstdDecompress(zstdBytes, 8))
+	_ = t.AssertErr(ZstdCompressLevel(sample, 99))
+
+	// Brotli
+	let brBytes = t.AssertOk(BrotliCompress(sample.AsSlice()))
+	let brOut = t.AssertOk(BrotliDecompress(brBytes.AsSlice(), 4096))
+	t.Assert(ExtraBytesEq(brOut, sample))
+	_ = t.AssertErr(BrotliDecompress(brBytes.AsSlice(), 8))
+
+	// LZ4 frame & block
+	let lz4Frame = Lz4CompressFrame(sample.AsSlice())
+	let lz4Out = t.AssertOk(Lz4DecompressFrame(lz4Frame, 4096))
+	t.Assert(ExtraBytesEq(lz4Out, sample))
+	_ = t.AssertErr(Lz4DecompressFrame(lz4Frame, 8))
+
+	let lz4Block = Lz4CompressBlock(sample.AsSlice())
+	let lz4BlockOut = t.AssertOk(Lz4DecompressBlock(lz4Block, 4096))
+	t.Assert(ExtraBytesEq(lz4BlockOut, sample))
+}
+
+@Test
+fun TestArchiveExtraZip64AndStreamWriter(t: ^testing.Test) {
+	let entries = [
+		ArchiveEntry{ path: "docs/readme.txt"; data: [b'h', b'e', b'l', b'l', b'o'] },
+		ArchiveEntry{ path: "empty"; data: []; isDir: true },
+	]
+	let zipBytes = t.AssertOk(PackZip64Bytes(entries))
+	let unpacked = t.AssertOk(UnpackZip64Bytes(zipBytes, ExtractOptions.Default()))
+	t.Equal(unpacked.Len(), 2)
+	t.Equal(unpacked[0].path, "docs/readme.txt")
+	t.Assert(ExtraBytesEq(unpacked[0].data, [b'h', b'e', b'l', b'l', b'o']))
+	t.Assert(unpacked[1].isDir)
+
+	// Path traversal rejected during pack
+	_ = t.AssertErr(PackZip64Bytes([ArchiveEntry{ path: "../evil.txt"; data: [1u8] }]))
+
+	// Streaming ZIP64 writer round-trip
+	var sw = NewZip64StreamWriter()
+	t.AssertOk(sw.BeginEntry("stream/data.bin", 8u16))
+	t.AssertOk(sw.WriteChunkSlice("chunk-1-".Bytes()))
+	t.AssertOk(sw.WriteChunkSlice("chunk-2".Bytes()))
+	t.AssertOk(sw.EndEntry())
+	let streamZip = t.AssertOk(sw.Finish())
+	let streamEntries = t.AssertOk(UnpackZip64Bytes(streamZip, ExtractOptions.Default()))
+	t.Equal(streamEntries.Len(), 1)
+	t.Equal(streamEntries[0].path, "stream/data.bin")
+	t.Equal(streamEntries[0].data.Len(), 15)
+}

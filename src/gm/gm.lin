@@ -1,0 +1,288 @@
+//! Pure-Lin Chinese national cryptography (SM2, SM3, SM4) and GM/T 0024-2014 dual-certificate
+//! TLCP 1.1 transport helpers backed by `lin-community/gm` and `lin-community/tlcp`
+//! (enabled by the opt-in `gm` feature).
+
+@file:When(BuildTarget.Feature("gm"))
+
+import dep_gm as gm
+import dep_tlcp as tlcpcore
+import grove.err
+import std.net
+
+/// Re-exported SM2 / SM3 / SM4 types.
+pub alias GmError = gm.GmError
+pub alias GmErrorKind = gm.GmErrorKind
+pub alias Sm2CipherMode = gm.Sm2CipherMode
+pub alias Sm2PrivateKey = gm.Sm2PrivateKey
+pub alias Sm2PublicKey = gm.Sm2PublicKey
+pub alias Sm2Signature = gm.Sm2Signature
+pub alias Sm4Cipher = gm.Sm4Cipher
+
+/// Re-exported GM/T 0024 TLCP 1.1 types.
+pub alias TlcpClientConfig = tlcpcore.TlcpClientConfig
+pub alias TlcpClientHandshake = tlcpcore.TlcpClientHandshake
+pub alias TlcpError = tlcpcore.TlcpError
+pub alias TlcpErrorKind = tlcpcore.TlcpErrorKind
+pub alias TlcpLimits = tlcpcore.TlcpLimits
+pub alias TlcpRecordCipher = tlcpcore.TlcpRecordCipher
+pub alias TlcpServerConfig = tlcpcore.TlcpServerConfig
+pub alias TlcpServerHandshake = tlcpcore.TlcpServerHandshake
+pub alias TlcpSessionState = tlcpcore.TlcpSessionState
+pub alias TlcpSuite = tlcpcore.TlcpSuite
+
+fun MapGmError(op: String, e: gm.GmError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidKey => .InvalidInput
+		.InvalidInput => .InvalidInput
+		.InvalidCiphertext => .InvalidInput
+		.AuthFailed => .InvalidInput
+		.InvalidSignature => .InvalidInput
+		.Internal => .Internal
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapTlcpError(op: String, e: tlcpcore.TlcpError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.Timeout => .Timeout
+		.Io => .Io
+		_ => .Tls
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Computes the 32-byte SM3 digest of `data`.
+pub fun Sm3Sum(data: List[U8]) -> List[U8] {
+	gm.Sm3Sum(data)
+}
+
+/// Computes the lowercase 64-hex-char SM3 digest of `data`.
+pub fun Sm3Hex(data: List[U8]) -> String {
+	gm.Sm3Hex(data)
+}
+
+/// Computes the lowercase 64-hex-char SM3 digest of UTF-8 text `s`.
+pub fun Sm3HexString(s: String) -> String {
+	gm.Sm3HexString(s)
+}
+
+/// Computes HMAC-SM3 over `msg` with `key`.
+pub fun HmacSm3(key: List[U8], msg: List[U8]) -> List[U8] {
+	gm.HmacSm3(key, msg)
+}
+
+/// Computes lowercase hex HMAC-SM3 over `msg` with `key`.
+pub fun HmacSm3Hex(key: List[U8], msg: List[U8]) -> String {
+	gm.HmacSm3Hex(key, msg)
+}
+
+/// Constant-time verification of an HMAC-SM3 tag.
+pub fun VerifyHmacSm3(key: List[U8], msg: List[U8], expectedTag: List[U8]) -> Bool {
+	gm.VerifyHmacSm3(key, msg, expectedTag)
+}
+
+/// Derives key material via PBKDF2-HMAC-SM3 (requires `iterations >= 10_000` and `dkLen > 0`).
+pub fun Pbkdf2Sm3(password: List[U8], salt: List[U8], iterations: I64, dkLen: I64) -> List[U8] ! err.GroveError {
+	if iterations < 10_000 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.pbkdf2_sm3", "iterations must be >= 10000"))
+	}
+	match gm.Pbkdf2Sm3(password, salt, iterations, dkLen) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapGmError("gm.pbkdf2_sm3", e))
+	}
+}
+
+/// Derives key material via HKDF-SM3.
+pub fun HkdfSm3(ikm: List[U8], salt: List[U8], info: List[U8], length: I64) -> List[U8] ! err.GroveError {
+	match gm.HkdfSm3(ikm, salt, info, length) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapGmError("gm.hkdf_sm3", e))
+	}
+}
+
+/// Encrypts and authenticates `plaintext` with SM4-GCM (`16`-byte key, `12`-byte nonce).
+pub fun Sm4GcmSeal(key: List[U8], nonce: List[U8], plaintext: List[U8], aad: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm4GcmSeal(key, nonce, plaintext, aad) {
+		.Ok(ct) => .Ok(ct)
+		.Err(e) => .Err(MapGmError("gm.sm4_gcm_seal", e))
+	}
+}
+
+/// Decrypts and verifies an SM4-GCM ciphertext + 16-byte authentication tag.
+pub fun Sm4GcmOpen(
+	key: List[U8],
+	nonce: List[U8],
+	ciphertextWithTag: List[U8],
+	aad: List[U8],
+) -> List[U8] ! err.GroveError {
+	match gm.Sm4GcmOpen(key, nonce, ciphertextWithTag, aad) {
+		.Ok(pt) => .Ok(pt)
+		.Err(e) => .Err(MapGmError("gm.sm4_gcm_open", e))
+	}
+}
+
+/// Encrypts `plaintext` with SM4-CBC + PKCS#7 padding (`16`-byte key, `16`-byte IV).
+pub fun Sm4CbcEncrypt(key: List[U8], iv: List[U8], plaintext: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm4CbcEncrypt(key, iv, plaintext) {
+		.Ok(ct) => .Ok(ct)
+		.Err(e) => .Err(MapGmError("gm.sm4_cbc_encrypt", e))
+	}
+}
+
+/// Decrypts an SM4-CBC ciphertext and removes PKCS#7 padding.
+pub fun Sm4CbcDecrypt(key: List[U8], iv: List[U8], ciphertext: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm4CbcDecrypt(key, iv, ciphertext) {
+		.Ok(pt) => .Ok(pt)
+		.Err(e) => .Err(MapGmError("gm.sm4_cbc_decrypt", e))
+	}
+}
+
+/// Encrypts or decrypts `data` with SM4-CTR (`16`-byte key, `16`-byte counter IV).
+pub fun Sm4CtrCrypt(key: List[U8], iv: List[U8], data: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm4CtrCrypt(key, iv, data) {
+		.Ok(out) => .Ok(out)
+		.Err(e) => .Err(MapGmError("gm.sm4_ctr", e))
+	}
+}
+
+/// Generates a fresh SM2 private key using OS CSPRNG.
+pub fun Sm2GenerateKey() -> gm.Sm2PrivateKey ! err.GroveError {
+	match gm.Sm2PrivateKey.GenerateKey() {
+		.Ok(sk) => .Ok(sk)
+		.Err(e) => .Err(MapGmError("gm.sm2_keygen", e))
+	}
+}
+
+/// Signs `msg` with SM2 using the standard GM/T 0009 default user ID (`"1234567812345678"`).
+pub fun Sm2Sign(privKey: gm.Sm2PrivateKey, msg: List[U8]) -> gm.Sm2Signature ! err.GroveError {
+	match gm.Sm2Sign(privKey, gm.Sm2DefaultUserId(), msg) {
+		.Ok(sig) => .Ok(sig)
+		.Err(e) => .Err(MapGmError("gm.sm2_sign", e))
+	}
+}
+
+/// Verifies an SM2 signature under the standard GM/T 0009 default user ID.
+pub fun Sm2Verify(pubKey: gm.Sm2PublicKey, msg: List[U8], sig: gm.Sm2Signature) -> Bool {
+	gm.Sm2Verify(pubKey, gm.Sm2DefaultUserId(), msg, sig)
+}
+
+/// Encrypts `plaintext` with SM2 using `C1C3C2` ciphertext layout.
+pub fun Sm2Encrypt(pubKey: gm.Sm2PublicKey, plaintext: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm2Encrypt(pubKey, plaintext, .C1C3C2) {
+		.Ok(ct) => .Ok(ct)
+		.Err(e) => .Err(MapGmError("gm.sm2_encrypt", e))
+	}
+}
+
+/// Decrypts an SM2 `C1C3C2` ciphertext.
+pub fun Sm2Decrypt(privKey: gm.Sm2PrivateKey, ciphertext: List[U8]) -> List[U8] ! err.GroveError {
+	match gm.Sm2Decrypt(privKey, ciphertext, .C1C3C2) {
+		.Ok(pt) => .Ok(pt)
+		.Err(e) => .Err(MapGmError("gm.sm2_decrypt", e))
+	}
+}
+
+/// Converts raw `0x04||C1||C3||C2` SM2 ciphertext into GM/T 0009 ASN.1 DER `SM2Cipher` wire format.
+pub fun Sm2RawC1C3C2ToDer(raw: Slice[U8]) -> List[U8] ! err.GroveError {
+	match tlcpcore.Sm2RawC1C3C2ToAsn1Der(raw) {
+		.Ok(der) => .Ok(der)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.sm2_to_der", e))
+	}
+}
+
+/// Converts GM/T 0009 ASN.1 DER `SM2Cipher` wire format back to raw `0x04||C1||C3||C2`.
+pub fun Sm2DerToRawC1C3C2(der: Slice[U8]) -> List[U8] ! err.GroveError {
+	match tlcpcore.Sm2Asn1DerToRawC1C3C2(der) {
+		.Ok(raw) => .Ok(raw)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.sm2_from_der", e))
+	}
+}
+
+/// Builds an X.509 `SubjectPublicKeyInfo` DER blob for an SM2 public key.
+///
+/// Emits standard `SEQUENCE { AlgorithmIdentifier(id-ecPublicKey, sm2p256v1), BIT STRING(0x04||X||Y) }`.
+pub fun BuildSm2SpkiDer(pubKey: gm.Sm2PublicKey) -> List[U8] ! err.GroveError {
+	// WORKAROUND(lin): direct call to `tlcpcore.BuildSm2SpkiDer(pubKey)` fails SEM010 when
+	// `dep_gm` and transitive `gm` produce distinct module prefixes (`mod_gm_` vs `mod_gm__m1_`).
+	if !pubKey.IsValid() {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.tlcp.sm2_spki", "invalid SM2 public key"))
+	}
+	let raw = pubKey.ToBytes()
+	if raw.Len() != 65 || raw[0] != 0x04u8 {
+		return .Err(err.GroveError.New(.InvalidInput, "gm.tlcp.sm2_spki", "SM2 public key must be 65-byte uncompressed point"))
+	}
+	let out: List[U8] = [
+		0x30u8, 0x59u8, 0x30u8, 0x13u8, 0x06u8, 0x07u8, 0x2Au8, 0x86u8, 0x48u8, 0xCEu8, 0x3Du8,
+		0x02u8, 0x01u8, 0x06u8, 0x08u8, 0x2Au8, 0x81u8, 0x1Cu8, 0xCFu8, 0x55u8, 0x01u8, 0x82u8,
+		0x2Du8, 0x03u8, 0x42u8, 0x00u8,
+	]
+	out.AppendAll(raw)
+	.Ok(out)
+}
+
+/// Returns default GM/T 0024 TLCP 1.1 client configuration (`ECC_SM4_GCM_SM3` preferred).
+pub fun DefaultTlcpClientConfig(serverName: String) -> tlcpcore.TlcpClientConfig {
+	var cfg = tlcpcore.TlcpClientConfig.Default()
+	cfg.serverName = serverName
+	cfg
+}
+
+/// Returns default GM/T 0024 TLCP 1.1 dual-certificate server configuration.
+pub fun DefaultTlcpServerConfig() -> tlcpcore.TlcpServerConfig {
+	tlcpcore.TlcpServerConfig.Default()
+}
+
+/// Creates a Sans-IO TLCP 1.1 client handshake state machine evaluated at `nowSec`.
+pub fun NewTlcpClientHandshake(
+	cfg: tlcpcore.TlcpClientConfig,
+	serverName: String,
+	nowSec: I64,
+) -> tlcpcore.TlcpClientHandshake ! err.GroveError {
+	match tlcpcore.TlcpClientHandshake.NewAt(cfg, serverName, nowSec) {
+		.Ok(hs) => .Ok(hs)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.client_handshake", e))
+	}
+}
+
+/// Creates a Sans-IO TLCP 1.1 dual-certificate server handshake state machine evaluated at `nowSec`.
+pub fun NewTlcpServerHandshake(
+	cfg: tlcpcore.TlcpServerConfig,
+	nowSec: I64,
+) -> tlcpcore.TlcpServerHandshake ! err.GroveError {
+	match tlcpcore.TlcpServerHandshake.NewAt(cfg, nowSec) {
+		.Ok(hs) => .Ok(hs)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.server_handshake", e))
+	}
+}
+
+/// Connects to `host:port` over GM/T 0024-2014 dual-certificate TLCP 1.1.
+@When(BuildTarget.HAS_NET)
+pub fun TlcpConnect(host: String, port: I64, cfg: tlcpcore.TlcpClientConfig) -> tlcpcore.TlcpStream ! err.GroveError {
+	match tlcpcore.TlcpClient.Connect(host, port, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.connect", e))
+	}
+}
+
+/// Performs a client TLCP 1.1 handshake over an established `net.TcpStream`.
+@When(BuildTarget.HAS_NET)
+pub fun TlcpHandshake(
+	tcp: net.TcpStream,
+	serverName: String,
+	cfg: tlcpcore.TlcpClientConfig,
+) -> tlcpcore.TlcpStream ! err.GroveError {
+	match tlcpcore.TlcpClient.Handshake(tcp, serverName, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.handshake", e))
+	}
+}
+
+/// Accepts an incoming `net.TcpStream` over GM/T 0024-2014 dual-certificate TLCP 1.1.
+@When(BuildTarget.HAS_NET)
+pub fun TlcpAccept(tcp: net.TcpStream, cfg: tlcpcore.TlcpServerConfig) -> tlcpcore.TlcpStream ! err.GroveError {
+	match tlcpcore.TlcpServer.Accept(tcp, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.accept", e))
+	}
+}

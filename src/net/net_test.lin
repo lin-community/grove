@@ -1,0 +1,117 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("net"))
+
+import std.net as stdnet
+import std.testing
+import std.time
+
+@Test
+fun TestNetOptionsAndBuffers(t: ^testing.Test) {
+	let opts = DefaultServerOptions()
+	t.AssertOk(ValidateServerOptions(opts))
+
+	var rb = t.AssertOk(NewReadBuffer(64, 1024))
+	t.AssertOk(rb.Append("hello\n".Bytes()))
+	t.Equal(rb.ReadableLen(), 6)
+	t.Assert(rb.FindByte(b'\n') == .Some(5))
+
+	_ = t.AssertErr(NewReadBuffer(0, 1024))
+	_ = t.AssertErr(NewReadBuffer(2048, 1024))
+
+	let shared = SharedBytesFromString("broadcast-frame")
+	t.Equal(shared.Len(), 15)
+	var ownedBuf: List[U8] = [1u8, 2u8, 3u8, 4u8]
+	let owned = NewSharedBytes(var ownedBuf)
+	t.Equal(owned.Len(), 4)
+
+	let hub = NewSessionHub()
+	t.Equal(hub.TotalGroups(), 0)
+
+	_ = t.AssertOk(NewLengthFieldProtocol(4, false, 65_536))
+	_ = t.AssertErr(NewLengthFieldProtocol(3, false, 65_536))
+	_ = t.AssertOk(NewLineProtocol(4096))
+	_ = t.AssertErr(NewLineProtocol(0))
+	_ = t.AssertOk(NewDelimiterProtocol("\r\n".Bytes(), 4096))
+	_ = t.AssertErr(NewDelimiterProtocol("".Bytes(), 4096))
+}
+
+@Test
+fun TestNetLoopbackLineReactorAndVectoredWrite(t: ^testing.Test) {
+	let proto = t.AssertOk(NewLineProtocol(4096))
+	let received = Channel[String].New(4)
+
+	var srv = NewServer[String](proto, (sess: Session, line: String) => {
+		let reply = "echo:" + line + "\n"
+		_ = sess.Write(reply.Bytes())
+	})
+	srv = t.AssertOk(ListenAndStart[String](var srv, "127.0.0.1", 0u16))
+	defer {
+		srv.Shutdown()
+	}
+
+	let port = srv.Port()
+	t.Assert(port > 0u16)
+
+	var cli = NewClient[String](proto, (_sess: Session, line: String) => {
+		_ = received <- line
+	})
+	defer {
+		cli.Close()
+	}
+
+	let sess = t.AssertOk(ConnectClient[String](var cli, "127.0.0.1:" + (port as I64).ToString()))
+	t.AssertOk(sess.Write("grove-v08\n".Bytes()))
+	let got = <-received
+	t.Assert(got == .Some("echo:grove-v08"))
+
+	// Also exercise scatter-gather WriteAllVectoredTcp on a raw loopback TCP pair.
+	var listener = t.AssertOk(stdnet.TcpListener.Listen(stdnet.SocketAddr.New(stdnet.IpAddr.LocalhostV4(), 0u16)))
+	defer {
+		listener.Close()
+	}
+	let rawAddr = t.AssertOk(listener.LocalAddr())
+	let done = Channel[String].New(1)
+	let acceptTask = spawn {
+		match listener.Accept() {
+			.Ok(conn0) => {
+				var conn = conn0
+				defer {
+					conn.Close()
+				}
+				let chunk: List[U8] = []
+				let sb = StringBuilder.WithCapacity(10)
+				var total: I64 = 0
+				for total < 10 {
+					chunk.Clear()
+					match conn.Read(chunk, 10 - total) {
+						.Ok(n) => {
+							if n <= 0 {
+								break
+							}
+							var i: I64 = 0
+							for i < n {
+								sb.AppendByte(chunk[i])
+								i += 1
+							}
+							total += n
+						}
+						.Err(_) => break
+					}
+				}
+				_ = done <- sb.Build()
+			}
+			.Err(_) => {
+				_ = done <- ""
+			}
+		}
+	}
+	var tcp = t.AssertOk(stdnet.TcpStream.Connect(rawAddr))
+	defer {
+		tcp.Close()
+	}
+	let parts: List[Slice[U8]] = ["hello".Bytes(), "world".Bytes()]
+	t.AssertOk(WriteAllVectoredTcp(var tcp, parts.AsSlice()))
+	let echoed = <-done
+	acceptTask.Join()
+	t.Assert(echoed == .Some("helloworld"))
+	time.Sleep(time.Duration.FromMillis(5))
+}

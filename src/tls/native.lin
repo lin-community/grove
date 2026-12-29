@@ -1,0 +1,232 @@
+//! Pure-Lin native RFC 8446 TLS 1.3, mTLS, ECDSA P-256, and `X25519MLKEM768` post-quantum
+//! hybrid KEM helpers backed by `lin-community/tls` (enabled by the opt-in `tls-native` feature).
+//!
+//! Keeps `grove.tls`'s zero-dependency `std.tls` core 100% intact when `tls-native` is disabled.
+
+@file:When(BuildTarget.Feature("tls-native"))
+
+import dep_tls as nativetls
+import grove.err
+import std.net
+import std.strings
+
+/// Re-exported pure-Lin TLS 1.3, X.509, and post-quantum KEM types.
+pub alias CipherSuite = nativetls.CipherSuite
+pub alias ClientHelloProfile = nativetls.ClientHelloProfile
+pub alias MlKemEncapsResult = nativetls.MlKemEncapsResult
+pub alias MlKemKeyPair = nativetls.MlKemKeyPair
+pub alias MlKemParams = nativetls.MlKemParams
+pub alias TlsClientConfig = nativetls.TlsClientConfig
+pub alias TlsError = nativetls.TlsError
+pub alias TlsErrorKind = nativetls.TlsErrorKind
+pub alias TlsServerCertificate = nativetls.TlsServerCertificate
+pub alias TlsServerConfig = nativetls.TlsServerConfig
+pub alias X25519MlKem768KeyPair = nativetls.X25519MlKem768KeyPair
+pub alias X25519MlKem768ServerResult = nativetls.X25519MlKem768ServerResult
+
+fun MapNativeTlsError(op: String, e: nativetls.TlsError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.Timeout => .Timeout
+		.Io => .Io
+		.InvalidConfig => .InvalidConfig
+		_ => .Tls
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Builds a pure-Lin TLS 1.3 client config with post-quantum `X25519MLKEM768` enabled by default.
+pub fun NativeClientConfig(serverName: String, enablePostQuantum: Bool) -> nativetls.TlsClientConfig {
+	var cfg = nativetls.TlsClientConfig.Default()
+	cfg.serverName = serverName
+	cfg.enablePostQuantum = enablePostQuantum
+	cfg
+}
+
+/// Builds a pure-Lin TLS 1.3 mTLS client config with PEM client certificate and private key.
+pub fun NativeMtlsClientConfig(
+	serverName: String,
+	rootCaPem: String,
+	clientCertPem: String,
+	clientKeyPem: String,
+	enablePostQuantum: Bool,
+) -> nativetls.TlsClientConfig ! err.GroveError {
+	if clientCertPem.Trim().Len() == 0 || clientKeyPem.Trim().Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "tls.native.mtls_client", "clientCertPem and clientKeyPem are required"))
+	}
+	var cfg = NativeClientConfig(serverName, enablePostQuantum)
+	cfg.clientCertPem = clientCertPem
+	cfg.clientKeyPem = clientKeyPem
+	if rootCaPem.Trim().Len() > 0 {
+		match cfg.AddRootCaPemTyped(rootCaPem) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(MapNativeTlsError("tls.native.mtls_client", e))
+		}
+	}
+	.Ok(cfg)
+}
+
+/// Generates a self-signed pure-Lin ECDSA P-256 TLS 1.3 server config for local dev or mTLS tests.
+pub fun NativeSelfSignedEcdsaP256Server(
+	cn: String,
+	sanDns: List[String],
+	sanIps: List[String],
+) -> nativetls.TlsServerConfig ! err.GroveError {
+	match nativetls.TlsServerConfig.SelfSignedEcdsaP256Typed(cn, sanDns, sanIps) {
+		.Ok(cfg) => .Ok(cfg)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.self_signed_p256", e))
+	}
+}
+
+/// Generates a self-signed pure-Lin Ed25519 TLS 1.3 server config.
+pub fun NativeSelfSignedEd25519Server(
+	cn: String,
+	sanDns: List[String],
+	sanIps: List[String],
+) -> nativetls.TlsServerConfig ! err.GroveError {
+	match nativetls.TlsServerConfig.SelfSignedEd25519Typed(cn, sanDns, sanIps) {
+		.Ok(cfg) => .Ok(cfg)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.self_signed_ed25519", e))
+	}
+}
+
+/// Generates a dual-certificate (ECDSA P-256 + Ed25519) pure-Lin TLS 1.3 server config.
+pub fun NativeSelfSignedDualServer(
+	cn: String,
+	sanDns: List[String],
+	sanIps: List[String],
+) -> nativetls.TlsServerConfig ! err.GroveError {
+	match nativetls.TlsServerConfig.SelfSignedDualTyped(cn, sanDns, sanIps) {
+		.Ok(cfg) => .Ok(cfg)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.self_signed_dual", e))
+	}
+}
+
+/// Parses a PEM certificate and ECDSA P-256 / Ed25519 private key into a native `TlsServerConfig`.
+pub fun NativeServerConfigFromPem(certPem: String, keyPem: String) -> nativetls.TlsServerConfig ! err.GroveError {
+	match nativetls.TlsServerConfig.FromPemTyped(certPem, keyPem) {
+		.Ok(cfg) => .Ok(cfg)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.server_pem", e))
+	}
+}
+
+/// Enables fail-closed mTLS client certificate authentication on a native `TlsServerConfig`.
+pub fun WithNativeClientAuth(
+	cfg: nativetls.TlsServerConfig,
+	clientRootCaPem: String,
+) -> nativetls.TlsServerConfig ! err.GroveError {
+	if clientRootCaPem.Trim().Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "tls.native.mtls_server", "clientRootCaPem must not be empty"))
+	}
+	var out = cfg
+	out.requireClientAuth = true
+	out.clientRootCaPem = clientRootCaPem
+	.Ok(out)
+}
+
+/// Generates a hybrid post-quantum `X25519MLKEM768` client keypair (RFC draft-ietf-tls-ecdhe-mlkem).
+pub fun X25519MlKem768KeyGen() -> nativetls.X25519MlKem768KeyPair ! err.GroveError {
+	match nativetls.X25519MlKem768GenerateKeyPair() {
+		.Ok(kp) => .Ok(kp)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.pqc_keygen", msg))
+	}
+}
+
+/// Performs server-side hybrid `X25519MLKEM768` encapsulation against `clientShare`.
+pub fun X25519MlKem768Encaps(clientShare: List[U8]) -> nativetls.X25519MlKem768ServerResult ! err.GroveError {
+	match nativetls.X25519MlKem768ServerEncaps(clientShare) {
+		.Ok(res) => .Ok(res)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.pqc_encaps", msg))
+	}
+}
+
+/// Performs client-side hybrid `X25519MLKEM768` decapsulation returning the 64-byte shared secret.
+pub fun X25519MlKem768Decaps(kp: nativetls.X25519MlKem768KeyPair, serverShare: List[U8]) -> List[U8] ! err.GroveError {
+	match nativetls.X25519MlKem768ClientDecaps(kp, serverShare) {
+		.Ok(secret) => .Ok(secret)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.pqc_decaps", msg))
+	}
+}
+
+/// Generates a FIPS 203 ML-KEM-768 keypair.
+pub fun MlKem768KeyGen() -> nativetls.MlKemKeyPair ! err.GroveError {
+	match nativetls.MlKemKeyGen(nativetls.MlKemParams.MlKem768()) {
+		.Ok(kp) => .Ok(kp)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.mlkem_keygen", msg))
+	}
+}
+
+/// Encapsulates a shared secret under a FIPS 203 ML-KEM-768 encapsulation key.
+pub fun MlKem768Encaps(ek: List[U8]) -> nativetls.MlKemEncapsResult ! err.GroveError {
+	match nativetls.MlKemEncaps(nativetls.MlKemParams.MlKem768(), ek) {
+		.Ok(res) => .Ok(res)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.mlkem_encaps", msg))
+	}
+}
+
+/// Decapsulates a FIPS 203 ML-KEM-768 ciphertext using `dk`.
+pub fun MlKem768Decaps(dk: List[U8], ct: List[U8]) -> List[U8] ! err.GroveError {
+	match nativetls.MlKemDecaps(nativetls.MlKemParams.MlKem768(), dk, ct) {
+		.Ok(secret) => .Ok(secret)
+		.Err(msg) => .Err(err.GroveError.New(.Tls, "tls.native.mlkem_decaps", msg))
+	}
+}
+
+def TlsPolicy {
+	/// Converts this `TlsPolicy` into a pure-Lin `lin-community/tls` `TlsClientConfig`
+	/// with optional `X25519MLKEM768` post-quantum key exchange and mTLS credentials.
+	pub fun ToNativeClientConfig(
+		self,
+		serverName: String,
+		enablePostQuantum: Bool,
+	) -> nativetls.TlsClientConfig ! err.GroveError {
+		if self.strict && self.insecureSkipVerify {
+			return .Err(err.GroveError.New(.Tls, "tls.native.policy", "strict policy forbids insecureSkipVerify"))
+		}
+		var cfg = NativeClientConfig(serverName, enablePostQuantum)
+		cfg.alpnProtocols = self.alpn
+		cfg.insecureSkipVerify = self.insecureSkipVerify
+		if self.customRootCasPem.Trim().Len() > 0 {
+			match cfg.AddRootCaPemTyped(self.customRootCasPem) {
+				.Ok(_) => {}
+				.Err(e) => return .Err(MapNativeTlsError("tls.native.policy", e))
+			}
+		}
+		if let .Some(mtls) = self.mtls {
+			try mtls.Validate()
+			cfg.clientCertPem = mtls.clientCertPem
+			cfg.clientKeyPem = mtls.clientKeyPem
+		}
+		.Ok(cfg)
+	}
+}
+
+/// Dials a remote TCP endpoint and completes a pure-Lin RFC 8446 TLS 1.3 handshake.
+@When(BuildTarget.HAS_NET)
+pub fun NativeConnect(host: String, port: I64, cfg: nativetls.TlsClientConfig) -> nativetls.TlsStream ! err.GroveError {
+	match nativetls.TlsClient.ConnectTyped(host, port, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.connect", e))
+	}
+}
+
+/// Upgrades an existing `net.TcpStream` to a pure-Lin TLS 1.3 client stream.
+@When(BuildTarget.HAS_NET)
+pub fun NativeHandshake(
+	tcp: net.TcpStream,
+	serverName: String,
+	cfg: nativetls.TlsClientConfig,
+) -> nativetls.TlsStream ! err.GroveError {
+	match nativetls.TlsClient.HandshakeTyped(tcp, serverName, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.handshake", e))
+	}
+}
+
+/// Accepts an incoming `net.TcpStream` as a pure-Lin TLS 1.3 server stream.
+@When(BuildTarget.HAS_NET)
+pub fun NativeAccept(tcp: net.TcpStream, cfg: nativetls.TlsServerConfig) -> nativetls.TlsStream ! err.GroveError {
+	match nativetls.TlsServer.AcceptTyped(tcp, cfg) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapNativeTlsError("tls.native.accept", e))
+	}
+}

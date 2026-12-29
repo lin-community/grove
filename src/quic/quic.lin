@@ -1,0 +1,187 @@
+//! Pure-Lin RFC 9000/9001/9002 QUIC v1, RFC 9114 HTTP/3, and native batch UDP helpers backed
+//! by `lin-community/quic` (enabled by the opt-in `quic` feature).
+
+@file:When(BuildTarget.Feature("quic"))
+
+import dep_quic as qcore
+import grove.err
+
+/// Re-exported QUIC v1 and HTTP/3 core types.
+pub alias H3Connection = qcore.H3Connection
+pub alias H3Frame = qcore.H3Frame
+pub alias H3Request = qcore.H3Request
+pub alias H3Response = qcore.H3Response
+pub alias H3Settings = qcore.H3Settings
+pub alias InitialKeyPair = qcore.InitialKeyPair
+pub alias MemoryLossyTransport = qcore.MemoryLossyTransport
+pub alias OutboundDatagram = qcore.OutboundDatagram
+pub alias QuicBatchUdpTransport = qcore.QuicBatchUdpTransport
+pub alias QuicCipherSuite = qcore.QuicCipherSuite
+pub alias QuicConfig = qcore.QuicConfig
+pub alias QuicConnState = qcore.QuicConnState
+pub alias QuicConnection = qcore.QuicConnection
+pub alias QuicError = qcore.QuicError
+pub alias QuicErrorKind = qcore.QuicErrorKind
+pub alias QuicPacketKeys = qcore.QuicPacketKeys
+pub alias QuicRole = qcore.QuicRole
+pub alias QuicUdpTransport = qcore.QuicUdpTransport
+pub alias RetryTokenCodec = qcore.RetryTokenCodec
+
+fun MapQuicError(op: String, e: qcore.QuicError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidVarint => .Parse
+		.FrameEncoding => .Parse
+		.FlowControl => .LimitExceeded
+		.StreamLimit => .LimitExceeded
+		.AmplificationBlocked => .LimitExceeded
+		.CryptoFailed => .Tls
+		.Http3Error => .Http
+		.QpackError => .Http
+		.IoError => .Io
+		.Closed => .Network
+		_ => .Network
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Returns a default QUIC v1 client configuration targeting `serverName` with ALPN `"h3"`.
+pub fun DefaultClientConfig(serverName: String) -> qcore.QuicConfig {
+	qcore.QuicConfig.DefaultClient(serverName)
+}
+
+/// Returns a default QUIC v1 server configuration with an Ed25519 identity seed and Retry secret.
+pub fun DefaultServerConfig(ed25519Seed: Array[U8, 32], retrySecret: Array[U8, 32]) -> qcore.QuicConfig {
+	qcore.QuicConfig.DefaultServer(ed25519Seed, retrySecret)
+}
+
+/// Validates a `QuicConfig`, mapping failures into `grove.err.GroveError`.
+pub fun ValidateConfig(cfg: qcore.QuicConfig) -> Unit ! err.GroveError {
+	match cfg.Validate() {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapQuicError("quic.config", e))
+	}
+}
+
+/// Creates a Sans-IO QUIC v1 client connection state machine.
+pub fun NewClientConnection(
+	peerAddr: String,
+	cfg: qcore.QuicConfig,
+	seed: U64,
+) -> qcore.QuicConnection ! err.GroveError {
+	match qcore.QuicConnection.NewClient(peerAddr, cfg, seed) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapQuicError("quic.client", e))
+	}
+}
+
+/// Creates a Sans-IO QUIC v1 server connection state machine.
+pub fun NewServerConnection(
+	peerAddr: String,
+	cfg: qcore.QuicConfig,
+	seed: U64,
+) -> qcore.QuicConnection ! err.GroveError {
+	match qcore.QuicConnection.NewServer(peerAddr, cfg, seed) {
+		.Ok(c) => .Ok(c)
+		.Err(e) => .Err(MapQuicError("quic.server", e))
+	}
+}
+
+/// Derives RFC 9001 QUIC v1 initial client/server packet protection keys from `dcid`.
+pub fun DeriveInitialKeys(dcid: Slice[U8]) -> qcore.InitialKeyPair ! err.GroveError {
+	match qcore.DeriveInitialKeyPair(dcid) {
+		.Ok(kp) => .Ok(kp)
+		.Err(e) => .Err(MapQuicError("quic.initial_keys", e))
+	}
+}
+
+/// Creates a stateless HMAC Retry token codec backed by `secretKey`.
+pub fun NewRetryTokenCodec(secretKey: Array[U8, 32]) -> qcore.RetryTokenCodec {
+	qcore.RetryTokenCodec.New(secretKey)
+}
+
+/// Creates a deterministic in-memory lossy UDP transport for Sans-IO QUIC/HTTP3 testing.
+pub fun NewMemoryTransport(
+	localAddr: String,
+	lossPermille: I64,
+	reorderEvery: I64,
+	seed: U64,
+) -> qcore.MemoryLossyTransport {
+	qcore.MemoryLossyTransport.New(localAddr, lossPermille, reorderEvery, seed)
+}
+
+/// Creates a new RFC 9114 HTTP/3 connection layer with default settings.
+pub fun NewH3Connection() -> qcore.H3Connection {
+	qcore.H3Connection.New(qcore.H3Settings.Default())
+}
+
+/// Creates a new RFC 9114 HTTP/3 connection layer with explicit `settings`.
+pub fun NewH3ConnectionWith(settings: qcore.H3Settings) -> qcore.H3Connection {
+	qcore.H3Connection.New(settings)
+}
+
+/// Constructs an HTTP/3 `GET` request.
+pub fun H3Get(authority: String, path: String) -> qcore.H3Request {
+	qcore.H3Request.Get(authority, path)
+}
+
+/// Constructs an HTTP/3 `POST` request.
+pub fun H3Post(authority: String, path: String, contentType: String, body: Slice[U8]) -> qcore.H3Request {
+	qcore.H3Request.Post(authority, path, contentType, body)
+}
+
+/// Constructs an HTTP/3 plain-text response.
+pub fun H3TextResponse(status: I64, text: String) -> qcore.H3Response {
+	qcore.H3Response.Text(status, text)
+}
+
+/// Constructs an HTTP/3 JSON response.
+pub fun H3JsonResponse(status: I64, jsonStr: String) -> qcore.H3Response {
+	qcore.H3Response.Json(status, jsonStr)
+}
+
+/// Encodes one RFC 9114 HTTP/3 frame into `dst`.
+pub fun EncodeH3Frame(dst: List[U8], frame: qcore.H3Frame) -> Unit ! err.GroveError {
+	match qcore.EncodeH3Frame(dst, frame) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapQuicError("quic.h3_encode", e))
+	}
+}
+
+/// Decodes one RFC 9114 HTTP/3 frame starting at `off`, returning `(frame, nextOffset)`.
+pub fun DecodeH3Frame(raw: Slice[U8], off: I64) -> struct(qcore.H3Frame, I64) ! err.GroveError {
+	match qcore.DecodeH3Frame(raw, off) {
+		.Ok(pair) => .Ok(pair)
+		.Err(e) => .Err(MapQuicError("quic.h3_decode", e))
+	}
+}
+
+/// Binds a native batch-capable UDP socket (`sendmmsg`/`recvmmsg` + optional GSO/GRO).
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub fun BindUdp(listenAddr: String, readTimeoutMs: I64) -> qcore.NativeUdpTransport ! err.GroveError {
+	match qcore.NativeUdpTransport.Bind(listenAddr, readTimeoutMs) {
+		.Ok(udp) => .Ok(udp)
+		.Err(e) => .Err(MapQuicError("quic.udp_bind", e))
+	}
+}
+
+/// Sends a batch of UDP datagrams on a connected `NativeUdpTransport`.
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub fun SendUdpBatch(var udp: qcore.NativeUdpTransport, packets: Slice[Slice[U8]]) -> I64 ! err.GroveError {
+	match udp.SendBatch(packets) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapQuicError("quic.udp_send_batch", e))
+	}
+}
+
+/// Receives a batch of UDP datagrams into preallocated buffers on `NativeUdpTransport`.
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+pub fun RecvUdpBatch(
+	var udp: qcore.NativeUdpTransport,
+	bufs: Slice[List[U8]],
+	maxPerPacket: I64,
+) -> I64 ! err.GroveError {
+	match udp.RecvBatch(bufs, maxPerPacket) {
+		.Ok(n) => .Ok(n)
+		.Err(e) => .Err(MapQuicError("quic.udp_recv_batch", e))
+	}
+}

@@ -6,7 +6,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.7.0` — **26 modules / exact 16/16 optional direct pure-Lin deps** (`err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.7.0` introduces native Lin `[features]` (14 domain features, all 16 external dependencies optional — pass `features = []` / `--features=` for a zero-external-dependency core), migrates all modules to Lin `>=0.22.0` (`0` warnings), and adds `!HAS_THREADS` fallbacks for `wasm32-wasi` compatibility plus stack UUID/ULID, SIMD CSV/HTML/HTTP scanning, lazy DOM attrs, and zero-alloc selector/template paths. Release `0.6.2` replaces 10ms SSE polling in `grove.webview` with `Channel` wakeups. Release `0.6.1` adds multiplexed SSE per `windowId` with exponential backoff (`200ms → 5000ms`). Release `0.6.0` brings CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness (`0` `SAFE003`/`API001`/`LIN002`/`HYGIENE004`). Previously in `0.5.0`, four vertical modules (`img`, `xlsx`, `xml`, `gm`) moved back to their standalone pure-Lin repos (`-5` heavy deps), while `grove.cron`, `grove.schema`, zero-dep `RateLimiter`/`CircuitBreaker` (`grove.task`), and `FindFreePort`/`WaitPortReady` (`grove.testing`) were added. All non-test source files are semantically modularized at `<= 600` lines.
+> Status: `0.8.0` — **32 modules / 38 optional direct pure-Lin deps** (`17` default-tier + `21` opt-in v0.8.0: `err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`, plus opt-in `net`, `gm`, `quic`, `auth`, `ops`, `render`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.8.0` adds 8 opt-in pure-Lin core-competitiveness features (`net`, `tls-native`, `gm`, `quic`, `auth`, `ops`, `compress-extra`, `render`) plus the `full` convenience feature while keeping `default` slim/backwards-compatible and `features = []` at zero external dependencies (`0` warnings on native, `x86_64-linux`, and `--bare`). Release `0.7.0` introduced native Lin `[features]` and Lin `>=0.22.0` compatibility (`!HAS_THREADS` fallbacks, stack UUID/ULID, SIMD scanning, lazy DOM attrs). Release `0.6.2` replaced 10ms SSE polling in `grove.webview` with `Channel` wakeups. Release `0.6.1` added multiplexed SSE per `windowId` with exponential backoff (`200ms → 5000ms`). Release `0.6.0` brought CSPRNG multipart boundaries, structured `WsErrorKind` matching, non-blocking `grove.webview` `StartWith`, and zero-debt `lin-audit@0.3.1` cleanliness. All non-test source files are semantically modularized at `<= 600` lines.
 
 ## Migration (`0.4.x` → `0.5.0`)
 
@@ -21,31 +21,43 @@ Four vertical modules were extracted so `grove` stays lean (`28/19 → 26/16`). 
 
 ## Installation & Native `[features]`
 
-Requires Lin `>=0.22.0`. Grove is a pure-Lin package: every transitive dependency is pure Lin and all 16 direct dependencies are marked `optional = true` under `[features]`.
+Requires Lin `>=0.22.0-rc.1`. Grove is a 100% pure-Lin package: every transitive dependency is pure Lin (`"pure": true`, zero FFI) and all 38 direct dependencies are marked `optional = true` under `[features]`.
 
-- **Batteries-included default** (omitting `features` enables `[features].default` = all 14 domain features):
+- **Batteries-included slim default** (omitting `features` enables `[features].default` = the 15 classic domain features; keeps builds fast & lightweight):
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.7.0"
+"lin-community/grove" = ">=0.8.0"
 ```
 
-- **Slim opt-in via native Lin `[features]`** (in Lin, passing explicit `features = [...]` replaces `"default"` — do **not** write `default-features = false`):
+- **Full pure-Lin suite or modular opt-in via native Lin `[features]`** (in Lin, passing explicit `features = [...]` replaces `"default"` — do **not** write `default-features = false`):
 
 ```toml
 [dependencies]
 # Zero-external-dependency core (err, limits, fs, id, html, tmpl, csv, validate, testing, task, tls, log, datetime civil/RFC3339):
-grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = [] }
+grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }
+
+# Everything (default + all 8 opt-in v0.8.0 pure-Lin core features):
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }
 
 # Or pick only the domain features you need (additive union across edges):
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["http", "datetime"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["web"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["webview"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.7.0", features = ["crypto"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["http", "tls-native", "auth", "ops"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["web", "net", "quic", "render"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["gm", "compress-extra"] }
 ```
 
-Available features: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `smart_http` (`web`, `dep_smart_http` opt-in `SmartHttpServerAdapter`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
+**Default features (15)**: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `smart_http` (`web`, `dep_smart_http` opt-in `SmartHttpServerAdapter`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
+
+**Opt-in `v0.8.0` pure-Lin features (8 + `full`)**:
+- `net` (`lin-community/smart-socket`): `grove.net` TCP/TLS reactor, `SessionHub`, `SharedBytes`, framing protocols, `WriteVectored`/`SendFile`
+- `tls-native` (`lin-community/tls`): `grove.tls` native pure-Lin RFC 8446 TLS 1.3, mTLS, ECDSA P-256, `X25519MLKEM768` post-quantum hybrid KEM
+- `gm` (`lin-community/gm`, `lin-community/tlcp`): `grove.gm` SM2/SM3/SM4 cryptography & GM/T 0024-2014 dual-certificate TLCP 1.1
+- `quic` (`lin-community/quic`): `grove.quic` RFC 9000 QUIC v1, RFC 9114 HTTP/3, QPACK, and native batch UDP helpers
+- `auth` (`lin-community/jwt`, `lin-community/argon2`, `lin-community/blake3`): `grove.auth` Argon2id password hashing, JWT/JWS sign/verify, BLAKE3 audit digests
+- `ops` (`lin-community/resilience`, `lin-community/cache`, `lin-community/prometheus`, `lin-community/otel`): `grove.ops` circuit-breaker/retry/bulkhead/keyed-limiter, LRU/TinyLFU cache, Prometheus metrics, OpenTelemetry tracing
+- `compress-extra` (`archive`, `lin-community/zstd-pure`, `lin-community/brotli`, `lin-community/lz4`, `lin-community/zip`): `grove.archive` Zstandard, Brotli, LZ4 block/frame, and streaming ZIP64
+- `render` (`lin-community/markdown`, `lin-community/highlight`, `lin-community/svg`, `lin-community/chart`, `lin-community/loom-ui`): `grove.render` zero-CDN Markdown, syntax highlighting, SVG sanitize/raster, SVG/PNG charts, Loom UI SSR
+- `full`: convenience bundle enabling `default` + all 8 opt-in `v0.8.0` features.
 
 > **Intentional self-contained parallel subsets (7)**: To keep the core dependency graph minimal and unified under `grove.err` / `grove.limits`, seven focused subsets live inline instead of pulling L3 packages: `archive/zip.lin` (vs `lin-community/zip`), `config/dotenv_parse.lin` (vs `dotenv`), `cli/ansi_internal.lin` (vs `ansi`), `task/resilience.lin` (vs `resilience`), `crypto/auth.lin` (vs `jwt`), `csv` (vs `lin-community/csv`), and `id` (vs `uuid`/`ulid`/`snowflake`).
 
@@ -66,7 +78,7 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.tmpl` | Template engine (`Template`, `Context`, `Value`) with auto-escape, loops, conditionals, filters, immutable `With*` builders, and `Value.From*` conversions |
 | `grove.testing` | Rich diagnostic assertions (`Eq`, `BytesEq`, `Ok`, `ErrKind`, …), `TempWorkspace`, golden `AssertSnapshot`, `LoopbackServer` HTTP fixture, and `HAS_NET` helpers (`FindFreePort`, `WaitPortReady`) |
 | `grove.crypto` | Hashes, HMAC, OS CSPRNG, XChaCha20-Poly1305/AES-256-GCM AEAD, HKDF/PBKDF2, Ed25519 signatures, and strict hex helpers (`HexEncode`/`HexDecode`/`SignHex`/`VerifyHex`) |
-| `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets; built-in pure-Lin ZIP codec and real `fs.Lstat` symlink rejection |
+| `grove.archive` | Safe ZIP/TAR/TAR.GZ/GZIP detect/list/pack/extract with path validation and byte/entry budgets; built-in pure-Lin ZIP codec and real `fs.Lstat` symlink rejection; opt-in `compress-extra` adds Zstd, Brotli, LZ4, and streaming ZIP64 |
 | `grove.log` | Zero-external-dependency structured logger: `Logger`/`Level`/`Field`/`LogOptions`, Pretty terminal output (compact timestamp, fixed 5-char semantic badges, soft `key=value`, `NO_COLOR` aligned) and strict NDJSON, immutable `With`, 8-coroutine safe |
 | `grove.web` | FastAPI/Flask-style web framework on `router` + `std.http.Server` (with opt-in `SmartHttpServerAdapter` via feature `smart_http` on `smart-http ^0.1.0`): `App`/`Group`/`Context`, `HEAD`/`OPTIONS`, zero-port `App.Dispatch`, `Start`/`Serve`/`RunningServer`, `App.SmartHttpAdapter()`, middleware (`AccessLog`, `RequestId`, `SecurityHeaders`, strict `CORS`, `BodyLimit`, `Recovery`, `Gzip`, `BearerAuth`, `BasicAuth`, bounded `RateLimit`), `HealthHandler`, secure static files, 10 MiB body cap, hidden internal errors |
 | `grove.fs` | Pure Sans-IO DP `GlobMatch` (zero ReDoS) + `HAS_FS` `WriteAtomic`/`WriteTextAtomic` (C13), symlink-safe `WalkDir`/`CopyDir`, and idempotent `TempDir` |
@@ -77,11 +89,17 @@ Import only the submodules you need. The root `grove` module is intentionally ti
 | `grove.validate` | Pure Sans-IO `IsEmail`/`IsHttpUrl`/`IsIpv4`/`IsIpv6`/`IsAsciiAlphaNum`, Windows-safe `SanitizeFilename`, `Slugify`, case converters, `MaskEmail`/`MaskPhone`/`MaskSecret` |
 | `grove.regex` | Bounded linear-time Thompson NFA regex (`RegexLimits`, `Preset`, `CompiledRegex`, `MatchPreset`) |
 | `grove.ws` | Fail-closed RFC 6455 WebSocket (`WsLimits` with separate `readTimeoutMs`/`writeTimeoutMs`, `DialOptions` forwarding `headers` with `tlsPolicy`, `PreEncodeServerText`/`Binary`, `SendBinarySlice`, `SendPreEncoded*`, `SendPong`, `Set*TimeoutMs`, `Shutdown`, `Raw`) over `std.tls` |
-| `grove.tls` | TLS policy, mTLS (`std.crypto.PrivateKey.ParsePem`), `CertBundle`, `CertProvider`/`TlsTransport` traits, P8 lock-free `HotReloadCertStore`, `SessionTicketCache`, `VerifyPeerPinning`, loopback-only `GenerateLocalDevCert` |
+| `grove.tls` | TLS policy, mTLS (`std.crypto.PrivateKey.ParsePem`), `CertBundle`, `CertProvider`/`TlsTransport` traits, P8 lock-free `HotReloadCertStore`, `SessionTicketCache`, `VerifyPeerPinning`, loopback-only `GenerateLocalDevCert`; opt-in `tls-native` adds pure-Lin TLS 1.3 + mTLS + ECDSA P-256 + `X25519MLKEM768` PQC |
 | `grove.decimal` | Arbitrary-precision `Decimal`/`BigInt` aliases, `ParseDecimal`, `ParseBigInt`, `RoundHalfEven`, `FormatMoney` |
 | `grove.kv` | Embedded CRC32C-verified append-only key/value store facade (`Store`: `Open`, `OpenWith`, `Put`/`PutString`, `Get`/`GetString`, `Delete`, `Has`, `Keys`, `Len`, `Compact`, `Sync`, `Close`; `HAS_FS`) backed by `lin-community/kv` |
 | `grove.cron` | Thin pure-Lin cron expression parser, deterministic next-run evaluator, and explicit-whitelist `Scheduler` (`Parse`, `ParseWithOffset`, `NextAfter`, `NextN`, `MatchesAt`, `NewScheduler`) backed by `lin-community/cron` |
 | `grove.schema` | Thin pure-Lin JSON Schema Draft 2020-12 compiler, strict validator, and RFC 6901 pointer resolver (`Compile`, `Validate`, `ValidateJson`, `ValidateText`, `ResolvePointer`) backed by `lin-community/json-schema` |
+| `grove.net` | Opt-in (`net`): pure-Lin TCP/TLS reactor (`QuickServer`, `QuickClient`, `SessionHub`, `SharedBytes`, framing protocols) and zero-copy `WriteVectoredTcp`/`WriteAllVectoredTls`/`SendFileTcp` backed by `lin-community/smart-socket` |
+| `grove.gm` | Opt-in (`gm`): pure-Lin SM2/SM3/SM4 cryptography (SM3/HMAC/HKDF/PBKDF2, SM4-GCM/CBC/CTR, SM2 sign/encrypt/DER) and GM/T 0024-2014 dual-certificate TLCP 1.1 backed by `lin-community/gm` + `lin-community/tlcp` |
+| `grove.quic` | Opt-in (`quic`): pure-Lin RFC 9000 QUIC v1, RFC 9114 HTTP/3, QPACK, Retry tokens, and native batch UDP (`BindUdp`/`SendUdpBatch`/`RecvUdpBatch`) backed by `lin-community/quic` |
+| `grove.auth` | Opt-in (`auth`): pure-Lin RFC 9106 Argon2id password hashing, RFC 7519/7515 JWT/JWS (`HS256`/`EdDSA`/Key verification, `ExtractBearer`), and BLAKE3 audit-chain digests backed by `argon2` + `jwt` + `blake3` |
+| `grove.ops` | Opt-in (`ops`): pure-Lin circuit-breaker, exponential retry, bulkhead, keyed rate limiter, LRU/TinyLFU cache, Prometheus metrics registry, and OpenTelemetry W3C tracing backed by `resilience` + `cache` + `prometheus` + `otel` |
+| `grove.render` | Opt-in (`render`): pure-Lin zero-CDN CommonMark/GFM Markdown, syntax highlighting (HTML + 24-bit ANSI), SVG XSS/SSRF sanitizer & PNG rasterizer, SVG/PNG charts, and Loom UI SSR components |
 
 Some APIs are target-gated by `BuildTarget`: `grove.http` and `grove.web` require `HAS_NET` (and `grove.web` also `HAS_THREADS`); `grove.config` file loading, `grove.kv`, and `grove.limits.ReadFileBounded` require `HAS_FS`; `grove.config.WithEnv*` process-env helpers require `HAS_PROCESS`; `grove.log` global helpers (`SetDefault`, top-level `Trace`/`Debug`/`Info`/`Warn`/`Error`) require `HAS_PROCESS && HAS_THREADS` (`Logger.NewWithWriter` remains usable on every target); `grove.testing.LoopbackServer` requires `HAS_NET && HAS_THREADS`. `grove.testing.TempWorkspace` and `grove.archive` file helpers use `std.fs` directly at runtime.
 
@@ -150,9 +168,9 @@ pub fun Main() -> I64 ! err.GroveError {
 	app.Use(web.RequestIdMiddleware())
 	app.Use(web.AccessLogMiddleware(logger))
 	app.Get("/health", (ctx: ^web.Context) => {
-		let obj: Map[String, json.JsonValue] = [:]
-		obj.Set("status", json.JsonValue.Str("ok"))
-		ctx.Json(200, json.JsonValue.Obj(obj))
+		let obj: Map[String, json.Value] = [:]
+		obj.Set("status", json.Value.Str("ok"))
+		ctx.Json(200, json.Value.Obj(obj))
 		.Ok(.())
 	})
 	// Zero-port test dispatch:
@@ -368,6 +386,7 @@ More complete, per-module examples live in [`examples/`](examples/):
 - `examples/05_html_tmpl_datetime.lin` — HTML parsing, immutable `Context.WithStr` chain, datetime formatting
 - `examples/06_log.lin` — structured `grove.log` Pretty/NDJSON output with derived fields
 - `examples/07_web.lin` — `grove.web` routes, middleware, zero-port `Dispatch`, and graceful `Close`
+- `examples/08_v08_features.lin` — `grove.auth`, `grove.ops`, and `grove.render` (`--features full`)
 
 For AI-assisted coding, see [`llms.txt`](llms.txt) (compact verified API signatures and recipes). Export full generated docs per module:
 
@@ -393,20 +412,21 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 ## Development Gates
 
 ```bash
-lin --version   # requires >= 0.22.0
-lin fetch .
-lin fmt --check .
-lin check --deny-warnings .
+lin --version   # requires >= 0.22.0-rc.1
+lin fetch --features full .
+lin fmt --check src examples
 lin check --bare --deny-warnings .
-for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema; do
-  lin check --deny-warnings src/$m && lin test --no-cache -v src/$m || exit 1
+lin check --deny-warnings --features "" .
+lin check --deny-warnings --include-tests .
+lin check --deny-warnings --include-tests --features full .
+for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema net gm quic auth ops render; do
+  lin check --deny-warnings --include-tests --features full src/$m && lin test --no-cache --features full src/$m || exit 1
 done
-for m in http crypto testing archive cli log web id task webview ws tls kv cron schema; do lin test --no-cache --race -v src/$m || exit 1; done
-lin bench ./src/... --time 200ms --samples 5
-for ex in examples/*.lin; do lin check --deny-warnings "$ex" || exit 1; done
+for m in net tls gm quic auth ops archive render web ws task log; do lin test --no-cache --race --features full src/$m || exit 1; done
+for ex in examples/*.lin; do lin check --deny-warnings --features full "$ex" || exit 1; done
 ```
 
-All **26 modules** pass `lin fmt --check`, `lin check --deny-warnings`, `lin test --no-cache -v`, `--race` (on concurrent/IO modules), and `lin-audit@0.3.2` with zero debt (`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`). Examples (`01`–`07`) type-check cleanly under `--deny-warnings`.
+All **32 modules** pass `lin fmt --check`, `lin check --deny-warnings` (native + `x86_64-linux` + `--bare` + zero-dep `--features ""`), `lin test --no-cache`, and `--race` on concurrent/IO modules. All examples (`01`–`08`) type-check cleanly under `--deny-warnings`.
 
 ## Performance Baselines
 

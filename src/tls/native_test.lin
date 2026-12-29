@@ -1,0 +1,114 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("tls-native"))
+
+import std.net
+import std.testing
+
+fun NativeBytesEq(a: List[U8], b: List[U8]) -> Bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	var i: I64 = 0
+	for i < a.Len() {
+		if a[i] != b[i] {
+			return false
+		}
+		i += 1
+	}
+	true
+}
+
+@Test
+fun TestNativeTlsConfigsAndPqcKem(t: ^testing.Test) {
+	// Hybrid post-quantum X25519MLKEM768 key exchange round-trip
+	let kp = t.AssertOk(X25519MlKem768KeyGen())
+	let srv = t.AssertOk(X25519MlKem768Encaps(kp.clientShare))
+	let clientSecret = t.AssertOk(X25519MlKem768Decaps(kp, srv.serverShare))
+	t.Equal(clientSecret.Len(), 64)
+	t.Equal(srv.sharedSecret.Len(), 64)
+	t.Assert(NativeBytesEq(clientSecret, srv.sharedSecret))
+
+	// Pure FIPS 203 ML-KEM-768 KEM round-trip
+	let mlkp = t.AssertOk(MlKem768KeyGen())
+	let mlenc = t.AssertOk(MlKem768Encaps(mlkp.ek))
+	let mldec = t.AssertOk(MlKem768Decaps(mlkp.dk, mlenc.ciphertext))
+	t.Equal(mldec.Len(), 32)
+	t.Assert(NativeBytesEq(mldec, mlenc.sharedSecret))
+
+	// Self-signed ECDSA P-256, Ed25519, and Dual server configs
+	let p256Cfg = t.AssertOk(NativeSelfSignedEcdsaP256Server("localhost", ["localhost"], ["127.0.0.1"]))
+	t.Assert(p256Cfg.certChainDer.Len() >= 1)
+	let edCfg = t.AssertOk(NativeSelfSignedEd25519Server("localhost", ["localhost"], ["127.0.0.1"]))
+	t.Assert(edCfg.certChainDer.Len() >= 1)
+	let dualCfg = t.AssertOk(NativeSelfSignedDualServer("localhost", ["localhost"], ["127.0.0.1"]))
+	t.Assert(dualCfg.certChainDer.Len() >= 1)
+
+	// Fail-closed mTLS validation
+	_ = t.AssertErr(WithNativeClientAuth(p256Cfg, ""))
+	_ = t.AssertErr(NativeMtlsClientConfig("localhost", "", "", "", true))
+
+	// TlsPolicy bridge respects strict mode
+	let badPolicy = TlsPolicy{ strict: true; insecureSkipVerify: true }
+	_ = t.AssertErr(badPolicy.ToNativeClientConfig("localhost", true))
+	let goodPolicy = TlsPolicy.Strict()
+	let nativeCli = t.AssertOk(goodPolicy.ToNativeClientConfig("example.com", true))
+	t.Equal(nativeCli.serverName, "example.com")
+	t.Assert(nativeCli.enablePostQuantum)
+}
+
+@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+@Test
+fun TestNativeTls13PqcLoopbackHandshake(t: ^testing.Test) {
+	var srvCfg = t.AssertOk(NativeSelfSignedEcdsaP256Server("localhost", ["localhost"], ["127.0.0.1"]))
+	srvCfg.enablePostQuantum = true
+	var listener = t.AssertOk(net.TcpListener.Listen(net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)))
+	defer {
+		listener.Close()
+	}
+	let addr = t.AssertOk(listener.LocalAddr())
+
+	let srvDone = Channel[String].New(1)
+	let srvTask = spawn {
+		match listener.Accept() {
+			.Ok(tcp) => {
+				match NativeAccept(tcp, srvCfg) {
+					.Ok(stream0) => {
+						var stream = stream0
+						defer {
+							stream.Close()
+						}
+						match stream.Read(64) {
+							.Ok(req) => {
+								_ = stream.WriteAll(req)
+								_ = srvDone <- "ok"
+							}
+							.Err(e) => {
+								_ = srvDone <- "read-err:" + e
+							}
+						}
+					}
+					.Err(e) => {
+						_ = srvDone <- "accept-err:" + e.ToString()
+					}
+				}
+			}
+			.Err(e) => {
+				_ = srvDone <- "tcp-err:" + e.ToString()
+			}
+		}
+	}
+
+	var cliCfg = NativeClientConfig("localhost", true)
+	cliCfg.insecureSkipVerify = true
+	let tcp = t.AssertOk(net.TcpStream.Connect(addr))
+	var stream = t.AssertOk(NativeHandshake(tcp, "localhost", cliCfg))
+	defer {
+		stream.Close()
+	}
+	let payload: List[U8] = [b'p', b'i', b'n', b'g']
+	t.AssertOk(stream.WriteAll(payload))
+	let echoed = t.AssertOk(stream.Read(64))
+	t.Assert(NativeBytesEq(echoed, payload))
+	let status = <-srvDone
+	srvTask.Join()
+	t.Assert(status == .Some("ok"))
+}

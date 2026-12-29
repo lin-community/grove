@@ -1,0 +1,75 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("auth"))
+
+import std.crypto
+import std.testing
+
+@Test
+fun TestAuthArgon2PasswordHashAndVerify(t: ^testing.Test) {
+	_ = t.AssertErr(HashPassword(""))
+	let phc = t.AssertOk(HashPasswordWithParams("s3cr3t-grove-pass!", DevArgon2Params()))
+	t.Assert(phc.StartsWith("$argon2id$"))
+	t.Assert(t.AssertOk(VerifyPassword("s3cr3t-grove-pass!", phc)))
+	t.Assert(!t.AssertOk(VerifyPassword("wrong-password", phc)))
+}
+
+@Test
+fun TestAuthJwtSignVerifyAndBearer(t: ^testing.Test) {
+	var cb = NewClaimsBuilder()
+	cb.SetIss("grove-auth")
+	cb.SetSub("user-42")
+	cb.SetStr("role", "admin")
+	let claims = cb.Build()
+
+	let strongSecret = "grove-v08-super-secret-signing-key-32bytes!!"
+	// Short secret rejected
+	_ = t.AssertErr(SignJwtHs256(claims, "too-short"))
+
+	let token = t.AssertOk(SignJwtHs256(claims, strongSecret))
+	let verified = t.AssertOk(VerifyJwtHs256(token, strongSecret))
+	t.Equal(verified.iss, "grove-auth")
+	t.Equal(verified.sub, "user-42")
+
+	// Tampered signature rejected
+	_ = t.AssertErr(VerifyJwtHs256(token + "x", strongSecret))
+
+	// Bearer extraction
+	let extracted = t.AssertOk(ExtractBearer("Bearer " + token))
+	t.Equal(extracted, token)
+	_ = t.AssertErr(ExtractBearer("Basic abc"))
+
+	// EdDSA JWS sign & verify
+	let seedArr: Array[U8, 32] = [
+		1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8, 17u8,
+		18u8, 19u8, 20u8, 21u8, 22u8, 23u8, 24u8, 25u8, 26u8, 27u8, 28u8, 29u8, 30u8, 31u8, 32u8,
+	]
+	let seed = List[U8].WithCapacity(32)
+	seed.AppendSlice(seedArr.AsSlice())
+	let pubArr = crypto.Ed25519PublicKey(seedArr)
+	let edPub = List[U8].WithCapacity(32)
+	edPub.AppendSlice(pubArr.AsSlice())
+
+	let edTok = t.AssertOk(SignJwtEdDsa(claims, seed, "k1"))
+	let edDec = t.AssertOk(VerifyJwsWithKey(edTok, .Ed25519Pub(edPub), [.EdDSA], JwsVerifyOptions.Default()))
+	t.Equal(edDec.claims.sub, "user-42")
+}
+
+@Test
+fun TestAuthBlake3AuditDigest(t: ^testing.Test) {
+	// Official BLAKE3 empty string vector
+	t.Equal(Blake3HexString(""), "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
+	let key: Array[U8, 32] = [
+		7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+		7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8, 7u8,
+	]
+	let mac = Blake3KeyedHex(key, "audit-payload".Bytes())
+	t.Equal(mac.Len(), 64)
+	let dk = Blake3DeriveKey("grove.session.v1", "master-ikm".Bytes())
+	t.Equal(dk.Len(), 32)
+
+	let h1 = AuditChainDigest("genesis", "user=alice action=login")
+	let h2 = AuditChainDigest(h1, "user=alice action=rotate-key")
+	let h2Tampered = AuditChainDigest(h1, "user=bob action=rotate-key")
+	t.Equal(h1.Len(), 64)
+	t.Assert(h1 != h2)
+	t.Assert(h2 != h2Tampered)
+}
