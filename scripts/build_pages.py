@@ -40,12 +40,19 @@ MODULES = [
     "kv",
     "cron",
     "schema",
+    "net",
+    "gm",
+    "quic",
+    "auth",
+    "ops",
+    "render",
 ]
 
 HOME_URL = "https://lin-community.github.io/grove/"
 ALLOWED_EXTERNAL_URLS = {
     "https://linlang-dev.github.io/packages/",
     "https://github.com/lin-community/grove",
+    "https://github.com/lin-community/tram",
     "https://github.com/lin-community/grove-pulse",
     "https://github.com/lin-community/create-lin",
     "https://github.com/lin-community/ruoyi-lin",
@@ -173,7 +180,7 @@ def patch_api_html(api_dir: Path, version: str) -> int:
             '<nav class="top-nav">'
             f'<a href="{to_site_root}">Home</a>'
             f'<a class="active" href="{api_index}">API Reference</a>'
-            f'<a href="{to_site_root}#recipes">Recipes</a>'
+            f'<a href="{to_site_root}#builder">Features</a>'
             f'<a href="{to_site_root}llms.txt">llms.txt</a>'
             '<a href="https://linlang-dev.github.io/packages/">Packages</a>'
             '<a href="https://github.com/lin-community/grove">GitHub</a>'

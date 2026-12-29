@@ -1,667 +1,476 @@
 (() => {
+  "use strict";
+
   const THEME_KEY = "lin-doc-theme";
   const LANG_KEY = "grove-lang";
+
   const I18N = {
     en: {
-      "nav.skip": "Skip to modules",
-      "nav.label": "Primary navigation",
-      "nav.menu": "Menu",
+      "meta.title": "Grove 0.8.0 · Pure-Lin Batteries-Included Standard Extension Kit",
+      "meta.desc": "Pure-Lin ([pure], 0 FFI) batteries-included standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), smart-socket 2.78M RPS, smart-http 276k RPS, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3, and native SIGINT/SIGTERM graceful shutdown.",
+      "nav.skip": "Skip to content",
+      "nav.builder": "Features",
+      "nav.showcase": "Crown Jewels",
       "nav.modules": "Modules",
-      "nav.recipes": "Examples",
-      "nav.bench": "Benchmarks",
+      "nav.benchmarks": "Benchmarks",
       "nav.api": "API Docs",
-      "nav.footer": "Footer",
-      "hero.title": "Community extensions for Lin",
-      "hero.lead": "Build web services, desktop shells, CLI tools, cron jobs, JSON Schema checks, and KV storage with 26 pure Lin modules. Import only what you need.",
-      "hero.ctaApi": "API reference",
-      "hero.copy": "Copy install command",
-      "fact.ffi": "Zero FFI",
+      "hero.release": "v0.8.0 · 100% [pure] · 0 FFI",
+      "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
+      "hero.title": "Pure-Lin batteries-included standard extension kit.",
+      "hero.lead": "32 modular packages with zero-dependency core builds (--features \"\"), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
+      "hero.ctaBuilder": "Configure [features]",
+      "hero.ctaApi": "API Docs",
+      "kpi.modules": "Pure-Lin Modules",
+      "kpi.pure": "100% [pure] Verified",
+      "kpi.rps": "smart-socket RPS",
+      "kpi.core": "--features \"\" Core",
+      "hero.tab.quickstart": "Quickstart",
+      "hero.tab.smartTls": "Smart HTTP + TLS",
+      "hero.tab.gmAuth": "GM TLCP + Auth",
+      "hero.tab.zeroDep": "Zero-Dep Core",
+      "builder.eyebrow": "Modular [features] Configurator",
+      "builder.title": "Compose Your Exact Pure-Lin Footprint",
+      "builder.sub": "Start from zero external dependencies or pick a preset, then toggle individual [features] to generate your exact lin.toml block and verification commands.",
+      "builder.selectFull": "+ Enable All (full)",
+      "builder.reset": "Reset Default",
+      "builder.step1": "1. Choose a Preset Profile",
+      "builder.step2": "2. Toggle Modular Feature Chips",
+      "builder.cmdTitle": "Verify with lin check & lin test",
+      "builder.summaryTitle": "Active Capabilities & Guarantees",
+      "preset.tag.default": "Everyday Web & CLI",
+      "preset.tag.minimal": "0 External Deps",
+      "preset.tag.netsec": "Transport & Security",
+      "preset.tag.full": "All Pure-Lin",
+      "preset.default": "http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto",
+      "preset.minimal": "--features \"\": 12 zero-dependency core modules (err, limits, log, fs, id, csv, task, html, tmpl, validate, testing, tls policy)",
+      "preset.netsec": "smart_http + net (smart-socket) + tls-native (TLS 1.3/PQC) + gm (SM2/TLCP) + quic (HTTP/3) + auth + crypto",
+      "preset.full": "All 23 feature gates & 32 pure-Lin modules including ops observability, compress-extra, and zero-CDN render",
+      "grp.web": "Core Web & Network",
+      "grp.sec": "Security & Compliance",
+      "grp.data": "Data, Ops & Render",
+      "summary.count": "{m} modules · {f} features",
+      "summary.note.minimal": "Zero-dependency core mode: 0 external registry dependencies, 100% [pure], ideal for tiny CLIs, embedded tools, and --bare checks.",
+      "summary.note.full": "Full pure-Lin kit enabled: all 32 modules including smart-socket, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3, Auth, Ops, extra codecs, and zero-CDN Render — still 0 FFI.",
+      "summary.note.normal": "Inactive feature modules compile to 0 bytes. Every enabled package is verified [pure] with zero native C dependencies.",
+      "showcase.eyebrow": "Core Competitiveness",
+      "showcase.title": "Pure-Lin Crown Jewels & Clean Boundaries",
+      "showcase.sub": "Zero C toolchains, zero unsafe FFI glue, and zero hidden transitive bloat. Every high-throughput transport, cryptographic standard, and observability engine ships in pure Lin.",
+      "showcase.badge": "100% [pure] · --bare clean",
+      "jewel.1.desc": "High-throughput pure-Lin TCP/TLS event reactor featuring zero-copy WriteVectored & SendFile helpers under opt-in feature \"net\".",
+      "jewel.2.desc": "HTTP/1.1 keep-alive & pipelined server engine with router, middleware, SSE, static hosting, and native SIGINT/SIGTERM graceful shutdown.",
+      "jewel.3.desc": "Pure-Lin TLS 1.3 with mutual TLS (mTLS), ECDSA P-256, hybrid post-quantum X25519MLKEM768 key exchange, SPKI pinning, and hot-reload cert stores.",
+      "jewel.4.desc": "Full Chinese commercial cryptography suite (SM2, SM3, SM4) and dual-certificate TLCP transport handshake implemented in 100% pure Lin.",
+      "jewel.5.desc": "Pure-Lin QUIC v1 transport, multiplexed streams, 0-RTT readiness, HTTP/3 framing, and batch UDP packet I/O with zero native C dependencies.",
+      "jewel.6.desc": "Strict [pure] guarantee across all 32 modules and transitive dependencies, verified zero-warning --bare root checks, and ergonomic pub import root facade.",
+      "arch.title": "Layered Acyclic Architecture",
+      "arch.sub": "Import from the exact layer your project needs — inactive features compile to 0 bytes.",
+      "arch.pill": "0 circular imports",
+      "arch.l0.title": "Zero-Dep Core (12)",
+      "arch.l1.title": "Everyday Web & CLI (+14)",
+      "arch.l2.title": "v0.8 Opt-In Crown Jewels (+6)",
+      "bound.grove.tag": "Standard Extension Kit",
+      "bound.grove.desc": "Modular, unopinionated pure-Lin building blocks. Pick individual modules via [features] for CLIs, daemons, proxies, desktop WebView shells, crypto pipelines, or custom HTTP/QUIC servers.",
+      "bound.grove.p1": "32 composable modules with zero-dep --features \"\" core",
+      "bound.grove.p2": "Zero framework lock-in — import grove.gm, grove.ops, or grove.net standalone",
+      "bound.grove.p3": "100% [pure] verified across every transitive dependency",
+      "bound.tram.tag": "Full-Stack Web Framework",
+      "bound.tram.desc": "Opinionated, AI-native full-stack web framework built on top of Grove & smart-http. Choose Tram when you want vertical-slice scaffolding, database migrations, and built-in enterprise conventions.",
+      "bound.tram.p1": "Vertical-slice CLI, ORM & rolling migrations, Auth + PolicyEngine",
+      "bound.tram.p2": "Hardened /_install setup wizard & zero-CDN /_docs OpenAPI 3.1 UI",
+      "bound.tram.p3": "TRAM001–TRAM010 static guardrails for production web apps",
+      "bound.tram.link": "Explore Tram on GitHub",
+      "modules.eyebrow": "Complete Modular Index",
       "modules.title": "Modules",
-      "modules.filter": "Filter by category",
-      "modules.searchPlaceholder": "Search modules or APIs",
-      "modules.empty": "No modules match these filters.",
+      "modules.searchPlaceholder": "Search 32 modules or APIs",
+      "modules.empty": "No modules match your current filters.",
       "modules.clear": "Clear filters",
-      "cat.all": "All",
+      "cat.all": "All (32)",
       "cat.any": "All categories",
-      "cat.web": "Web & network",
-      "cat.app": "App tools",
-      "cat.media": "Media & text",
-      "cat.sec": "Security & I/O",
-      "cat.core": "Core & testing",
-      "recipes.title": "Code examples",
-      "recipes.sub": "Try these examples in a Lin project with Grove installed.",
-      "bench.title": "Benchmarks",
-      "bench.sub": "Measured with Lin 0.21.3 (grove __GROVE_VERSION__) on macOS ARM64 (Apple M6), five samples of 200 ms each.",
-      "bench.kpi1": "1 MB streaming SHA-256 hashing (3.0 ms, 3 allocs/op)",
-      "bench.kpi2": "Skip a disabled log level with zero allocations",
-      "bench.kpi3": "Faster loopback TLS 1.3 requests with keep-alive reuse (91.4 µs vs 5.3 ms)",
-      "bench.details": "35 featured benchmark results (23 modules)",
+      "cat.web": "Web & Net",
+      "cat.sec": "Security & Compliance",
+      "cat.data": "Data & Storage",
+      "cat.ops": "Ops & App",
+      "cat.render": "Render & Media",
+      "cat.core": "Core & Testing",
+      "bench.eyebrow": "Verified Performance",
+      "bench.title": "Native Throughput & Zero-Alloc Hot Paths",
+      "bench.sub": "Measured in pure Lin on Apple Silicon (macOS ARM64) with zero C FFI overhead. Run lin bench locally on any module.",
+      "bench.kpi.net": "Zero-copy TCP reactor throughput (WriteVectored / SendFile)",
+      "bench.kpi.http": "Pipelined HTTP/1.1 keep-alive throughput with pooled contexts",
+      "bench.kpi.crypto": "1 MB streaming SHA-256 hashing (3.0 ms, 3 allocs/op)",
+      "bench.kpi.log": "Disabled log level short-circuit with 0 B / 0 allocs",
+      "bench.details": "Expand 20 core micro-benchmark results (lin bench)",
       "bench.colName": "Benchmark",
       "bench.colMod": "Module",
       "bench.colMedian": "Median",
       "bench.colNotes": "Notes",
-      "bench.n1": "335.9 MB/s streaming SHA-256 (hardware-accelerated std.crypto)",
-      "bench.n2": "2.18× faster vs 0.21.0 · 33.1 MB/s AEAD round-trip",
-      "bench.n3": "109.5 MB/s pure-Lin ZIP extraction",
-      "bench.n4": "33.3 MB/s streaming tar.gz pack & unpack",
-      "bench.n5": "1,000 DP glob matches, zero allocs",
-      "bench.n6": "176.0 MB/s streaming RFC 4180 callback parse",
-      "bench.n7": "211.0 MB/s WebSocket 1 KiB frame round-trip",
-      "bench.n8": "101.5 MB/s SPKI SHA-256 peer pin verification",
-      "bench.n9": "97.8 MB/s embedded KV 256 B write",
-      "bench.n10": "88.4 MB/s embedded KV 256 B lookup",
-      "bench.n11": "Fail-closed IPC dispatch, zero allocs",
-      "bench.n12": "Atomic WebView metrics snapshot, zero allocs",
-      "bench.n13": "Disabled log level short-circuit, zero allocs",
-      "bench.n14": "Pretty terminal output, 5 fields",
-      "bench.n15": "Strict NDJSON, prebuilt fields",
-      "bench.n16": "Locked write + Sync() + rotation",
-      "bench.n17": "Monotonic TTL cache hit, zero allocs",
-      "bench.n18": "Monotonic CSPRNG UUIDv7 generation",
-      "bench.n19": "Precompiled 5-field cron NextN(10)",
-      "bench.n20": "Embedded IANA tzdb DST overlap resolution, zero allocs",
-      "bench.n21": "RFC 3339 parse + NY/Shanghai tzdb convert & format",
-      "bench.n22": "Parse, multiply, banker's round & money format",
-      "bench.n23": "Typed dotted-path config lookup (5 keys)",
-      "bench.n24": "TOML + JSON parse, deep merge, env overlay & lookup",
-      "bench.n25": "CLI arg parse + bordered panel/table render",
-      "bench.n26": "2.4 MB/s compiled Draft 2020-12 JSON validation",
-      "bench.n27": "Linear-time Thompson NFA compile + email match",
-      "bench.n28": "Compiled template render over 100-item list",
-      "bench.n29": "1,000 filename sanitizations & case conversions",
-      "bench.n30": "5.6 MB/s HTML5 tokenizer & DOM parse",
-      "bench.n31": "Zero-port App.Dispatch JSON route",
-      "bench.n32": "457.0 MB/s 64 KiB multipart form parse",
-      "bench.n33": "Loopback HTTP/1.1 GET, reused pooled socket",
-      "bench.n34": "1.14× faster vs 0.21.0 · loopback TLS 1.3 pooled GET",
-      "bench.n35": "2.77× faster vs 0.21.0 · fresh TLS 1.3 handshake (~58× slower than pooled)",
       "bench.footnote": "Run on any module with src/<mod>. Compare allocations first, as timings vary with system load.",
-      "resources.title": "Resources",
-      "art.title": "Drawing Grove",
-      "art.desc": "Explore the archived Lin artwork source (now built with lin-community/image and lin-community/draw2d).",
-      "ai.desc": "Give your coding assistant a reference for Grove’s types, signatures, and examples.",
-      "ai.open": "Open file",
-      "ai.copy": "Copy URL",
-      "pulse.title": "Showcases & CLI",
-      "pulse.desc": "Explore real Lin applications and scaffolding built with Grove.",
+      "resources.eyebrow": "Docs & Ecosystem",
+      "resources.title": "Built for Humans & Coding Agents",
+      "res.api.title": "Offline API Reference",
+      "res.api.desc": "Source-generated HTML documentation covering every public type, trait, and function across all 32 modules.",
+      "res.api.open": "Browse API Docs",
+      "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v0.8.0 feature flags, module signatures, and idioms.",
+      "res.ai.open": "Open file",
+      "res.ai.copy": "Copy URL",
+      "res.eco.title": "Lin Ecosystem & Showcases",
+      "res.eco.desc": "Real-world applications, scaffolding tools, and archived Lin artwork built around Grove.",
+      "footer.copy": "100% [pure] · Apache-2.0 · Lin >= 0.22.0",
       "footer.packages": "Lin Packages",
       "footer.lin": "Lin Language",
-      "btn.copy": "Copy",
+      "common.copy": "Copy",
+      "common.copied": "Copied!",
+      "common.api": "API",
       "toast.copied": "Copied to clipboard",
-      "toast.copyFail": "Select the text and copy it manually.",
-      "lang.toggle": "中文",
-      "theme.toLight": "Switch to light theme",
-      "theme.toDark": "Switch to dark theme"
+      "toast.copyFail": "Select and copy manually"
     },
     zh: {
-      "nav.skip": "跳到模块列表",
-      "nav.label": "主导航",
-      "nav.menu": "菜单",
-      "nav.modules": "模块",
-      "nav.recipes": "示例",
-      "nav.bench": "性能测试",
+      "meta.title": "Grove 0.8.0 · 面向 Lin 的纯 Lin 全能标准扩展套件",
+      "meta.desc": "100% 纯 Lin（[pure]，零 FFI）电池全含标准扩展套件：32 个模块化子包、零外部依赖核心（--features \"\"）、smart-socket 2.78M RPS、smart-http 276k RPS、TLS 1.3 + 抗量子 PQC、国密 TLCP、QUIC/HTTP/3 与原生 SIGINT/SIGTERM 优雅关机。",
+      "nav.skip": "跳转到正文",
+      "nav.builder": "特性配置器",
+      "nav.showcase": "核心竞争力",
+      "nav.modules": "全部模块",
+      "nav.benchmarks": "性能基准",
       "nav.api": "API 文档",
-      "nav.footer": "页脚",
-      "hero.title": "Lin 的社区扩展库",
-      "hero.lead": "用纯 Lin 构建 Web 服务、桌面壳、CLI、定时任务、JSON Schema 校验与 KV 存储。\n26 个模块按需导入，独立于编译器发布。",
-      "hero.ctaApi": "查看 API 文档",
-      "hero.copy": "复制安装命令",
-      "fact.ffi": "零 FFI",
-      "modules.title": "模块",
-      "modules.filter": "按类别筛选模块",
-      "modules.searchPlaceholder": "搜索模块或 API 符号",
-      "modules.empty": "没有符合当前条件的模块。",
+      "hero.release": "v0.8.0 · 100% [pure] · 零 FFI",
+      "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
+      "hero.title": "纯 Lin 打造的全能标准扩展套件。",
+      "hero.lead": "32 个纯 Lin 模块开箱即用：支持 --features \"\" 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及纯 Lin 高性能网络、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
+      "hero.ctaBuilder": "定制 [features]",
+      "hero.ctaApi": "API 文档",
+      "kpi.modules": "纯 Lin 模块",
+      "kpi.pure": "100% [pure] 零 FFI",
+      "kpi.rps": "smart-socket 吞吐",
+      "kpi.core": "--features \"\" 核心",
+      "hero.tab.quickstart": "快速上手",
+      "hero.tab.smartTls": "Smart HTTP + TLS",
+      "hero.tab.gmAuth": "国密 TLCP + 鉴权",
+      "hero.tab.zeroDep": "零依赖核心",
+      "builder.eyebrow": "模块化 [features] 配置器",
+      "builder.title": "按需裁剪你的纯 Lin 编译体积",
+      "builder.sub": "从零外部依赖核心起步或一键选择预设，自由勾选 [features] 实时生成 lin.toml 依赖片段与校验命令。",
+      "builder.selectFull": "+ 启用全部 (full)",
+      "builder.reset": "恢复默认",
+      "builder.step1": "1. 选择预设场景",
+      "builder.step2": "2. 按需勾选模块特性",
+      "builder.cmdTitle": "lin check 与 lin test 校验命令",
+      "builder.summaryTitle": "已启用能力与纯净保障",
+      "preset.tag.default": "日常 Web 与 CLI",
+      "preset.tag.minimal": "零外部依赖",
+      "preset.tag.netsec": "高性能网络与安全",
+      "preset.tag.full": "纯 Lin 全家桶",
+      "preset.default": "http、web、smart_http、ws、webview、cli、config、archive、datetime、decimal、kv、cron、regex、schema、crypto",
+      "preset.minimal": "--features \"\"：仅启用 12 个零外部依赖核心模块（err、limits、log、fs、id、csv、task、html、tmpl、validate、testing、tls 策略）",
+      "preset.netsec": "smart_http + net（smart-socket）+ tls-native（TLS 1.3/PQC）+ gm（国密/TLCP）+ quic（HTTP/3）+ auth + crypto",
+      "preset.full": "启用全部 23 个特性开关与 32 个纯 Lin 模块，涵盖 ops 可观测、compress-extra 扩展压缩与零 CDN render 渲染",
+      "grp.web": "核心 Web 与高性能网络",
+      "grp.sec": "密码安全与国密合规",
+      "grp.data": "数据存储、运维与渲染",
+      "summary.count": "{m} 个模块 · {f} 项特性",
+      "summary.note.minimal": "零外部依赖核心模式：0 个外部包依赖、100% [pure]，适合极简 CLI、嵌入式工具与 --bare 零警告检查。",
+      "summary.note.full": "纯 Lin 全家桶已启用：32 个模块覆盖 smart-socket、TLS 1.3 + PQC、国密 TLCP、QUIC/HTTP/3、Auth、Ops、扩展压缩与零 CDN 渲染——依旧 0 FFI。",
+      "summary.note.normal": "未启用的特性模块编译为 0 字节；所有传递依赖均通过 [pure] 纯 Lin 认证，无需 C 工具链。",
+      "showcase.eyebrow": "核心竞争力",
+      "showcase.title": "纯 Lin 皇冠明珠与清晰生态边界",
+      "showcase.sub": "无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。",
+      "showcase.badge": "100% [pure] · --bare 零警告",
+      "jewel.1.desc": "高吞吐纯 Lin TCP/TLS 事件反应堆，内置零拷贝 WriteVectored 与 SendFile 辅助能力（按需开启 net 特性）。",
+      "jewel.2.desc": "高并发 HTTP/1.1 长连接与管线化服务引擎，内置路由、中间件、SSE、静态资源与原生 SIGINT/SIGTERM 优雅停机。",
+      "jewel.3.desc": "纯 Lin TLS 1.3 协议栈，支持双向 mTLS、ECDSA P-256、抗量子混合密钥交换 X25519MLKEM768、SPKI 固定与证书热重载。",
+      "jewel.4.desc": "100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 传输握手能力。",
+      "jewel.5.desc": "纯 Lin QUIC v1 传输层、多路复用流、0-RTT 就绪、HTTP/3 帧编码与批量 UDP 收发，彻底告别原生 C 依赖。",
+      "jewel.6.desc": "32 个模块及全部传递依赖 100% 满足 [pure] 零 FFI 承诺，--bare 根检查零警告，并提供优雅的 pub import 根门面。",
+      "arch.title": "清晰无环的分层架构",
+      "arch.sub": "按项目需求精准引入对应层级——未勾选特性零字节编译。",
+      "arch.pill": "0 循环依赖",
+      "arch.l0.title": "零依赖核心 (12)",
+      "arch.l1.title": "日常 Web 与 CLI (+14)",
+      "arch.l2.title": "v0.8 按需皇冠特性 (+6)",
+      "bound.grove.tag": "标准扩展套件",
+      "bound.grove.desc": "模块化、无强约束的纯 Lin 积木库。通过 [features] 自由组合模块，适合构建 CLI、守护进程、代理、桌面 WebView 壳、国密管线或自定义 HTTP/QUIC 服务。",
+      "bound.grove.p1": "32 个可组合模块，支持 --features \"\" 零依赖核心",
+      "bound.grove.p2": "零框架绑定——可单独导入 grove.gm、grove.ops 或 grove.net",
+      "bound.grove.p3": "所有直接与传递依赖 100% [pure] 零 FFI 验证",
+      "bound.tram.tag": "全栈 Web 应用框架",
+      "bound.tram.desc": "构建在 Grove 与 smart-http 之上的 AI-Native 全栈 Web 框架。当你需要纵向切片脚手架、数据库迁移与开箱即用的企业级规范时，直接选用 Tram。",
+      "bound.tram.p1": "纵向切片 CLI、ORM 与滚动迁移、认证与策略引擎",
+      "bound.tram.p2": "5 层加固 /_install 安装向导与零 CDN /_docs OpenAPI 3.1 调试页",
+      "bound.tram.p3": "内置 TRAM001–TRAM010 静态安全护栏，守护生产 Web 应用",
+      "bound.tram.link": "前往 GitHub 了解 Tram",
+      "modules.eyebrow": "完整模块化索引",
+      "modules.title": "全部模块",
+      "modules.searchPlaceholder": "搜索 32 个模块或 API 符号",
+      "modules.empty": "没有匹配当前筛选条件的模块。",
       "modules.clear": "清空筛选",
-      "cat.all": "全部",
+      "cat.all": "全部 (32)",
       "cat.any": "全部分类",
       "cat.web": "Web 与网络",
-      "cat.app": "应用工具",
-      "cat.media": "媒体与文本",
-      "cat.sec": "安全与存储",
-      "cat.core": "基础与测试",
-      "recipes.title": "代码示例",
-      "recipes.sub": "在已安装 Grove 的 Lin 项目中运行以下示例。",
-      "bench.title": "性能测试",
-      "bench.sub": "在 macOS ARM64（Apple M6）上使用 Lin 0.21.3（grove __GROVE_VERSION__）测试，每项采样 5 次，每次 200 毫秒。",
-      "bench.kpi1": "1 MB 流式 SHA-256 哈希吞吐（3.0 ms，仅 3 次分配）",
-      "bench.kpi2": "跳过未启用级别的日志，零内存分配",
-      "bench.kpi3": "本机回环 TLS 1.3 复用连接提速幅度（91.4 µs 对比 5.3 ms）",
-      "bench.details": "查看 35 项代表性测试结果（覆盖 23 个模块）",
+      "cat.sec": "安全与国密",
+      "cat.data": "数据与存储",
+      "cat.ops": "运维与应用",
+      "cat.render": "渲染与媒体",
+      "cat.core": "核心与测试",
+      "bench.eyebrow": "实测性能基准",
+      "bench.title": "原生高吞吐与零分配热路径",
+      "bench.sub": "在 Apple Silicon（macOS ARM64）上以纯 Lin 零 FFI 实测；可使用 lin bench 在任意模块本地复现。",
+      "bench.kpi.net": "零拷贝 TCP 事件反应堆峰值吞吐（WriteVectored / SendFile）",
+      "bench.kpi.http": "HTTP/1.1 管线化长连接服务吞吐（上下文对象池复用）",
+      "bench.kpi.crypto": "1 MB 流式 SHA-256 哈希吞吐（3.0 ms，仅 3 次分配）",
+      "bench.kpi.log": "跳过未启用日志级别的快路径耗时，0 B / 0 分配",
+      "bench.details": "展开 20 项核心微基准测试结果（lin bench）",
       "bench.colName": "基准项",
       "bench.colMod": "模块",
       "bench.colMedian": "中位耗时",
       "bench.colNotes": "说明",
-      "bench.n1": "335.9 MB/s 流式 SHA-256（硬件加速 std.crypto）",
-      "bench.n2": "较 0.21.0 提速 2.18× · 33.1 MB/s AEAD 加解密往返",
-      "bench.n3": "109.5 MB/s 纯 Lin ZIP 解压",
-      "bench.n4": "33.3 MB/s 流式 tar.gz 打包与解包",
-      "bench.n5": "1,000 次 DP Glob 匹配，零分配",
-      "bench.n6": "176.0 MB/s 流式 RFC 4180 回调解析",
-      "bench.n7": "211.0 MB/s WebSocket 1 KiB 帧编解码往返",
-      "bench.n8": "101.5 MB/s SPKI SHA-256 证书固定校验",
-      "bench.n9": "97.8 MB/s 嵌入式 KV 256 B 写入",
-      "bench.n10": "88.4 MB/s 嵌入式 KV 256 B 查询",
-      "bench.n11": "默认 Fail-Closed IPC 调度，零分配",
-      "bench.n12": "原子 WebView 指标快照，零分配",
-      "bench.n13": "未启用级别快路径短路，零分配",
-      "bench.n14": "Pretty 终端输出，5 个字段",
-      "bench.n15": "严格单行 NDJSON（预构建字段）",
-      "bench.n16": "加锁写入 + Sync() + 轮转",
-      "bench.n17": "单调时钟 TTL 缓存命中，零分配",
-      "bench.n18": "单调 CSPRNG UUIDv7 生成",
-      "bench.n19": "预编译 5 段 Cron 计算未来 10 次触发",
-      "bench.n20": "内置 IANA tzdb 夏令时重叠解析，零分配",
-      "bench.n21": "RFC 3339 解析 + 纽约/上海时区转换与格式化",
-      "bench.n22": "高精度解析、乘加、银行家舍入与货币格式化",
-      "bench.n23": "点分路径强类型配置查询（5 个键）",
-      "bench.n24": "TOML + JSON 解析、深度合并、环境变量覆盖与查询",
-      "bench.n25": "命令行参数解析 + 边框面板与表格渲染",
-      "bench.n26": "2.4 MB/s 预编译 Draft 2020-12 JSON 校验",
-      "bench.n27": "线性时间 Thompson NFA 编译与邮箱匹配",
-      "bench.n28": "预编译模板渲染 100 项列表",
-      "bench.n29": "1,000 次安全文件名净化与命名转换",
-      "bench.n30": "5.6 MB/s HTML5 词法与 DOM 解析",
-      "bench.n31": "零端口 App.Dispatch JSON 路由",
-      "bench.n32": "457.0 MB/s 64 KiB Multipart 表单解析",
-      "bench.n33": "本地回环 HTTP/1.1 GET，连接池复用",
-      "bench.n34": "较 0.21.0 提速 1.14× · 回环 TLS 1.3 连接池复用",
-      "bench.n35": "较 0.21.0 提速 2.77× · 每次新建 TLS 1.3 握手（较复用慢约 58 倍）",
-      "bench.footnote": "可通过 src/<mod> 单独运行任意模块基准。耗时会随系统负载变化，比较不同版本时可优先看分配次数。",
-      "resources.title": "相关资源",
-      "art.title": "绘制 Grove 林景",
-      "art.desc": "下载本页归档插画源码（图像能力已迁至独立的 lin-community/image 与 lin-community/draw2d）。",
-      "ai.desc": "把 Grove 的类型、函数签名和代码示例提供给编程助手。",
-      "ai.open": "打开文件",
-      "ai.copy": "复制链接",
-      "pulse.title": "实战项目与脚手架",
-      "pulse.desc": "浏览基于 Grove 构建的真实 Lin 应用与项目脚手架。",
+      "bench.footnote": "可通过 src/<mod> 单独运行任意模块基准。耗时会随系统负载变化，对比版本时可优先关注内存分配次数。",
+      "resources.eyebrow": "文档与生态",
+      "resources.title": "兼顾开发者与 AI 编程助手",
+      "res.api.title": "离线 API 参考手册",
+      "res.api.desc": "由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 32 个模块的公开类型、Trait 与函数签名。",
+      "res.api.open": "浏览 API 文档",
+      "res.ai.desc": "将 Grove v0.8.0 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
+      "res.ai.open": "打开文件",
+      "res.ai.copy": "复制链接",
+      "res.eco.title": "Lin 生态实战项目",
+      "res.eco.desc": "探索基于 Grove 构建的框架、真实应用、脚手架工具与归档 Lin 矢量插画源码。",
+      "footer.copy": "100% [pure] · Apache-2.0 · Lin >= 0.22.0",
       "footer.packages": "Lin 包索引",
       "footer.lin": "Lin 语言",
-      "btn.copy": "复制",
+      "common.copy": "复制",
+      "common.copied": "已复制!",
+      "common.api": "文档",
       "toast.copied": "已复制到剪贴板",
-      "toast.copyFail": "请选中文字手动复制。",
-      "lang.toggle": "EN",
-      "theme.toLight": "切换为浅色主题",
-      "theme.toDark": "切换为深色主题"
+      "toast.copyFail": "请手动选中复制"
     }
   };
 
-  const MODULES = [
-    {
-      id: "web", cat: "cat.web",
-      icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2q8 10 0 20-8-10 0-20Z",
-      en: "Build routes, compose middleware, and serve files or event streams.",
-      zh: "组合路由和中间件，托管静态文件或推送事件流。",
-      kw: "server router middleware cors static spa cookie multipart sse rest api web 服务 路由 中间件 fastapi flask dispatch 框架 跨域 事件流"
-    },
-    {
-      id: "http", cat: "cat.web",
-      icon: "M3 7h18l-5-5m5 15H3l5 5",
-      en: "Send HTTP requests, reuse TLS connections, and decode JSON responses.",
-      zh: "发送 HTTP 请求，复用 TLS 连接并解析 JSON。",
-      kw: "https tls keep-alive pool client request response json sse 客户端 连接池 请求 http/1.1 1.3 std.json ipv6 multipart"
-    },
-    {
-      id: "log", cat: "cat.app",
-      icon: "M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5",
-      en: "Write structured logs to a terminal, rotating files, or multiple outputs.",
-      zh: "输出结构化日志，支持多路写入和文件轮转。",
-      kw: "logging logger ndjson pretty structured rotate file 日志 结构化 轮转 no_color writer 终端 文件 多路"
-    },
-    {
-      id: "config", cat: "cat.app",
-      icon: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h3m4 0h11M11 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm6 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm-7 6a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
-      en: "Merge TOML, YAML, JSON, and .env settings with environment overrides.",
-      zh: "合并 TOML、YAML、JSON 和环境变量配置。",
-      kw: "toml yaml json dotenv env configuration .env 配置 环境变量 dotted paths strict 合并 分层解析"
-    },
-    {
-      id: "cli", cat: "cat.app",
-      icon: "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2Zm2 5 3 3-3 3m6 0h5",
-      en: "Parse flags and subcommands, then display prompts, tables, and progress bars.",
-      zh: "解析命令行参数，显示交互提示、表格和进度条。",
-      kw: "terminal args flags subcommand table progress prompt 命令行 终端 表格 no_color ui matches.provided 参数 子命令 进度条"
-    },
-    {
-      id: "crypto", cat: "cat.sec",
-      icon: "M12 2 3 6v5c0 5 3 8 9 11 6-3 9-6 9-11V6Zm-4 10 3 3 5-6",
-      en: "Hash files, encrypt messages, and sign or verify data with Ed25519.",
-      zh: "计算哈希、加密消息，用 Ed25519 签名和验签。",
-      kw: "hash sha256 hmac aead aes xchacha20 ed25519 hkdf pbkdf2 hex 加密 签名 哈希 sha-256 sha-512 csprng xchacha20-poly1305 aes-256-gcm 密钥"
-    },
-    {
-      id: "archive", cat: "cat.sec",
-      icon: "M3 3h18v5H3zm2 5v12h14V8m-9 4h4",
-      en: "Pack and extract ZIP, TAR, and GZIP files with path and size checks.",
-      zh: "读写 ZIP、TAR 和 GZIP，校验路径和文件大小。",
-      kw: "zip tar targz gzip compress extract symlink 压缩 解压 归档 tar.gz path symlinks fs.lstat 符号链接"
-    },
-    {
-      id: "html", cat: "cat.media",
-      icon: "m7 6-6 6 6 6m10-12 6 6-6 6M14 4l-4 16",
-      en: "Parse HTML, query the DOM with CSS selectors, and escape entities.",
-      zh: "解析 HTML，用 CSS 选择器查询 DOM。",
-      kw: "dom css selector scrape parse entity 实体 转义 网页 解析 选择器 html5 textarea title rcdata arena 容错"
-    },
-    {
-      id: "tmpl", cat: "cat.media",
-      icon: "M9 3H8q-3 0-3 3v3q0 3-3 3 3 0 3 3v3q0 3 3 3h1m6-18h1q3 0 3 3v3q0 3 3 3-3 0-3 3v3q0 3-3 3h-1",
-      en: "Render HTML templates with loops, filters, and automatic escaping.",
-      zh: "渲染 HTML 模板，支持循环、过滤器和自动转义。",
-      kw: "template render escape filter jinja mustache 模板 渲染 context condition immutable 过滤器 上下文"
-    },
-    {
-      id: "datetime", cat: "cat.media",
-      icon: "M7 2v4m10-4v4M3 10h18M5 4h14q2 0 2 2v13q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM8 14h2m4 0h2m-8 3h2",
-      en: "Parse and format dates, apply UTC offsets, resolve embedded IANA timezones (tzdb) and DST rules.",
-      zh: "解析和格式化日期，支持 UTC 偏移、内嵌 IANA 时区（tzdb）与夏令时解析。",
-      kw: "date time utc rfc3339 calendar duration timestamp tzdb iana timezone dst 日期 时间 时区 夏令时 humanize rfc 3339 日历"
-    },
-    {
-      id: "testing", cat: "cat.core",
-      icon: "M9 3h6m-5 0v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3M8 14h8",
-      en: "Test with detailed assertions, snapshots, and a local HTTP server.",
-      zh: "使用断言、快照和本地 HTTP 服务编写测试。",
-      kw: "test assert snapshot mock loopback fixture 测试 断言 快照 byteseq diagnostics 诊断 临时 工作区"
-    },
-    {
-      id: "limits", cat: "cat.core",
-      icon: "M3 18a10 10 0 1 1 18 0H3Zm9-4 5-6M7 10l1 1m4-5v1",
-      en: "Set size, depth, and time limits for processing external data.",
-      zh: "限制外部数据的大小、嵌套深度和处理时间。",
-      kw: "safety budget cap bounded reader limits 安全 上限 防护 bytes headers timeout redirects pixels 超时 文件读取 字节 像素 重定向"
-    },
-    {
-      id: "err", cat: "cat.core",
-      icon: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 7v6m0 4v.1",
-      en: "Handle errors across modules with a shared type and operation context.",
-      zh: "统一错误类型，保留失败操作的上下文。",
-      kw: "error result kind wrap diagnostics 错误 处理 tostring context 诊断 类型"
-    },
-    {
-      id: "webview", cat: "cat.web",
-      icon: "M4 5h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm4 16h8m-4-3v3",
-      en: "Pure-Lin WebView shell core: fail-closed capabilities, launch token, guarded SSE, binary IPC, embedded assets, and HITL hooks.",
-      zh: "纯 Lin WebView 宿主核心：零信任能力授权、启动令牌、前置鉴权 SSE、二进制 IPC、内嵌资源与 HITL 审批。",
-      kw: "webview desktop tauri ipc bridge capability token loopback sse binary hitl 桌面 桥接 能力 令牌"
-    },
-    {
-      id: "fs", cat: "cat.app",
-      icon: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z",
-      en: "Atomic writes, symlink-safe WalkDir/CopyDir, DP GlobMatch, and temp dirs.",
-      zh: "原子写、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。",
-      kw: "fs file atomic rename walkdir copydir glob tempdir 文件 原子写 遍历 拷贝 临时目录"
-    },
-    {
-      id: "task", cat: "cat.app",
-      icon: "M12 2v4m0 12v4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M2 12h4m12 0h4M4.9 19.1l2.8-2.8m8.6-8.6 2.8-2.8",
-      en: "Bounded MapConcurrent pool, backoff Retry, monotonic TTL/LRU cache, RateLimiter, CircuitBreaker, and Semaphore.",
-      zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存、令牌桶限流、三态熔断器与信号量。",
-      kw: "task concurrent map retry backoff ttl cache lru semaphore ratelimiter circuitbreaker 并发 重试 缓存 信号量 限流 熔断"
-    },
-    {
-      id: "csv", cat: "cat.media",
-      icon: "M3 5h18v14H3V5Zm0 5h18M3 14h18M9 5v14m6-14v14",
-      en: "Strict RFC 4180 CSV and TSV parsing, records mapping, and safe encoding.",
-      zh: "严格 RFC 4180 CSV/TSV 解析、表头映射与安全编码。",
-      kw: "csv tsv rfc4180 parse encode records delimiter 表格 解析 编码"
-    },
-    {
-      id: "validate", cat: "cat.media",
-      icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
-      en: "Validate emails/URLs/IPs, sanitize filenames, convert cases, and mask secrets.",
-      zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感信息脱敏。",
-      kw: "validate email url ipv4 ipv6 sanitize filename slug camel snake kebab mask 校验 脱敏 文件名"
-    },
-    {
-      id: "id", cat: "cat.sec",
-      icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-3 9h6m-3-3v6",
-      en: "Monotonic CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and secure tokens.",
-      zh: "基于 OS CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。",
-      kw: "id uuid uuidv7 uuidv4 ulid nanoid token csprng monotonic 唯一标识 令牌"
-    },
-    {
-      id: "regex", cat: "cat.media",
-      icon: "M4 7h4m4 0h8M4 12h8m4 0h4M4 17h12",
-      en: "Linear-time Thompson NFA regular expressions with safe budgets and validation presets.",
-      zh: "基于 Thompson NFA 的线性时间正则表达式，内置预算上限与常用校验预设。",
-      kw: "regex regexp nfa pattern match preset email url uuid semver ipv4 正则 匹配"
-    },
-    {
-      id: "ws", cat: "cat.web",
-      icon: "M7 8l-4 4 4 4m10-8 4 4-4 4M14 4l-4 16",
-      en: "Fail-closed RFC 6455 WebSocket client and Hijack upgrade support over std.tls.",
-      zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端与基于 Hijack 的服务端升级。",
-      kw: "ws wss websocket hijack upgrade origin frame ping pong 长连接"
-    },
-    {
-      id: "tls", cat: "cat.sec",
-      icon: "M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm-2 10 2 2 4-4",
-      en: "TLS policy, mTLS options, SPKI pinning, hot-reload cert store, ticket cache, and loopback dev certs.",
-      zh: "TLS 策略、mTLS 选项、SPKI 指纹固定、热重载证书库、会话票据缓存与本地回环开发证书。",
-      kw: "tls mtls pinning spki x509 cert hotreload certprovider tlstransport 证书"
-    },
-    {
-      id: "decimal", cat: "cat.core",
-      icon: "M12 2v20m-5-5h10M7 7h10M9 12h6",
-      en: "Financial arbitrary-precision Decimal/BigInt, banker's rounding, and money formatting.",
-      zh: "金融级任意精度 Decimal/BigInt、银行家舍入与货币格式化。",
-      kw: "decimal bigint money round halfeven finance 精度 货币 舍入"
-    },
-    {
-      id: "kv", cat: "cat.sec",
-      icon: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6m-16 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
-      en: "Embedded CRC32C-verified append-only key/value store backed by lin-community/kv.",
-      zh: "基于 lin-community/kv 的嵌入式 CRC32C 追加写键值存储。",
-      kw: "kv store database storage embedded crc32c compact persistence 存储 键值 数据库"
-    },
-    {
-      id: "cron", cat: "cat.app",
-      icon: "M12 6v6l4 2m6-2a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
-      en: "Parse 5/6-field cron expressions, compute next runs, and schedule tasks with an explicit handler whitelist.",
-      zh: "解析 5/6 段 Cron 表达式、计算下一次触发时间，并基于显式白名单调度定时任务。",
-      kw: "cron schedule timer job interval nextafter scheduler 定时 调度 任务"
-    },
-    {
-      id: "schema", cat: "cat.core",
-      icon: "M9 3h6l5 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 10 2 2 4-4",
-      en: "JSON Schema Draft 2020-12 compiler, strict validator, and RFC 6901 JSON Pointer resolver.",
-      zh: "JSON Schema Draft 2020-12 编译器、严格校验器与 RFC 6901 JSON Pointer 解析。",
-      kw: "json schema validate draft 2020-12 pointer mcp tool 校验 约束"
-    }
-  ];
-
-  const RECIPES = [
-    {
-      id: "web",
-      mod: "grove.web",
-      labelEn: "Web service",
-      labelZh: "Web 服务",
-      descEn: "Test a JSON route without binding a port.",
-      descZh: "直接测试 JSON 路由，无需监听端口。",
-      code: `import grove.web
+  const HERO_SNIPPETS = {
+    quickstart: {
+      tagEn: "grove root facade + SIGINT/SIGTERM ServeGraceful()",
+      tagZh: "grove 根门面 + 原生 SIGINT/SIGTERM 优雅停机",
+      hintEn: "grove.web API",
+      hintZh: "查看 grove.web 文档",
+      href: "./api/grove.web.html",
+      code: `import grove
+import grove.web
 import std.json
 
 pub fun Main() -> I64 {
 \tvar app = web.App.New()
 \tapp.Use(web.RequestIdMiddleware())
 \tapp.Get("/health", (ctx: ^web.Context) => {
-\t\tlet body: Map[String, json.JsonValue] = [:]
-\t\tbody.Set("status", json.JsonValue.Str("ok"))
-\t\tctx.Json(200, json.JsonValue.Obj(body))
+\t\tlet body: Map[String, json.Value] = [:]
+\t\tbody.Set("kit", json.Value.Str("grove " + grove.Version()))
+\t\tbody.Set("status", json.Value.Str("ok"))
+\t\tctx.Json(200, json.Value.Obj(body))
 \t\t.Ok(.())
 \t})
-
-\tlet resp = app.Dispatch(web.TestRequest{ method: "GET"; path: "/health" })
-\tPrintln(resp.status.ToString() + " " + resp.Text())
+\t// Native SIGINT / SIGTERM graceful drain built in
+\t_ = app.ServeGraceful()
 \t0
 }`
     },
-    {
-      id: "http",
-      mod: "grove.http",
-      labelEn: "HTTP client",
-      labelZh: "HTTP 客户端",
-      descEn: "Read JSON from a local test server.",
-      descZh: "请求本机测试服务，解析 JSON 响应。",
-      code: `import grove.err
-import grove.http as gh
-import grove.testing
+    smart_tls: {
+      tagEn: "features = [\"smart_http\", \"tls-native\"] · TLS 1.3 + PQC",
+      tagZh: "features = [\"smart_http\", \"tls-native\"] · TLS 1.3 + 抗量子 PQC",
+      hintEn: "grove.tls API",
+      hintZh: "查看 grove.tls 文档",
+      href: "./api/grove.tls.html",
+      code: `import grove
+import grove.tls
+import grove.web
 
-fun Fetch() -> Unit ! err.GroveError {
-\tlet server = try testing.LoopbackServer.Start((req: testing.MockRequest) => {
-\t\ttesting.MockResponse{ status: 200; contentType: "application/json"; body: "[1, 2, 3]" }
+fun ServeSecure() -> Unit ! grove.GroveError {
+\t// Pure-Lin TLS 1.3 + hybrid PQC X25519MLKEM768 key exchange
+\tlet clientCfg = tls.NativeClientConfig("api.grove.dev", true)
+\tlet pqcKey = try tls.X25519MlKem768KeyGen()
+\t_ = clientCfg
+\t_ = pqcKey
+
+\tvar app = web.App.New()
+\tapp.Get("/ping", (ctx: ^web.Context) => {
+\t\tctx.Text(200, "pong")
+\t\t.Ok(.())
 \t})
-\tdefer server.Close()
-\tlet client = gh.Client.Default()
-\tdefer client.CloseIdleConnections()
-\tlet resp = try client.Get(server.BaseUrl() + "/numbers")
-\tlet ok = try resp.EnsureOk()
-\tlet data = try ok.Json()
-\tPrintln(data.Stringify())
+\t// High-throughput smart-http engine (276k RPS pipelined)
+\tvar srv = try app.SmartHttpAdapter().ListenAndStart("0.0.0.0", 8080u16)
+\tdefer srv.Shutdown()
 \t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch Fetch() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
 }`
     },
-    {
-      id: "log",
-      mod: "grove.log",
-      labelEn: "Logging",
-      labelZh: "结构化日志",
-      descEn: "Write the same fields as terminal text and JSON.",
-      descZh: "分别以终端文本和 JSON 格式输出日志。",
-      code: `import grove.err
+    gm_auth: {
+      tagEn: "features = [\"gm\", \"auth\"] · SM2/SM3/SM4 TLCP + Argon2id/JWT",
+      tagZh: "features = [\"gm\", \"auth\"] · 国密 TLCP + Argon2id/JWT",
+      hintEn: "grove.gm API",
+      hintZh: "查看 grove.gm 文档",
+      href: "./api/grove.gm.html",
+      code: `import grove
+import grove.auth
+import grove.gm
+
+fun SecureCompliance() -> Unit ! grove.GroveError {
+\t// 100% pure-Lin SM3 digest + GM/T 0024 dual-cert TLCP config
+\tlet sm3 = gm.Sm3HexString("grove-v0.8-audit-record")
+\tlet tlcp = gm.DefaultTlcpClientConfig("gov.example.cn")
+\t_ = tlcp
+
+\t// RFC 9106 Argon2id password hash + tamper-evident BLAKE3 chain
+\tlet hash = try auth.HashPassword("s3cr3t-passphrase")
+\tlet ok = try auth.VerifyPassword("s3cr3t-passphrase", hash)
+\tlet chain = auth.AuditChainDigest("genesis", sm3)
+\tPrintln("ok=" + ok.ToString() + " audit=" + chain)
+\t.Ok(.())
+}`
+    },
+    zero_dep: {
+      tagEn: "--features \"\" · 0 external deps · pub import root facade",
+      tagZh: "--features \"\" · 零外部依赖 · pub import 根门面",
+      hintEn: "grove.task API",
+      hintZh: "查看 grove.task 文档",
+      href: "./api/grove.task.html",
+      code: `import grove
+import grove.fs
 import grove.log
 
-fun Report() -> Unit ! err.GroveError {
-\tlet pretty = try log.Logger.New(log.LogOptions{ format: .Pretty })
-\tlet json = try log.Logger.New(log.LogOptions.Json())
-\tlet service = log.Str("service", "billing")
-\tlet elapsed = log.Int("latency_ms", 312)
-\tpretty.Warn("slow query", service, elapsed)
-\tjson.Warn("slow query", service, elapsed)
+fun RunCore() -> Unit ! grove.GroveError {
+\t// Zero external registry dependencies (--features "")
+\tlet logger = try grove.Logger.New(grove.LogOptions.Json())
+\tlet cache = try grove.TtlCache[String].New(256, 30000)
+\tcache.Set("mode", "zero-dep-pure")
+
+\ttry fs.WriteTextAtomic("status.txt", "ready\\n")
+\tlet mode = match cache.Get("mode") { .Some(v) => v; .None => "none" }
+\tlogger.Info("core ready", log.Str("mode", mode))
 \t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch Report() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "cli",
-      mod: "grove.cli",
-      labelEn: "Config + CLI",
-      labelZh: "配置与 CLI",
-      descEn: "Load optional TOML settings and apply environment overrides.",
-      descZh: "读取可选的 TOML 配置，用环境变量覆盖默认值。",
-      code: `import grove.cli
-import grove.config
-
-pub fun Main() -> I64 {
-\tlet app = cli.App.New("srv", "__GROVE_VERSION__", "Service runner")
-\t\t.Flag(cli.FlagSpec{ name: "config"; short: "c"; kind: .Str; defaultVal: "app.toml"; help: "Config path" })
-\tapp.RunArgs(["--config", "app.toml"], (m) => {
-\t\tlet cfg = (try config.Config.LoadOptional(m.StrOr("config", "app.toml"))).WithEnv("APP_")
-\t\tlet host = cfg.StrOr("server.host", "127.0.0.1")
-\t\tlet port = match try cfg.IntStrict("server.port") {
-\t\t\t.Some(v) => v
-\t\t\t.None => 8080
-\t\t}
-\t\tlet pairs = [
-\t\t\tcli.KeyVal{ key: "host"; value: host },
-\t\t\tcli.KeyVal{ key: "port"; value: port.ToString() }
-\t\t]
-\t\tPrintln(cli.Panel("Server Config", cli.KeyValue(pairs)))
-\t\t.Ok(0)
-\t})
-}`
-    },
-    {
-      id: "cron",
-      mod: "grove.cron",
-      labelEn: "Cron schedule",
-      labelZh: "定时调度",
-      descEn: "Parse a 5-field cron expression and compute the next 3 UTC run timestamps.",
-      descZh: "解析 5 段 Cron 表达式并计算接下来 3 个 UTC 触发时间。",
-      code: `import grove.cron
-import grove.err
-
-fun PlanRuns() -> Unit ! err.GroveError {
-\tlet base: I64 = 1767225600
-\tlet next = try cron.NextN("*/15 * * * *", base, 3)
-\tfor ts in next {
-\t\tPrintln("run_at=" + ts.ToString())
-\t}
-\tlet matched = cron.MatchesAt("0 0 * * *", base)
-\tPrintln("midnight=" + matched.ToString())
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch PlanRuns() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "webview",
-      mod: "grove.webview",
-      labelEn: "WebView shell",
-      labelZh: "WebView 壳",
-      descEn: "Register an IPC command with fail-closed capabilities and dispatch it headlessly.",
-      descZh: "使用默认零信任能力模型注册 IPC 命令并无窗口调度调用。",
-      code: `import grove.err
-import grove.webview
-
-fun RunWebView() -> Unit ! err.GroveError {
-\tlet app = try webview.WebViewApp.New(webview.WindowOptions{ title: "Notes" })
-\t// Capabilities start empty (fail-closed) until explicitly granted.
-\tif !app.HasCapability(.FsRead) {
-\t\t_ = app.AllowCapability(.FsRead)
-\t}
-\t_ = try app.Command("ping", (args: String) => .Ok("{\\"pong\\":" + args + "}"))
-\tlet drv = webview.MockWebViewDriver.New()
-\tlet tok = app.LaunchToken()
-\tlet resp = app.DispatchInvoke(tok, "127.0.0.1:8080", "http://127.0.0.1:8080", webview.InvokeRequest{
-\t\tid: "1"
-\t\tcommand: "ping"
-\t\targsJson: "true"
-\t})
-\t_ = drv.EvalJs("void " + resp.dataJson)
-\tPrintln(resp.ok.ToString() + " " + resp.dataJson)
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch RunWebView() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "kv",
-      mod: "grove.kv",
-      labelEn: "KV store",
-      labelZh: "KV 存储",
-      descEn: "Persist a key/value entry with Sync, reopen the store, and read it back.",
-      descZh: "写入并 Sync 持久化键值，重新打开存储后读取验证。",
-      code: `import grove.err
-import grove.kv
-
-fun Persist() -> Unit ! err.GroveError {
-\tlet path = "app.kv"
-\tvar db = try kv.Store.Open(path)
-\ttry db.PutString("theme", "dark")
-\ttry db.Sync()
-\tdb.Close()
-
-\tvar reopened = try kv.Store.Open(path)
-\tdefer reopened.Close()
-\tmatch try reopened.GetString("theme") {
-\t\t.Some(v) => Println("loaded=" + v)
-\t\t.None => Println("missing")
-\t}
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch Persist() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "schema",
-      mod: "grove.schema",
-      labelEn: "JSON Schema",
-      labelZh: "JSON 校验",
-      descEn: "Compile a Draft 2020-12 schema and validate a strict JSON payload.",
-      descZh: "编译 Draft 2020-12 Schema 并严格校验 JSON 输入。",
-      code: `import grove.err
-import grove.schema
-
-fun CheckPayload() -> Unit ! err.GroveError {
-\tlet spec = "{\\"type\\":\\"object\\",\\"required\\":[\\"name\\"],\\"properties\\":{\\"name\\":{\\"type\\":\\"string\\",\\"minLength\\":2}}}"
-\tlet compiled = try schema.Compile(spec)
-\tlet res = try schema.ValidateJson(compiled, "{\\"name\\":\\"grove\\"}")
-\tPrintln("valid=" + res.IsValid().ToString() + " errors=" + res.ErrorCount().ToString())
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch CheckPayload() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "ws",
-      mod: "grove.ws",
-      labelEn: "WebSocket",
-      labelZh: "WebSocket",
-      descEn: "Pre-encode a server broadcast frame once and send custom headers with DialOptions.",
-      descZh: "一次预编码服务端广播帧，并通过 DialOptions 携带自定义请求头。",
-      code: `import grove.err
-import grove.ws
-
-fun PrepareBroadcast() -> Unit ! err.GroveError {
-\tlet frame = try ws.PreEncodeServerText("{\\"event\\":\\"tick\\"}")
-\tlet limits = ws.WsLimits{ maxMessageBytes: 65536; readTimeoutMs: 0; writeTimeoutMs: 0 }
-\ttry limits.Validate()
-\tPrintln("frame_bytes=" + frame.Len().ToString())
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch PrepareBroadcast() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
-}`
-    },
-    {
-      id: "tz_regex",
-      mod: "grove.datetime",
-      labelEn: "Timezone & Regex",
-      labelZh: "时区与正则",
-      descEn: "grove.datetime + grove.regex: convert embedded IANA zones and match linear-time patterns.",
-      descZh: "grove.datetime + grove.regex：内嵌 IANA 时区换算与线性时间正则校验。",
-      code: `import grove.datetime
-import grove.err
-import grove.regex
-
-fun CheckSchedule() -> Unit ! err.GroveError {
-\tlet shanghai = try datetime.NowInZone("Asia/Shanghai")
-\tlet nyZone = try datetime.LoadZone("America/New_York")
-\tlet ny = shanghai.InZone(nyZone)
-\tlet validEmail = try regex.MatchPreset(.Email, "ops@grove.dev")
-\tlet re = try regex.CompiledRegex.Compile("v[0-9]+\\\\.[0-9]+\\\\.[0-9]+")
-\tlet hasVer = try re.IsMatch("release v__GROVE_VERSION__")
-\tPrintln(shanghai.FormatRfc3339() + " | " + ny.FormatRfc3339())
-\tPrintln("email=" + validEmail.ToString() + " ver=" + hasVer.ToString())
-\t.Ok(.())
-}
-
-pub fun Main() -> I64 {
-\tmatch CheckSchedule() {
-\t\t.Ok(_) => 0
-\t\t.Err(e) => { Println(e.ToString()); 1 }
-\t}
 }`
     }
+  };
+
+  // Feature model aligned 1:1 with grove v0.8.0 [features]
+  const FEATURE_GROUPS = [
+    {
+      id: "grp.web",
+      items: [
+        { id: "http", subEn: "HTTP/1.1 client", subZh: "HTTP 客户端", implies: [] },
+        { id: "web", subEn: "Router & SSE", subZh: "路由与 SSE", implies: ["ws", "datetime"] },
+        { id: "smart_http", subEn: "276k RPS engine", subZh: "276k RPS 引擎", implies: ["web"] },
+        { id: "ws", subEn: "RFC 6455 WS", subZh: "WebSocket", implies: [] },
+        { id: "webview", subEn: "Desktop shell", subZh: "桌面 WebView", implies: ["web", "crypto"] },
+        { id: "net", subEn: "smart-socket 2.78M", subZh: "smart-socket 2.78M", implies: [], isNew: true },
+        { id: "quic", subEn: "QUIC / HTTP/3", subZh: "QUIC / HTTP/3", implies: [], isNew: true }
+      ]
+    },
+    {
+      id: "grp.sec",
+      items: [
+        { id: "crypto", subEn: "AEAD & Ed25519", subZh: "加密与签名", implies: [] },
+        { id: "tls-native", subEn: "TLS 1.3 + PQC", subZh: "TLS 1.3 + PQC", implies: [], isNew: true },
+        { id: "gm", subEn: "SM2/3/4 + TLCP", subZh: "国密与 TLCP", implies: [], isNew: true },
+        { id: "auth", subEn: "JWT/Argon2/BLAKE3", subZh: "JWT/Argon2/BLAKE3", implies: [], isNew: true }
+      ]
+    },
+    {
+      id: "grp.data",
+      items: [
+        { id: "config", subEn: "TOML/YAML/.env", subZh: "多源配置", implies: [] },
+        { id: "cli", subEn: "Flags & tables", subZh: "命令行 UI", implies: [] },
+        { id: "archive", subEn: "ZIP/TAR/GZIP", subZh: "归档读写", implies: [] },
+        { id: "compress-extra", subEn: "Zstd/Brotli/LZ4", subZh: "Zstd/Brotli/LZ4", implies: ["archive"], isNew: true },
+        { id: "datetime", subEn: "IANA tzdb & DST", subZh: "时区与夏令时", implies: [] },
+        { id: "decimal", subEn: "Finance math", subZh: "高精度金融", implies: [] },
+        { id: "kv", subEn: "CRC32C store", subZh: "嵌入式 KV", implies: [] },
+        { id: "cron", subEn: "5/6-field jobs", subZh: "定时调度", implies: [] },
+        { id: "regex", subEn: "Linear NFA", subZh: "线性正则", implies: [] },
+        { id: "schema", subEn: "JSON Schema", subZh: "JSON 校验", implies: [] },
+        { id: "ops", subEn: "Prom/OTel/Cache", subZh: "可观测与容错", implies: [], isNew: true },
+        { id: "render", subEn: "MD/SVG/Chart/UI", subZh: "MD/SVG/图表/UI", implies: [], isNew: true }
+      ]
+    }
+  ];
+
+  const ALL_FEATURES = FEATURE_GROUPS.flatMap(g => g.items);
+  const FEATURE_MAP = Object.fromEntries(ALL_FEATURES.map(f => [f.id, f]));
+
+  const DEFAULT_FEATURES = [
+    "http", "web", "smart_http", "ws", "webview",
+    "cli", "config", "archive", "datetime", "decimal",
+    "kv", "cron", "regex", "schema", "crypto"
+  ];
+  const NET_SEC_FEATURES = [
+    "smart_http", "net", "tls-native", "gm", "quic", "auth", "crypto"
+  ];
+  const FULL_FEATURES = ALL_FEATURES.map(f => f.id);
+
+  const PRESETS = {
+    default: DEFAULT_FEATURES,
+    minimal: [],
+    "net-sec": NET_SEC_FEATURES,
+    full: FULL_FEATURES
+  };
+
+  // Complete 32 pure-Lin modules (26 existing + 6 new v0.8 modules)
+  const MODULES = [
+    { id: "web", cat: "cat.web", gate: "web", en: "HTTP router, middleware, SSE, static hosting, smart-http engine, and native SIGINT/SIGTERM graceful shutdown.", zh: "HTTP 路由、中间件、SSE、静态资源托管、smart-http 引擎与原生 SIGINT/SIGTERM 优雅停机。", kw: "server router middleware cors sse smart_http shutdown graceful web 路由 中间件" },
+    { id: "net", cat: "cat.web", gate: "net", isNew: true, en: "High-throughput TCP/TLS reactor backed by smart-socket (2.78M RPS) with zero-copy WriteVectored & SendFile.", zh: "基于 smart-socket（2.78M RPS）的高性能 TCP/TLS 事件反应堆与零拷贝 WriteVectored/SendFile。", kw: "net smart-socket tcp reactor zero-copy sendfile writevectored 网络 反应堆" },
+    { id: "quic", cat: "cat.web", gate: "quic", isNew: true, en: "Pure-Lin QUIC v1 transport, HTTP/3 framing, multiplexed streams, and batch UDP packet I/O.", zh: "纯 Lin QUIC v1 传输、HTTP/3 帧编码、多路复用流与批量 UDP 收发。", kw: "quic http3 h3 udp stream 0-rtt transport 传输" },
+    { id: "http", cat: "cat.web", gate: "http", en: "HTTP/1.1 & HTTPS client with pooled keep-alive reuse, streaming bodies, and typed JSON decoding.", zh: "HTTP/1.1 与 HTTPS 客户端，支持长连接池复用、流式请求体与 JSON 解析。", kw: "http https client keep-alive pool json request response 客户端" },
+    { id: "ws", cat: "cat.web", gate: "ws", en: "Fail-closed RFC 6455 WebSocket client and Hijack server upgrade with broadcast pre-encoding.", zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端、服务端升级与广播帧预编码。", kw: "ws wss websocket frame broadcast hijack 长连接" },
+    { id: "webview", cat: "cat.web", gate: "webview", en: "Pure-Lin desktop WebView shell core: fail-closed capabilities, launch token, guarded SSE, and binary IPC.", zh: "纯 Lin 桌面 WebView 宿主核心：零信任能力授权、启动令牌、鉴权 SSE 与二进制 IPC。", kw: "webview desktop tauri ipc bridge capability token 桌面 桥接" },
+
+    { id: "tls", cat: "cat.sec", gate: "core / tls-native", en: "TLS policy, SPKI pinning, cert hot-reload, plus opt-in pure-Lin TLS 1.3, mTLS, ECDSA P-256 & PQC X25519MLKEM768.", zh: "TLS 策略、SPKI 固定与证书热重载；开启 tls-native 可获纯 Lin TLS 1.3、mTLS 与抗量子 X25519MLKEM768。", kw: "tls mtls pqc mlkem768 x25519 ecdsa pinning spki x509 证书 抗量子" },
+    { id: "gm", cat: "cat.sec", gate: "gm", isNew: true, en: "Pure-Lin Chinese commercial cryptography (SM2/SM3/SM4) and GM/T 0024 dual-certificate TLCP transport.", zh: "100% 纯 Lin 国密套件（SM2 / SM3 / SM4）与 GM/T 0024 双证书 TLCP 传输握手。", kw: "gm sm2 sm3 sm4 tlcp compliance 国密 合规 双证书" },
+    { id: "auth", cat: "cat.sec", gate: "auth", isNew: true, en: "Argon2id password hashing, JWT signing/verification, and high-speed BLAKE3 audit digests.", zh: "Argon2id 密码哈希、JWT 签发/验签与高速 BLAKE3 审计摘要。", kw: "auth jwt argon2 argon2id blake3 password token digest 鉴权 密码" },
+    { id: "crypto", cat: "cat.sec", gate: "crypto", en: "Streaming SHA-256/512, HMAC, AES-256-GCM, XChaCha20-Poly1305 AEAD, Ed25519, HKDF, and PBKDF2.", zh: "流式 SHA-256/512、HMAC、AES-256-GCM、XChaCha20-Poly1305、Ed25519 签名与密钥派生。", kw: "crypto sha256 hmac aead aes xchacha20 ed25519 hkdf 加密 签名" },
+    { id: "id", cat: "cat.sec", gate: "core (0 deps)", en: "Monotonic OS-CSPRNG UUIDv7, UUIDv4, ULID, unbiased NanoID, and cryptographically secure tokens.", zh: "基于系统 CSPRNG 的单调 UUIDv7、UUIDv4、ULID、无偏 NanoID 与安全令牌。", kw: "id uuid uuidv7 ulid nanoid token csprng 唯一标识" },
+
+    { id: "kv", cat: "cat.data", gate: "kv", en: "Embedded CRC32C-verified append-only key/value storage engine with compaction and crash recovery.", zh: "嵌入式 CRC32C 校验追加写键值存储引擎，支持压缩整理与崩溃恢复。", kw: "kv database storage embedded crc32c persist 键值 存储" },
+    { id: "archive", cat: "cat.data", gate: "archive / compress-extra", en: "Path-safe ZIP/TAR/GZIP archiving plus opt-in compress-extra for pure-Lin Zstd, Brotli, LZ4, and ZIP codecs.", zh: "安全路径校验的 ZIP/TAR/GZIP 归档；开启 compress-extra 可扩展纯 Lin Zstd、Brotli、LZ4 与 ZIP。", kw: "archive zip tar gzip zstd brotli lz4 compress extract 压缩 解压 归档" },
+    { id: "config", cat: "cat.data", gate: "config", en: "Layered TOML, YAML, JSON, and .env configuration loader with dotted-path queries and env overrides.", zh: "TOML、YAML、JSON 与 .env 分层配置解析，支持点分路径强类型查询与环境变量覆盖。", kw: "config toml yaml json dotenv env 配置 环境变量" },
+    { id: "schema", cat: "cat.data", gate: "schema", en: "Compiled JSON Schema Draft 2020-12 strict validator and RFC 6901 JSON Pointer resolver.", zh: "预编译 JSON Schema Draft 2020-12 严格校验器与 RFC 6901 JSON Pointer 解析。", kw: "schema json draft 2020-12 pointer validate 校验" },
+    { id: "decimal", cat: "cat.data", gate: "decimal", en: "Financial arbitrary-precision Decimal/BigInt arithmetic, banker's rounding, and currency formatting.", zh: "金融级任意精度 Decimal/BigInt 运算、银行家舍入与货币格式化。", kw: "decimal bigint finance money rounding 金融 高精度" },
+    { id: "datetime", cat: "cat.data", gate: "datetime", en: "RFC 3339 dates, durations, UTC offsets, and embedded IANA tzdb timezone & DST overlap resolution.", zh: "RFC 3339 日期解析、时差计算与内嵌 IANA tzdb 时区及夏令时重叠解析。", kw: "datetime date time tzdb iana timezone dst rfc3339 日期 时区" },
+    { id: "csv", cat: "cat.data", gate: "core (0 deps)", en: "Strict RFC 4180 CSV/TSV streaming parser, header record mapping, and injection-safe encoder.", zh: "严格 RFC 4180 CSV/TSV 流式解析、表头映射与安全编码。", kw: "csv tsv rfc4180 parse encode 表格" },
+
+    { id: "ops", cat: "cat.ops", gate: "ops", isNew: true, en: "Circuit breaker/retry, LRU cache, Prometheus metrics, OpenTelemetry tracing, and LIN_MEMLIMIT GC soft memory limit governance.", zh: "生产级熔断与退避重试、LRU 缓存、Prometheus 指标、OpenTelemetry 链路追踪与 LIN_MEMLIMIT 内存软上限治理。", kw: "ops resilience circuitbreaker retry cache prometheus otel tracing observability memlimit memorylimit 可观测 监控 熔断 内存上限" },
+    { id: "log", cat: "cat.ops", gate: "core (0 deps)", en: "Zero-alloc disabled-level fast path structured logger for pretty terminal, strict NDJSON, and rotating files.", zh: "未启用级别零分配快路径的结构化日志，支持终端 Pretty、严格 NDJSON 与文件轮转。", kw: "log logger ndjson pretty rotate structured 日志" },
+    { id: "cli", cat: "cat.ops", gate: "cli", en: "Flags, subcommands, interactive prompts, bordered panels, tables, and progress bars with NO_COLOR support.", zh: "命令行参数与子命令解析，支持边框面板、表格、进度条与 NO_COLOR 规范。", kw: "cli terminal args flags table progress prompt 命令行" },
+    { id: "fs", cat: "cat.ops", gate: "core (0 deps)", en: "Atomic rename writes, symlink-loop-safe WalkDir/CopyDir, linear DP GlobMatch, and scoped temp dirs.", zh: "原子重命名写入、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。", kw: "fs file atomic walkdir copydir glob tempdir 文件" },
+    { id: "task", cat: "cat.ops", gate: "core (0 deps)", en: "Bounded MapConcurrent pool, backoff retry, monotonic TTL/LRU cache, rate limiter, circuit breaker, and semaphore.", zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存、令牌桶限流、熔断器与信号量。", kw: "task concurrent retry cache ratelimiter semaphore 并发 限流" },
+    { id: "cron", cat: "cat.ops", gate: "cron", en: "Precompiled 5/6-field cron parser, next-run planner, and explicit-whitelist task scheduler.", zh: "预编译 5/6 段 Cron 解析、触发时间预测与显式白名单定时任务调度。", kw: "cron schedule timer job 定时 调度" },
+
+    { id: "render", cat: "cat.render", gate: "render", isNew: true, en: "Zero-CDN pure-Lin rendering suite: Markdown, syntax highlighting, SVG primitives, charts, and Loom UI components.", zh: "零 CDN 纯 Lin 渲染套件：Markdown、代码语法高亮、SVG 图形、数据图表与 Loom UI 组件。", kw: "render markdown highlight svg chart loom ui zero-cdn 渲染 图表" },
+    { id: "html", cat: "cat.render", gate: "core (0 deps)", en: "Fault-tolerant HTML5 tokenizer, arena DOM tree, CSS selector querying, and entity escaping.", zh: "容错 HTML5 词法与 Arena DOM 解析，支持 CSS 选择器查询与实体转义。", kw: "html dom css selector parse escape 网页 解析" },
+    { id: "tmpl", cat: "cat.render", gate: "core (0 deps)", en: "Compiled HTML templates with loops, conditionals, filters, and context-aware auto-escaping.", zh: "预编译 HTML 模板引擎，支持循环、条件、过滤器与自动转义。", kw: "tmpl template render escape filter 模板" },
+    { id: "regex", cat: "cat.render", gate: "regex", en: "Linear-time Thompson NFA regular expressions with safety budgets and common validation presets.", zh: "基于 Thompson NFA 的线性时间正则表达式，内置安全预算与常用校验预设。", kw: "regex regexp nfa pattern email url uuid 正则" },
+    { id: "validate", cat: "cat.render", gate: "core (0 deps)", en: "Email/URL/IP validation, safe filename sanitization, naming-case conversion, and secret masking.", zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感字段脱敏。", kw: "validate email url ip sanitize slug mask 校验 脱敏" },
+
+    { id: "err", cat: "cat.core", gate: "core (0 deps)", en: "Unified GroveError type with structured error kinds, operation context, and diagnostic formatting.", zh: "统一 GroveError 错误模型，携带结构化错误类型、操作上下文与诊断输出。", kw: "err error kind context wrap 错误" },
+    { id: "limits", cat: "cat.core", gate: "core (0 deps)", en: "Centralized byte, header, nesting-depth, timeout, and redirect safety budgets for untrusted input.", zh: "针对外部不可信输入的字节、请求头、嵌套深度、超时与重定向安全预算上限。", kw: "limits safety budget cap bounded reader 安全 上限" },
+    { id: "testing", cat: "cat.core", gate: "core (0 deps)", en: "Rich assertions, snapshot helpers, temp workspaces, and zero-config loopback mock HTTP server.", zh: "丰富断言、快照对比、临时工作区与零配置本机回环 HTTP 测试服务。", kw: "testing assert snapshot mock loopback fixture 测试" }
+  ];
+
+  const BENCH_ROWS = [
+    { name: "BenchSha256File1MB", mod: "crypto", median: "3.0 ms", bytes: "32.1 KB", allocs: "3", good: true, en: "335.9 MB/s streaming SHA-256 (hardware-accelerated std.crypto)", zh: "335.9 MB/s 流式 SHA-256（硬件加速 std.crypto）" },
+    { name: "BenchXChaCha20EncryptDecrypt_4KiB", mod: "crypto", median: "118.0 µs", bytes: "12.3 KB", allocs: "8", good: true, en: "33.1 MB/s AEAD encrypt + decrypt round-trip", zh: "33.1 MB/s AEAD 加解密往返" },
+    { name: "BenchZipUnpack", mod: "archive", median: "142.7 µs", bytes: "47.6 KB", allocs: "56", good: true, en: "109.5 MB/s pure-Lin ZIP extraction", zh: "109.5 MB/s 纯 Lin ZIP 解压" },
+    { name: "BenchFsGlobMatch1k", mod: "fs", median: "273.7 µs", bytes: "0 B", allocs: "0", good: true, zero: true, en: "1,000 DP glob matches, zero allocations", zh: "1,000 次 DP Glob 匹配，零分配" },
+    { name: "BenchCsvParseEach1kRows", mod: "csv", median: "204.8 µs", bytes: "267 B", allocs: "6", good: true, en: "176.0 MB/s streaming RFC 4180 callback parse", zh: "176.0 MB/s 流式 RFC 4180 回调解析" },
+    { name: "BenchWsPreEncodeDecodeText1KiB", mod: "ws", median: "4.6 µs", bytes: "2.3 KB", allocs: "4", good: true, en: "211.0 MB/s WebSocket 1 KiB frame round-trip", zh: "211.0 MB/s WebSocket 1 KiB 帧编解码往返" },
+    { name: "BenchTlsVerifyPeerPinning", mod: "tls", median: "2.6 µs", bytes: "96 B", allocs: "2", good: true, en: "101.5 MB/s SPKI SHA-256 peer pin verification", zh: "101.5 MB/s SPKI SHA-256 证书固定校验" },
+    { name: "BenchKvPut256B", mod: "kv", median: "2.5 µs", bytes: "368 B", allocs: "2", good: true, en: "97.8 MB/s embedded KV 256 B write", zh: "97.8 MB/s 嵌入式 KV 256 B 写入" },
+    { name: "BenchKvGet256B", mod: "kv", median: "2.8 µs", bytes: "304 B", allocs: "2", good: true, en: "88.4 MB/s embedded KV 256 B lookup", zh: "88.4 MB/s 嵌入式 KV 256 B 查询" },
+    { name: "BenchWebViewInvokeDispatch", mod: "webview", median: "2.1 µs", bytes: "0 B", allocs: "0", good: true, zero: true, en: "Fail-closed IPC dispatch, zero allocations", zh: "默认 Fail-Closed IPC 调度，零分配" },
+    { name: "BenchLogDisabledLevelFastPath", mod: "log", median: "23.4 ns", bytes: "0 B", allocs: "0", good: true, zero: true, en: "Disabled log level short-circuit, zero allocations", zh: "未启用日志级别快路径短路，零分配" },
+    { name: "BenchLogJsonStructured", mod: "log", median: "2.7 µs", bytes: "224 B", allocs: "2", good: false, en: "Strict single-line NDJSON, prebuilt fields", zh: "严格单行 NDJSON（预构建字段）" },
+    { name: "BenchTaskTtlCacheHit", mod: "task", median: "282.2 ns", bytes: "0 B", allocs: "0", good: true, zero: true, en: "Monotonic TTL cache hit, zero allocations", zh: "单调时钟 TTL 缓存命中，零分配" },
+    { name: "BenchIdUuidV7Generate", mod: "id", median: "3.3 µs", bytes: "145 B", allocs: "4", good: true, en: "Monotonic CSPRNG UUIDv7 generation", zh: "单调 CSPRNG UUIDv7 生成" },
+    { name: "BenchCronScheduleNextN", mod: "cron", median: "2.8 µs", bytes: "128 B", allocs: "2", good: true, en: "Precompiled 5-field cron NextN(10)", zh: "预编译 5 段 Cron 计算未来 10 次触发" },
+    { name: "BenchDatetimeResolveLocalDst", mod: "datetime", median: "2.7 µs", bytes: "0 B", allocs: "0", good: true, zero: true, en: "Embedded IANA tzdb DST overlap resolution, zero allocs", zh: "内嵌 IANA tzdb 夏令时重叠解析，零分配" },
+    { name: "BenchDecimalCalcAndFormat", mod: "decimal", median: "12.8 µs", bytes: "658 B", allocs: "22", good: false, en: "Parse, multiply, banker's round & money format", zh: "高精度解析、乘加、银行家舍入与货币格式化" },
+    { name: "BenchSchemaValidateJson", mod: "schema", median: "58.2 µs", bytes: "4.4 KB", allocs: "58", good: false, en: "2.4 MB/s compiled Draft 2020-12 JSON validation", zh: "2.4 MB/s 预编译 Draft 2020-12 JSON 校验" },
+    { name: "BenchWebDispatchJsonRoute", mod: "web", median: "9.2 µs", bytes: "1.1 KB", allocs: "11", good: true, en: "Zero-port App.Dispatch JSON route", zh: "零端口 App.Dispatch JSON 路由" },
+    { name: "BenchHttpsKeepAliveReuseGet", mod: "http", median: "91.4 µs", bytes: "2.7 KB", allocs: "60", good: true, en: "Loopback TLS 1.3 pooled GET (~58× faster than fresh handshake)", zh: "回环 TLS 1.3 连接池复用 GET（较新建握手快约 58×）" }
   ];
 
   const LIN_KEYWORDS = new Set([
@@ -671,43 +480,66 @@ pub fun Main() -> I64 {
     "spawn", "true", "false"
   ]);
 
+  // DOM refs
   const root = document.documentElement;
   const themeBtn = document.getElementById("themeBtn");
   const langBtn = document.getElementById("langBtn");
+  const langLabel = document.getElementById("langLabel");
   const menuBtn = document.getElementById("menuBtn");
   const mainNav = document.getElementById("mainNav");
+  const heroTabs = document.getElementById("heroTabs");
+  const heroCode = document.getElementById("heroCode").querySelector("code");
+  const heroCopyBtn = document.getElementById("heroCopyBtn");
+  const heroFootTag = document.getElementById("heroFootTag");
+  const heroFootLink = document.getElementById("heroFootLink");
+  const heroFootHint = document.getElementById("heroFootHint");
+  const presetButtons = document.getElementById("presetButtons");
+  const featureChipGroups = document.getElementById("featureChipGroups");
+  const selectFullBtn = document.getElementById("selectFullBtn");
+  const resetBuilderBtn = document.getElementById("resetBuilderBtn");
+  const tomlOutput = document.getElementById("tomlOutput").querySelector("code");
+  const checkCmdOutput = document.getElementById("checkCmdOutput").querySelector("code");
+  const copyTomlBtn = document.getElementById("copyTomlBtn");
+  const copyCmdBtn = document.getElementById("copyCmdBtn");
+  const summaryCount = document.getElementById("summaryCount");
+  const summaryPills = document.getElementById("summaryPills");
+  const summaryNote = document.getElementById("summaryNote");
   const categorySelect = document.getElementById("categorySelect");
-  const filters = document.getElementById("moduleFilters");
+  const moduleFilters = document.getElementById("moduleFilters");
   const modulesGrid = document.getElementById("modulesGrid");
   const modulesEmpty = document.getElementById("modulesEmpty");
   const moduleSearch = document.getElementById("moduleSearch");
   const moduleCount = document.getElementById("moduleCount");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
-  const recipeTabs = document.getElementById("recipeTabs");
-  const recipeModBadge = document.getElementById("recipeModBadge");
-  const recipeDesc = document.getElementById("recipeDesc");
-  const recipeApiLink = document.getElementById("recipeApiLink");
-  const recipeCode = document.getElementById("recipeCode");
-  const recipeCopyBtn = document.getElementById("recipeCopyBtn");
+  const benchBody = document.getElementById("benchBody");
   const toastEl = document.getElementById("toast");
 
-  let lang = navigator.language?.toLowerCase().startsWith("zh") ? "zh" : "en";
+  // State
+  const urlParams = new URLSearchParams(location.search);
+  const qLang = urlParams.get("lang");
+  const browserZh = typeof navigator !== "undefined" &&
+    /^zh\b/i.test(navigator.language || (navigator.languages && navigator.languages[0]) || "");
+  let lang = browserZh ? "zh" : "en";
   try {
     const saved = localStorage.getItem(LANG_KEY);
     if (saved === "zh" || saved === "en") lang = saved;
   } catch {}
+  if (qLang === "zh" || qLang === "en") lang = qLang;
 
-  const categories = ["cat.all", ...new Set(MODULES.map(m => m.cat))];
+  let activeHeroTab = "quickstart";
+  let selectedFeatures = new Set(DEFAULT_FEATURES);
   let activeCategory = "cat.all";
-  let activeRecipe = 0;
   let toastTimer = null;
+  let lastTomlRaw = "";
+  let lastCmdRaw = "";
+  const categories = ["cat.all", ...new Set(MODULES.map(m => m.cat))];
 
   function t(key) {
     return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
   }
 
   function escapeHtml(s) {
-    return s
+    return String(s)
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
@@ -715,16 +547,17 @@ pub fun Main() -> I64 {
   }
 
   function highlightLin(src) {
-    const tokenRe = /(\/\/[^\n]*|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?(?:u8|u16|u32|u64|i8|i16|i32|i64|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+    const tokenRe = /(\/\/[^\n]*|@[A-Za-z_][A-Za-z0-9_:]*|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?(?:u8|u16|u32|u64|i8|i16|i32|i64|f32|f64)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
     let out = "";
     let last = 0;
     let m;
     while ((m = tokenRe.exec(src)) !== null) {
-      // Offer a soft break in long chains of calls without changing the source text.
-      if (m.index > last) out += escapeHtml(src.slice(last, m.index)).replace(/\./g, ".<wbr>");
+      if (m.index > last) out += escapeHtml(src.slice(last, m.index));
       const tok = m[0];
       if (tok.startsWith("//")) {
         out += `<span class="tok-cm">${escapeHtml(tok)}</span>`;
+      } else if (tok.startsWith("@")) {
+        out += `<span class="tok-attr">${escapeHtml(tok)}</span>`;
       } else if (tok.startsWith('"')) {
         out += `<span class="tok-str">${escapeHtml(tok)}</span>`;
       } else if (/^\d/.test(tok)) {
@@ -742,6 +575,35 @@ pub fun Main() -> I64 {
     return out;
   }
 
+  function highlightToml(src) {
+    return src.split("\n").map(line => {
+      if (line.trim().startsWith("#")) return `<span class="toml-line tok-cm">${escapeHtml(line)}</span>`;
+      if (/^\s*\[[^\]]+\]\s*$/.test(line)) return `<span class="toml-line tok-sec">${escapeHtml(line)}</span>`;
+      const eq = line.indexOf("=");
+      if (eq > 0) {
+        const key = line.slice(0, eq);
+        const rest = line.slice(eq);
+        const styledRest = escapeHtml(rest)
+          .replace(/&quot;([^&]*)&quot;/g, '<span class="tok-str">&quot;$1&quot;</span>')
+          .replace(/\b(true|false)\b/g, '<span class="tok-num">$1</span>');
+        return `<span class="toml-line"><span class="tok-key">${escapeHtml(key)}</span>${styledRest}</span>`;
+      }
+      return `<span class="toml-line">${escapeHtml(line)}</span>`;
+    }).join("");
+  }
+
+  function highlightShell(src) {
+    return src.split("\n").map(line => {
+      if (line.trim().startsWith("#")) return `<span class="tok-cm">${escapeHtml(line)}</span>`;
+      let html = escapeHtml(line);
+      html = html.replace(/^\$\s/, '<span class="tok-prompt">$ </span>');
+      html = html.replace(/\b(lin)\s+(check|test|add|fmt)\b/g, '<span class="tok-cmd">$1 $2</span>');
+      html = html.replace(/(--[a-z-]+(?:\s+(?:&quot;[^&]*&quot;|full))?)/g, '<span class="tok-flag">$1</span>');
+      html = html.replace(/\s\\$/, ' <span class="tok-cm">\\</span>');
+      return html;
+    }).join("\n");
+  }
+
   function showToast(key) {
     toastEl.textContent = t(key);
     toastEl.classList.add("show");
@@ -750,32 +612,182 @@ pub fun Main() -> I64 {
   }
 
   const copyTimers = new WeakMap();
-  async function copyText(button) {
-    const text = button.dataset.copy;
+  async function copyToClipboard(text, btn) {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      const source = button.querySelector("code") || (button === recipeCopyBtn && recipeCode);
-      if (source) window.getSelection()?.selectAllChildren(source);
       showToast("toast.copyFail");
       return;
     }
     showToast("toast.copied");
-    clearTimeout(copyTimers.get(button));
-    button.classList.add("is-copied");
-    copyTimers.set(button, setTimeout(() => button.classList.remove("is-copied"), 1600));
+    if (btn) {
+      clearTimeout(copyTimers.get(btn));
+      btn.classList.add("copied");
+      copyTimers.set(btn, setTimeout(() => btn.classList.remove("copied"), 1500));
+    }
   }
 
+  // Hero Tabs
+  function renderHeroCode() {
+    const item = HERO_SNIPPETS[activeHeroTab] || HERO_SNIPPETS.quickstart;
+    heroCode.innerHTML = highlightLin(item.code);
+    heroFootTag.textContent = lang === "zh" ? item.tagZh : item.tagEn;
+    heroFootHint.textContent = lang === "zh" ? item.hintZh : item.hintEn;
+    heroFootLink.href = item.href;
+    heroTabs.querySelectorAll(".win-tab").forEach(btn => {
+      const isAct = btn.dataset.heroTab === activeHeroTab;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-selected", String(isAct));
+    });
+  }
+
+  // Feature Builder Logic
+  function resolveEffectiveFeatures(explicitSet) {
+    const effective = new Set(explicitSet);
+    const implied = new Set();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const id of [...effective]) {
+        const meta = FEATURE_MAP[id];
+        if (!meta) continue;
+        for (const dep of meta.implies) {
+          if (!effective.has(dep)) {
+            effective.add(dep);
+            implied.add(dep);
+            changed = true;
+          }
+        }
+      }
+    }
+    return { effective, implied };
+  }
+
+  function setsEqual(a, b) {
+    if (a.size !== b.size) return false;
+    for (const v of a) if (!b.has(v)) return false;
+    return true;
+  }
+
+  function detectPreset(effective) {
+    for (const [name, list] of Object.entries(PRESETS)) {
+      const resolved = resolveEffectiveFeatures(new Set(list)).effective;
+      if (setsEqual(effective, resolved)) return name;
+    }
+    return null;
+  }
+
+  function renderBuilder() {
+    const { effective, implied } = resolveEffectiveFeatures(selectedFeatures);
+    const activePreset = detectPreset(effective);
+
+    // Update preset cards
+    presetButtons.querySelectorAll(".preset-card").forEach(btn => {
+      const isAct = btn.dataset.preset === activePreset;
+      btn.classList.toggle("active", isAct);
+      btn.setAttribute("aria-checked", String(isAct));
+    });
+
+    // Render feature chips by group
+    featureChipGroups.innerHTML = FEATURE_GROUPS.map(group => {
+      const activeInGroup = group.items.filter(it => effective.has(it.id)).length;
+      const chips = group.items.map(it => {
+        const isExplicit = selectedFeatures.has(it.id);
+        const isImplied = !isExplicit && implied.has(it.id);
+        const cls = isExplicit ? "feat-chip active" : isImplied ? "feat-chip implied" : "feat-chip";
+        const sub = lang === "zh" ? it.subZh : it.subEn;
+        const badge = it.isNew ? '<span class="chip-new">0.8</span>' : "";
+        return `<button type="button" class="${cls}" data-feat="${it.id}" aria-pressed="${isExplicit || isImplied}">` +
+          `<span>${it.id}</span><span class="chip-sub">${escapeHtml(sub)}</span>${badge}</button>`;
+      }).join("");
+      return `<div class="chip-group">` +
+        `<div class="chip-group-head"><span class="chip-group-title">${escapeHtml(t(group.id))}</span>` +
+        `<span class="chip-group-count">${activeInGroup}/${group.items.length}</span></div>` +
+        `<div class="chip-row">${chips}</div></div>`;
+    }).join("");
+
+    // Generate 100% valid single-line Lin 0.22 lin.toml & clean CLI commands
+    const sorted = ALL_FEATURES.map(f => f.id).filter(id => effective.has(id));
+    const explicitSorted = ALL_FEATURES.map(f => f.id).filter(id => selectedFeatures.has(id));
+    let toml = "";
+    let cmd = "";
+
+    if (activePreset === "default") {
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
+      cmd = `$ lin check --deny-warnings\n$ lin test --no-cache`;
+    } else if (activePreset === "minimal") {
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", default-features = false }\n# 0 external dependencies · 12 pure-Lin core modules`;
+      cmd = `$ lin check --deny-warnings --features ""\n$ lin test --no-cache --features ""`;
+    } else if (activePreset === "full") {
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI`;
+      cmd = `$ lin check --deny-warnings --features full\n$ lin test --no-cache --features full`;
+    } else {
+      const featArr = explicitSorted.map(f => `"${f}"`).join(", ");
+      const cliList = explicitSorted.join(",");
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = "0.8.0", default-features = false, features = [${featArr}] }`;
+      if (implied.size > 0) {
+        const impliedList = ALL_FEATURES.map(f => f.id).filter(id => implied.has(id)).join(", ");
+        toml += `\n# auto-enables transitive features: ${impliedList}`;
+      }
+      if (cliList.length <= 26) {
+        cmd = `$ lin check --deny-warnings --features "${cliList}"\n$ lin test --no-cache --features "${cliList}"`;
+      } else {
+        cmd = `$ lin check --deny-warnings \\\n  --features "${cliList}"\n$ lin test --no-cache \\\n  --features "${cliList}"`;
+      }
+    }
+
+    lastTomlRaw = toml;
+    lastCmdRaw = cmd.replace(/^\$\s/gm, "");
+    tomlOutput.innerHTML = highlightToml(toml);
+    checkCmdOutput.innerHTML = highlightShell(cmd);
+
+    // Active capabilities summary
+    const coreModules = 12;
+    const extraModules = new Set();
+    for (const f of sorted) {
+      if (f === "smart_http") extraModules.add("web");
+      else if (f === "tls-native") { /* enhances core tls */ }
+      else if (f === "compress-extra") extraModules.add("archive");
+      else extraModules.add(f);
+    }
+    const totalMods = coreModules + extraModules.size;
+    summaryCount.textContent = t("summary.count")
+      .replace("{m}", String(totalMods))
+      .replace("{f}", String(sorted.length));
+
+    const pills = [
+      `<span class="cap-pill pure">100% [pure] · 0 FFI</span>`,
+      `<span class="cap-pill">Core (12)</span>`
+    ];
+    if (sorted.includes("net")) pills.push(`<span class="cap-pill">smart-socket 2.78M</span>`);
+    if (sorted.includes("smart_http")) pills.push(`<span class="cap-pill">smart-http 276k</span>`);
+    if (sorted.includes("tls-native")) pills.push(`<span class="cap-pill">TLS 1.3 + PQC</span>`);
+    if (sorted.includes("gm")) pills.push(`<span class="cap-pill">SM2/3/4 + TLCP</span>`);
+    if (sorted.includes("quic")) pills.push(`<span class="cap-pill">QUIC / HTTP/3</span>`);
+    if (sorted.includes("auth")) pills.push(`<span class="cap-pill">JWT + Argon2id + BLAKE3</span>`);
+    if (sorted.includes("ops")) pills.push(`<span class="cap-pill">Prom + OTel + Cache</span>`);
+    if (sorted.includes("compress-extra")) pills.push(`<span class="cap-pill">Zstd + Brotli + LZ4</span>`);
+    if (sorted.includes("render")) pills.push(`<span class="cap-pill">MD + SVG + Chart + Loom</span>`);
+    if (sorted.length === 0) pills.push(`<span class="cap-pill">0 External Deps</span>`);
+
+    summaryPills.innerHTML = pills.join("");
+    summaryNote.textContent = activePreset === "minimal"
+      ? t("summary.note.minimal")
+      : activePreset === "full"
+        ? t("summary.note.full")
+        : t("summary.note.normal");
+  }
+
+  // Module Catalog
   function renderFilters() {
     categorySelect.replaceChildren(...categories.map(cat =>
       new Option(t(cat === "cat.all" ? "cat.any" : cat), cat, false, cat === activeCategory)
     ));
-    filters.innerHTML = categories.map(cat =>
+    moduleFilters.innerHTML = categories.map(cat =>
       `<button type="button" data-cat="${cat}" aria-pressed="${cat === activeCategory}">${escapeHtml(t(cat))}</button>`
     ).join("");
   }
 
-  // lin doc generates this index alongside the reference. Keep it off the critical path.
   moduleSearch.addEventListener("focus", () => {
     const script = document.createElement("script");
     script.src = "./api/search-index.js";
@@ -795,179 +807,176 @@ pub fun Main() -> I64 {
     for (const m of MODULES) {
       if (activeCategory !== "cat.all" && m.cat !== activeCategory) continue;
       const name = "grove." + m.id;
-      const text = [name, m.en, m.zh, m.kw].join(" ").toLowerCase();
+      const text = [name, m.gate, m.en, m.zh, m.kw].join(" ").toLowerCase();
       const unmatched = terms.filter(q => !text.includes(q));
       const needles = unmatched.length ? unmatched : terms.filter(q => !name.includes(q));
-      const hits = needles.length ? (m.symbols || []).filter(s => {
-        const path = name + "." + s.n.toLowerCase();
-        return needles.every(q => path.includes(q));
-      }) : [];
+      const hits = needles.length && m.symbols
+        ? m.symbols.filter(s => needles.every(q => (s.n + " " + (s.d || "")).toLowerCase().includes(q))).slice(0, 3)
+        : [];
       if (unmatched.length && !hits.length) continue;
 
-      // Prefer the type itself over its longer method names, e.g. Canvas before Canvas.New.
-      hits.sort((a, b) => a.n.length - b.n.length);
-      const links = hits.slice(0, 3).map(s =>
-        `<a href="./api/${escapeHtml(s.h)}">${escapeHtml(s.n)}</a>`
-      ).join("");
-      cards.push(`<div class="mod-card" data-cat="${m.cat.slice(4)}">
-        <a class="mod-link" href="./api/${name}.html">
-          <div class="mod-title">
-            <span class="mod-icon"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${m.icon}"/></svg></span>
-            <code>${name}</code>
-            <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-          </div>
-          <p>${escapeHtml(m[lang])}</p>
-        </a>
-        ${links ? `<div class="symbols">${links}</div>` : ""}
-      </div>`);
+      const gateClass = m.isNew ? "mod-gate new08" : "mod-gate";
+      const gateText = m.isNew ? `v0.8 · ${m.gate}` : m.gate;
+      const symHtml = hits.length
+        ? `<div class="symbols">${hits.map(s =>
+            `<a href="./api/${encodeURIComponent(m.id === s.m ? s.m : "grove." + m.id)}.html#${encodeURIComponent(s.id || s.n)}">${escapeHtml(s.n)}</a>`
+          ).join("")}</div>`
+        : "";
+
+      cards.push(
+        `<article class="mod-card" data-cat="${m.cat}">` +
+          `<a class="mod-link" href="./api/grove.${m.id}.html">` +
+            `<div class="mod-top">` +
+              `<span class="mod-name"><span class="mod-dot" aria-hidden="true"></span><code>${name}</code></span>` +
+              `<span class="mod-badges"><span class="${gateClass}">${escapeHtml(gateText)}</span></span>` +
+            `</div>` +
+            `<p>${escapeHtml(lang === "zh" ? m.zh : m.en)}</p>` +
+          `</a>${symHtml}` +
+        `</article>`
+      );
     }
-    moduleCount.textContent = cards.length === MODULES.length
-      ? String(MODULES.length)
-      : `${cards.length} / ${MODULES.length}`;
-    modulesEmpty.hidden = cards.length > 0;
     modulesGrid.innerHTML = cards.join("");
+    moduleCount.textContent = String(cards.length);
+    modulesEmpty.hidden = cards.length > 0;
   }
 
-  function setCategory(cat) {
-    activeCategory = cat;
-    categorySelect.value = cat;
-    for (const button of filters.children) {
-      button.setAttribute("aria-pressed", String(button.dataset.cat === cat));
-    }
-    renderModules();
+  function renderBenchmarks() {
+    benchBody.innerHTML = BENCH_ROWS.map(r =>
+      `<tr>` +
+        `<td><code>${escapeHtml(r.name)}</code></td>` +
+        `<td><a class="mod-pill" href="./api/grove.${r.mod}.html">${r.mod}</a></td>` +
+        `<td class="num${r.good ? " good" : ""}">${escapeHtml(r.median)}</td>` +
+        `<td class="num${r.zero ? " good" : ""}">${escapeHtml(r.bytes)}</td>` +
+        `<td class="num${r.zero ? " good" : ""}">${escapeHtml(r.allocs)}</td>` +
+        `<td>${escapeHtml(lang === "zh" ? r.zh : r.en)}</td>` +
+      `</tr>`
+    ).join("");
   }
 
-  categorySelect.addEventListener("change", () => setCategory(categorySelect.value));
-  filters.addEventListener("click", event => {
-    const button = event.target.closest("[data-cat]");
-    if (button) setCategory(button.dataset.cat);
-  });
-  moduleSearch.addEventListener("input", renderModules);
-  clearSearchBtn.addEventListener("click", () => {
-    moduleSearch.value = "";
-    setCategory("cat.all");
-    moduleSearch.focus();
-  });
-
-  function renderRecipeTabs() {
-    recipeTabs.innerHTML = RECIPES.map(r => {
-      const label = lang === "zh" ? r.labelZh : r.labelEn;
-      return `<button class="recipe-tab" type="button" role="tab" id="example-${r.id}" aria-controls="recipePanel">${escapeHtml(label)}</button>`;
-    }).join("");
-    selectRecipe(activeRecipe);
-  }
-
-  function selectRecipe(index, focus = false) {
-    activeRecipe = index;
-    const recipe = RECIPES[index];
-    const tabs = Array.from(recipeTabs.children);
-    tabs.forEach((tab, i) => {
-      tab.tabIndex = i === index ? 0 : -1;
-      tab.setAttribute("aria-selected", String(i === index));
-    });
-    if (focus) {
-      tabs[index].focus();
-      tabs[index].scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-    document.getElementById("recipePanel").setAttribute("aria-labelledby", tabs[index].id);
-    recipeModBadge.textContent = recipe.mod;
-    recipeApiLink.href = `./api/${recipe.mod}.html`;
-    recipeDesc.textContent = lang === "zh" ? recipe.descZh : recipe.descEn;
-    recipeCode.innerHTML = recipe.code.split("\n").map(line =>
-      line ? `<span class="code-line">${highlightLin(line)}</span>` : ""
-    ).join("\n");
-    recipeCode.parentElement.scrollLeft = 0;
-    recipeCopyBtn.classList.remove("is-copied");
-    recipeCopyBtn.dataset.copy = recipe.code;
-  }
-
-  recipeTabs.addEventListener("click", event => {
-    const tab = event.target.closest('[role="tab"]');
-    if (tab) selectRecipe(Array.from(recipeTabs.children).indexOf(tab), true);
-  });
-  recipeTabs.addEventListener("keydown", event => {
-    const n = RECIPES.length;
-    const target = {
-      ArrowLeft: (activeRecipe + n - 1) % n,
-      ArrowRight: (activeRecipe + 1) % n,
-      Home: 0,
-      End: n - 1
-    }[event.key];
-    if (target === undefined) return;
-    event.preventDefault();
-    selectRecipe(target, true);
-  });
-
-  function syncThemeLabel() {
-    const next = root.dataset.theme === "dark" ? "theme.toLight" : "theme.toDark";
-    themeBtn.setAttribute("aria-label", t(next));
-    themeBtn.title = t(next);
-  }
-
-  function applyLanguage() {
+  function applyI18n() {
     root.lang = lang === "zh" ? "zh-CN" : "en";
-    document.title = `Grove __GROVE_VERSION__ · ${t("hero.title")}`;
-    document.querySelector('meta[name="description"]').content = t("hero.lead").replace("\n", " ");
+    document.title = t("meta.title");
+    const descMeta = document.querySelector('meta[name="description"]');
+    if (descMeta) descMeta.content = t("meta.desc");
+    langLabel.textContent = lang === "zh" ? "EN" : "中文";
+    moduleSearch.placeholder = t("modules.searchPlaceholder");
+
     document.querySelectorAll("[data-i18n]").forEach(el => {
       el.textContent = t(el.dataset.i18n);
     });
-    document.querySelectorAll("[data-label]").forEach(el => {
-      el.setAttribute("aria-label", t(el.dataset.label));
-    });
-    moduleSearch.placeholder = t("modules.searchPlaceholder");
-    // On narrow screens the three metrics use their column headings as inline labels.
-    const headings = document.querySelectorAll(".bench-table th");
-    document.querySelectorAll("#benchBody .num").forEach(cell => {
-      cell.dataset.unit = headings[cell.cellIndex].textContent;
-    });
-    syncThemeLabel();
+
+    renderHeroCode();
+    renderBuilder();
     renderFilters();
     renderModules();
-    renderRecipeTabs();
+    renderBenchmarks();
   }
 
+  // Events
   themeBtn.addEventListener("click", () => {
-    root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
-    try { localStorage.setItem(THEME_KEY, root.dataset.theme); } catch {}
-    syncThemeLabel();
-  });
-  langBtn.addEventListener("click", () => {
-    lang = lang === "en" ? "zh" : "en";
-    try { localStorage.setItem(LANG_KEY, lang); } catch {}
-    applyLanguage();
+    const next = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch {}
   });
 
-  function toggleMenu(open) {
-    mainNav.classList.toggle("open", open);
+  langBtn.addEventListener("click", () => {
+    lang = lang === "zh" ? "en" : "zh";
+    try { localStorage.setItem(LANG_KEY, lang); } catch {}
+    applyI18n();
+  });
+
+  menuBtn.addEventListener("click", () => {
+    const open = mainNav.classList.toggle("open");
     menuBtn.setAttribute("aria-expanded", String(open));
-  }
-  menuBtn.addEventListener("click", event => {
-    const open = !mainNav.classList.contains("open");
-    toggleMenu(open);
-    if (open && event.detail === 0) mainNav.querySelector("a").focus();
   });
-  document.addEventListener("focusin", event => {
-    if (mainNav.classList.contains("open") && !mainNav.contains(event.target) && event.target !== menuBtn) {
-      toggleMenu(false);
+  mainNav.addEventListener("click", e => {
+    if (e.target.closest("a")) {
+      mainNav.classList.remove("open");
+      menuBtn.setAttribute("aria-expanded", "false");
     }
   });
-  matchMedia("(max-width: 850px)").addEventListener("change", () => toggleMenu(false));
-  document.addEventListener("click", event => {
-    if (!menuBtn.contains(event.target) && mainNav.classList.contains("open")) toggleMenu(false);
-    const button = event.target.closest("[data-copy]");
-    if (button) copyText(button);
+
+  heroTabs.addEventListener("click", e => {
+    const btn = e.target.closest(".win-tab");
+    if (!btn) return;
+    activeHeroTab = btn.dataset.heroTab;
+    renderHeroCode();
   });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && mainNav.classList.contains("open")) {
-      toggleMenu(false);
-      menuBtn.focus();
+
+  heroCopyBtn.addEventListener("click", () => {
+    const item = HERO_SNIPPETS[activeHeroTab] || HERO_SNIPPETS.quickstart;
+    copyToClipboard(item.code, heroCopyBtn);
+  });
+
+  presetButtons.addEventListener("click", e => {
+    const btn = e.target.closest(".preset-card");
+    if (!btn) return;
+    const preset = PRESETS[btn.dataset.preset];
+    if (!preset) return;
+    selectedFeatures = new Set(preset);
+    renderBuilder();
+  });
+
+  featureChipGroups.addEventListener("click", e => {
+    const chip = e.target.closest(".feat-chip");
+    if (!chip) return;
+    const id = chip.dataset.feat;
+    if (selectedFeatures.has(id)) {
+      selectedFeatures.delete(id);
+    } else {
+      selectedFeatures.add(id);
     }
-    if (event.key !== "/" || event.altKey || event.ctrlKey || event.metaKey ||
-        event.target.matches("input, textarea, select") || event.target.isContentEditable) return;
-    event.preventDefault();
-    toggleMenu(false);
-    moduleSearch.focus({ preventScroll: true });
-    document.getElementById("modules").scrollIntoView();
+    renderBuilder();
   });
-  applyLanguage();
+
+  selectFullBtn.addEventListener("click", () => {
+    selectedFeatures = new Set(FULL_FEATURES);
+    renderBuilder();
+  });
+
+  resetBuilderBtn.addEventListener("click", () => {
+    selectedFeatures = new Set(DEFAULT_FEATURES);
+    renderBuilder();
+  });
+
+  copyTomlBtn.addEventListener("click", () => copyToClipboard(lastTomlRaw, copyTomlBtn));
+  copyCmdBtn.addEventListener("click", () => copyToClipboard(lastCmdRaw, copyCmdBtn));
+
+  document.querySelectorAll("[data-copy]").forEach(btn => {
+    btn.addEventListener("click", () => copyToClipboard(btn.dataset.copy, btn));
+  });
+
+  moduleFilters.addEventListener("click", e => {
+    const btn = e.target.closest("button[data-cat]");
+    if (!btn) return;
+    activeCategory = btn.dataset.cat;
+    renderFilters();
+    renderModules();
+  });
+
+  categorySelect.addEventListener("change", () => {
+    activeCategory = categorySelect.value;
+    renderFilters();
+    renderModules();
+  });
+
+  moduleSearch.addEventListener("input", renderModules);
+  clearSearchBtn.addEventListener("click", () => {
+    activeCategory = "cat.all";
+    moduleSearch.value = "";
+    renderFilters();
+    renderModules();
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const tag = document.activeElement && document.activeElement.tagName;
+      if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+        e.preventDefault();
+        moduleSearch.focus();
+      }
+    }
+  });
+
+  applyI18n();
 })();
