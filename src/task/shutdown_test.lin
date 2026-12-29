@@ -1,0 +1,159 @@
+@file:When(BuildTarget.IS_TEST)
+
+import grove.err
+import std.testing
+
+@When(BuildTarget.IS_UNIX && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+import std.process
+
+@Test
+fun TestShutdownReasonEqAndToString(t: ^testing.Test) {
+	t.Equal(ShutdownReason.Manual.ToString(), "manual")
+	t.Equal(ShutdownReason.Interrupt.ToString(), "SIGINT")
+	t.Equal(ShutdownReason.Terminate.ToString(), "SIGTERM")
+	t.Equal(ShutdownReason.Hangup.ToString(), "SIGHUP")
+	t.Equal(ShutdownReason.User1.ToString(), "SIGUSR1")
+	t.Equal(ShutdownReason.User2.ToString(), "SIGUSR2")
+	t.Assert(ShutdownReason.Interrupt == .Interrupt)
+	t.Assert(ShutdownReason.Interrupt != .Terminate)
+	t.Assert(ShutdownReason.Manual != .Terminate)
+}
+
+@Test
+fun TestShutdownControllerHooksOrderIdempotencyAndPanicRecovery(t: ^testing.Test) {
+	let ctrl = ShutdownController.New()
+	t.Assert(!ctrl.IsTriggered())
+	t.Assert(ctrl.Reason() == .None)
+	t.Assert(ctrl.WaitTimeout(0) == .None)
+
+	let order: List[String] = []
+	ctrl.OnShutdown { => order.Push("first") }
+	ctrl.OnShutdown { =>
+		order.Push("panics")
+		panic "intentional hook panic"
+	}
+	ctrl.OnShutdown { => order.Push("third") }
+
+	// First trigger runs all hooks in FIFO order and recovers panics.
+	t.Assert(ctrl.TriggerWith(.Terminate))
+	// Subsequent triggers are idempotent and preserve the first reason.
+	t.Assert(!ctrl.Trigger())
+	t.Assert(!ctrl.TriggerWith(.Interrupt))
+
+	t.Assert(ctrl.IsTriggered())
+	t.Assert(ctrl.Reason() == .Some(.Terminate))
+	t.Assert(ctrl.Wait() == .Terminate)
+	t.Assert(ctrl.WaitTimeout(50) == .Some(.Terminate))
+
+	t.Equal(order.Len(), 3)
+	t.Equal(order[0], "first")
+	t.Equal(order[1], "panics")
+	t.Equal(order[2], "third")
+
+	// Late-registered hooks execute immediately outside the lock.
+	let lateCalled = box false
+	ctrl.OnShutdown { =>
+		*lateCalled = true
+	}
+	t.Assert(*lateCalled)
+}
+
+@Test
+@When(BuildTarget.HAS_THREADS)
+fun TestShutdownControllerConcurrentWaitAndDoneChannel(t: ^testing.Test) {
+	let ctrl = ShutdownController.New()
+	t.Assert(ctrl.WaitTimeout(15) == .None)
+
+	let waiter = spawn { ctrl.Wait() }
+	let doneCh = ctrl.Done()
+	let selector = spawn {
+		var closed = false
+		select {
+			<-doneCh {
+				closed = true
+			}
+		}
+		closed
+	}
+	t.Assert(ctrl.TriggerWith(.Interrupt))
+	t.Assert(waiter.Join() == .Interrupt)
+	t.Assert(selector.Join())
+}
+
+@Test
+fun TestWithGracefulShutdownRunsHooksOnExit(t: ^testing.Test) {
+	let cleaned = box false
+	let res = WithGracefulShutdown((ctrl: ShutdownController) => {
+		ctrl.OnShutdown { =>
+			*cleaned = true
+		}
+		t.Assert(!ctrl.IsTriggered())
+		.Ok(99)
+	})
+	let val = t.AssertOk(res)
+	t.Equal(val, 99)
+	t.Assert(*cleaned)
+
+	// Hooks also run when work returns an error.
+	let errCleaned = box false
+	let errRes: I64 ! err.GroveError = WithGracefulShutdown((ctrl: ShutdownController) => {
+		ctrl.OnShutdown { =>
+			*errCleaned = true
+		}
+		.Err(err.GroveError.New(.Internal, "test.shutdown", "boom"))
+	})
+	match errRes {
+		.Ok(_) => t.Fail("expected error")
+		.Err(e) => t.Equal(e.message, "boom")
+	}
+	t.Assert(*errCleaned)
+}
+
+@Test
+@When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && (BuildTarget.OS == .Windows || BuildTarget.IS_UNIX))
+fun TestShutdownWatchOsSignalsGuardLifecycle(t: ^testing.Test) {
+	t.Assert(OsSignalsSupported())
+
+	// Manual Stop() cleanly unsubscribes without triggering the controller.
+	let ctrl1 = ShutdownController.New()
+	var guard1 = t.AssertOk(ctrl1.WatchOsSignals())
+	t.Assert(!ctrl1.IsTriggered())
+	guard1.Close()
+	// Idempotent double-close.
+	guard1.Close()
+	guard1.Stop()
+	t.Assert(!ctrl1.IsTriggered())
+
+	// Manual ctrl.Trigger() cleanly wakes and stops the watcher task.
+	let ctrl2 = ShutdownController.New()
+	let guard2 = t.AssertOk(ctrl2.WatchOsSignals())
+	t.Assert(ctrl2.Trigger())
+	guard2.Stop()
+	t.Assert(ctrl2.Reason() == .Some(.Manual))
+}
+
+@Test
+@When(BuildTarget.IS_UNIX && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+fun TestShutdownControllerRealOsSigterm(t: ^testing.Test) {
+	let ctrl = ShutdownController.New()
+	let hookCalled = box false
+	ctrl.OnShutdown { =>
+		*hookCalled = true
+	}
+
+	let guard = t.AssertOk(ctrl.WatchOsSignals())
+	defer {
+		guard.Stop()
+	}
+
+	// Pure-Lin E2E: child /bin/sh delivers a real OS SIGTERM to this test process ($PPID).
+	var cmd = process.Command.New("/bin/sh")
+	cmd.Arg("-c")
+	cmd.Arg("kill -TERM $PPID")
+	let code = t.AssertOk(cmd.Status())
+	t.Equal(code, 0)
+
+	let got = ctrl.WaitTimeout(3000)
+	t.Assert(got == .Some(.Terminate), "expected real OS SIGTERM to trigger ShutdownController")
+	t.Assert(*hookCalled, "expected OnShutdown hook to execute on SIGTERM")
+}

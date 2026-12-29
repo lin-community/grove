@@ -1,0 +1,88 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
+
+import grove.task
+import std.http
+import std.testing
+import std.time
+
+@When(BuildTarget.IS_UNIX && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+import std.process
+
+@Test
+fun TestWebRunningServerBindShutdownAndServeUntil(t: ^testing.Test) {
+	var app = t.AssertOk(App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }))
+	app.Get("/health", (ctx: ^Context) => {
+		ctx.Text(200, "ok")
+		.Ok(.())
+	})
+
+	// 1. RunningServer.BindShutdown closes server automatically when ShutdownController triggers.
+	let srv = t.AssertOk(app.Start())
+	let base = srv.BaseUrl()
+	let ctrl = task.ShutdownController.New()
+	srv.BindShutdown(ctrl)
+
+	let resp = t.AssertOk(http.Get(base + "/health"))
+	t.Equal(resp.status, 200)
+	t.Equal(resp.body, "ok")
+
+	let t0 = time.Instant.Now()
+	t.Assert(ctrl.TriggerWith(.Terminate))
+	let elapsedMs = t0.Elapsed().AsMillis()
+	t.Assert(elapsedMs < 1000, "BindShutdown close took " + elapsedMs.ToString() + "ms")
+	t.Assert(srv.WaitUntilShutdown(ctrl) == .Terminate)
+
+	// Server must refuse new connections after graceful shutdown.
+	match http.Get(base + "/health") {
+		.Ok(r) => t.Fail("expected failure after BindShutdown, got status " + r.status.ToString())
+		.Err(_) => {}
+	}
+
+	// 2. App.ServeUntil starts, waits on ShutdownController, and shuts down cleanly.
+	let ctrl2 = task.ShutdownController.New()
+	let serveTask = spawn { app.ServeUntil(ctrl2) }
+	time.SleepMillis(30)
+	t.Assert(ctrl2.TriggerWith(.Interrupt))
+	let reason = t.AssertOk(serveTask.Join())
+	t.Assert(reason == .Interrupt)
+}
+
+@Test
+@When(BuildTarget.IS_UNIX && BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS)
+fun TestWebRunningServerGracefulShutdownOnRealSigterm(t: ^testing.Test) {
+	var app = t.AssertOk(App.NewWith(ServerOptions{ addr: "127.0.0.1:0" }))
+	app.Get("/ping", (ctx: ^Context) => {
+		ctx.Text(200, "pong")
+		.Ok(.())
+	})
+	let srv = t.AssertOk(app.Start())
+	defer {
+		srv.Close()
+	}
+	let base = srv.BaseUrl()
+	let ctrl = task.ShutdownController.New()
+	srv.BindShutdown(ctrl)
+	let guard = t.AssertOk(ctrl.WatchOsSignals())
+	defer {
+		guard.Stop()
+	}
+
+	let before = t.AssertOk(http.Get(base + "/ping"))
+	t.Equal(before.status, 200)
+	t.Equal(before.body, "pong")
+
+	// Signal handler is already installed synchronously before spawning /bin/sh.
+	var cmd = process.Command.New("/bin/sh")
+	cmd.Arg("-c")
+	cmd.Arg("kill -TERM $PPID")
+	t.Equal(t.AssertOk(cmd.Status()), 0)
+
+	let got = ctrl.WaitTimeout(3000)
+	t.Assert(got == .Some(.Terminate), "expected real SIGTERM to shut down RunningServer")
+	t.Assert(srv.WaitUntilShutdown(ctrl) == .Terminate)
+
+	match http.Get(base + "/ping") {
+		.Ok(r) => t.Fail("expected server closed after SIGTERM, got status " + r.status.ToString())
+		.Err(_) => {}
+	}
+}

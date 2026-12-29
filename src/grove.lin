@@ -1,6 +1,10 @@
 //! Grove — Pure-Lin batteries-included high-level toolkit (26 modules).
 //!
-//! Import individual submodules directly:
+//! Root facade re-exports stable, zero-dependency core primitives via Lin `0.22`
+//! same-package `pub import` so callers can `import grove` directly without violating
+//! `[features]` optional boundaries.
+//!
+//! Import feature-gated or specialized submodules directly:
 //! - `import grove.err`
 //! - `import grove.limits`
 //! - `import grove.http`
@@ -27,6 +31,34 @@
 //! - `import grove.kv`
 //! - `import grove.cron`
 //! - `import grove.schema`
+
+pub import grove.err { GroveError; GroveErrorKind }
+pub import grove.id { IsValidUlid; IsValidUuid; NanoId; SecureToken; Ulid; UuidV4; UuidV7 }
+pub import grove.limits {
+	DEFAULT_CONNECT_TIMEOUT_MS
+	DEFAULT_IO_TIMEOUT_MS
+	DEFAULT_MAX_BYTES
+	DEFAULT_MAX_DEPTH
+	DEFAULT_MAX_HEADER_BYTES
+	DEFAULT_MAX_REDIRECTS
+	Limits
+}
+pub import grove.log { Field; Level as LogLevel; LogFormat; LogOptions; Logger }
+pub import grove.task {
+	BreakerState
+	CircuitBreaker
+	OsSignalsSupported
+	RateLimiter
+	Retry
+	RetryOptions
+	Semaphore
+	ShutdownController
+	ShutdownReason
+	SignalGuard
+	TtlCache
+	WaitForShutdownSignal
+	WithGracefulShutdown
+}
 
 /// Package version aligned with `lin.toml` (`grove 0.7.0`).
 pub const VERSION: String = "0.7.0"

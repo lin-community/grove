@@ -1,0 +1,99 @@
+//! Native OS `SIGINT`/`SIGTERM` graceful shutdown backend for `grove.task`.
+//!
+//! Backed by pure-Lin `std.os.ShutdownSignal()` (zero FFI).
+
+@file:When(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && (BuildTarget.OS == .Windows || BuildTarget.IS_UNIX))
+
+import core.atomic
+import grove.err
+import std.os
+
+fun ShutdownReasonFromOsSignal(sig: os.Signal) -> ShutdownReason {
+	match sig {
+		.Interrupt => .Interrupt
+		.Terminate => .Terminate
+		.Hangup => .Hangup
+		.User1 => .User1
+		.User2 => .User2
+	}
+}
+
+struct SignalGuardImpl {
+	stopCh: Channel[Bool]
+	stopped: ^atomic.Bool
+	task: Task[Bool]
+}
+
+def SignalGuardImpl {
+	fun Stop(self) {
+		if !self.stopped.CompareExchange(false, true) {
+			return
+		}
+		var ch = self.stopCh
+		ch.Close()
+		_ = self.task.Join()
+	}
+}
+
+fun TaskOsSignalsSupported() -> Bool {
+	true
+}
+
+fun TaskWatchOsSignals(ctrl: ShutdownController) -> SignalGuardImpl ! err.GroveError {
+	let sub = match os.ShutdownSignal() {
+		.Ok(s) => s
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.Unsupported => .Unsupported
+				_ => .Internal
+			}
+			return .Err(err.GroveError.New(kind, "task.shutdown.watch_signals", e.ToString()))
+		}
+	}
+	let stopCh: Channel[Bool] = Channel[Bool].New(1)
+	let doneCh = ctrl.Done()
+	let sigCh = sub.ch
+	let stop = stopCh
+	let task = spawn {
+		var s = sub
+		var delivered: ?os.Signal = .None
+		select {
+			let sig = <-sigCh {
+				delivered = sig
+			}
+			<-stop {}
+			<-doneCh {}
+		}
+		// Unsubscribe BEFORE invoking shutdown hooks so a second Ctrl-C during
+		// a hung cleanup hook immediately triggers default OS termination.
+		s.Close()
+		match delivered {
+			.Some(osSig) => {
+				_ = ctrl.TriggerWith(ShutdownReasonFromOsSignal(osSig))
+			}
+			.None => {}
+		}
+		true
+	}
+	.Ok(SignalGuardImpl{ stopCh: stopCh; stopped: box atomic.Bool.New(false); task: task })
+}
+
+fun TaskWaitOsShutdownSignal() -> ShutdownReason ! err.GroveError {
+	var sub = match os.ShutdownSignal() {
+		.Ok(s) => s
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.Unsupported => .Unsupported
+				_ => .Internal
+			}
+			return .Err(err.GroveError.New(kind, "task.shutdown.wait_signal", e.ToString()))
+		}
+	}
+	defer {
+		sub.Close()
+	}
+	match sub.Wait() {
+		.Some(sig) => .Ok(ShutdownReasonFromOsSignal(sig))
+		.None => .Err(err.GroveError.New(.Internal, "task.shutdown.wait_signal", "signal channel closed unexpectedly"))
+	}
+}

@@ -1,0 +1,10 @@
+//! Threaded channel helper for [`ShutdownController`] (`HAS_THREADS` targets).
+
+@file:When(BuildTarget.HAS_THREADS)
+
+def ShutdownController {
+	/// Returns a channel that is closed once shutdown triggers (usable inside `select`).
+	pub fun Done(self) -> Channel[Bool] {
+		self.done.ch
+	}
+}

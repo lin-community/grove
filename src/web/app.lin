@@ -12,6 +12,7 @@
 import core.atomic
 import grove.err
 import grove.limits
+import grove.task
 import router
 import std.http
 import std.json
@@ -97,6 +98,21 @@ def RunningServer {
 		var s = self.srv
 		s.Close()
 		_ = self.task.Join()
+	}
+
+	/// Registers `self.Close()` on `ctrl` so triggering `ctrl` (manually or via OS
+	/// `SIGINT`/`SIGTERM`) gracefully stops this server.
+	pub fun BindShutdown(self, ctrl: task.ShutdownController) {
+		let server = self
+		ctrl.OnShutdown { => server.Close() }
+	}
+
+	/// Blocks until `ctrl` triggers, gracefully closes this server, and returns the
+	/// [`task.ShutdownReason`].
+	pub fun WaitUntilShutdown(self, ctrl: task.ShutdownController) -> task.ShutdownReason {
+		let reason = ctrl.Wait()
+		self.Close()
+		reason
 	}
 }
 

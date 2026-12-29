@@ -5,6 +5,7 @@
 import core.atomic
 import grove.err
 import grove.limits
+import grove.task
 import router
 import std.http
 import std.json
@@ -570,6 +571,32 @@ def App {
 			.Ok(_) => .Ok(.())
 			.Err(e) => .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
 		}
+	}
+
+	/// Binds and serves requests until `ctrl` triggers, then gracefully shuts down the
+	/// listener and returns the [`task.ShutdownReason`].
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun ServeUntil(self, ctrl: task.ShutdownController) -> task.ShutdownReason ! err.GroveError {
+		let srv = try self.Start()
+		defer {
+			srv.Close()
+		}
+		.Ok(srv.WaitUntilShutdown(ctrl))
+	}
+
+	/// Binds and serves requests until the process receives OS `SIGINT` or `SIGTERM`
+	/// (via pure-Lin `std.os.ShutdownSignal`), then gracefully shuts down and returns the
+	/// received [`task.ShutdownReason`].
+	///
+	/// Returns `.Err(.Unsupported)` on targets without OS signal delivery.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun ServeGraceful(self) -> task.ShutdownReason ! err.GroveError {
+		let ctrl = task.ShutdownController.New()
+		let guard = try ctrl.WatchOsSignals()
+		defer {
+			guard.Stop()
+		}
+		self.ServeUntil(ctrl)
 	}
 }
 

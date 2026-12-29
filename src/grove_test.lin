@@ -1,0 +1,80 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+@Test
+fun TestRootFacadeCoreReexports(t: ^testing.Test) {
+	t.Equal(Version(), VERSION)
+
+	// grove.err re-exports
+	let e = GroveError.New(.InvalidInput, "facade.test", "bad input")
+	t.Equal(e.KindName(), "InvalidInput")
+
+	// grove.limits re-exports
+	let lim = Limits.Default()
+	t.AssertOk(lim.Validate())
+	t.Equal(lim.maxBytes, DEFAULT_MAX_BYTES)
+	t.Equal(lim.maxHeaderBytes, DEFAULT_MAX_HEADER_BYTES)
+	t.Equal(lim.maxDepth, DEFAULT_MAX_DEPTH)
+	t.Equal(lim.connectTimeoutMs, DEFAULT_CONNECT_TIMEOUT_MS)
+	t.Equal(lim.ioTimeoutMs, DEFAULT_IO_TIMEOUT_MS)
+	t.Equal(lim.maxRedirects, DEFAULT_MAX_REDIRECTS)
+
+	// grove.id re-exports
+	let u4 = t.AssertOk(UuidV4())
+	let u7 = t.AssertOk(UuidV7())
+	let ul = t.AssertOk(Ulid())
+	let nid = t.AssertOk(NanoId(16))
+	let tok = t.AssertOk(SecureToken(16))
+	t.Assert(IsValidUuid(u4))
+	t.Assert(IsValidUuid(u7))
+	t.Assert(IsValidUlid(ul))
+	t.Equal(nid.Len(), 16)
+	t.Assert(tok.Len() >= 16)
+
+	// grove.log re-exports
+	let lv: LogLevel = .Info
+	t.Equal(lv.Name(), "INFO")
+	let fmtMode: LogFormat = .Json
+	let opts = LogOptions{ level: lv; format: fmtMode; color: false }
+	let f = Field{ key: "k"; value: "v" }
+	t.Equal(f.key, "k")
+	t.Equal(opts.level.Rank(), 2)
+
+	// grove.task re-exports
+	let cb = t.AssertOk(CircuitBreaker.New(2, 100))
+	t.Assert(cb.State() == BreakerState.Closed)
+	let rl = t.AssertOk(RateLimiter.New(10.0, 2))
+	t.Assert(rl.Allow())
+	let sem = t.AssertOk(Semaphore.New(1))
+	t.Assert(sem.TryAcquire())
+	sem.Release()
+	let cache = t.AssertOk(TtlCache[I64].New(4, 1000))
+	cache.Set("a", 7)
+	t.Assert(cache.Get("a") == .Some(7))
+	let retried = t.AssertOk(Retry(
+		RetryOptions{
+			maxAttempts: 1
+			baseDelayMs: 0
+			maxDelayMs: 1
+			jitterRatio: 0.0
+		},
+		=> .Ok(123),
+	))
+	t.Equal(retried, 123)
+
+	// grove.task graceful shutdown re-exports
+	let ctrl = ShutdownController.New()
+	let ran = box false
+	ctrl.OnShutdown { =>
+		*ran = true
+	}
+	t.Assert(ctrl.TriggerWith(ShutdownReason.Terminate))
+	t.Assert(*ran)
+	t.Assert(ctrl.Wait() == .Terminate)
+	let wrapped = t.AssertOk(WithGracefulShutdown[String]((c: ShutdownController) => {
+		t.Assert(!c.IsTriggered())
+		.Ok("ok")
+	}))
+	t.Equal(wrapped, "ok")
+}

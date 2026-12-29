@@ -1,0 +1,353 @@
+//! Cooperative graceful shutdown primitives for `grove.task`.
+//!
+//! Pairs a thread-safe, idempotent [`ShutdownController`] with native pure-Lin OS
+//! `SIGINT`/`SIGTERM` signal watching (backed by `std.os.ShutdownSignal` on Unix and
+//! Windows, with a clean `.Unsupported` / programmatic fallback on `wasm32-wasi` and
+//! targets without OS signals).
+//!
+//! All registered `OnShutdown` hooks run at most once, strictly outside internal locks
+//! (P8), and each hook is wrapped in `recover` so one panicking cleanup hook never
+//! prevents subsequent hooks from running.
+
+import grove.err
+import std.time
+
+/// Reason a [`ShutdownController`] transitioned into the triggered state.
+pub enum ShutdownReason {
+	/// Triggered programmatically via [`ShutdownController.Trigger`] or `TriggerWith(.Manual)`.
+	Manual
+	/// Triggered by OS `SIGINT` (Ctrl-C / Ctrl-Break on Windows).
+	Interrupt
+	/// Triggered by OS `SIGTERM` (console close / logoff / shutdown on Windows).
+	Terminate
+	/// Triggered by OS `SIGHUP` (Unix).
+	Hangup
+	/// Triggered by OS `SIGUSR1` (Unix).
+	User1
+	/// Triggered by OS `SIGUSR2` (Unix).
+	User2
+}
+
+def ShutdownReason: Eq {
+	pub fun Eq(self, other: ShutdownReason) -> Bool {
+		match self {
+			.Manual => match other {
+				.Manual => true
+				_ => false
+			}
+			.Interrupt => match other {
+				.Interrupt => true
+				_ => false
+			}
+			.Terminate => match other {
+				.Terminate => true
+				_ => false
+			}
+			.Hangup => match other {
+				.Hangup => true
+				_ => false
+			}
+			.User1 => match other {
+				.User1 => true
+				_ => false
+			}
+			.User2 => match other {
+				.User2 => true
+				_ => false
+			}
+		}
+	}
+}
+
+def ShutdownReason: ToString {
+	pub fun ToString(self) -> String {
+		match self {
+			.Manual => "manual"
+			.Interrupt => "SIGINT"
+			.Terminate => "SIGTERM"
+			.Hangup => "SIGHUP"
+			.User1 => "SIGUSR1"
+			.User2 => "SIGUSR2"
+		}
+	}
+}
+
+struct ShutdownState {
+	triggered: Bool
+	reason: ?ShutdownReason
+	hooks: List[() -> Unit]
+}
+
+@When(BuildTarget.HAS_THREADS)
+struct ShutdownDoneSignal {
+	ch: Channel[Bool]
+}
+
+@When(BuildTarget.HAS_THREADS)
+def ShutdownDoneSignal {
+	fun New() -> ShutdownDoneSignal {
+		ShutdownDoneSignal{ ch: Channel[Bool].New(1) }
+	}
+
+	fun Notify(self) {
+		var ch = self.ch
+		ch.Close()
+	}
+
+	fun Wait(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
+		if ctrl.IsTriggered() {
+			return true
+		}
+		if timeoutMs <= 0 {
+			return false
+		}
+		let doneCh = self.ch
+		let timerCh = Channel[Bool].New(1)
+		let cancelCh = Channel[Bool].New(1)
+		let ms = timeoutMs
+		_ = spawn {
+			var remaining = ms
+			var canceled = false
+			for remaining > 0 && !canceled {
+				let step = if remaining > 20 { 20 } else { remaining }
+				time.SleepMillis(step)
+				remaining -= step
+				match cancelCh.TryRecv() {
+					.Ok(_) => {
+						canceled = true
+					}
+					.Closed => {
+						canceled = true
+					}
+					.Empty => {}
+				}
+			}
+			if !canceled {
+				_ = timerCh.TrySend(true)
+			}
+			true
+		}
+		var woken = false
+		select {
+			<-doneCh {
+				woken = true
+			}
+			<-timerCh {}
+		}
+		var c = cancelCh
+		c.Close()
+		woken || ctrl.IsTriggered()
+	}
+}
+
+@When(!BuildTarget.HAS_THREADS)
+struct ShutdownDoneSignal {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def ShutdownDoneSignal {
+	fun New() -> ShutdownDoneSignal {
+		ShutdownDoneSignal{ dummy: false }
+	}
+
+	fun Notify(self) {}
+
+	fun Wait(self) {}
+
+	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
+		_ = timeoutMs
+		ctrl.IsTriggered()
+	}
+}
+
+/// Active OS signal watcher handle returned by [`ShutdownController.WatchOsSignals`].
+///
+/// Call [`Stop`] (or `defer guard.Close()`) to unsubscribe and join the background watcher.
+pub struct SignalGuard {
+	inner: SignalGuardImpl
+}
+
+def SignalGuard {
+	/// Stops watching OS signals, restores default OS signal handling once no other
+	/// subscriptions remain, and joins the watcher task (idempotent).
+	pub fun Stop(self) {
+		self.inner.Stop()
+	}
+}
+
+def SignalGuard: Close {
+	/// Idempotent `Close` implementation delegating to [`Stop`].
+	pub fun Close(var self) {
+		self.Stop()
+	}
+}
+
+/// Thread-safe cooperative graceful shutdown coordinator.
+///
+/// Register cleanup hooks with [`OnShutdown`], optionally wire OS `SIGINT`/`SIGTERM`
+/// notifications with [`WatchOsSignals`], and block or `select` on [`Wait`] / [`WaitTimeout`]
+/// / [`Done`].
+pub struct ShutdownController {
+	state: ^ShutdownState
+	lock: TaskLock
+	done: ShutdownDoneSignal
+}
+
+def ShutdownController {
+	/// Creates a fresh, untriggered `ShutdownController`.
+	pub fun New() -> ShutdownController {
+		let hooks: List[() -> Unit] = []
+		let st = box ShutdownState{ triggered: false; reason: .None; hooks: hooks }
+		ShutdownController{ state: st; lock: TaskLock.New(); done: ShutdownDoneSignal.New() }
+	}
+
+	/// Registers a cleanup hook invoked in FIFO registration order when shutdown triggers.
+	///
+	/// If shutdown has already been triggered, `hook` is executed immediately outside the
+	/// internal lock. Panics inside `hook` are recovered so sibling hooks still run.
+	pub fun OnShutdown(self, hook: () -> Unit) {
+		self.lock.Lock()
+		let already = (*self.state).triggered
+		if !already {
+			(*self.state).hooks.Push(hook)
+		}
+		self.lock.Unlock()
+		if already {
+			_ = recover { hook() }
+		}
+	}
+
+	/// Triggers manual graceful shutdown (`ShutdownReason.Manual`).
+	///
+	/// Returns `true` if this call initiated shutdown, or `false` if already triggered.
+	pub fun Trigger(self) -> Bool {
+		self.TriggerWith(.Manual)
+	}
+
+	/// Triggers graceful shutdown with an explicit [`ShutdownReason`].
+	///
+	/// Idempotent: the first trigger records `reason`, runs all registered hooks once in
+	/// FIFO order strictly outside internal locks, and closes the completion signal.
+	pub fun TriggerWith(self, reason: ShutdownReason) -> Bool {
+		self.lock.Lock()
+		if (*self.state).triggered {
+			self.lock.Unlock()
+			return false
+		}
+		(*self.state).triggered = true
+		(*self.state).reason = .Some(reason)
+		let toRun = (*self.state).hooks
+		let empty: List[() -> Unit] = []
+		(*self.state).hooks = empty
+		self.lock.Unlock()
+
+		var i: I64 = 0
+		for i < toRun.Len() {
+			let hook = toRun[i]
+			_ = recover { hook() }
+			i += 1
+		}
+		self.done.Notify()
+		true
+	}
+
+	/// Returns `true` once shutdown has been triggered.
+	pub fun IsTriggered(self) -> Bool {
+		self.lock.Lock()
+		let v = (*self.state).triggered
+		self.lock.Unlock()
+		v
+	}
+
+	/// Returns the recorded [`ShutdownReason`] once triggered, or `.None` beforehand.
+	pub fun Reason(self) -> ?ShutdownReason {
+		self.lock.Lock()
+		let r = (*self.state).reason
+		self.lock.Unlock()
+		r
+	}
+
+	/// Blocks until shutdown is triggered and returns the [`ShutdownReason`].
+	///
+	/// On `!HAS_THREADS` targets, returns the recorded reason (or `.Manual` if untriggered).
+	pub fun Wait(self) -> ShutdownReason {
+		if let .Some(r) = self.Reason() {
+			return r
+		}
+		self.done.Wait()
+		match self.Reason() {
+			.Some(r) => r
+			.None => .Manual
+		}
+	}
+
+	/// Blocks up to `timeoutMs` milliseconds waiting for shutdown.
+	///
+	/// Non-positive `timeoutMs` performs a non-blocking check. Returns `.Some(reason)`
+	/// if triggered before the deadline, or `.None` on timeout.
+	pub fun WaitTimeout(self, timeoutMs: I64) -> ?ShutdownReason {
+		if let .Some(r) = self.Reason() {
+			return .Some(r)
+		}
+		if !self.done.WaitTimeout(self, timeoutMs) {
+			return .None
+		}
+		self.Reason()
+	}
+
+	/// Subscribes to native OS graceful-shutdown signals (`SIGINT` and `SIGTERM`) using
+	/// pure-Lin `std.os.ShutdownSignal()`, automatically triggering this controller when
+	/// a signal arrives.
+	///
+	/// Always call `guard.Stop()` or `defer guard.Close()` when finished so the watcher
+	/// exits and default OS signal disposition is restored.
+	///
+	/// Returns `.Err(.Unsupported)` on targets without OS signal delivery (e.g. `wasm32-wasi`).
+	pub fun WatchOsSignals(self) -> SignalGuard ! err.GroveError {
+		let impl = try TaskWatchOsSignals(self)
+		.Ok(SignalGuard{ inner: impl })
+	}
+}
+
+/// Returns `true` when the current build target supports native OS `SIGINT`/`SIGTERM`
+/// signal watching (`Unix` and `Windows` with `HAS_PROCESS && HAS_THREADS`).
+pub fun OsSignalsSupported() -> Bool {
+	TaskOsSignalsSupported()
+}
+
+/// Blocks until the process receives an OS graceful-shutdown signal (`SIGINT` or `SIGTERM`)
+/// via pure-Lin `std.os.ShutdownSignal()`, restores default signal handling, and returns
+/// the received [`ShutdownReason`].
+///
+/// Returns `.Err(.Unsupported)` on targets without OS signal delivery (e.g. `wasm32-wasi`).
+pub fun WaitForShutdownSignal() -> ShutdownReason ! err.GroveError {
+	TaskWaitOsShutdownSignal()
+}
+
+/// Runs `work` with a fresh [`ShutdownController`] wired to native OS `SIGINT`/`SIGTERM`
+/// signals when supported by the target.
+///
+/// On targets without OS signal delivery (such as `wasm32-wasi`), this falls back cleanly
+/// to programmatic-only shutdown without failing. Before returning, stops the signal guard
+/// and ensures all registered `OnShutdown` hooks run at least once.
+pub fun WithGracefulShutdown[T](work: (ShutdownController) -> T ! err.GroveError) -> T ! err.GroveError {
+	let ctrl = ShutdownController.New()
+	let guardOpt: ?SignalGuard = match ctrl.WatchOsSignals() {
+		.Ok(g) => .Some(g)
+		.Err(_) => .None
+	}
+	defer {
+		match guardOpt {
+			.Some(g) => g.Stop()
+			.None => {}
+		}
+		_ = ctrl.Trigger()
+	}
+	work(ctrl)
+}

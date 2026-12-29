@@ -1,0 +1,30 @@
+//! Non-signal / WASI fallback backend for `grove.task` graceful shutdown.
+
+@file:When(!(BuildTarget.HAS_PROCESS && BuildTarget.HAS_THREADS && (BuildTarget.OS == .Windows || BuildTarget.IS_UNIX)))
+
+import grove.err
+
+struct SignalGuardImpl {
+	dummy: Bool
+}
+
+def SignalGuardImpl {
+	fun Stop(self) {}
+}
+
+fun TaskOsSignalsSupported() -> Bool {
+	false
+}
+
+fun TaskWatchOsSignals(ctrl: ShutdownController) -> SignalGuardImpl ! err.GroveError {
+	_ = ctrl
+	.Err(err.GroveError.New(
+		.Unsupported,
+		"task.shutdown.watch_signals",
+		"OS signal watching is not supported on this target",
+	))
+}
+
+fun TaskWaitOsShutdownSignal() -> ShutdownReason ! err.GroveError {
+	.Err(err.GroveError.New(.Unsupported, "task.shutdown.wait_signal", "OS signal delivery is not supported on this target"))
+}
