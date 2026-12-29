@@ -1,7 +1,6 @@
 //! Declarative CLI app using the zero-boilerplate runner and panel UI.
 import std.strings
 import grove.cli
-import grove.err
 
 fun Main() -> I64 {
 	let app = cli.App

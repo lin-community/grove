@@ -5,9 +5,9 @@ import grove.web
 import std.json
 
 fun Health(ctx: ^web.Context) -> Unit ! err.GroveError {
-	let obj: Map[String, json.JsonValue] = [:]
-	obj.Set("status", json.JsonValue.Str("ok"))
-	ctx.Json(200, json.JsonValue.Obj(obj))
+	let obj: Map[String, json.Value] = [:]
+	obj.Set("status", json.Value.Str("ok"))
+	ctx.Json(200, json.Value.Obj(obj))
 	.Ok(.())
 }
 
@@ -18,13 +18,13 @@ fun CreateItem(ctx: ^web.Context) -> Unit ! err.GroveError {
 		.None => ""
 	}
 	if name.Len() == 0 {
-		ctx.Json(400, json.JsonValue.Str("name is required"))
+		ctx.Json(400, json.Value.Str("name is required"))
 		return .Ok(.())
 	}
-	let out: Map[String, json.JsonValue] = [:]
-	out.Set("id", json.JsonValue.Int(1))
-	out.Set("name", json.JsonValue.Str(name))
-	ctx.Json(201, json.JsonValue.Obj(out))
+	let out: Map[String, json.Value] = [:]
+	out.Set("id", json.Value.Int(1))
+	out.Set("name", json.Value.Str(name))
+	ctx.Json(201, json.Value.Obj(out))
 	.Ok(.())
 }
 

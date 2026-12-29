@@ -152,27 +152,34 @@ def generate_api_docs(repo_root: Path, site_dir: Path, lin_bin: str) -> None:
 
 
 def patch_api_html(api_dir: Path, version: str) -> int:
-    new_nav = (
-        '<nav class="top-nav">'
-        '<a href="../">Home</a>'
-        '<a class="active" href="index.html">API Reference</a>'
-        '<a href="../#recipes">Recipes</a>'
-        '<a href="../llms.txt">llms.txt</a>'
-        '<a href="https://linlang-dev.github.io/packages/">Packages</a>'
-        '<a href="https://github.com/lin-community/grove">GitHub</a>'
-        "</nav>"
-    )
     brand_re = re.compile(
-        r'(<a class="brand" href="index\.html">.*?)<span>Lin Docs</span><span class="ver-pill">[^<]*</span>(</a>)',
+        r'(<a class="brand" href="(?:\.\./)*index\.html">.*?)<span>Lin Docs</span><span class="ver-pill">[^<]*</span>(</a>)',
         re.DOTALL,
     )
     nav_re = re.compile(r'<nav class="top-nav">.*?</nav>', re.DOTALL)
 
-    html_files = sorted(api_dir.glob("*.html"))
+    html_files = sorted(api_dir.rglob("*.html"))
     if not html_files:
         raise RuntimeError(f"No HTML files generated in {api_dir}")
 
     for path in html_files:
+        rel_path = path.relative_to(api_dir)
+        depth = len(rel_path.parts) - 1
+        to_api_root = "../" * depth
+        api_index = f"{to_api_root}index.html"
+        to_site_root = "../" * (depth + 1)
+
+        new_nav = (
+            '<nav class="top-nav">'
+            f'<a href="{to_site_root}">Home</a>'
+            f'<a class="active" href="{api_index}">API Reference</a>'
+            f'<a href="{to_site_root}#recipes">Recipes</a>'
+            f'<a href="{to_site_root}llms.txt">llms.txt</a>'
+            '<a href="https://linlang-dev.github.io/packages/">Packages</a>'
+            '<a href="https://github.com/lin-community/grove">GitHub</a>'
+            "</nav>"
+        )
+
         text = path.read_text(encoding="utf-8")
 
         text, n_brand = brand_re.subn(
@@ -181,11 +188,11 @@ def patch_api_html(api_dir: Path, version: str) -> int:
             count=1,
         )
         if n_brand != 1:
-            raise RuntimeError(f"Expected brand anchor in {path.name}, matched {n_brand}")
+            raise RuntimeError(f"Expected brand anchor in {rel_path}, matched {n_brand}")
 
         text, n_nav = nav_re.subn(new_nav, text, count=1)
         if n_nav != 1:
-            raise RuntimeError(f"Expected top-nav in {path.name}, matched {n_nav}")
+            raise RuntimeError(f"Expected top-nav in {rel_path}, matched {n_nav}")
 
         text = text.replace(
             '<span class="drawer-brand">Lin Docs</span>',
@@ -201,11 +208,11 @@ def patch_api_html(api_dir: Path, version: str) -> int:
         )
         text = text.replace("| Lin Docs</title>", "| Grove API</title>")
         text = text.replace(
-            '<div class="crumb"><a href="index.html">lin</a>',
-            '<div class="crumb"><a href="index.html">grove</a>',
+            f'<div class="crumb"><a href="{api_index}">lin</a>',
+            f'<div class="crumb"><a href="{api_index}">grove</a>',
         )
 
-        if path.name == "index.html":
+        if path == api_dir / "index.html":
             text = text.replace(
                 "<h1>Lin API Reference</h1>",
                 "<h1>Grove API Reference</h1>",

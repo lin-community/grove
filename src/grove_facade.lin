@@ -1,0 +1,34 @@
+//! Root facade core re-exports for GC-enabled targets (`BuildTarget.HAS_GC`).
+//!
+//! Kept separate from `grove.lin` so `lin check --bare` (`BuildTarget.HAS_GC == false`)
+//! checks the root package cleanly without pulling in GC/OS-dependent submodules.
+
+@file:When(BuildTarget.HAS_GC)
+
+pub import grove.err { GroveError; GroveErrorKind }
+pub import grove.id { IsValidUlid; IsValidUuid; NanoId; SecureToken; Ulid; UuidV4; UuidV7 }
+pub import grove.limits {
+	DEFAULT_CONNECT_TIMEOUT_MS
+	DEFAULT_IO_TIMEOUT_MS
+	DEFAULT_MAX_BYTES
+	DEFAULT_MAX_DEPTH
+	DEFAULT_MAX_HEADER_BYTES
+	DEFAULT_MAX_REDIRECTS
+	Limits
+}
+pub import grove.log { Field; Level as LogLevel; LogFormat; LogOptions; Logger }
+pub import grove.task {
+	BreakerState
+	CircuitBreaker
+	OsSignalsSupported
+	RateLimiter
+	Retry
+	RetryOptions
+	Semaphore
+	ShutdownController
+	ShutdownReason
+	SignalGuard
+	TtlCache
+	WaitForShutdownSignal
+	WithGracefulShutdown
+}

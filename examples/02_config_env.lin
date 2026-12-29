@@ -3,7 +3,7 @@ import grove.config
 import std.strings
 
 fun Main() {
-	var env: Map[String, String] = [:]
+	let env: Map[String, String] = [:]
 	env.Set("APP_SERVER__PORT", "9090")
 	env.Set("APP_SERVER__TLS", "true")
 	env.Set("APP_DB__DSN", "postgres://localhost/app")
