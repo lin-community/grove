@@ -1,10 +1,12 @@
 # grove
 
+[English](README.md) | 简体中文
+
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.7.0` — **26 模块 / 精确 16/16 可选直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.7.0` 引入 Lin 原生 `[features]`（14 个领域特性、全部 16 个外部依赖均为 `optional = true`，传 `features = []` / `--features=` 即得零外部依赖核）并全量升级至 Lin `>=0.22.0`（`0` 告警）。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
+> 状态：`0.7.0` — **26 模块 / 精确 16/16 可选直接依赖封顶**（`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`）。纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用 `curl`/`stty` 子进程。`0.7.0` 引入 Lin 原生 `[features]`（14 个领域特性、全部 16 个外部依赖均为 `optional = true`，传 `features = []` / `--features=` 即得零外部依赖核），全量升级至 Lin `>=0.22.0`（`0` 告警），并补充 `!HAS_THREADS` 的 `wasm32-wasi` 兼容回退及栈上 UUID/ULID、SIMD CSV/HTML/HTTP 扫描、惰性 DOM 属性与零分配选择器/模板路径优化。`0.6.2` 将 `grove.webview` 的 10ms SSE 轮询替换为 `Channel` 唤醒。`0.6.1` 新增按 `windowId` 多路复用 SSE 与指数退避重连（`200ms → 5000ms`）。`0.6.0` 落地 CSPRNG multipart boundary、结构化 `WsErrorKind` 错误匹配、`grove.webview` 非阻塞 `StartWith` 与 `lin-audit@0.3.1` 零债体检（`0` `API001`/`SAFE003`/`LIN002`/`HYGIENE004`）。此前 `0.5.0` 将 4 个垂直模块（`img`、`xlsx`、`xml`、`gm`）迁回独立纯 Lin 仓库（`-5` 个重依赖），新增 `grove.cron`、`grove.schema`、零依赖 `RateLimiter`/`CircuitBreaker`（`grove.task`）与 `FindFreePort`/`WaitPortReady`（`grove.testing`）。全部非测试源文件均已按语义拆分为 `<= 600` 行。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -168,7 +170,7 @@ pub fun Main() -> I64 ! err.GroveError {
 
 ```lin
 import grove.err
-import grove.http as gh // 规避 Lin 0.20.2 + tls 0.2.0 下的 `std.http` 别名冲突
+import grove.http as gh // 避免与 `tls` 传递依赖的 `std.http` 别名冲突
 
 pub fun Main() -> I64 {
 	match gh.Get("https://example.com/") {
@@ -188,7 +190,7 @@ Keep-Alive 连接池默认开启；也可显式配置或观测：
 
 ```lin
 import grove.err
-import grove.http as gh // 规避 Lin 0.20.2 + tls 0.2.0 下的 `std.http` 别名冲突
+import grove.http as gh // 避免与 `tls` 传递依赖的 `std.http` 别名冲突
 
 pub fun Main() -> I64 ! err.GroveError {
 	let opts = gh.ClientOptions{ pool: gh.PoolOptions{ maxIdlePerHost: 4; maxIdleTotal: 32 } }
@@ -377,21 +379,21 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 
 - **HTTP 仅覆盖 HTTP/1.1 范围。** 不支持 HTTP/2、HTTP/3、分块上传或持久化/磁盘 Cookie（通过 `ClientOptions.proxyUrl`/`useEnvProxy` 支持 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` 与 HTTPS `CONNECT` 隧道）；Cookie 为按需开启的内存 Jar（`ClientOptions.enableCookies`）。重定向上限由 `maxRedirects` 控制；跨源重定向会剥离 `Authorization` 与 `Cookie`。Keep-Alive 连接池仅复用帧边界已知的 HTTP/1.1 响应，绝不归还 close-delimited 或 `Connection: close` 连接，且绝不对非幂等方法盲目重放。JSON 解码为严格 `std.json`（拒收重复键、尾逗号、原始控制字节与尾部垃圾）；`grove.http` 不依赖 YAML。
 - **`grove.web` 范围。** 不含 ORM、Session 存储、OpenAPI 生成、HTTP/2 或 ACME（WebSocket 升级由 `grove.ws` + `ctx.Hijack()` 提供）；响应完整缓存在内存并受 `maxBodyBytes`（默认 10 MiB → `413`）限制。`SseResponse` 为批量 SSE 帧写出（长连接逐帧流式请用 `std.http.OpenStream` / `TlsStream` + `io.BufReader`）。`Static`、`StaticSpa` 与 `SendFile` 支持弱 `ETag`/`If-None-Match`（`304`）与单段 `Range`（`206`/`416`），多段 `multipart/byteranges` 按 RFC 9110 §14.2 回退完整 `200 OK`。由于 `std.http.Response.headers` 为单值 `Map[String, String]`（且严禁 CR/LF），真实 `std.http.Server` 响应路径在多次调用 `SetCookie` 时仅保留最后一条（严禁逗号拼接或 CRLF 走私）；`App.Dispatch` 通过 `TestResponse.cookies` 完整保留全部 `Set-Cookie`。静态服务与 `StaticSpa` 绝不列举目录，并拒绝路径穿越、编码穿越、反斜杠、NUL/控制字节、盘符冒号与符号链接（含符号链接根目录）。CORS 拒绝 `allowCredentials=true` 与 `"*"` 同时启用。内部错误与 panic 默认隐藏，仅在 `exposeInternalErrors=true` 时返回详情。`RunningServer.Close()` 关闭官方 `std.http.Server` 句柄并等待 accept 循环退出。
-- **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。`RotatingFileWriter` 将可变状态装箱于 `^RotatingState` 并持 `Channel[Bool]` 写锁，按 `Sync()` → `Close()` → `fs.Rename` 轮转；注意 **C17（`#ISSUE-065`）**：Linux `0.20.2` 下 `std.fs.File.Sync()` 仅调用 `fflush`（零 FFI `fsync`），不保证掉电强持久化。不含采样或异步 sink。
+- **`grove.log` 范围。** 零外部依赖；仅 `Pretty` 与严格单行 `Json`（NDJSON）。`Field` 为扁平键值（`Int`/`Float`/`Bool` 以原生 JSON 标量输出），不支持嵌套结构值。`maxRecordBytes`（默认 64 KiB，必须 `> 0`）按 UTF-8 边界截断并附 `...(truncated)`；日志 API 非可失败，写失败被忽略。全局快捷入口受 `HAS_PROCESS && HAS_THREADS` 门控，受限目标请用 `Logger.NewWithWriter`。`RotatingFileWriter` 将可变状态装箱于 `^RotatingState` 并持 `Channel[Bool]` 写锁，按 `Sync()` → `Close()` → `fs.Rename` 轮转；在 `std.fs.File.Sync()` 仅调用 `fflush` 而无系统 `fsync` 的平台上不保证掉电强持久化。不含采样或异步 sink。
 - **HTML 解析器是容错实现，并非完整 HTML5 树构建器。** 支持注释、doctype、void/raw-text 标签（`script`/`style`）、RCDATA `<title>`/`<textarea>`（实体解码、内部标记按文本处理、不生成子元素）、属性与常见实体（`amp`、`lt`、`gt`、`quot`、`apos`、`nbsp` 及数字实体）；不实现隐式标签插入、foster parenting 或 adoption agency 算法。
 - **`grove.datetime` 仅支持固定偏移。** 支持范围为 `0001-01-01` 至 `9999-12-31`，不含 IANA 时区数据库与夏令时；`Offset` 为固定 `-86400..+86400` 秒值。
 - **`grove.config.WithEnv` 只覆盖已存在的叶路径。** Lin `0.20.x` 的 `std.os` 仍无 `Environ()` 枚举；文件中不存在的键请用 `WithEnvKeys` 或 `WithEnvMap` 注入。`IntStrict`/`FloatStrict`/`BoolStrict` 区分缺失（`.Ok(.None)`）与非法（`.Err(.InvalidConfig)`，含空白）。`LoadFiles` 使用默认上限。JSON 配置使用严格 `std.json`。
 - **`grove.tmpl` 保持精简。** 支持 `{{ expr }}`、`{% if/elif/else/endif %}`、`{% for x in arr %}`（可带 `else`）、`{# 注释 #}`、`-` 空白裁剪、过滤器（`upper`、`lower`、`trim`、`length`、`default`、`join`、`replace`、`escape`、`safe`）以及 `loop.index/index0/first/last/length`；不支持模板继承/include/宏或映射遍历。
 - **`grove.archive` 内置 ZIP 与符号链接。** Grove 自行读写 ZIP EOCD、central directory 与 local header（无 `zip` 依赖），使用受限 `gzip.DeflateDecompressWithLimit` 解压并校验 CRC/尺寸，同时校验 LFH/CD 一致性与预算。解压始终拒绝符号链接条目，`allowSymlinks=true` 返回 `.Unsupported`。`PackDir` 现通过 `fs.Lstat`/`fs.ReadLink` 对真实文件符号链接、目录符号链接与符号链接源根目录返回 `.Unsupported`。registry 下限为 `tar >=0.1.8`、`gzip >=0.2.3`。
-- **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 基元类型未实现 `ToString` trait，见 `LIN_ISSUES.md#ISSUE-042`）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。`LoopbackServer` 受 `HAS_NET && HAS_THREADS` 门控，在 `127.0.0.1:0` 上服务 `MockRequest`/`MockResponse`。
+- **`grove.testing` 诊断。** `Eq` 要求 `T: Eq`（Lin 基元类型未实现 `ToString` trait）；自定义结构体请使用带格式化回调的 `EqFormatted`，基元类型通过动态 downcast 格式化。`LoopbackServer` 受 `HAS_NET && HAS_THREADS` 门控，在 `127.0.0.1:0` 上服务 `MockRequest`/`MockResponse`。
 - **`grove.crypto` 范围。** 仅支持 Ed25519 签名；AEAD 要求 32 字节密钥并自动使用全新随机 nonce（XChaCha20-Poly1305 为 24 字节，AES-256-GCM 为 12 字节）。解密失败统一返回模糊 `.InvalidInput`；PBKDF2 拒绝低于 10,000 次迭代。`HexDecode` 严格校验（偶数长度、仅十六进制字符、不裁剪空白）。
 - **Lin 测试发现。** `lin test --no-cache .` 不会递归发现子目录测试，需按 `src/<mod>` 显式执行 check/test。`lin bench .` 在本包布局同样报告 0 个基准，需调用 `lin bench src/<mod>`。
-- **目标基线。** 本版本面向 Lin `>=0.21.0`（已在官方 `0.21.0` 验证）。
+- **目标基线。** 本版本面向 Lin `>=0.22.0`。
 
 ## 开发门禁
 
 ```bash
-lin --version   # 已在官方 0.21.0 验证
+lin --version   # 需要 >= 0.22.0
 lin fetch .
 lin fmt --check .
 lin check --deny-warnings .
