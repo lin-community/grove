@@ -125,6 +125,8 @@ pub fun GzipMiddleware(minBytes: I64) -> Middleware ! err.GroveError {
 		let inList = List[U8].WithCapacity(rawBytes.Len())
 		inList.AppendSlice(rawBytes)
 		let gz = gzip.GzipCompress(inList)
+		(*ctx).respBodyBytes = .None
+		(*ctx).respSendFilePath = ""
 		(*ctx).respBody = String.FromBytes(gz.AsSlice())
 		RespHeaderSet(ctx, "Content-Encoding", "gzip")
 		RespHeaderSet(ctx, WEB_HEADER_CONTENT_LENGTH, gz.Len().ToString())

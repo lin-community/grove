@@ -1,0 +1,324 @@
+//! Case-insensitive request/response header storage and helpers for `grove.web`.
+
+@file:When(BuildTarget.Feature("web"))
+
+fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
+	if headers.Len() == 0 {
+		return .None
+	}
+	if let .Some(v) = headers.Get(name) {
+		return .Some(v)
+	}
+	for k, v in headers {
+		if WebAsciiEqualFold(k, name) {
+			return .Some(v)
+		}
+	}
+	.None
+}
+
+fun HeaderGetCIOpt(headers: ?Map[String, String], name: String) -> ?String {
+	match headers {
+		.Some(m) => HeaderGetCI(m, name)
+		.None => .None
+	}
+}
+
+fun RespHeaderIsContentType(name: String) -> Bool {
+	name == WEB_HEADER_CONTENT_TYPE || (name.Len() == 12 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_TYPE))
+}
+
+fun RespHeaderIsAcceptRanges(name: String) -> Bool {
+	name == WEB_HEADER_ACCEPT_RANGES || (name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_ACCEPT_RANGES))
+}
+
+fun RespHeaderIsContentLength(name: String) -> Bool {
+	name == WEB_HEADER_CONTENT_LENGTH || (name.Len() == 14 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_LENGTH))
+}
+
+fun RespHeaderIsContentRange(name: String) -> Bool {
+	name == WEB_HEADER_CONTENT_RANGE || (name.Len() == 13 && WebAsciiEqualFold(name, WEB_HEADER_CONTENT_RANGE))
+}
+
+fun RespHeaderIsEtag(name: String) -> Bool {
+	name == WEB_HEADER_ETAG || (name.Len() == 4 && WebAsciiEqualFold(name, WEB_HEADER_ETAG))
+}
+
+fun RespHeaderGet(ctx: ^Context, name: String) -> ?String {
+	if RespHeaderIsContentType(name) {
+		return if (*ctx).respContentType.Len() > 0 {
+			.Some((*ctx).respContentType)
+		} else {
+			.None
+		}
+	}
+	if RespHeaderIsContentLength(name) {
+		return if (*ctx).respContentLength.Len() > 0 {
+			.Some((*ctx).respContentLength)
+		} else {
+			.None
+		}
+	}
+	if RespHeaderIsContentRange(name) {
+		return if (*ctx).respContentRange.Len() > 0 {
+			.Some((*ctx).respContentRange)
+		} else {
+			.None
+		}
+	}
+	if RespHeaderIsAcceptRanges(name) {
+		return if (*ctx).respAcceptRanges.Len() > 0 {
+			.Some((*ctx).respAcceptRanges)
+		} else {
+			.None
+		}
+	}
+	if RespHeaderIsEtag(name) {
+		return if (*ctx).respEtag.Len() > 0 {
+			.Some((*ctx).respEtag)
+		} else {
+			.None
+		}
+	}
+	match (*ctx).respHeadersOverflow {
+		.Some(m) => HeaderGetCI(m, name)
+		.None => match (*ctx).respHeaders {
+			.Some(list) => {
+				var i: I64 = 0
+				for i < list.Len() {
+					let pair = list[i]
+					if pair.0 == name || WebAsciiEqualFold(pair.0, name) {
+						return .Some(pair.1)
+					}
+					i += 1
+				}
+				.None
+			}
+			.None => .None
+		}
+	}
+}
+
+fun RespHeaderSet(ctx: ^Context, name: String, value: String) {
+	(*ctx).SetRespHeader(name, value)
+}
+
+fun RespHeaderRemove(ctx: ^Context, name: String) {
+	(*ctx).RemoveRespHeader(name)
+}
+
+def Context {
+	/// Looks up a request header ASCII case-insensitively from either the eager header map
+	/// or a lazy backing lookup closure (used by `SmartHttpServerAdapter` to avoid per-request maps).
+	fun LookupReqHeader(self, name: String) -> ?String {
+		match self.headers {
+			.Some(m) => HeaderGetCI(m, name)
+			.None => match self.headerLookup {
+				.Some(f) => f(name)
+				.None => .None
+			}
+		}
+	}
+
+	fun SetRespHeader(var self, name: String, value: String) {
+		if RespHeaderIsContentType(name) {
+			self.respContentType = value
+			return
+		}
+		if RespHeaderIsContentLength(name) {
+			self.respContentLength = value
+			return
+		}
+		if RespHeaderIsContentRange(name) {
+			self.respContentRange = value
+			return
+		}
+		if RespHeaderIsAcceptRanges(name) {
+			self.respAcceptRanges = value
+			return
+		}
+		if RespHeaderIsEtag(name) {
+			self.respEtag = value
+			return
+		}
+		match self.respHeadersOverflow {
+			.Some(m) => {
+				HeaderSetCI(m, name, value)
+				return
+			}
+			.None => {}
+		}
+		match self.respHeaders {
+			.Some(list) => {
+				var i: I64 = 0
+				for i < list.Len() {
+					let pair = list[i]
+					if pair.0 == name || WebAsciiEqualFold(pair.0, name) {
+						list.Set(i, .(name, value))
+						return
+					}
+					i += 1
+				}
+				if list.Len() < WEB_COMPACT_HEADER_LIMIT {
+					list.Push(.(name, value))
+					return
+				}
+				let m: Map[String, String] = [:]
+				i = 0
+				for i < list.Len() {
+					let pair = list[i]
+					m.Set(pair.0, pair.1)
+					i += 1
+				}
+				m.Set(name, value)
+				self.respHeaders = .None
+				self.respHeadersOverflow = .Some(m)
+			}
+			.None => {
+				let list: List[struct(String, String)] = List[struct(String, String)].WithCapacity(4)
+				list.Push(.(name, value))
+				self.respHeaders = .Some(list)
+			}
+		}
+	}
+
+	fun RemoveRespHeader(var self, name: String) {
+		if RespHeaderIsContentType(name) {
+			self.respContentType = ""
+			return
+		}
+		if RespHeaderIsContentLength(name) {
+			self.respContentLength = ""
+			return
+		}
+		if RespHeaderIsContentRange(name) {
+			self.respContentRange = ""
+			return
+		}
+		if RespHeaderIsAcceptRanges(name) {
+			self.respAcceptRanges = ""
+			return
+		}
+		if RespHeaderIsEtag(name) {
+			self.respEtag = ""
+			return
+		}
+		match self.respHeadersOverflow {
+			.Some(m) => {
+				HeaderRemoveCI(m, name)
+				return
+			}
+			.None => {}
+		}
+		match self.respHeaders {
+			.Some(list) => {
+				var i: I64 = 0
+				for i < list.Len() {
+					let pair = list[i]
+					if pair.0 == name || WebAsciiEqualFold(pair.0, name) {
+						let last = list.Len() - 1
+						if i != last {
+							list.Set(i, list[last])
+						}
+						_ = list.Pop()
+						return
+					}
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+}
+
+fun BuildRespHeadersMap(ctx: ^Context) -> Map[String, String] {
+	let ct = (*ctx).respContentType
+	let cl = (*ctx).respContentLength
+	let cr = (*ctx).respContentRange
+	let ar = (*ctx).respAcceptRanges
+	let et = (*ctx).respEtag
+	let out: Map[String, String] = match (*ctx).respHeadersOverflow {
+		.Some(m) => m
+		.None => [:]
+	}
+	if ct.Len() > 0 {
+		out.Set(WEB_HEADER_CONTENT_TYPE, ct)
+	}
+	if cl.Len() > 0 {
+		out.Set(WEB_HEADER_CONTENT_LENGTH, cl)
+	}
+	if cr.Len() > 0 {
+		out.Set(WEB_HEADER_CONTENT_RANGE, cr)
+	}
+	if ar.Len() > 0 {
+		out.Set(WEB_HEADER_ACCEPT_RANGES, ar)
+	}
+	if et.Len() > 0 {
+		out.Set(WEB_HEADER_ETAG, et)
+	}
+	if (*ctx).respHeadersOverflow == .None {
+		match (*ctx).respHeaders {
+			.Some(list) => {
+				var i: I64 = 0
+				for i < list.Len() {
+					let pair = list[i]
+					out.Set(pair.0, pair.1)
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+	out
+}
+
+fun HeaderSetCI(headers: Map[String, String], name: String, value: String) {
+	if headers.Len() == 0 {
+		headers.Set(name, value)
+		return
+	}
+	var hasStale = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) && k != name {
+			hasStale = true
+			break
+		}
+	}
+	if hasStale {
+		let stale: List[String] = []
+		for k, _ in headers {
+			if WebAsciiEqualFold(k, name) && k != name {
+				stale.Push(k)
+			}
+		}
+		for k in stale {
+			_ = headers.Delete(k)
+		}
+	}
+	headers.Set(name, value)
+}
+
+fun HeaderRemoveCI(headers: Map[String, String], name: String) {
+	if headers.Len() == 0 {
+		return
+	}
+	var hasMatch = false
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			hasMatch = true
+			break
+		}
+	}
+	if !hasMatch {
+		return
+	}
+	let stale: List[String] = []
+	for k, _ in headers {
+		if WebAsciiEqualFold(k, name) {
+			stale.Push(k)
+		}
+	}
+	for k in stale {
+		_ = headers.Delete(k)
+	}
+}

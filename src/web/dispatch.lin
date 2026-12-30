@@ -1,0 +1,303 @@
+//! `App` in-memory dispatch and `std.http.Server` lifecycle methods for `grove.web`.
+
+@file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("web"))
+
+import grove.err
+import grove.task
+import std.http
+import std.time
+
+def App {
+	fun MatchFastStaticMount(self, method: String, rawPath: String) -> ?struct(Handler, String) {
+		if self.fastStaticMounts.Len() == 0 || (method != "GET" && method != "HEAD") {
+			return .None
+		}
+		if !WebIsCleanExactPath(rawPath) {
+			return .None
+		}
+		var i: I64 = 0
+		for i < self.fastStaticMounts.Len() {
+			let mount = self.fastStaticMounts[i]
+			let pfxLen = mount.urlPrefix.Len()
+			if rawPath.Len() > pfxLen + 1 && rawPath.StartsWith(mount.urlPrefix) && rawPath.ByteAt(pfxLen) == b'/' {
+				let rel = rawPath.Slice(pfxLen + 1, rawPath.Len())
+				return .Some(.(mount.handler, rel))
+			}
+			i += 1
+		}
+		.None
+	}
+
+	/// Dispatches `req` in memory through the full middleware chain and route table.
+	///
+	/// This zero-port test client exercises identical routing, parsing, body limits,
+	/// error mapping, recovery, and response construction as the real server, and
+	/// preserves every `Set-Cookie` value in `TestResponse.cookies`.
+	pub fun Dispatch(self, req: TestRequest) -> TestResponse {
+		let method = WebAsciiUpper(WebTrimAscii(req.method))
+		let rawPath = if req.path.Len() == 0 { "/" } else { req.path }
+		// Fast path for clean exact static routes (zero router overhead, zero dispatchId mutex/Map churn).
+		if self.fastExactRoutes.Len() > 0 && WebIsCleanExactPath(rawPath) {
+			let directOpt: ?Handler = match self.fastExactRoutes.Get(WebFastExactKey(method, rawPath)) {
+				.Some(h) => .Some(h)
+				.None => if method == "HEAD" {
+					self.fastExactRoutes.Get(rawPath)
+				} else {
+					.None
+				}
+			}
+			if let .Some(handler) = directOpt {
+				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 {
+					.None
+				} else {
+					.Some(req.headers)
+				}
+				let bodyStr = if req.body.Len() == 0 {
+					""
+				} else {
+					String.FromBytes(req.body.AsSlice())
+				}
+				let ctx = NewWebContext(method, rawPath, "", .None, headersOpt, bodyStr, self.opts.maxBodyBytes)
+				ExecuteWebPipelineOnContext(ctx, self.mws, [], handler, self.opts)
+				let outCookies: List[String] = match ctx.ResponseCookies() {
+					.Some(cs) => cs
+					.None => {
+						let empty: List[String] = []
+						empty
+					}
+				}
+				let respBody = ctx.ResponseBody()
+				let outBody: List[U8] = if method == "HEAD" || respBody.Len() == 0 {
+					[]
+				} else {
+					WebCopyBytes(respBody.Bytes())
+				}
+				return TestResponse{
+					status: ctx.CurrentStatus()
+					headers: BuildRespHeadersMap(ctx)
+					body: outBody
+					cookies: outCookies
+				}
+			}
+		}
+		if self.fastStaticMounts.Len() > 0 && self.fastExactRoutes.Len() == 0 && !self.hasNonStaticRoutes.Load() {
+			if let .Some(staticMatch) = self.MatchFastStaticMount(method, rawPath) {
+				let headersOpt: ?Map[String, String] = if req.headers.Len() == 0 {
+					.None
+				} else {
+					.Some(req.headers)
+				}
+				let bodyStr = if req.body.Len() == 0 {
+					""
+				} else {
+					String.FromBytes(req.body.AsSlice())
+				}
+				let ctx = NewWebContext(method, rawPath, "", .None, headersOpt, bodyStr, self.opts.maxBodyBytes)
+				(*ctx).staticRest = staticMatch.1
+				ExecuteWebPipelineOnContext(ctx, self.mws, [], staticMatch.0, self.opts)
+				let outCookies: List[String] = match ctx.ResponseCookies() {
+					.Some(cs) => cs
+					.None => {
+						let empty: List[String] = []
+						empty
+					}
+				}
+				let outBody: List[U8] = if method == "HEAD" {
+					let empty: List[U8] = []
+					empty
+				} else {
+					match ctx.ResponseBodyBytes() {
+						.Some(bs) => bs
+						.None => {
+							let respBody = ctx.ResponseBody()
+							if respBody.Len() == 0 {
+								let empty: List[U8] = []
+								empty
+							} else {
+								WebCopyBytes(respBody.Bytes())
+							}
+						}
+					}
+				}
+				return TestResponse{
+					status: ctx.CurrentStatus()
+					headers: BuildRespHeadersMap(ctx)
+					body: outBody
+					cookies: outCookies
+				}
+			}
+		}
+		let headers: Map[String, String] = [:]
+		for k, v in req.headers {
+			if !WebAsciiEqualFold(k, INTERNAL_DISPATCH_ID_HEADER) {
+				headers.Set(k, v)
+			}
+		}
+		let dispatchId = self.dispatchSeq.FetchAdd(1).ToString()
+		headers.Set(INTERNAL_DISPATCH_ID_HEADER, dispatchId)
+		let body = if req.body.Len() == 0 {
+			""
+		} else {
+			String.FromBytes(req.body.AsSlice())
+		}
+		let hreq = http.Request{
+			method: method
+			path: rawPath
+			headers: headers
+			body: body
+		}
+		let resp = self.r.Dispatch(hreq)
+		let outCookies: List[String] = if self.dispatchCookiesCount.Load() == 0 {
+			let empty: List[String] = []
+			empty
+		} else {
+			let captured: ?List[String] = self.dispatchCookies.With { m =>
+				match (*m).Get(dispatchId) {
+					.Some(.Some(cs)) => {
+						_ = (*m).Delete(dispatchId)
+						Option[List[String]].Some(cs)
+					}
+					_ => Option[List[String]].None
+				}
+			}
+			match captured {
+				.Some(cs) => {
+					_ = self.dispatchCookiesCount.FetchSub(1)
+					cs
+				}
+				.None => {
+					let empty: List[String] = []
+					empty
+				}
+			}
+		}
+		let outBody: List[U8] = if resp.body.Len() == 0 {
+			[]
+		} else {
+			WebCopyBytes(resp.body.Bytes())
+		}
+		TestResponse{
+			status: resp.status
+			headers: resp.headers
+			body: outBody
+			cookies: outCookies
+		}
+	}
+
+	/// Binds the configured listen address and starts a concurrent `std.http.Server`
+	/// (spawning a background accept task), returning a `RunningServer` handle.
+	///
+	/// Supports ephemeral port `0` (`"127.0.0.1:0"`) and bracketed IPv6 (`"[::1]:0"`),
+	/// plus hostnames resolved through `net.Resolve`. `RunningServer.Close()` gracefully
+	/// closes the official server handle and joins the accept loop in `<500 ms`.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun Start(self) -> RunningServer ! err.GroveError {
+		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.start")
+		let httpOpts = http.ServerConfig{
+			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
+			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
+			maxHeaderBytes: self.opts.limits.maxHeaderBytes
+			maxBodyBytes: self.opts.maxBodyBytes
+			tlsConfig: self.tlsConfig
+		}
+		let srv = match http.Server.Bind(sockAddr, httpOpts) {
+			.Ok(s) => s
+			.Err(e) => return .Err(err.GroveError.New(.Network, "web.start", e.ToString()))
+		}
+		let local = srv.LocalAddr()
+		let localStr = local.ToString()
+		let scheme = if self.tlsConfig != .None {
+			"https://"
+		} else {
+			"http://"
+		}
+		let closed = Mutex[Bool].New(false)
+		let r = self.r
+		let wsRoutes = self.wsRoutes
+		let sseRoutes = self.sseRoutes
+		let opts = self.opts
+		let serveSrv = srv
+		let hasStreamRoutes = wsRoutes.Len() > 0 || sseRoutes.Len() > 0
+		let task = spawn {
+			if hasStreamRoutes {
+				match serveSrv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw)) {
+					.Ok(_) => {}
+					.Err(_) => {}
+				}
+			} else {
+				let handler = (req: http.Request) => r.Dispatch(req)
+				match serveSrv.Serve(handler) {
+					.Ok(_) => {}
+					.Err(_) => {}
+				}
+			}
+			true
+		}
+		.Ok(RunningServer{
+			srv: srv
+			addr: localStr
+			baseUrl: scheme + localStr
+			closed: closed
+			task: task
+		})
+	}
+
+	/// Binds the configured listen address and serves requests until the listener is closed.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun Serve(self) -> Unit ! err.GroveError {
+		let sockAddr = try ParseWebListenAddr(self.opts.addr, "web.serve")
+		let httpOpts = http.ServerConfig{
+			readTimeout: time.Duration.FromMillis(self.opts.readTimeoutMs)
+			writeTimeout: time.Duration.FromMillis(self.opts.writeTimeoutMs)
+			maxHeaderBytes: self.opts.limits.maxHeaderBytes
+			maxBodyBytes: self.opts.maxBodyBytes
+			tlsConfig: self.tlsConfig
+		}
+		var srv = match http.Server.Bind(sockAddr, httpOpts) {
+			.Ok(s) => s
+			.Err(e) => return .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
+		}
+		defer {
+			srv.Close()
+		}
+		let r = self.r
+		let wsRoutes = self.wsRoutes
+		let sseRoutes = self.sseRoutes
+		let opts = self.opts
+		let res = if wsRoutes.Len() > 0 || sseRoutes.Len() > 0 {
+			srv.ServeWithWriter((req: http.Request, rw: ^http.ResponseWriter) => RunWriterDispatch(r, wsRoutes, sseRoutes, opts, req, rw))
+		} else {
+			srv.Serve((req: http.Request) => r.Dispatch(req))
+		}
+		match res {
+			.Ok(_) => .Ok(.())
+			.Err(e) => .Err(err.GroveError.New(.Network, "web.serve", e.ToString()))
+		}
+	}
+
+	/// Binds and serves requests until `ctrl` triggers, then gracefully shuts down the
+	/// listener and returns the [`task.ShutdownReason`].
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun ServeUntil(self, ctrl: task.ShutdownController) -> task.ShutdownReason ! err.GroveError {
+		let srv = try self.Start()
+		defer {
+			srv.Close()
+		}
+		.Ok(srv.WaitUntilShutdown(ctrl))
+	}
+
+	/// Binds and serves requests until the process receives OS `SIGINT` or `SIGTERM`
+	/// (via pure-Lin `std.os.ShutdownSignal`), then gracefully shuts down and returns the
+	/// received [`task.ShutdownReason`].
+	///
+	/// Returns `.Err(.Unsupported)` on targets without OS signal delivery.
+	@When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS)
+	pub fun ServeGraceful(self) -> task.ShutdownReason ! err.GroveError {
+		let ctrl = task.ShutdownController.New()
+		let guard = try ctrl.WatchOsSignals()
+		defer {
+			guard.Stop()
+		}
+		self.ServeUntil(ctrl)
+	}
+}

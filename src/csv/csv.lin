@@ -8,27 +8,21 @@ import core.simd
 import grove.err
 
 /// Scans an unquoted CSV field up to `limitEnd` (<= `bs.Len()`), stopping at `delim`, `\r`, `\n`, or `"`.
-/// Uses `U8x16` SIMD only when remaining bytes >= 16 so short fields incur zero SIMD setup overhead.
+/// Uses safe `U8x16` SIMD only when remaining bytes >= 16 so short fields incur zero SIMD setup overhead.
 fun CsvScanUnquotedEnd(bs: Slice[U8], start: I64, limitEnd: I64, delim: U8) -> I64 {
 	var i = start
 	if limitEnd - i >= 16 {
-		// SAFETY: `limitEnd <= bs.Len()`; loop checks overflow-safe `limitEnd - i >= 16` before `U8x16.Load`.
-		fixed (bs) {
-			unsafe {
-				let p = bs.AsPtr()
-				let dVec = simd.U8x16.Splat(delim)
-				let crVec = simd.U8x16.Splat(b'\r')
-				let lfVec = simd.U8x16.Splat(b'\n')
-				let qVec = simd.U8x16.Splat(b'"')
-				for limitEnd - i >= 16 {
-					let v = simd.U8x16.Load(p + i)
-					let mask = v.EqMask(dVec) | v.EqMask(crVec) | v.EqMask(lfVec) | v.EqMask(qVec)
-					if mask != 0u32 {
-						return i + bits.TrailingZeros32(mask)
-					}
-					i += 16
-				}
+		let dVec = simd.U8x16.Splat(delim)
+		let crVec = simd.U8x16.Splat(b'\r')
+		let lfVec = simd.U8x16.Splat(b'\n')
+		let qVec = simd.U8x16.Splat(b'"')
+		for limitEnd - i >= 16 {
+			let v = simd.U8x16.LoadSlice(bs, i)
+			let mask = v.EqMask(dVec) | v.EqMask(crVec) | v.EqMask(lfVec) | v.EqMask(qVec)
+			if mask != 0u32 {
+				return i + bits.TrailingZeros32(mask)
 			}
+			i += 16
 		}
 	}
 	for i < limitEnd {

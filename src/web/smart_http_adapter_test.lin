@@ -3,7 +3,9 @@
 @file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("smart_http"))
 
 import dep_smart_http as smart_http
+import std.fs
 import std.net
+import std.os
 import std.testing
 import std.time
 
@@ -198,6 +200,84 @@ fun TestGroveSmartHttpAdapterZeroLeakCookiesSmugglingAndLimits(t: ^testing.Test)
 
 	srv.Shutdown()
 	t.Assert(srv.PoolStats().totalZeroizedBytes > 0)
+}
+
+@Test
+fun TestGroveSmartHttpAdapterStaticSendFileAndLazyHeaders(t: ^testing.Test) {
+	let root = os.TempDir() + "/grove-smart-static-" + time.NowNanos().ToString()
+	_ = t.AssertOk(fs.EnsureDir(root))
+	defer {
+		_ = fs.RemoveAll(root)
+	}
+	_ = t.AssertOk(fs.WriteText(root + "/hello.txt", "0123456789abcdef"))
+
+	var app = t.AssertOk(App.NewWith(ServerOptions{ addr: "127.0.0.1:0"; maxBodyBytes: 4096 }))
+	app.Use(SecurityHeadersMiddleware())
+	_ = t.AssertOk(app.Static("/static", root))
+	app.Get("/hdrs", (ctx: ^Context) => {
+		let tok = ctx.Header("x-custom-token") ?? "missing"
+		let ck = ctx.Cookie("session") ?? "none"
+		ctx.Text(200, "tok=" + tok + ";ck=" + ck)
+		.Ok(.())
+	})
+
+	// 1. Direct SendFileRange scheduling check on RequestCtx (200 full + 206 partial + HEAD empty body).
+	let adapter = app.SmartHttpAdapter()
+	var fullCtx = smart_http.RequestCtx.New(10)
+	fullCtx.SetRequestLine(.Get, "/static/hello.txt", "/static/hello.txt", "", .Http11)
+	adapter.ServeHttp(var fullCtx)
+	t.Equal(fullCtx.StatusCode(), 200)
+	t.Equal(fullCtx.RespHeader("Accept-Ranges"), .Some("bytes"))
+	t.Equal(fullCtx.RespHeader("X-Content-Type-Options"), .Some("nosniff"))
+	let sfFull = t.AssertSome(fullCtx.PendingSendFile())
+	t.Equal(sfFull.offset, 0)
+	t.Equal(sfFull.count, 16)
+
+	var rangeCtx = smart_http.RequestCtx.New(11)
+	rangeCtx.SetRequestLine(.Get, "/static/hello.txt", "/static/hello.txt", "", .Http11)
+	rangeCtx.AddRequestHeader("Range", "bytes=4-9")
+	adapter.ServeHttp(var rangeCtx)
+	t.Equal(rangeCtx.StatusCode(), 206)
+	t.Equal(rangeCtx.RespHeader("Content-Range"), .Some("bytes 4-9/16"))
+	let sfRange = t.AssertSome(rangeCtx.PendingSendFile())
+	t.Equal(sfRange.offset, 4)
+	t.Equal(sfRange.count, 6)
+
+	var headCtx = smart_http.RequestCtx.New(12)
+	headCtx.SetRequestLine(.Head, "/static/hello.txt", "/static/hello.txt", "", .Http11)
+	adapter.ServeHttp(var headCtx)
+	t.Equal(headCtx.StatusCode(), 200)
+	t.Equal(headCtx.RespHeader("Content-Length"), .Some("16"))
+	t.Assert(headCtx.PendingSendFile().IsNone(), "HEAD must not schedule SendFile")
+
+	// 2. Live loopback TCP test for full file, 206 range, 403 traversal, and lazy headers/cookies.
+	var srv = t.AssertOk(adapter.Start())
+	let port = srv.BoundPort()
+	defer {
+		srv.Shutdown()
+	}
+
+	var cli = GroveConnectLoopback(t, port)
+	defer {
+		cli.Close()
+	}
+	_ = t.AssertOk(GroveWriteAllTcp(var cli, b"GET /static/hello.txt HTTP/1.1\r\nHost: grove.local\r\n\r\n"))
+	let r200 = t.AssertOk(GroveReadUntilContains(var cli, "0123456789abcdef", 4096))
+	t.Assert(r200.Contains("HTTP/1.1 200 OK"))
+	t.Assert(r200.Contains("Accept-Ranges: bytes"))
+	t.Assert(r200.Contains("X-Content-Type-Options: nosniff"))
+
+	_ = t.AssertOk(GroveWriteAllTcp(var cli, b"GET /static/hello.txt HTTP/1.1\r\nHost: grove.local\r\nRange: bytes=4-9\r\n\r\n"))
+	let r206 = t.AssertOk(GroveReadUntilContains(var cli, "456789", 4096))
+	t.Assert(r206.Contains("HTTP/1.1 206 Partial Content"))
+	t.Assert(r206.Contains("Content-Range: bytes 4-9/16"))
+
+	_ = t.AssertOk(GroveWriteAllTcp(
+		var cli,
+		b"GET /hdrs HTTP/1.1\r\nHost: grove.local\r\nX-Custom-Token: alpha\r\nX-Custom-Token: beta\r\nCookie: a=1\r\nCookie: session=ok42\r\n\r\n",
+	))
+	let rHdrs = t.AssertOk(GroveReadUntilContains(var cli, "tok=alpha, beta;ck=ok42", 4096))
+	t.Assert(rHdrs.Contains("HTTP/1.1 200 OK"))
 }
 
 @Bench

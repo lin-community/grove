@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="zh-CN" data-base="../" data-default-lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Grove 0.8.3 · 面向 Lin 编程语言的纯 Lin 全能标准扩展套件</title>
+  <meta name="description" content="面向 Lin 编程语言（Lin Lang / Lin Programming Language）的 100% 纯 Lin（[pure]，零 FFI，0 unsafe）全能标准扩展套件：32 个模块化子包、零外部依赖核心（--features &quot;&quot;）、smart-http 0.2.0 2.458M RPS（超越 Go 6.07×，6.0 MiB 精简二进制）、smart-socket 0.2.6 2.14M RPS、TLS 1.3 4.0 GiB/s AES-GCM + 抗量子 PQC、国密 TLCP 与 QUIC/HTTP/3。">
+  <link rel="canonical" href="https://lin-community.github.io/grove/zh/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/grove/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Grove · Lin 编程语言">
+  <meta property="og:title" content="Grove 0.8.3 · 面向 Lin 编程语言的纯 Lin 全能标准扩展套件">
+  <meta property="og:description" content="32 个纯 Lin 模块（零 FFI、0 unsafe）、零外部依赖核心（--features &quot;&quot;）、smart-http 0.2.0（2.458M RPS，超越 Go 6.07×）、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。">
+  <meta property="og:url" content="https://lin-community.github.io/grove/zh/">
+  <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Grove 0.8.3 · 面向 Lin 编程语言的纯 Lin 标准扩展套件">
+  <meta name="twitter:description" content="32 个纯 Lin 模块（0 FFI、0 unsafe），smart-http 0.2.0 2.458M RPS（6.07× Go），TLS 1.3 + PQC，国密 TLCP，QUIC/HTTP/3。">
+  <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Grove",
+    "alternateName": "Grove for Lin Programming Language",
+    "inLanguage": "zh-CN",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "programmingLanguage": "Lin",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "softwareVersion": "0.8.3",
+    "codeRepository": "https://github.com/lin-community/grove",
+    "url": "https://lin-community.github.io/grove/zh/",
+    "description": "面向 Lin 编程语言的 100% 纯 Lin（[pure]，零 FFI，0 unsafe）全能标准扩展套件，覆盖 32 个模块化子包。"
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/grove.svg">
+  <link rel="preload" href="../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const params = new URLSearchParams(location.search);
+      const qTheme = params.get("theme");
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      if (qTheme === "light" || qTheme === "dark") theme = qTheme;
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../index.css">
+</head>
+<body>
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-tick" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6C10 4.5 6 4 2 5v14c4-1 8-.5 10 1 2-1.5 6-2 10-1V5c-4-1-8-.5-10 1Zm0 0v14"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h7l-1 8 10-12h-7Z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 9 4v5q0 6-9 10-9-4-9-10V7Zm-4 9 3 3 5-6"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5Zm-9 9 9 5 9-5m-18 4 9 5 9-5"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18-3-3.5-3-14.5 0-18Z"/></symbol>
+    <symbol id="i-cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7Zm-9 5 9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.5 4.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3 16v4h18v-4"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h4m4 0h8M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+  </svg>
+
+  <a class="skip" href="#builder" data-i18n="nav.skip">跳转到正文</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img class="brand-logo" src="../assets/grove.svg" width="32" height="28" alt="">
+        <span class="brand-word">Grove</span>
+        <span class="brand-ver">v0.8.3</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="#builder" data-i18n="nav.builder">特性配置器</a>
+        <a href="#showcase" data-i18n="nav.showcase">核心竞争力</a>
+        <a href="#modules" data-i18n="nav.modules">全部模块</a>
+        <a href="#benchmarks" data-i18n="nav.benchmarks">性能基准</a>
+        <a href="../api/index.html" class="nav-ext"><span data-i18n="nav.api">API 文档</span><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+        <a href="../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <button class="lang-btn" id="langBtn" type="button" aria-label="切换语言">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span id="langLabel">EN</span>
+        </button>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="切换主题">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <a class="icon-btn github-btn" href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer" aria-label="GitHub 仓库" title="GitHub">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/>
+          </svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="展开菜单" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon icon-menu" aria-hidden="true"><use href="#i-menu"></use></svg>
+          <svg class="icon icon-close" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero" aria-labelledby="heroTitle">
+      <div class="hero-backdrop" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-aura"></div>
+        <div class="hero-canopy-rail"></div>
+      </div>
+
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <div class="badge-row">
+            <span class="pill pill-pure">
+              <span class="pulse-dot" aria-hidden="true"></span>
+              <span data-i18n="hero.release">v0.8.3 &middot; 100% [pure] &middot; 零 FFI &middot; 0 unsafe</span>
+            </span>
+            <span class="pill" data-i18n="hero.badge">Lin &ge; 0.22.0 &middot; Apache-2.0</span>
+          </div>
+
+          <h1 id="heroTitle" data-i18n="hero.title">纯 Lin 打造的全能标准扩展套件。</h1>
+
+          <p class="hero-lead" data-i18n="hero.lead">
+            32 个纯 Lin 模块开箱即用：支持 --features &quot;&quot; 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及纯 Lin 高性能网络、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn primary" href="#builder">
+              <svg class="icon" aria-hidden="true"><use href="#i-sliders"></use></svg>
+              <span data-i18n="hero.ctaBuilder">定制 [features]</span>
+            </a>
+            <a class="btn secondary-lg" href="../api/index.html">
+              <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
+              <span data-i18n="hero.ctaApi">API 文档</span>
+            </a>
+            <button class="cmd-chip" type="button" data-copy="lin add lin-community/grove" aria-label="复制安装命令">
+              <span class="prompt">$</span>
+              <code>lin add lin-community/grove</code>
+              <span class="cmd-copy-state" aria-hidden="true">
+                <svg class="icon icon-copy"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick"><use href="#i-tick"></use></svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="kpi-strip" aria-label="核心能力指标">
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-emerald">32</strong>
+              <span class="kpi-label" data-i18n="kpi.modules">纯 Lin 模块</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-teal">0 FFI</strong>
+              <span class="kpi-label" data-i18n="kpi.pure">100% [pure] 零 FFI</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-forest">2.458M</strong>
+              <span class="kpi-label" data-i18n="kpi.rps">smart-http 0.2.0 (6.07&times; Go)</span>
+            </div>
+            <div class="kpi-pill">
+              <strong class="kpi-num kpi-amber">0 Deps</strong>
+              <span class="kpi-label" data-i18n="kpi.core">--features &quot;&quot; 核心</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-preview">
+          <div class="code-window hero-code-card">
+            <div class="window-head">
+              <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+              <div class="window-tabs" id="heroTabs" role="tablist" aria-label="真实代码示例">
+                <button type="button" class="win-tab active" role="tab" aria-selected="true" data-hero-tab="quickstart" data-i18n="hero.tab.quickstart">快速上手</button>
+                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="smart_tls" data-i18n="hero.tab.smartTls">Smart HTTP + TLS</button>
+                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="gm_auth" data-i18n="hero.tab.gmAuth">国密 TLCP + 鉴权</button>
+                <button type="button" class="win-tab" role="tab" aria-selected="false" data-hero-tab="zero_dep" data-i18n="hero.tab.zeroDep">零依赖核心</button>
+              </div>
+              <button class="copy-btn" id="heroCopyBtn" type="button">
+                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                <span data-i18n="common.copy">复制</span>
+              </button>
+            </div>
+            <pre class="code-body" id="heroCode" tabindex="0"><code></code></pre>
+            <div class="window-foot">
+              <span class="foot-tag" id="heroFootTag"></span>
+              <a class="foot-link" id="heroFootLink" href="../api/index.html">
+                <span id="heroFootHint"></span>
+                <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="builder" class="section alternate" aria-labelledby="builderTitle">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="builder.eyebrow">模块化 [features] 配置器</span>
+            <h2 id="builderTitle" data-i18n="builder.title">按需裁剪你的纯 Lin 编译体积</h2>
+            <p class="section-sub" data-i18n="builder.sub">从零外部依赖核心起步或一键选择预设，自由勾选 [features] 实时生成 lin.toml 依赖片段与校验命令。</p>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="selectFullBtn" type="button" data-i18n="builder.selectFull">+ 启用全部 (full)</button>
+            <button class="btn secondary" id="resetBuilderBtn" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+              <span data-i18n="builder.reset">恢复默认</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="builder-layout">
+          <div class="builder-controls">
+            <div class="control-block">
+              <div class="group-label" data-i18n="builder.step1">1. 选择预设场景</div>
+              <div class="preset-grid" id="presetButtons" role="radiogroup" aria-label="预设配置">
+                <button type="button" class="preset-card active" data-preset="default" aria-checked="true" role="radio">
+                  <div class="preset-top">
+                    <strong>default</strong>
+                    <span class="preset-tag" data-i18n="preset.tag.default">日常 Web 与 CLI</span>
+                  </div>
+                  <p data-i18n="preset.default">http、web、smart_http、ws、webview、cli、config、archive、datetime、decimal、kv、cron、regex、schema、crypto</p>
+                </button>
+                <button type="button" class="preset-card" data-preset="minimal" aria-checked="false" role="radio">
+                  <div class="preset-top">
+                    <strong>minimal</strong>
+                    <span class="preset-tag" data-i18n="preset.tag.minimal">零外部依赖</span>
+                  </div>
+                  <p data-i18n="preset.minimal">--features &quot;&quot;：仅启用 12 个零外部依赖核心模块（err、limits、log、fs、id、csv、task、html、tmpl、validate、testing、tls 策略）</p>
+                </button>
+                <button type="button" class="preset-card" data-preset="net-sec" aria-checked="false" role="radio">
+                  <div class="preset-top">
+                    <strong>net-sec</strong>
+                    <span class="preset-tag" data-i18n="preset.tag.netsec">高性能网络与安全</span>
+                  </div>
+                  <p data-i18n="preset.netsec">smart_http + net（smart-socket）+ tls-native（TLS 1.3/PQC）+ gm（国密/TLCP）+ quic（HTTP/3）+ auth + crypto</p>
+                </button>
+                <button type="button" class="preset-card" data-preset="full" aria-checked="false" role="radio">
+                  <div class="preset-top">
+                    <strong>full</strong>
+                    <span class="preset-tag" data-i18n="preset.tag.full">纯 Lin 全家桶</span>
+                  </div>
+                  <p data-i18n="preset.full">启用全部 23 个特性开关与 32 个纯 Lin 模块，涵盖 ops 可观测、compress-extra 扩展压缩与零 CDN render 渲染</p>
+                </button>
+              </div>
+            </div>
+
+            <div class="control-block">
+              <div class="group-label" data-i18n="builder.step2">2. 按需勾选模块特性</div>
+              <div class="chip-groups" id="featureChipGroups"></div>
+            </div>
+          </div>
+
+          <div class="builder-output">
+            <div class="code-window">
+              <div class="window-head">
+                <div class="window-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+                <span class="window-title">lin.toml</span>
+                <span class="window-pill">v0.8.3 &middot; [pure]</span>
+                <button class="copy-btn" id="copyTomlBtn" type="button">
+                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                  <span data-i18n="common.copy">复制</span>
+                </button>
+              </div>
+              <pre class="code-body" id="tomlOutput" tabindex="0"><code></code></pre>
+            </div>
+
+            <div class="code-window compact">
+              <div class="window-head">
+                <span class="window-title" data-i18n="builder.cmdTitle">lin check 与 lin test 校验命令</span>
+                <button class="copy-btn" id="copyCmdBtn" type="button">
+                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                  <span data-i18n="common.copy">复制</span>
+                </button>
+              </div>
+              <pre class="code-body" id="checkCmdOutput" tabindex="0"><code></code></pre>
+            </div>
+
+            <div class="summary-card">
+              <div class="summary-head">
+                <span class="summary-title" data-i18n="builder.summaryTitle">已启用能力与纯净保障</span>
+                <span class="summary-count" id="summaryCount"></span>
+              </div>
+              <div class="summary-pills" id="summaryPills"></div>
+              <p class="summary-note" id="summaryNote"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="showcase" class="section" aria-labelledby="showcaseTitle">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="showcase.eyebrow">核心竞争力</span>
+            <h2 id="showcaseTitle" data-i18n="showcase.title">纯 Lin 皇冠明珠与清晰生态边界</h2>
+            <p class="section-sub" data-i18n="showcase.sub">无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。</p>
+          </div>
+          <span class="pill pill-pure" data-i18n="showcase.badge">100% [pure] &middot; --bare 零警告</span>
+        </div>
+
+        <div class="jewels-grid">
+          <article class="jewel-card" data-accent="emerald">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-bolt"></use></svg></div>
+              <span class="jewel-metric">2.14M RPS</span>
+            </div>
+            <h3><code>grove.net</code> &middot; smart-socket 0.2.6</h3>
+            <p data-i18n="jewel.1.desc">高吞吐纯 Lin TCP/TLS 事件反应堆（2.14M RPS 二进制回显），内置零分配 ByteTree（5.52&times;）、WriteVectored、SendFile 与内核 SpliceTcp。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">feature: net</span>
+              <a href="../api/grove.net.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="jewel-card" data-accent="teal">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-globe"></use></svg></div>
+              <span class="jewel-metric">2.458M RPS &middot; 6.07&times; Go</span>
+            </div>
+            <h3><code>grove.web</code> &middot; smart-http 0.2.0</h3>
+            <p data-i18n="jewel.2.desc">经 RFC 9112 加固的 HTTP/1.1 长连接与管线化引擎（2.458M RPS，超越 Go 6.07&times;，6.0 MiB default=[] 精简二进制），直连零拷贝 SmartHttpServerAdapter（1.0 &mu;s，2 allocs）与 SendFileRange。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">feature: smart_http</span>
+              <a href="../api/grove.web.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="jewel-card" data-accent="amber">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-lock"></use></svg></div>
+              <span class="jewel-metric">4.0 GiB/s AES-GCM</span>
+            </div>
+            <h3><code>grove.tls</code> &middot; tls 0.5.2</h3>
+            <p data-i18n="jewel.3.desc">经 RFC 8448 与 OpenSSL 3.5 验证的纯 Lin TLS 1.3（AES-GCM 加密 4.0 GiB/s、解密 3.39 GiB/s 提速 8.6&times;），支持 mTLS 与抗量子 X25519MLKEM768。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">feature: tls-native</span>
+              <a href="../api/grove.tls.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="jewel-card" data-accent="amber">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-shield"></use></svg></div>
+              <span class="jewel-metric">9.06&times; SM4-CBC</span>
+            </div>
+            <h3><code>grove.gm</code> &middot; gm 0.3.3 &amp; tlcp 0.1.5</h3>
+            <p data-i18n="jewel.4.desc">100% 纯 Lin 实现的商用密码套件（SM2 / SM3 / SM4-CBC 提速 9.06&times;）与 GM/T 0024 双证书 TLCP 1.1 传输握手能力。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">feature: gm</span>
+              <a href="../api/grove.gm.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="jewel-card" data-accent="teal">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-layers"></use></svg></div>
+              <span class="jewel-metric">7,970 MiB/s &middot; 1,853&times;</span>
+            </div>
+            <h3><code>grove.regex</code> &amp; <code>grove.ops</code></h3>
+            <p data-i18n="jewel.5.desc">SIMD 加速线性正则 regex 0.1.6（7,970 MiB/s，超越 Go regexp 68&times;）与分片并发缓存 ShardedCache（6.67M ops/s，6.81&times;），集成 Prometheus 与 OTel。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">regex 0.1.6 &middot; cache 0.2.3</span>
+              <a href="../api/grove.ops.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="jewel-card" data-accent="emerald">
+            <div class="jewel-top">
+              <div class="icon-badge"><svg class="icon"><use href="#i-cube"></use></svg></div>
+              <span class="jewel-metric">1,655 MiB/s &middot; 9.38%</span>
+            </div>
+            <h3><code>grove.archive</code> &amp; <code>grove.auth</code></h3>
+            <p data-i18n="jewel.6.desc">Zstd 0.2.6（9.38% 压缩率超越 C libzstd，444 MiB/s 解压 10.17&times;）、LZ4 1,031 MiB/s、Brotli 252 MiB/s 与零拷贝 *Slice，叠加 1,655 MiB/s NEON BLAKE3 0.1.4 与 Ed25519Signer。</p>
+            <div class="jewel-foot">
+              <span class="feat-tag">全部 38 纯 Lin 依赖已升级</span>
+              <a href="../api/grove.archive.html" class="card-link"><span data-i18n="common.api">文档</span><svg class="icon"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+        </div>
+
+        <div class="interop-strip" aria-label="安全与协议互操作验证">
+          <div class="interop-head">
+            <strong data-i18n="interop.title">RFC 协议向量与官方参考实现互操作验证</strong>
+            <span class="pill pill-pure" data-i18n="interop.pill">v0.8.3 全线性能跃升 &middot; 零 FFI &middot; 0 unsafe</span>
+          </div>
+          <div class="interop-badges">
+            <span class="interop-badge"><strong>RFC 8448 &amp; OpenSSL 3.5</strong><small>tls 0.5.2 (4.0 GiB/s) &middot; pqc 0.2.3</small></span>
+            <span class="interop-badge"><strong>GM/T 0024 Dual-Cert TLCP</strong><small>gm 0.3.3 (9.06&times;) &middot; tlcp 0.1.5</small></span>
+            <span class="interop-badge"><strong>RFC 9001 / 9114 QUIC &amp; H3</strong><small>quic 0.1.2 &middot; Batch UDP</small></span>
+            <span class="interop-badge"><strong>RFC 9112 HTTP/1.1 Hardened</strong><small>smart-http 0.2.0 (2.458M) &middot; smart-socket 0.2.6</small></span>
+            <span class="interop-badge"><strong>RFC 9106 &amp; ES256/EdDSA</strong><small>argon2 0.1.5 &middot; jwt 0.4.3 &middot; blake3 0.1.4 (1,655 MiB/s)</small></span>
+            <span class="interop-badge"><strong>Google libbrotli &amp; libzstd</strong><small>zstd 0.2.6 (9.38%) &middot; brotli 0.1.5 &middot; lz4 0.1.5 &middot; gzip 0.3.3</small></span>
+          </div>
+        </div>
+
+        <div class="arch-panel">
+          <div class="arch-panel-head">
+            <div>
+              <h3 data-i18n="arch.title">清晰无环的分层架构</h3>
+              <p data-i18n="arch.sub">按项目需求精准引入对应层级——未勾选特性零字节编译。</p>
+            </div>
+            <span class="pill" data-i18n="arch.pill">0 循环依赖</span>
+          </div>
+          <div class="arch-flow">
+            <div class="arch-stage">
+              <span class="stage-num">L0</span>
+              <strong data-i18n="arch.l0.title">零依赖核心 (12)</strong>
+              <p>err, limits, log, fs, id, csv, task, html, tmpl, validate, testing, tls policy</p>
+            </div>
+            <span class="arch-arrow" aria-hidden="true">&rarr;</span>
+            <div class="arch-stage">
+              <span class="stage-num">L1</span>
+              <strong data-i18n="arch.l1.title">日常 Web 与 CLI (+14)</strong>
+              <p>http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto</p>
+            </div>
+            <span class="arch-arrow" aria-hidden="true">&rarr;</span>
+            <div class="arch-stage highlight">
+              <span class="stage-num">L2</span>
+              <strong data-i18n="arch.l2.title">v0.8 按需皇冠特性 (+6)</strong>
+              <p>net, tls-native, gm, quic, auth, ops, compress-extra, render</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="boundary-grid" aria-label="Grove、Arbor 与 Acorn 林间生态矩阵">
+          <article class="boundary-card grove-side">
+            <div class="boundary-head">
+              <div class="boundary-title-row">
+                <img src="../assets/grove.svg" width="26" height="23" alt="">
+                <h3>Grove 0.8.3</h3>
+              </div>
+              <span class="pill pill-pure" data-i18n="bound.grove.tag">标准扩展套件</span>
+            </div>
+            <p data-i18n="bound.grove.desc">模块化、无强约束的纯 Lin 积木库。通过 [features] 自由组合模块，适合构建 CLI、守护进程、代理、桌面 WebView 壳、国密管线或自定义 HTTP/QUIC 服务。</p>
+            <ul class="check-list">
+              <li data-i18n="bound.grove.p1">32 个可组合模块，支持 --features &quot;&quot; 零依赖核心与全库 0 unsafe</li>
+              <li data-i18n="bound.grove.p2">零框架绑定——可单独导入 grove.gm、grove.ops 或 grove.net</li>
+              <li data-i18n="bound.grove.p3">所有直接与传递依赖 100% [pure] 零 FFI 验证</li>
+            </ul>
+          </article>
+
+          <article class="boundary-card arbor-side">
+            <div class="boundary-head">
+              <div class="boundary-title-row">
+                <span class="arbor-dot" aria-hidden="true"></span>
+                <h3>Arbor 0.4.3</h3>
+              </div>
+              <span class="pill" data-i18n="bound.arbor.tag">全栈 Web 框架</span>
+            </div>
+            <p data-i18n="bound.arbor.desc">Grove 的森林宇宙搭档：基于 Lin 0.22 与 smart-http 0.2.0 构建的 AI-Native 全栈 Web 框架。需要单端口四合一（HTTP/WS/SSE/MCP）、编译期零反射代码生成与企业级规范时，选用 Arbor。</p>
+            <ul class="check-list">
+              <li data-i18n="bound.arbor.p1">单端口四合一（HTTP + WebSocket + SSE + MCP）与 @Controller + std.gen 编译期路由生成</li>
+              <li data-i18n="bound.arbor.p2">std.hot Ed25519 签名热更新、@Embed 单文件 SPA、/_install 安装向导与零 CDN OpenAPI 3.1 调试页</li>
+              <li data-i18n="bound.arbor.p3">内置 ARBOR001&ndash;ARBOR010 编译期与静态安全护栏，守护生产 Web 应用</li>
+            </ul>
+            <div class="boundary-links">
+              <a class="boundary-link" href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="bound.arbor.site">访问 Arbor 开发者官网</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+              </a>
+              <a class="boundary-link" href="https://github.com/lin-community/arbor" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="bound.arbor.link">GitHub</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+              </a>
+            </div>
+          </article>
+
+          <article class="boundary-card acorn-side">
+            <div class="boundary-head">
+              <div class="boundary-title-row">
+                <span class="acorn-dot" aria-hidden="true"></span>
+                <h3>Acorn 0.1.1（橡果）</h3>
+              </div>
+              <span class="pill" data-i18n="bound.acorn.tag">自愈归档与加密库</span>
+            </div>
+            <p data-i18n="bound.acorn.desc">纯 Lin 打造的 7z 级自愈压缩归档器与加密保险库，内置零 FFI 桌面图形界面（acorn gui），与 Grove、Arbor 共筑 Lin 森林宇宙。</p>
+            <ul class="check-list">
+              <li data-i18n="bound.acorn.p1">固实压缩、Argon2id + AEAD 加密保险库与 Reed-Solomon 纠删自愈恢复</li>
+              <li data-i18n="bound.acorn.p2">零 FFI 桌面归档浏览器（acorn gui）与单文件纯 Lin CLI</li>
+              <li data-i18n="bound.acorn.p3">100% [pure] 验证，内置路径穿越与解压炸弹防护</li>
+            </ul>
+            <div class="boundary-links">
+              <a class="boundary-link" href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="bound.acorn.site">访问 Acorn 开发者官网</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+              </a>
+              <a class="boundary-link" href="https://github.com/lin-community/acorn" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="bound.acorn.link">GitHub</span>
+                <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
+              </a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="modules" class="section alternate" aria-labelledby="moduleTitle">
+      <div class="container">
+        <div class="module-head">
+          <div>
+            <span class="eyebrow" data-i18n="modules.eyebrow">完整模块化索引</span>
+            <h2 id="moduleTitle"><span data-i18n="modules.title">全部模块</span> <span class="count" id="moduleCount" aria-live="polite" aria-atomic="true">32</span></h2>
+          </div>
+          <div class="module-tools">
+            <div class="category-picker">
+              <select id="categorySelect" aria-label="按分类筛选" aria-controls="modulesGrid"></select>
+              <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+            </div>
+            <div class="search-wrap">
+              <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+              <input id="moduleSearch" type="search" autocomplete="off" spellcheck="false" placeholder="搜索 32 个模块或 API 符号" aria-label="搜索模块或 API" aria-keyshortcuts="/" aria-controls="modulesGrid">
+              <kbd>/</kbd>
+            </div>
+          </div>
+        </div>
+
+        <div class="filters" role="group" aria-label="按分类筛选" id="moduleFilters"></div>
+        <div class="modules-grid" id="modulesGrid"></div>
+        <div class="empty-state" id="modulesEmpty" hidden>
+          <p data-i18n="modules.empty">没有匹配当前筛选条件的模块。</p>
+          <button class="btn secondary" id="clearSearchBtn" type="button" data-i18n="modules.clear">清空筛选</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section" aria-labelledby="benchTitle">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="bench.eyebrow">实测性能基准</span>
+            <h2 id="benchTitle" data-i18n="bench.title">原生高吞吐与零分配热路径</h2>
+            <p class="section-sub" data-i18n="bench.sub">在 Apple M6（macOS ARM64）上基于官方 Lin 0.22.0-rc.1（--opt speed）纯 Lin 零 FFI 实测；可在任意模块本地运行 lin bench 复现。</p>
+          </div>
+        </div>
+
+        <div class="bench-kpi-grid">
+          <div class="bench-kpi">
+            <code>grove.web / smart-http 0.2.0</code>
+            <strong>2.458M <small>RPS</small></strong>
+            <span data-i18n="bench.kpi.http">c=64 p=16 HTTP/1.1 —— 超越 Go net/http (404k) 6.07&times;，6.0 MiB default=[] 精简二进制</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.net / smart-socket 0.2.6</code>
+            <strong>2.14M <small>RPS</small></strong>
+            <span data-i18n="bench.kpi.net">c=64 p=16 4B 二进制回显 (3.11&times;) &middot; ByteTree 0 B 分配 (5.52&times;)</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.tls / tls 0.5.2</code>
+            <strong>4.0 <small>GiB/s</small></strong>
+            <span data-i18n="bench.kpi.tls">32 Gbps AES-GCM EncryptRecordInto &middot; 解密 3.39 GiB/s (8.6&times;)</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.regex / regex 0.1.6</code>
+            <strong>7,970 <small>MiB/s</small></strong>
+            <span data-i18n="bench.kpi.regex">[0-9]+\.[0-9]+\.[0-9]+ 提速 1,853&times; —— 超越 Go regexp 68&times;</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.auth / blake3 0.1.4</code>
+            <strong>1,655 <small>MiB/s</small></strong>
+            <span data-i18n="bench.kpi.blake3">ARM64 4 路 NEON U32x4 向量化 (8.90&times;) + 缓存 Ed25519Signer</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.archive / zstd 0.2.6</code>
+            <strong>9.38% <small>ratio</small></strong>
+            <span data-i18n="bench.kpi.zstd">压缩率超越 C libzstd lvl=3 (9.69%) &middot; 解压 444 MiB/s (10.17&times;)</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.archive / lz4 &amp; brotli</code>
+            <strong>1,031 <small>MiB/s</small></strong>
+            <span data-i18n="bench.kpi.lz4">LZ4 0.1.5 解压 &middot; Brotli 0.1.5 252 MiB/s (5.35&times;) &middot; 零拷贝 *Slice</span>
+          </div>
+          <div class="bench-kpi">
+            <code>grove.ops / cache &amp; gm</code>
+            <strong>6.67M <small>ops/s</small></strong>
+            <span data-i18n="bench.kpi.cache">ShardedCache 0.2.3 (6.81&times;) &middot; gm 0.3.3 SM4-CBC (9.06&times;)</span>
+          </div>
+        </div>
+
+        <details class="bench-detail">
+          <summary>
+            <span data-i18n="bench.details">展开 27 项 Lin 0.22.0-rc.1 实测基准结果</span>
+            <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+          </summary>
+          <div class="table-wrap" role="region" aria-labelledby="benchTitle" tabindex="0">
+            <table class="bench-table">
+              <thead>
+                <tr>
+                  <th scope="col" data-i18n="bench.colName">基准项</th>
+                  <th scope="col" data-i18n="bench.colMod">模块</th>
+                  <th scope="col" class="num" data-i18n="bench.colMedian">耗时 / 吞吐</th>
+                  <th scope="col" class="num">B/op</th>
+                  <th scope="col" class="num">allocs/op</th>
+                  <th scope="col" data-i18n="bench.colNotes">说明</th>
+                </tr>
+              </thead>
+              <tbody id="benchBody"></tbody>
+            </table>
+          </div>
+          <div class="bench-help">
+            <code>lin bench ./src/... --samples 5 --time 200ms</code>
+            <p data-i18n="bench.footnote">可通过 src/&lt;mod&gt; 单独运行任意模块基准。耗时会随系统负载变化，对比版本时可优先关注内存分配次数。</p>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="resources" class="section alternate" aria-labelledby="resourceTitle">
+      <div class="container">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow" data-i18n="resources.eyebrow">文档与生态</span>
+            <h2 id="resourceTitle" data-i18n="resources.title">兼顾开发者与 AI 编程助手</h2>
+          </div>
+        </div>
+        <div class="resources-grid">
+          <article class="resource-card">
+            <div class="icon-badge emerald"><svg class="icon"><use href="#i-book"></use></svg></div>
+            <h3 data-i18n="res.api.title">离线 API 参考手册</h3>
+            <p data-i18n="res.api.desc">由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 32 个模块的公开类型、Trait 与函数签名。</p>
+            <div class="resource-actions">
+              <a class="text-link" href="../api/index.html"><span data-i18n="res.api.open">浏览 API 文档</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+            </div>
+          </article>
+
+          <article class="resource-card">
+            <div class="icon-badge teal"><svg class="icon"><use href="#i-code"></use></svg></div>
+            <h3>llms.txt</h3>
+            <p data-i18n="res.ai.desc">将 Grove v0.8.3 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。</p>
+            <div class="resource-actions">
+              <a class="text-link" href="../llms.txt"><span data-i18n="res.ai.open">打开文件</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
+              <button class="copy-btn-light" type="button" data-copy="https://lin-community.github.io/grove/llms.txt">
+                <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                <svg class="icon icon-tick" aria-hidden="true"><use href="#i-tick"></use></svg>
+                <span data-i18n="res.ai.copy">复制链接</span>
+              </button>
+            </div>
+          </article>
+
+          <article class="resource-card">
+            <div class="icon-badge amber"><svg class="icon"><use href="#i-cube"></use></svg></div>
+            <h3 data-i18n="res.eco.title">Lin 生态实战项目</h3>
+            <p data-i18n="res.eco.desc">探索基于 Grove 构建的框架、真实应用、脚手架工具与归档 Lin 矢量插画源码。</p>
+            <div class="resource-actions resource-links">
+              <a class="text-link" href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">arbor<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">acorn<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/grove-pulse" target="_blank" rel="noopener noreferrer">grove-pulse<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/create-lin" target="_blank" rel="noopener noreferrer">create-lin<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/ruoyi-lin" target="_blank" rel="noopener noreferrer">ruoyi-lin<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="https://github.com/lin-community/local-ai-desk" target="_blank" rel="noopener noreferrer">local-ai-desk<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+              <a class="text-link" href="../assets/landscape.lin" download="landscape.lin"><svg class="icon" aria-hidden="true"><use href="#i-download"></use></svg>landscape.lin</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="footer-brand" href="#top">
+        <img src="../assets/grove.svg" alt="" width="24" height="21">
+        <div>
+          <strong>Grove 0.8.3</strong>
+          <span data-i18n="footer.copy">100% [pure] &middot; 0 unsafe &middot; Apache-2.0 &middot; Lin &ge; 0.22.0</span>
+        </div>
+      </a>
+      <nav class="footer-links" aria-label="页脚链接">
+        <a href="../">English</a>
+        <a href="../vs/go-stdlib-rust-crates.html" data-i18n="footer.vs">对比 Go 与 Rust</a>
+        <a href="../guides/http-tls-cli.html" data-i18n="footer.guide">HTTP/TLS/CLI 实战</a>
+        <a href="../api/index.html" data-i18n="nav.api">API 文档</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="https://linlang-dev.github.io/packages/" target="_blank" rel="noopener noreferrer" data-i18n="footer.packages">Lin 包索引</a>
+        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer" data-i18n="footer.lin">Lin 语言</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a>
+        <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a>
+        <a href="https://github.com/lin-community/grove" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="../index.js"></script>
+</body>
+</html>

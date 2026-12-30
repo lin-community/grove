@@ -17,23 +17,17 @@ fun FindCrlf(buf: List[U8], from: I64) -> I64 {
 	let total = s.Len()
 	var i = if from < 0 { 0 } else { from }
 	if total - i >= 17 {
-		// SAFETY: loop checks overflow-safe `total - i >= 17`, so `p + i .. p + i + 15` and `p[idx + 1]` are in bounds.
-		fixed (s) {
-			unsafe {
-				let p = s.AsPtr()
-				let crVec = simd.U8x16.Splat(b'\r')
-				for total - i >= 17 {
-					var mask = simd.U8x16.Load(p + i).EqMask(crVec)
-					for mask != 0u32 {
-						let lane = bits.TrailingZeros32(mask)
-						if p[i + lane + 1] == b'\n' {
-							return i + lane
-						}
-						mask &= mask - 1u32
-					}
-					i += 16
+		let crVec = simd.U8x16.Splat(b'\r')
+		for total - i >= 17 {
+			var mask = simd.U8x16.LoadSlice(s, i).EqMask(crVec)
+			for mask != 0u32 {
+				let lane = bits.TrailingZeros32(mask)
+				if s[i + lane + 1] == b'\n' {
+					return i + lane
 				}
+				mask &= mask - 1u32
 			}
+			i += 16
 		}
 	}
 	for total - i >= 2 {
@@ -50,24 +44,18 @@ fun FindHeaderDelim(buf: List[U8], from: I64) -> I64 {
 	let total = s.Len()
 	var i = if from < 0 { 0 } else { from }
 	if total - i >= 19 {
-		// SAFETY: loop checks overflow-safe `total - i >= 19`, so `p + i .. p + i + 15` and `+3` lookahead are in bounds.
-		fixed (s) {
-			unsafe {
-				let p = s.AsPtr()
-				let crVec = simd.U8x16.Splat(b'\r')
-				for total - i >= 19 {
-					var mask = simd.U8x16.Load(p + i).EqMask(crVec)
-					for mask != 0u32 {
-						let lane = bits.TrailingZeros32(mask)
-						let idx = i + lane
-						if p[idx + 1] == b'\n' && p[idx + 2] == b'\r' && p[idx + 3] == b'\n' {
-							return idx
-						}
-						mask &= mask - 1u32
-					}
-					i += 16
+		let crVec = simd.U8x16.Splat(b'\r')
+		for total - i >= 19 {
+			var mask = simd.U8x16.LoadSlice(s, i).EqMask(crVec)
+			for mask != 0u32 {
+				let lane = bits.TrailingZeros32(mask)
+				let idx = i + lane
+				if s[idx + 1] == b'\n' && s[idx + 2] == b'\r' && s[idx + 3] == b'\n' {
+					return idx
 				}
+				mask &= mask - 1u32
 			}
+			i += 16
 		}
 	}
 	for total - i >= 4 {

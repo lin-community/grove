@@ -1,0 +1,271 @@
+//! Static file validation, bounded file reading, and Content-Disposition helpers for `grove.web`.
+
+@file:When(BuildTarget.Feature("web"))
+
+import grove.err
+import std.fs
+import std.strings
+
+/// Validates and normalizes a static root directory, rejecting missing roots and
+/// symbolic-link roots. Returns the normalized root path (no trailing slash except `"/"`).
+fun ValidateStaticRoot(rootDir: String) -> String ! err.GroveError {
+	if rootDir.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory must not be empty"))
+	}
+	var hasControl = false
+	var i: I64 = 0
+	for i < rootDir.Len() {
+		let b = rootDir.ByteAt(i)
+		if b == 0u8 || b < 0x20u8 || b == 0x7fu8 {
+			hasControl = true
+			break
+		}
+		i += 1
+	}
+	if hasControl {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory contains control bytes"))
+	}
+	let meta = match fs.Lstat(rootDir) {
+		.Ok(m) => m
+		.Err(e) => return .Err(err.GroveError.New(.NotFound, "web.static", "static root directory not found: " + e.ToString()))
+	}
+	if meta.isSymlink {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root directory must not be a symbolic link"))
+	}
+	if !meta.isDir {
+		return .Err(err.GroveError.New(.InvalidConfig, "web.static", "static root path is not a directory"))
+	}
+	// Normalize trailing separators so the join is unambiguous.
+	var end = rootDir.Len()
+	for end > 1 && (rootDir.ByteAt(end - 1) == b'/' || rootDir.ByteAt(end - 1) == b'\\') {
+		end -= 1
+	}
+	.Ok(rootDir.Slice(0, end))
+}
+
+/// Returns `true` when any segment of `rel` attempts traversal, absolute paths,
+/// backslashes, drive prefixes, percent re-encoding, or control bytes.
+fun StaticPathIsUnsafe(rel: String) -> Bool {
+	let n = rel.Len()
+	if n == 0 {
+		return false
+	}
+	if rel.ByteAt(0) == b'/' || rel.ByteAt(0) == b'\\' {
+		return true
+	}
+	var segStart: I64 = 0
+	var i: I64 = 0
+	for i <= n {
+		if i == n || rel.ByteAt(i) == b'/' {
+			let segLen = i - segStart
+			if segLen == 0 {
+				return true
+			}
+			if segLen == 1 && rel.ByteAt(segStart) == b'.' {
+				return true
+			}
+			if segLen == 2 && rel.ByteAt(segStart) == b'.' && rel.ByteAt(segStart + 1) == b'.' {
+				return true
+			}
+			segStart = i + 1
+		} else {
+			let b = rel.ByteAt(i)
+			if b == 0u8 || b < 0x20u8 || b == 0x7fu8 || b == b'\\' || b == b':' || b == b'%' {
+				return true
+			}
+		}
+		i += 1
+	}
+	false
+}
+
+/// Checks every path component under `root` for `rel` using `fs.Lstat` (rejecting all
+/// symbolic links) and returns the final file metadata and resolved path.
+fun StaticCheckComponents(root: String, rel: String) -> struct(fs.Metadata, String) ! err.GroveError {
+	let n = rel.Len()
+	if n == 0 {
+		return .Err(err.GroveError.New(.NotFound, "web.static", "empty static path"))
+	}
+	var cur = root
+	var last: ?fs.Metadata = .None
+	if rel.IndexOf("/") == .None {
+		cur = if root == "/" {
+			"/" + rel
+		} else {
+			root + "/" + rel
+		}
+		let meta = match fs.Lstat(cur) {
+			.Ok(m) => m
+			.Err(e) => {
+				let kind: err.GroveErrorKind = match e.kind {
+					.NotFound => .NotFound
+					.NotADirectory => .NotFound
+					.InvalidInput => .InvalidInput
+					_ => .Io
+				}
+				return .Err(err.GroveError.New(kind, "web.static", "static path not accessible: " + e.ToString()))
+			}
+		}
+		if meta.isSymlink {
+			let target = match fs.ReadLink(cur) {
+				.Ok(t) => t
+				.Err(_) => ""
+			}
+			_ = target
+			return .Err(err.GroveError.New(.InvalidInput, "web.static", "symbolic links are not served"))
+		}
+		return .Ok(.(meta, cur))
+	}
+	var segStart: I64 = 0
+	var i: I64 = 0
+	for i <= n {
+		if i == n || rel.ByteAt(i) == b'/' {
+			let seg = rel.Slice(segStart, i)
+			cur = if cur == "/" {
+				"/" + seg
+			} else {
+				cur + "/" + seg
+			}
+			let meta = match fs.Lstat(cur) {
+				.Ok(m) => m
+				.Err(e) => {
+					let kind: err.GroveErrorKind = match e.kind {
+						.NotFound => .NotFound
+						.NotADirectory => .NotFound
+						.InvalidInput => .InvalidInput
+						_ => .Io
+					}
+					return .Err(err.GroveError.New(kind, "web.static", "static path not accessible: " + e.ToString()))
+				}
+			}
+			if meta.isSymlink {
+				// Consult ReadLink so diagnostics can distinguish in-root vs escaping links;
+				// all symbolic links are rejected outright to prevent root escape.
+				let target = match fs.ReadLink(cur) {
+					.Ok(t) => t
+					.Err(_) => ""
+				}
+				_ = target
+				return .Err(err.GroveError.New(.InvalidInput, "web.static", "symbolic links are not served"))
+			}
+			last = .Some(meta)
+			segStart = i + 1
+		}
+		i += 1
+	}
+	match last {
+		.Some(m) => .Ok(.(m, cur))
+		.None => .Err(err.GroveError.New(.NotFound, "web.static", "empty static path"))
+	}
+}
+
+fun StaticReadFileWithHint(path: String, hintSize: I64, maxBytes: I64) -> List[U8] ! err.GroveError {
+	var file = match fs.File.Open(path) {
+		.Ok(f) => f
+		.Err(e) => {
+			let kind: err.GroveErrorKind = match e.kind {
+				.NotFound => .NotFound
+				_ => .Io
+			}
+			return .Err(err.GroveError.New(kind, "limits.read_file", e.ToString()))
+		}
+	}
+	defer file.Close()
+	let initCap: I64 = if hintSize >= 0 && hintSize <= maxBytes {
+		hintSize + 1
+	} else if maxBytes < 4096 {
+		maxBytes + 1
+	} else {
+		4096
+	}
+	let out = List[U8].WithCapacity(initCap)
+	var probedEof = false
+	for true {
+		let curLen = out.Len()
+		let remaining = maxBytes - curLen
+		let maxRead = if remaining >= 65536 {
+			65536
+		} else {
+			remaining + 1
+		}
+		let want: I64 = if hintSize >= 0 && curLen < hintSize {
+			let diff = hintSize - curLen
+			if diff >= maxRead { maxRead } else { diff + 1 }
+		} else if hintSize >= 0 && curLen == hintSize && !probedEof {
+			probedEof = true
+			1
+		} else {
+			if remaining >= 32768 {
+				32768
+			} else {
+				remaining + 1
+			}
+		}
+		let n = match file.Read(out, want) {
+			.Ok(got) => got
+			.Err(e) => {
+				if e.kind == .Interrupted {
+					continue
+				}
+				return .Err(err.GroveError.New(.Io, "limits.read_file", e.ToString()))
+			}
+		}
+		if n < 0 {
+			return .Err(err.GroveError.New(.Io, "limits.read_file", "file reader returned negative byte count"))
+		}
+		if n == 0 {
+			break
+		}
+		if out.Len() > maxBytes {
+			return .Err(err.GroveError.New(.LimitExceeded, "limits.read_file", "file exceeds maxBytes limit"))
+		}
+	}
+	.Ok(out)
+}
+
+fun StaticBaseName(path: String) -> String {
+	var lastSep: I64 = -1
+	var i: I64 = 0
+	for i < path.Len() {
+		let b = path.ByteAt(i)
+		if b == b'/' || b == b'\\' {
+			lastSep = i
+		}
+		i += 1
+	}
+	let base = path.Slice(lastSep + 1, path.Len())
+	if base.Len() == 0 { "download" } else { base }
+}
+
+fun StaticRelHasExtension(rel: String) -> Bool {
+	let base = StaticBaseName(rel)
+	let dot = base.LastIndexOf(".") ?? -1
+	dot > 0 && dot < base.Len() - 1
+}
+
+fun StaticContentDisposition(downloadName: String) -> String ! err.GroveError {
+	if downloadName.Len() == 0 {
+		return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "download name must not be empty"))
+	}
+	var i: I64 = 0
+	for i < downloadName.Len() {
+		let b = downloadName.ByteAt(i)
+		if b == 0u8 || b == b'\r' || b == b'\n' || b < 0x20u8 || b == 0x7fu8 {
+			return .Err(err.GroveError.New(.InvalidInput, "web.send_file", "download name contains invalid control bytes"))
+		}
+		i += 1
+	}
+	let sb = StringBuilder.WithCapacity(downloadName.Len() + 32)
+	sb.Append("attachment; filename=\"")
+	i = 0
+	for i < downloadName.Len() {
+		let b = downloadName.ByteAt(i)
+		if b == b'"' || b == b'\\' {
+			sb.AppendByte(b'\\')
+		}
+		sb.AppendByte(b)
+		i += 1
+	}
+	sb.AppendByte(b'"')
+	.Ok(sb.Build())
+}

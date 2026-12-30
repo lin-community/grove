@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Grove vs Go stdlib vs Rust crates · Pure-Lin Kit for Lin Programming Language</title>
+  <meta name="description" content="Honest technical comparison of Grove 0.8.3 (Lin Programming Language) vs Go stdlib and Rust crates: zero-FFI [pure] security, [features] modularity, smart-http 2.458M RPS (6.07x Go), and unified error/limit budgets.">
+  <link rel="canonical" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Grove · Lin Programming Language">
+  <meta property="og:title" content="Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit">
+  <meta property="og:description" content="Compare Grove 0.8.3 (Lin Lang) against Go stdlib and Rust crates on FFI surface, binary footprint, HTTP/TLS/crypto throughput, and modular [features].">
+  <meta property="og:url" content="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html">
+  <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit">
+  <meta name="twitter:description" content="Compare Grove 0.8.3 for Lin Programming Language against Go stdlib and Rust crates.">
+  <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit",
+    "description": "Technical comparison of Grove 0.8.3 for the Lin Programming Language against Go stdlib and Rust crates.",
+    "url": "https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "Grove",
+      "softwareVersion": "0.8.3",
+      "programmingLanguage": "Lin",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "codeRepository": "https://github.com/lin-community/grove",
+      "url": "https://lin-community.github.io/grove/"
+    }
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/grove.svg">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../index.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../">
+        <img class="brand-logo" src="../assets/grove.svg" width="32" height="28" alt="">
+        <span class="brand-word">Grove</span>
+        <span class="brand-ver">v0.8.3</span>
+      </a>
+      <nav class="main-nav" aria-label="Primary">
+        <a href="../">Home</a>
+        <a href="../zh/">中文</a>
+        <a href="../guides/http-tls-cli.html">Guide</a>
+        <a href="../api/index.html">API Docs</a>
+        <a href="../llms.txt">llms.txt</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="subpage-main">
+    <div class="container">
+      <article class="subpage-article">
+        <div class="subpage-crumb">
+          <a href="../">Grove</a>
+          <span>/</span>
+          <span>Comparison</span>
+        </div>
+        <h1>Grove vs Go stdlib vs Rust crates</h1>
+        <p class="subpage-lead">
+          <strong>Grove 0.8.3</strong> is the pure-Lin standard extension kit for the <strong>Lin Programming Language</strong>.
+          It aims for the cohesion of Go&apos;s standard library combined with Cargo-style <code>[features]</code> modularity,
+          strict <code>0 FFI</code> / <code>0 unsafe</code> purity in Grove&apos;s 32 modules, and native compiled throughput.
+        </p>
+
+        <h2>Architecture &amp; Ergonomics Matrix</h2>
+        <div class="subpage-table-wrap">
+          <table class="subpage-table">
+            <thead>
+              <tr>
+                <th>Dimension</th>
+                <th>Grove 0.8.3 (Lin Lang)</th>
+                <th>Go stdlib + x/</th>
+                <th>Rust crates ecosystem</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>FFI / C Toolchain</strong></td>
+                <td><strong>0 FFI (100% [pure])</strong>, <code>0 unsafe</code> across all 32 Grove modules; zero <code>libssl</code> / <code>zlib</code> / <code>cgo</code></td>
+                <td>Pure Go stdlib (optional <code>cgo</code> for some crypto/SQLite/GUI packages)</td>
+                <td>Mixed: many pure-Rust crates plus <code>*-sys</code> C bindings (OpenSSL, zlib-ng, etc.)</td>
+              </tr>
+              <tr>
+                <td><strong>Modularity &amp; Footprint</strong></td>
+                <td>Native <code>[features]</code>; <code>features = []</code> builds 12 core modules with <strong>0 external deps</strong>; lean <code>smart-http</code> server binary is <code>6.0 MiB</code></td>
+                <td>Monolithic standard library; simple binaries typically <code>6–14 MiB</code></td>
+                <td>Fine-grained Cargo features; small binaries possible, larger multi-crate compile graphs</td>
+              </tr>
+              <tr>
+                <td><strong>Unified Errors &amp; Limits</strong></td>
+                <td>Single <code>grove.err.GroveError</code> + <code>grove.limits.Limits</code> budget shared across HTTP, web, archive, HTML, template, config</td>
+                <td>Per-package <code>error</code> values; limits configured per subsystem</td>
+                <td>Per-crate error enums (unified in app layer via <code>anyhow</code> / <code>thiserror</code>)</td>
+              </tr>
+              <tr>
+                <td><strong>Chinese Cryptography (GM)</strong></td>
+                <td>Built-in opt-in <code>grove.gm</code> (SM2 / SM3 / SM4 + GM/T 0024 dual-cert TLCP 1.1) in 100% pure Lin</td>
+                <td>Third-party packages required</td>
+                <td>Third-party crates required</td>
+              </tr>
+              <tr>
+                <td><strong>Post-Quantum TLS 1.3</strong></td>
+                <td>Opt-in <code>tls-native</code>: pure-Lin RFC 8446 TLS 1.3 + <code>X25519MLKEM768</code> hybrid PQC</td>
+                <td><code>crypto/tls</code> supports <code>X25519MLKEM768</code> in modern Go releases</td>
+                <td><code>rustls</code> with <code>aws-lc-rs</code> (C/asm) or pure-Rust providers</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>Verified Apple Silicon Benchmarks (Lin 0.22.0-rc.1 <code>--opt speed</code>)</h2>
+        <p>Every figure below is measured directly on Apple M6 (macOS ARM64) with zero C FFI:</p>
+        <div class="subpage-table-wrap">
+          <table class="subpage-table">
+            <thead>
+              <tr>
+                <th>Workload</th>
+                <th>Grove / Pure-Lin Dependency</th>
+                <th>Verified Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>HTTP/1.1 keep-alive &amp; pipelined server (<code>c=64, p=16</code>)</td>
+                <td><code>grove.web</code> / <code>smart-http 0.2.0</code></td>
+                <td><strong>2.458M RPS</strong> (<strong>6.07&times;</strong> Go <code>net/http</code> 404k RPS; <code>6.0 MiB</code> lean binary)</td>
+              </tr>
+              <tr>
+                <td><code>SmartHttpServerAdapter.ServeHttp</code> in-process dispatch</td>
+                <td><code>grove.web</code> (<code>0.8.3</code> direct hot path)</td>
+                <td><strong>1.0–1.1 &mu;s</strong>, <code>370 B</code>, <strong>2 allocs/op</strong> (2.6&times; faster, &minus;81.8% allocs vs 0.8.2)</td>
+              </tr>
+              <tr>
+                <td>4B binary TCP echo reactor (<code>c=64, p=16</code>)</td>
+                <td><code>grove.net</code> / <code>smart-socket 0.2.6</code></td>
+                <td><strong>2.14M RPS</strong> + zero-alloc <code>ByteTree</code></td>
+              </tr>
+              <tr>
+                <td>TLS 1.3 AES-256-GCM record encryption</td>
+                <td><code>grove.tls</code> / <code>tls 0.5.2</code></td>
+                <td><strong>4.0 GiB/s</strong> encrypt (32 Gbps), <strong>3.39 GiB/s</strong> decrypt</td>
+              </tr>
+              <tr>
+                <td>Regex version scan (<code>[0-9]+\.[0-9]+\.[0-9]+</code>)</td>
+                <td><code>grove.regex</code> / <code>regex 0.1.6</code></td>
+                <td><strong>7,970 MiB/s</strong> (68&times; faster than Go <code>regexp</code>)</td>
+              </tr>
+              <tr>
+                <td>Streaming RFC 4180 CSV callback parse (1,000 rows)</td>
+                <td><code>grove.csv</code> (<code>0 unsafe</code>)</td>
+                <td><strong>136.8 &mu;s</strong> (<strong>263.5 MB/s</strong>, <strong>0 B / 0 allocs/op</strong>)</td>
+              </tr>
+              <tr>
+                <td>Disabled structured log level fast path</td>
+                <td><code>grove.log</code> (<code>0 unsafe</code>)</td>
+                <td><strong>22.4 ns</strong> (<strong>0 B / 0 allocs/op</strong>)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="subpage-callout">
+          <strong>When to choose Grove vs Arbor vs Acorn (Lin Forest Universe)</strong>
+          <p>
+            Choose <strong>Grove 0.8.3</strong> when you want composable pure-Lin building blocks with zero framework lock-in.
+            Choose <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a> for an opinionated full-stack web framework (Single-Port HTTP/WS/SSE/MCP, compile-time <code>@Controller</code> codegen, OpenAPI 3.1).
+            Choose <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a> for a pure-Lin 7z-class self-healing archiver and zero-FFI desktop archive GUI (<code>acorn gui</code>).
+          </p>
+        </div>
+
+        <h2>Try Locally with <code>lin</code></h2>
+        <pre class="subpage-pre">lin add lin-community/grove
+lin check --deny-warnings --features ""
+lin test --no-cache</pre>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="footer-brand" href="../">
+        <img src="../assets/grove.svg" alt="" width="24" height="21">
+        <div>
+          <strong>Grove 0.8.3</strong>
+          <span>100% [pure] &middot; Apache-2.0 &middot; Lin &ge; 0.22.0</span>
+        </div>
+      </a>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="../">Home</a>
+        <a href="../zh/">中文</a>
+        <a href="../guides/http-tls-cli.html">HTTP/TLS/CLI Guide</a>
+        <a href="../api/index.html">API Docs</a>
+        <a href="../llms.txt">llms.txt</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a>
+        <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a>
+        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">Lin Language</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

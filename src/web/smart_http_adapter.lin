@@ -1,15 +1,21 @@
-//! Opt-in `smart-http ^0.1.0` server adapter for `grove.web.App` (gated behind the
+//! Opt-in `smart-http ^0.2.0` server adapter for `grove.web.App` (gated behind the
 //! `smart_http` Cargo-style feature so `grove.web`'s `std.http` default and 0-cycle layout
 //! remain 100% intact).
 //!
-//! Bridges `grove.web.App` onto `smart_http.HttpHandler` and `smart_http.SmartHttpServer`
-//! with unlimited keep-alive (`maxKeepAliveRequests = 0`), strict RFC 9112 smuggling defense,
-//! multi-`Set-Cookie` preservation, and pooled `RequestCtx` zeroization.
+//! Bridges `grove.web.App` directly onto `smart_http.HttpHandler` and
+//! `smart_http.SmartHttpServer` without per-request `TestRequest`/`TestResponse` maps,
+//! body byte copies, or `dispatchCookies` mutex overhead on hot paths — using lazy
+//! header views over `smart_http.RequestCtx`, zero-alloc `Text`/`Json` response writing,
+//! and zero-copy `SendFileRange` for verified static files while preserving unlimited
+//! keep-alive (`maxKeepAliveRequests = 0`), strict RFC 9112 smuggling defense,
+//! multi-`Set-Cookie` emission, and pooled `RequestCtx` zeroization.
 
 @file:When(BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("smart_http"))
 
 import dep_smart_http as smart_http
 import grove.err
+import std.fs
+import std.http
 
 fun BuildGroveSmartHttpConfig(opts: ServerOptions) -> smart_http.HttpServerConfig {
 	var cfg = smart_http.HttpServerConfig.Default()
@@ -79,6 +85,298 @@ fun SplitSmartListenAddr(addr: String) -> struct(String, U16) ! err.GroveError {
 	.Ok(.(host, port as U16))
 }
 
+/// Lazily looks up `name` in `reqView`, joining repeated headers with `"; "` (`Cookie`) or `", "`.
+fun SmartCtxLookupHeader(reqView: smart_http.RequestCtx, name: String) -> ?String {
+	let first = match reqView.Header(name) {
+		.Some(v) => v
+		.None => return .None
+	}
+	let vals = reqView.HeaderValues(name)
+	let n = vals.Len()
+	if n <= 1 {
+		return .Some(first)
+	}
+	let sep = if WebAsciiEqualFold(name, "cookie") {
+		"; "
+	} else {
+		", "
+	}
+	let sb = StringBuilder.WithCapacity(first.Len() * n + sep.Len() * (n - 1))
+	var i: I64 = 0
+	for i < n {
+		if i > 0 {
+			sb.Append(sep)
+		}
+		sb.Append(vals[i])
+		i += 1
+	}
+	.Some(sb.Build())
+}
+
+fun SmartCtxMakeLazyHeaderLookup(ctx: smart_http.RequestCtx) -> ?((String) -> ?String) {
+	if ctx.Host().Len() > 0 || ctx.Headers().Len() > 0 {
+		let reqView = ctx
+		return .Some((name: String) => SmartCtxLookupHeader(reqView, name))
+	}
+	.None
+}
+
+fun SmartCtxMethodNormalized(ctx: smart_http.RequestCtx) -> String {
+	match ctx.Method() {
+		.Get => "GET"
+		.Post => "POST"
+		.Put => "PUT"
+		.Delete => "DELETE"
+		.Patch => "PATCH"
+		.Head => "HEAD"
+		.Options => "OPTIONS"
+		.Connect => "CONNECT"
+		.Trace => "TRACE"
+		.Custom(s) => WebAsciiUpper(WebTrimAscii(s))
+	}
+}
+
+/// Writes extra response headers and multi-`Set-Cookie` values from `gctx` directly onto `ctx`.
+fun WriteGroveContextExtraHeadersToSmartCtx(
+	gctx: ^Context,
+	skipContentType: Bool,
+	skipContentLength: Bool,
+	var ctx: smart_http.RequestCtx,
+) {
+	if !skipContentType && (*gctx).respContentType.Len() > 0 {
+		ctx.SetHeader(WEB_HEADER_CONTENT_TYPE, (*gctx).respContentType)
+	}
+	if !skipContentLength && (*gctx).respContentLength.Len() > 0 {
+		ctx.SetHeader(WEB_HEADER_CONTENT_LENGTH, (*gctx).respContentLength)
+	}
+	if (*gctx).respContentRange.Len() > 0 {
+		ctx.SetHeader(WEB_HEADER_CONTENT_RANGE, (*gctx).respContentRange)
+	}
+	if (*gctx).respAcceptRanges.Len() > 0 {
+		ctx.SetHeader(WEB_HEADER_ACCEPT_RANGES, (*gctx).respAcceptRanges)
+	}
+	if (*gctx).respEtag.Len() > 0 {
+		ctx.SetHeader(WEB_HEADER_ETAG, (*gctx).respEtag)
+	}
+	let hasMultiCookies = match (*gctx).respCookies {
+		.Some(cs) => cs.Len() > 0
+		.None => false
+	}
+	match (*gctx).respHeadersOverflow {
+		.Some(m) => {
+			for k, v in m {
+				if hasMultiCookies && WebAsciiEqualFold(k, WEB_HEADER_SET_COOKIE) {
+					continue
+				}
+				ctx.SetHeader(k, v)
+			}
+		}
+		.None => match (*gctx).respHeaders {
+			.Some(list) => {
+				var i: I64 = 0
+				for i < list.Len() {
+					let pair = list[i]
+					if !(hasMultiCookies && WebAsciiEqualFold(pair.0, WEB_HEADER_SET_COOKIE)) {
+						ctx.SetHeader(pair.0, pair.1)
+					}
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+	match (*gctx).respCookies {
+		.Some(cs) => {
+			var i: I64 = 0
+			for i < cs.Len() {
+				ctx.AddHeader(WEB_HEADER_SET_COOKIE, cs[i])
+				i += 1
+			}
+		}
+		.None => {}
+	}
+}
+
+/// Writes a `grove.web.Context` directly onto a pooled `smart_http.RequestCtx` with zero
+/// intermediate `Map` / `TestResponse` / body byte copies, using `SendFileRange` for verified
+/// static files and zero-alloc `Text`/`Json` fast paths when applicable.
+fun WriteGroveContextToSmartCtx(gctx: ^Context, method: String, var ctx: smart_http.RequestCtx) {
+	let status = (*gctx).status
+	let sendPath = (*gctx).respSendFilePath
+	if sendPath.Len() > 0 {
+		// Re-check Lstat immediately before scheduling SendFileRange (TOCTOU symlink defense).
+		match fs.Lstat(sendPath) {
+			.Ok(after) => {
+				if after.isSymlink || !after.isFile {
+					ctx.Text(403, "forbidden")
+					return
+				}
+			}
+			.Err(_) => {
+				ctx.Text(404, "not found")
+				return
+			}
+		}
+		if method == "HEAD" {
+			ctx.SetStatus(status)
+			let hasExplicitCl = (*gctx).respContentLength.Len() > 0
+			WriteGroveContextExtraHeadersToSmartCtx(gctx, false, false, var ctx)
+			if !hasExplicitCl && (*gctx).respSendFileCount >= 0 {
+				ctx.SetHeader(WEB_HEADER_CONTENT_LENGTH, (*gctx).respSendFileCount.ToString())
+			}
+			return
+		}
+		let ct = (*gctx).respContentType
+		match ctx.SendFileRange(status, sendPath, (*gctx).respSendFileOffset, (*gctx).respSendFileCount, ct) {
+			.Ok(_) => {
+				WriteGroveContextExtraHeadersToSmartCtx(gctx, ct.Len() > 0, true, var ctx)
+				return
+			}
+			.Err(_) => {
+				ctx.Text(404, "not found")
+				return
+			}
+		}
+	}
+	let isSimpleBody = method != "HEAD" && (*gctx).respBodyBytes == .None &&
+		(*gctx).respContentLength.Len() == 0 && (*gctx).respContentRange.Len() == 0 &&
+		(*gctx).respAcceptRanges.Len() == 0 && (*gctx).respEtag.Len() == 0 &&
+		(*gctx).respHeaders == .None && (*gctx).respHeadersOverflow == .None &&
+		(*gctx).respCookies == .None
+	if isSimpleBody {
+		let ct = (*gctx).respContentType
+		if ct == WEB_CT_TEXT {
+			ctx.Text(status, (*gctx).respBody)
+			return
+		}
+		if ct == WEB_CT_JSON {
+			ctx.Json(status, (*gctx).respBody)
+			return
+		}
+	}
+	ctx.SetStatus(status)
+	WriteGroveContextExtraHeadersToSmartCtx(gctx, false, false, var ctx)
+	if method == "HEAD" {
+		return
+	}
+	match (*gctx).respBodyBytes {
+		.Some(bs) => {
+			if bs.Len() > 0 {
+				ctx.WriteBytes(bs.AsSlice())
+			}
+		}
+		.None => {
+			if (*gctx).respBody.Len() > 0 {
+				ctx.WriteString((*gctx).respBody)
+			}
+		}
+	}
+}
+
+/// Dispatches non-exact routes (parameterized, group, SPA, 404/405) through `app.r` without
+/// allocating intermediate `TestRequest`, `TestResponse`, or `WebCopyBytes` buffers.
+fun DispatchSmartViaRouter(app: App, method: String, var ctx: smart_http.RequestCtx) {
+	let target = if ctx.RawTarget().Len() > 0 {
+		ctx.RawTarget()
+	} else if ctx.RawQuery().Len() > 0 {
+		ctx.Path() + "?" + ctx.RawQuery()
+	} else if ctx.Path().Len() > 0 {
+		ctx.Path()
+	} else {
+		"/"
+	}
+	let headers: Map[String, String] = [:]
+	if ctx.Host().Len() > 0 || ctx.Headers().Len() > 0 {
+		let hdrs = ctx.Headers()
+		var i: I64 = 0
+		for i < hdrs.Len() {
+			let h = hdrs[i]
+			if !WebAsciiEqualFold(h.name, INTERNAL_DISPATCH_ID_HEADER) {
+				match HeaderGetCI(headers, h.name) {
+					.Some(existing) => {
+						let sep = if WebAsciiEqualFold(h.name, "cookie") {
+							"; "
+						} else {
+							", "
+						}
+						HeaderSetCI(headers, h.name, existing + sep + h.value)
+					}
+					.None => {
+						headers.Set(h.name, h.value)
+					}
+				}
+			}
+			i += 1
+		}
+	}
+	let dispatchId = app.dispatchSeq.FetchAdd(1).ToString()
+	headers.Set(INTERNAL_DISPATCH_ID_HEADER, dispatchId)
+	let body = if ctx.Body().Len() == 0 {
+		""
+	} else {
+		ctx.BodyString()
+	}
+	let hreq = http.Request{
+		method: method
+		path: target
+		headers: headers
+		body: body
+	}
+	let resp = app.r.Dispatch(hreq)
+	let outCookies: List[String] = if app.dispatchCookiesCount.Load() == 0 {
+		let empty: List[String] = []
+		empty
+	} else {
+		let captured: ?List[String] = app.dispatchCookies.With { m =>
+			match (*m).Get(dispatchId) {
+				.Some(.Some(cs)) => {
+					_ = (*m).Delete(dispatchId)
+					Option[List[String]].Some(cs)
+				}
+				_ => Option[List[String]].None
+			}
+		}
+		match captured {
+			.Some(cs) => {
+				_ = app.dispatchCookiesCount.FetchSub(1)
+				cs
+			}
+			.None => {
+				let empty: List[String] = []
+				empty
+			}
+		}
+	}
+	let hasMultiCookies = outCookies.Len() > 0
+	if !hasMultiCookies && method != "HEAD" && resp.headers.Len() == 1 {
+		if let .Some(ct) = resp.headers.Get(WEB_HEADER_CONTENT_TYPE) {
+			if ct == WEB_CT_TEXT {
+				ctx.Text(resp.status, resp.body)
+				return
+			}
+			if ct == WEB_CT_JSON {
+				ctx.Json(resp.status, resp.body)
+				return
+			}
+		}
+	}
+	ctx.SetStatus(resp.status)
+	for k, v in resp.headers {
+		if hasMultiCookies && WebAsciiEqualFold(k, WEB_HEADER_SET_COOKIE) {
+			continue
+		}
+		ctx.SetHeader(k, v)
+	}
+	var ci: I64 = 0
+	for ci < outCookies.Len() {
+		ctx.AddHeader(WEB_HEADER_SET_COOKIE, outCookies[ci])
+		ci += 1
+	}
+	if method != "HEAD" && resp.body.Len() > 0 {
+		ctx.WriteString(resp.body)
+	}
+}
+
 /// Converts a pooled `smart_http.RequestCtx` into a `grove.web.TestRequest`.
 pub fun SmartCtxToGroveRequest(ctx: smart_http.RequestCtx) -> TestRequest {
 	let target = if ctx.RawTarget().Len() > 0 {
@@ -144,11 +442,12 @@ pub fun WriteGroveResponseToSmartCtx(resp: TestResponse, var ctx: smart_http.Req
 	}
 }
 
-/// Opt-in `smart-http ^0.1.0` server adapter wrapping a `grove.web.App`.
+/// Opt-in `smart-http ^0.2.0` server adapter wrapping a `grove.web.App`.
 ///
 /// Defaults to `maxKeepAliveRequests = 0`, maps `App`'s `ServerOptions` bounds directly into
-/// `smart_http.HttpLimits`, enforces RFC 9112 smuggling defense at the wire parser, and zeroizes
-/// pooled `RequestCtx` sensitive headers and bodies between keep-alive requests.
+/// `smart_http.HttpLimits`, enforces RFC 9112 smuggling defense at the wire parser, uses
+/// zero-copy `SendFileRange` for verified static files, and zeroizes pooled `RequestCtx`
+/// sensitive headers and bodies between keep-alive requests.
 pub struct SmartHttpServerAdapter {
 	app: App
 	cfg: smart_http.HttpServerConfig
@@ -211,11 +510,70 @@ def SmartHttpServerAdapter {
 }
 
 def SmartHttpServerAdapter: smart_http.HttpHandler {
-	/// Dispatches one pooled `smart_http.RequestCtx` through `grove.web.App.Dispatch`.
+	/// Dispatches one pooled `smart_http.RequestCtx` directly through `grove.web.App`.
 	pub fun ServeHttp(self, var ctx: smart_http.RequestCtx) {
-		let req = SmartCtxToGroveRequest(ctx)
-		let resp = self.app.Dispatch(req)
-		WriteGroveResponseToSmartCtx(resp, var ctx)
+		let method = SmartCtxMethodNormalized(ctx)
+		let p = ctx.Path()
+		let rawPath = if p.Len() == 0 { "/" } else { p }
+		// Fast path 1: clean exact static routes (zero router/Map/TestRequest/TestResponse/Mutex churn).
+		if self.app.fastExactRoutes.Len() > 0 && WebIsCleanExactPath(rawPath) {
+			let directOpt: ?Handler = match self.app.fastExactRoutes.Get(WebFastExactKey(method, rawPath)) {
+				.Some(h) => .Some(h)
+				.None => if method == "HEAD" {
+					self.app.fastExactRoutes.Get(rawPath)
+				} else {
+					.None
+				}
+			}
+			if let .Some(handler) = directOpt {
+				let bodyStr = if ctx.Body().Len() == 0 {
+					""
+				} else {
+					ctx.BodyString()
+				}
+				let gctx = NewWebContext(
+					method,
+					rawPath,
+					ctx.RawQuery(),
+					.None,
+					.None,
+					bodyStr,
+					self.app.opts.maxBodyBytes,
+				)
+				(*gctx).headerLookup = SmartCtxMakeLazyHeaderLookup(ctx)
+				(*gctx).smartSendFileEnabled = true
+				ExecuteWebPipelineOnContext(gctx, self.app.mws, [], handler, self.app.opts)
+				WriteGroveContextToSmartCtx(gctx, method, var ctx)
+				return
+			}
+		}
+		// Fast path 2: clean static directory mounts (zero-copy SendFileRange + lazy headers).
+		if self.app.fastStaticMounts.Len() > 0 && !self.app.hasNonStaticRoutes.Load() &&
+				!self.app.patternFallbacks.Has(rawPath) {
+			if let .Some(staticMatch) = self.app.MatchFastStaticMount(method, rawPath) {
+				let bodyStr = if ctx.Body().Len() == 0 {
+					""
+				} else {
+					ctx.BodyString()
+				}
+				let gctx = NewWebContext(
+					method,
+					rawPath,
+					ctx.RawQuery(),
+					.None,
+					.None,
+					bodyStr,
+					self.app.opts.maxBodyBytes,
+				)
+				(*gctx).staticRest = staticMatch.1
+				(*gctx).headerLookup = SmartCtxMakeLazyHeaderLookup(ctx)
+				(*gctx).smartSendFileEnabled = true
+				ExecuteWebPipelineOnContext(gctx, self.app.mws, [], staticMatch.0, self.app.opts)
+				WriteGroveContextToSmartCtx(gctx, method, var ctx)
+				return
+			}
+		}
+		DispatchSmartViaRouter(self.app, method, var ctx)
 	}
 }
 

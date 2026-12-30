@@ -1,4 +1,4 @@
-# grove 0.8.1 — AI Reference (llms.txt)
+# grove 0.8.3 — AI Reference (llms.txt)
 
 > Pure-Lin batteries-included standard extension kit (32 modules, 38 optional direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
@@ -26,8 +26,8 @@
 
 ## Module `grove` [Requires: `HAS_GC`]
 Grove — Pure-Lin batteries-included high-level toolkit (32 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.8.1`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.8.1`).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.8.3`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.8.3`).
 - `pub import grove.err { GroveError }`
 - `pub import grove.err { GroveErrorKind }`
 - `pub import grove.id { IsValidUlid }`
@@ -635,6 +635,11 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub struct CookieOptions { pub name: String pub value: String pub path: String pub domain: String pub maxAgeSec: I64 pub httpOnly: Bool pub secure: Bool pub sameSite: SameSite }` — Options building a validated `Set-Cookie` header value.
 - `pub fun Context.Cookie(self, name: String) -> Option[String]` — Looks up request cookie `name` in the `Cookie` header, returning `.None` when absent.
 - `pub fun Context.SetCookie(var self, opt: CookieOptions) -> Result[Unit,err.GroveError]` — Appends a validated `Set-Cookie` header value to the response cookie list.
+- `pub fun App.Dispatch(self, req: TestRequest) -> TestResponse` — Dispatches `req` in memory through the full middleware chain and route table.
+- `pub fun App.Start(self) -> Result[RunningServer,err.GroveError]` — Binds the configured listen address and starts a concurrent `std.http.Server`
+- `pub fun App.Serve(self) -> Result[Unit,err.GroveError]` — Binds the configured listen address and serves requests until the listener is closed.
+- `pub fun App.ServeUntil(self, ctrl: task.ShutdownController) -> Result[task.ShutdownReason,err.GroveError]` — Binds and serves requests until `ctrl` triggers, then gracefully shuts down the
+- `pub fun App.ServeGraceful(self) -> Result[task.ShutdownReason,err.GroveError]` — Binds and serves requests until the process receives OS `SIGINT` or `SIGTERM`
 - `pub fun GzipMiddleware(minBytes: I64) -> Result[Middleware,err.GroveError]` — Returns response compression middleware backed by `lin-community/gzip`.
 - `pub fun BearerAuthMiddleware(verifyFn: Func(String)->Bool) -> Middleware` — Returns Bearer-token authentication middleware.
 - `pub fun BasicAuthMiddleware(realm: String, verifyFn: Func(String,String)->Bool) -> Middleware` — Returns HTTP Basic authentication middleware.
@@ -670,11 +675,6 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun App.Options(var self, pattern: String, h: Handler)` — Registers an `OPTIONS` route handler.
 - `pub fun App.Static(var self, urlPrefix: String, rootDir: String) -> Result[Unit,err.GroveError]` — Mounts a static directory at `urlPrefix`, serving files under `rootDir` for `GET`/`HEAD`.
 - `pub fun App.StaticSpa(var self, urlPrefix: String, rootDir: String, indexFile: String) -> Result[Unit,err.GroveError]` — Mounts a single-page application directory at `urlPrefix`, serving static files
-- `pub fun App.Dispatch(self, req: TestRequest) -> TestResponse` — Dispatches `req` in memory through the full middleware chain and route table.
-- `pub fun App.Start(self) -> Result[RunningServer,err.GroveError]` — Binds the configured listen address and starts a concurrent `std.http.Server`
-- `pub fun App.Serve(self) -> Result[Unit,err.GroveError]` — Binds the configured listen address and serves requests until the listener is closed.
-- `pub fun App.ServeUntil(self, ctrl: task.ShutdownController) -> Result[task.ShutdownReason,err.GroveError]` — Binds and serves requests until `ctrl` triggers, then gracefully shuts down the
-- `pub fun App.ServeGraceful(self) -> Result[task.ShutdownReason,err.GroveError]` — Binds and serves requests until the process receives OS `SIGINT` or `SIGTERM`
 - `pub fun Group.Use(var self, mw: Middleware)` — Appends middleware to this group (applies only to routes registered in this group
 - `pub fun Group.Group(var self, prefix: String) -> Group` — Creates a nested group under this group's prefix, inheriting its middleware list.
 - `pub fun Group.Get(var self, pattern: String, h: Handler)` — Registers a `GET` route handler inside this group.
@@ -686,7 +686,7 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun Group.Options(var self, pattern: String, h: Handler)` — Registers an `OPTIONS` route handler inside this group.
 - `pub fun SmartCtxToGroveRequest(ctx: smart_http.RequestCtx) -> TestRequest` — Converts a pooled `smart_http.RequestCtx` into a `grove.web.TestRequest`.
 - `pub fun WriteGroveResponseToSmartCtx(resp: TestResponse, var ctx: smart_http.RequestCtx)` — Writes a `grove.web.TestResponse` (including multiple `Set-Cookie` headers) onto `ctx`.
-- `pub struct SmartHttpServerAdapter { /* private fields */ }` — Opt-in `smart-http ^0.1.0` server adapter wrapping a `grove.web.App`.
+- `pub struct SmartHttpServerAdapter { /* private fields */ }` — Opt-in `smart-http ^0.2.0` server adapter wrapping a `grove.web.App`.
 - `pub fun SmartHttpServerAdapter.New(app: App) -> SmartHttpServerAdapter` — Wraps `app` with `smart-http` defaults aligned to `app`'s `ServerOptions`.
 - `pub fun SmartHttpServerAdapter.WithConfig(app: App, cfg: smart_http.HttpServerConfig) -> SmartHttpServerAdapter` — Wraps `app` with an explicit `smart_http.HttpServerConfig`.
 - `pub fun SmartHttpServerAdapter.App(self) -> App` — Returns the underlying `grove.web.App`.
@@ -695,7 +695,7 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun SmartHttpServerAdapter.BuildServer(self) -> smart_http.SmartHttpServer` — Builds an unstarted `smart_http.SmartHttpServer` backed by this `grove.web.App`.
 - `pub fun SmartHttpServerAdapter.ListenAndStart(self, host: String, port: U16) -> Result[smart_http.SmartHttpServer,err.GroveError]` — Binds and starts a `smart_http.SmartHttpServer` on `host:port` (pass `0u16` for ephemeral port).
 - `pub fun SmartHttpServerAdapter.Start(self) -> Result[smart_http.SmartHttpServer,err.GroveError]` — Binds and starts a `smart_http.SmartHttpServer` on `self.app`'s configured `ServerOptions.addr`.
-- `pub fun SmartHttpServerAdapter.ServeHttp(self, var ctx: smart_http.RequestCtx)` — Dispatches one pooled `smart_http.RequestCtx` through `grove.web.App.Dispatch`.
+- `pub fun SmartHttpServerAdapter.ServeHttp(self, var ctx: smart_http.RequestCtx)` — Dispatches one pooled `smart_http.RequestCtx` directly through `grove.web.App`.
 - `pub fun App.SmartHttpAdapter(self) -> SmartHttpServerAdapter` — Returns an opt-in `SmartHttpServerAdapter` bridging this `App` onto `smart-http`.
 - `pub fun App.SmartHttpAdapterWith(self, cfg: smart_http.HttpServerConfig) -> SmartHttpServerAdapter` — Returns an opt-in `SmartHttpServerAdapter` with an explicit `smart_http.HttpServerConfig`.
 - `pub struct SseEvent { pub event: String pub id: String pub data: String pub retryMs: I64 }` — One server-sent event frame.

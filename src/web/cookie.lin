@@ -47,7 +47,7 @@ def Context {
 		if name.Len() == 0 {
 			return .None
 		}
-		let header = match HeaderGetCIOpt(self.headers, "Cookie") {
+		let header = match self.LookupReqHeader("Cookie") {
 			.Some(v) => v
 			.None => return .None
 		}

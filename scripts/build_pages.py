@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -54,6 +57,8 @@ ALLOWED_EXTERNAL_URLS = {
     "https://github.com/lin-community/grove",
     "https://github.com/lin-community/arbor",
     "https://lin-community.github.io/arbor/",
+    "https://github.com/lin-community/acorn",
+    "https://lin-community.github.io/acorn/",
     "https://github.com/lin-community/grove-pulse",
     "https://github.com/lin-community/create-lin",
     "https://github.com/lin-community/ruoyi-lin",
@@ -64,12 +69,13 @@ ALLOWED_EXTERNAL_URLS = {
 FORBIDDEN_SUBSTRINGS = (
     "/Users/",
     "/home/",
+    "/tmp/",
     "mogud/lin",
     "guide/index.html",
     "../packages/",
     "__GROVE_VERSION__",
 )
-TEXT_EXTS = {".html", ".css", ".js", ".txt"}
+TEXT_EXTS = {".html", ".css", ".js", ".txt", ".xml", ".json"}
 
 
 def read_grove_version(lin_toml: Path) -> str:
@@ -243,17 +249,78 @@ def patch_api_html(api_dir: Path, version: str) -> int:
     return len(html_files)
 
 
+def generate_sitemap(site_dir: Path, docs_dir: Path) -> int:
+    urls: list[tuple[str, str]] = [
+        (HOME_URL, "1.0"),
+        (HOME_URL + "zh/", "0.95"),
+        (HOME_URL + "vs/go-stdlib-rust-crates.html", "0.85"),
+        (HOME_URL + "guides/http-tls-cli.html", "0.85"),
+        (HOME_URL + "llms.txt", "0.8"),
+        (HOME_URL + "api/", "0.8"),
+    ]
+    for mod in MODULES:
+        urls.append((f"{HOME_URL}api/grove.{mod}.html", "0.7"))
+
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ]
+    for loc, prio in urls:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{loc}</loc>")
+        lines.append(f"    <priority>{prio}</priority>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    xml_text = "\n".join(lines) + "\n"
+
+    (site_dir / "sitemap.xml").write_text(xml_text, encoding="utf-8")
+    (docs_dir / "sitemap.xml").write_text(xml_text, encoding="utf-8")
+    return len(urls)
+
+
 class LinkCollector(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self.refs: list[tuple[str, str, str]] = []
+        self.refs: list[tuple[str, str, str, str]] = []
+        self.json_ld_blocks: list[str] = []
+        self._in_json_ld = False
+        self._json_ld_buf: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "").strip() for k, v in attrs}
+        rel = attr_map.get("rel", "").lower()
+        if t == "script" and attr_map.get("type", "").lower() == "application/ld+json":
+            self._in_json_ld = True
+            self._json_ld_buf = []
         for attr, val in attrs:
             if val is None:
                 continue
-            if attr in ("href", "src"):
-                self.refs.append((tag.lower(), attr.lower(), val.strip()))
+            al = attr.lower()
+            if al in ("href", "src"):
+                self.refs.append((t, al, val.strip(), rel))
+
+    def handle_data(self, data: str) -> None:
+        if self._in_json_ld:
+            self._json_ld_buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "script" and self._in_json_ld:
+            self._in_json_ld = False
+            self.json_ld_blocks.append("".join(self._json_ld_buf).strip())
+
+
+def verify_png_dimensions(path: Path, expected_w: int, expected_h: int, errors: list[str]) -> None:
+    if not path.is_file():
+        errors.append(f"Missing PNG asset: {path}")
+        return
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        errors.append(f"Invalid PNG header: {path}")
+        return
+    w, h = struct.unpack(">II", data[16:24])
+    if (w, h) != (expected_w, expected_h):
+        errors.append(f"Expected {expected_w}x{expected_h} PNG at {path}, got {w}x{h}")
 
 
 def verify_site(site_dir: Path) -> tuple[int, int]:
@@ -264,6 +331,12 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
         site_dir / "index.html",
         site_dir / "index.css",
         site_dir / "index.js",
+        site_dir / "robots.txt",
+        site_dir / "sitemap.xml",
+        site_dir / "assets" / "og-card.png",
+        site_dir / "zh" / "index.html",
+        site_dir / "vs" / "go-stdlib-rust-crates.html",
+        site_dir / "guides" / "http-tls-cli.html",
         site_dir / "llms.txt",
         site_dir / "api" / "index.html",
     ] + [site_dir / "api" / f"grove.{mod}.html" for mod in MODULES]
@@ -271,6 +344,15 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
     for req in required:
         if not req.is_file():
             errors.append(f"Missing required file: {req.relative_to(site_dir)}")
+
+    verify_png_dimensions(site_dir / "assets" / "og-card.png", 1200, 630, errors)
+
+    sitemap_path = site_dir / "sitemap.xml"
+    if sitemap_path.is_file():
+        try:
+            ET.fromstring(sitemap_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"Invalid sitemap.xml: {exc}")
 
     site_resolved = site_dir.resolve()
     html_files = sorted(site_dir.rglob("*.html"))
@@ -280,7 +362,13 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
         rel_file = html_file.relative_to(site_dir)
         parser = LinkCollector()
         parser.feed(html_file.read_text(encoding="utf-8"))
-        for tag, attr, val in parser.refs:
+        for block in parser.json_ld_blocks:
+            try:
+                json.loads(block)
+            except Exception as exc:
+                errors.append(f"{rel_file}: invalid JSON-LD block: {exc}")
+
+        for tag, attr, val, rel in parser.refs:
             links_checked += 1
             if not val or val.startswith("#"):
                 continue
@@ -292,7 +380,10 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
                 errors.append(f"{rel_file}: disallowed scheme in <{tag} {attr}={val!r}>")
                 continue
             if val.startswith(("http://", "https://", "//")):
-                if tag in ("script", "link", "img", "iframe"):
+                if tag == "link" and rel in ("canonical", "alternate"):
+                    if not val.startswith(HOME_URL):
+                        errors.append(f"{rel_file}: canonical/alternate link outside HOME_URL: {val!r}")
+                elif tag in ("script", "link", "img", "iframe"):
                     errors.append(f"{rel_file}: forbidden external asset <{tag} {attr}={val!r}>")
                 elif val not in ALLOWED_EXTERNAL_URLS:
                     errors.append(f"{rel_file}: non-allowlisted external link <{tag} {attr}={val!r}>")
@@ -346,12 +437,13 @@ def main() -> int:
     copy_static_site(repo_root, site_dir, version)
     generate_api_docs(repo_root, site_dir, lin_bin)
     api_html_count = patch_api_html(site_dir / "api", version)
+    sitemap_count = generate_sitemap(site_dir, repo_root / "docs")
     total_html, links_checked = verify_site(site_dir)
 
     print(
         f"Built Grove {version} Pages site in {site_dir.name}/: "
         f"{len(MODULES)}/{len(MODULES)} modules, {api_html_count} api/*.html files, "
-        f"{total_html} total HTML files, {links_checked} links verified — ALL GATES PASSED."
+        f"{sitemap_count} sitemap URLs, {total_html} total HTML files, {links_checked} links verified — ALL GATES PASSED."
     )
     return 0
 
