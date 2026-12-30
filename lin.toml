@@ -1,7 +1,7 @@
 [package]
 name = "grove"
-version = "0.8.3"
-lin = ">=0.22.0-rc.1"
+version = "0.8.4"
+lin = ">=0.22.0-rc.2"
 entry = "src"
 description = "Pure-Lin batteries-included standard extension kit (32 modules, 38 optional direct deps, zero FFI) with native Lin [features] for zero-dependency core builds, slim default, or opt-in net/tls-native/gm/quic/auth/ops/compress-extra/render."
 description_zh = "面向 Lin 的纯 Lin 一站式高层开发套件（32 模块、38 可选直接依赖、零 FFI），支持原生 Lin [features] 零外部依赖核构建、轻量默认集，以及按需启用 net/tls-native/gm/quic/auth/ops/compress-extra/render。"

@@ -205,24 +205,10 @@ pub fun Sm2DerToRawC1C3C2(der: Slice[U8]) -> List[U8] ! err.GroveError {
 ///
 /// Emits standard `SEQUENCE { AlgorithmIdentifier(id-ecPublicKey, sm2p256v1), BIT STRING(0x04||X||Y) }`.
 pub fun BuildSm2SpkiDer(pubKey: gm.Sm2PublicKey) -> List[U8] ! err.GroveError {
-	// WORKAROUND(lin): direct call to `tlcpcore.BuildSm2SpkiDer(pubKey)` fails SEM010 when
-	// `dep_gm` and transitive `gm` produce distinct module prefixes (`mod_gm_` vs `mod_gm__m1_`).
-	if !pubKey.IsValid() {
-		return .Err(err.GroveError.New(.InvalidInput, "gm.tlcp.sm2_spki", "invalid SM2 public key"))
+	match tlcpcore.BuildSm2SpkiDer(pubKey) {
+		.Ok(der) => .Ok(der)
+		.Err(e) => .Err(MapTlcpError("gm.tlcp.sm2_spki", e))
 	}
-	let raw = pubKey.ToBytes()
-	if raw.Len() != 65 || raw[0] != 0x04u8 {
-		return .Err(err.GroveError.New(.InvalidInput, "gm.tlcp.sm2_spki", "SM2 public key must be 65-byte uncompressed point"))
-	}
-	let prefix: Array[U8, 26] = [
-		0x30u8, 0x59u8, 0x30u8, 0x13u8, 0x06u8, 0x07u8, 0x2Au8, 0x86u8, 0x48u8, 0xCEu8, 0x3Du8,
-		0x02u8, 0x01u8, 0x06u8, 0x08u8, 0x2Au8, 0x81u8, 0x1Cu8, 0xCFu8, 0x55u8, 0x01u8, 0x82u8,
-		0x2Du8, 0x03u8, 0x42u8, 0x00u8,
-	]
-	let out = List[U8].WithCapacity(91)
-	out.AppendSlice(prefix.AsSlice())
-	out.AppendAll(raw)
-	.Ok(out)
 }
 
 /// Returns default GM/T 0024 TLCP 1.1 client configuration (`ECC_SM4_GCM_SM3` preferred).
