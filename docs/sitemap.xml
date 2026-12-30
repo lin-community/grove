@@ -9,11 +9,11 @@
     <priority>0.95</priority>
   </url>
   <url>
-    <loc>https://lin-community.github.io/grove/vs/go-stdlib-rust-crates.html</loc>
+    <loc>https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/</loc>
     <priority>0.85</priority>
   </url>
   <url>
-    <loc>https://lin-community.github.io/grove/guides/http-tls-cli.html</loc>
+    <loc>https://lin-community.github.io/grove/guides/http-tls-cli/</loc>
     <priority>0.85</priority>
   </url>
   <url>

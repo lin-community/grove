@@ -167,10 +167,11 @@ def generate_api_docs(repo_root: Path, site_dir: Path, lin_bin: str) -> None:
 
 def patch_api_html(api_dir: Path, version: str) -> int:
     brand_re = re.compile(
-        r'(<a class="brand" href="(?:\.\./)*index\.html">.*?)<span>Lin Docs</span><span class="ver-pill">[^<]*</span>(</a>)',
+        r'<a class="brand" href="(?:\.\./)*index\.html">(.*?)<span>Lin Docs</span><span class="ver-pill">[^<]*</span>(</a>)',
         re.DOTALL,
     )
     nav_re = re.compile(r'<nav class="top-nav">.*?</nav>', re.DOTALL)
+    index_href_re = re.compile(r'href="((?:\.\./|\./)*)index\.html([#?][^"]*)?"')
 
     html_files = sorted(api_dir.rglob("*.html"))
     if not html_files:
@@ -181,12 +182,13 @@ def patch_api_html(api_dir: Path, version: str) -> int:
         depth = len(rel_path.parts) - 1
         to_api_root = "../" * depth
         api_index = f"{to_api_root}index.html"
+        api_root_href = to_api_root if depth > 0 else "./"
         to_site_root = "../" * (depth + 1)
 
         new_nav = (
             '<nav class="top-nav">'
             f'<a href="{to_site_root}">Home</a>'
-            f'<a class="active" href="{api_index}">API Reference</a>'
+            f'<a class="active" href="{api_root_href}">API Reference</a>'
             f'<a href="{to_site_root}#builder">Features</a>'
             f'<a href="{to_site_root}llms.txt">llms.txt</a>'
             '<a href="https://linlang-dev.github.io/packages/">Packages</a>'
@@ -197,7 +199,7 @@ def patch_api_html(api_dir: Path, version: str) -> int:
         text = path.read_text(encoding="utf-8")
 
         text, n_brand = brand_re.subn(
-            rf'\1<span>Grove API</span><span class="ver-pill">{version}</span>\2',
+            rf'<a class="brand" href="{api_root_href}">\1<span>Grove API</span><span class="ver-pill">{version}</span>\2',
             text,
             count=1,
         )
@@ -223,7 +225,7 @@ def patch_api_html(api_dir: Path, version: str) -> int:
         text = text.replace("| Lin Docs</title>", "| Grove API</title>")
         text = text.replace(
             f'<div class="crumb"><a href="{api_index}">lin</a>',
-            f'<div class="crumb"><a href="{api_index}">grove</a>',
+            f'<div class="crumb"><a href="{api_root_href}">grove</a>',
         )
 
         if path == api_dir / "index.html":
@@ -244,6 +246,13 @@ def patch_api_html(api_dir: Path, version: str) -> int:
                 '<li><a href="#std">Grove Modules</a></li>',
             )
 
+        def _clean_index_href(m: re.Match[str]) -> str:
+            prefix = m.group(1) or "./"
+            suffix = m.group(2) or ""
+            return f'href="{prefix}{suffix}"'
+
+        text = index_href_re.sub(_clean_index_href, text)
+
         path.write_text(text, encoding="utf-8")
 
     return len(html_files)
@@ -253,8 +262,8 @@ def generate_sitemap(site_dir: Path, docs_dir: Path) -> int:
     urls: list[tuple[str, str]] = [
         (HOME_URL, "1.0"),
         (HOME_URL + "zh/", "0.95"),
-        (HOME_URL + "vs/go-stdlib-rust-crates.html", "0.85"),
-        (HOME_URL + "guides/http-tls-cli.html", "0.85"),
+        (HOME_URL + "vs/go-stdlib-rust-crates/", "0.85"),
+        (HOME_URL + "guides/http-tls-cli/", "0.85"),
         (HOME_URL + "llms.txt", "0.8"),
         (HOME_URL + "api/", "0.8"),
     ]
@@ -335,8 +344,8 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
         site_dir / "sitemap.xml",
         site_dir / "assets" / "og-card.png",
         site_dir / "zh" / "index.html",
-        site_dir / "vs" / "go-stdlib-rust-crates.html",
-        site_dir / "guides" / "http-tls-cli.html",
+        site_dir / "vs" / "go-stdlib-rust-crates" / "index.html",
+        site_dir / "guides" / "http-tls-cli" / "index.html",
         site_dir / "llms.txt",
         site_dir / "api" / "index.html",
     ] + [site_dir / "api" / f"grove.{mod}.html" for mod in MODULES]
@@ -395,6 +404,9 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
                 continue
             if rel_target.startswith("/"):
                 errors.append(f"{rel_file}: root-absolute link not allowed: {val!r}")
+                continue
+            if attr == "href" and (rel_target == "index.html" or rel_target.endswith("/index.html")):
+                errors.append(f"{rel_file}: internal index.html link not allowed: {val!r}")
                 continue
             target = (html_file.parent / rel_target).resolve()
             if site_resolved not in target.parents and target != site_resolved:
