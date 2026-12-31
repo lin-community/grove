@@ -198,9 +198,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "dep_smart_http"
 git = "https://github.com/lin-community/smart-http.git"
 requested = "version:^0.2.0"
-rev = "f67dfe25ef2a9898e4ac0188f19702a2b45becf7"
+rev = "96c91969b31eeda6efb90fd9ec5491d0ca57e595"
 pkg = "lin-community/smart-http"
-version = "0.2.0"
+version = "0.2.2"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes", "smart_socket"]
 
@@ -302,9 +302,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
 requested = "version:>=0.3.3"
-rev = "cffcda8d1865ceff843732486a5ef0bed3b0fa95"
+rev = "80cbb61c094278fee5d8d476a7979c2ed66a965f"
 pkg = "lin-community/gzip"
-version = "0.3.3"
+version = "0.3.4"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes"]
 
@@ -359,9 +359,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "router"
 git = "https://github.com/lin-community/router.git"
 requested = "version:>=0.1.14"
-rev = "039fca8bc1e6078365f648166dcafa4434767f3f"
+rev = "550c481ca27dd9d968d9cf9e38dea8906b2312dc"
 pkg = "lin-community/router"
-version = "0.1.14"
+version = "0.1.15"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["smart_http"]
 
@@ -369,9 +369,9 @@ deps = ["smart_http"]
 name = "smart_http"
 git = "https://github.com/lin-community/smart-http.git"
 requested = "version:^0.2.0"
-rev = "f67dfe25ef2a9898e4ac0188f19702a2b45becf7"
+rev = "96c91969b31eeda6efb90fd9ec5491d0ca57e595"
 pkg = "lin-community/smart-http"
-version = "0.2.0"
+version = "0.2.2"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes", "smart_socket"]
 
@@ -379,9 +379,9 @@ deps = ["bytes", "smart_socket"]
 name = "smart_socket"
 git = "https://github.com/lin-community/smart-socket.git"
 requested = "version:>=0.2.6"
-rev = "03b5ff32458127ae9af552a075b706a99e682168"
+rev = "a17cdfdb84d2a254bf62c1497fcb84268388d360"
 pkg = "lin-community/smart-socket"
-version = "0.2.6"
+version = "0.2.7"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
