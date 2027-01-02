@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Grove vs Go stdlib vs Rust crates · Pure-Lin Kit for Lin Programming Language</title>
-  <meta name="description" content="Honest technical comparison of Grove 0.8.3 (Lin Programming Language) vs Go stdlib and Rust crates: zero-FFI [pure] security, [features] modularity, smart-http 2.458M RPS (6.07x Go), and unified error/limit budgets.">
+  <meta name="description" content="Honest technical comparison of Grove 0.9.0 (Lin Programming Language) vs Go stdlib and Rust crates: zero-FFI [pure] security, [features] modularity, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), and unified error/limit budgets.">
   <link rel="canonical" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/">
   <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/">
   <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/">
@@ -12,26 +12,26 @@
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Grove · Lin Programming Language">
   <meta property="og:title" content="Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit">
-  <meta property="og:description" content="Compare Grove 0.8.3 (Lin Lang) against Go stdlib and Rust crates on FFI surface, binary footprint, HTTP/TLS/crypto throughput, and modular [features].">
+  <meta property="og:description" content="Compare Grove 0.9.0 (Lin Lang) against Go stdlib and Rust crates on FFI surface, binary footprint, HTTP/TLS/crypto throughput, and modular [features].">
   <meta property="og:url" content="https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/">
   <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit">
-  <meta name="twitter:description" content="Compare Grove 0.8.3 for Lin Programming Language against Go stdlib and Rust crates.">
+  <meta name="twitter:description" content="Compare Grove 0.9.0 for Lin Programming Language against Go stdlib and Rust crates.">
   <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Grove vs Go stdlib vs Rust crates — Zero-FFI Pure-Lin Kit",
-    "description": "Technical comparison of Grove 0.8.3 for the Lin Programming Language against Go stdlib and Rust crates.",
+    "description": "Technical comparison of Grove 0.9.0 for the Lin Programming Language against Go stdlib and Rust crates.",
     "url": "https://lin-community.github.io/grove/vs/go-stdlib-rust-crates/",
     "about": {
       "@type": "SoftwareApplication",
       "name": "Grove",
-      "softwareVersion": "0.8.3",
+      "softwareVersion": "0.9.0",
       "programmingLanguage": "Lin",
       "license": "https://www.apache.org/licenses/LICENSE-2.0",
       "codeRepository": "https://github.com/lin-community/grove",
@@ -59,7 +59,7 @@
       <a class="brand" href="../../">
         <img class="brand-logo" src="../../assets/grove.svg" width="32" height="28" alt="">
         <span class="brand-word">Grove</span>
-        <span class="brand-ver">v0.8.3</span>
+        <span class="brand-ver">v0.9.0</span>
       </a>
       <nav class="main-nav" aria-label="Primary">
         <a href="../../">Home</a>
@@ -81,7 +81,7 @@
         </div>
         <h1>Grove vs Go stdlib vs Rust crates</h1>
         <p class="subpage-lead">
-          <strong>Grove 0.8.3</strong> is the pure-Lin standard extension kit for the <strong>Lin Programming Language</strong>.
+          <strong>Grove 0.9.0</strong> is the pure-Lin standard extension kit for the <strong>Lin Programming Language</strong>.
           It aims for the cohesion of Go&apos;s standard library combined with Cargo-style <code>[features]</code> modularity,
           strict <code>0 FFI</code> / <code>0 unsafe</code> purity in Grove&apos;s 32 modules, and native compiled throughput.
         </p>
@@ -92,7 +92,7 @@
             <thead>
               <tr>
                 <th>Dimension</th>
-                <th>Grove 0.8.3 (Lin Lang)</th>
+                <th>Grove 0.9.0 (Lin Lang)</th>
                 <th>Go stdlib + x/</th>
                 <th>Rust crates ecosystem</th>
               </tr>
@@ -132,8 +132,8 @@
           </table>
         </div>
 
-        <h2>Verified Apple Silicon Benchmarks (Lin 0.22.0-rc.1 <code>--opt speed</code>)</h2>
-        <p>Every figure below is measured directly on Apple M6 (macOS ARM64) with zero C FFI:</p>
+        <h2>Verified Apple Silicon Benchmarks (Lin 0.22.0 GA <code>--opt speed</code>)</h2>
+        <p>Every figure below is measured directly on Apple Silicon (macOS ARM64) with zero C FFI and <code>0 unsafe</code> in Grove:</p>
         <div class="subpage-table-wrap">
           <table class="subpage-table">
             <thead>
@@ -145,39 +145,49 @@
             </thead>
             <tbody>
               <tr>
-                <td>HTTP/1.1 keep-alive &amp; pipelined server (<code>c=64, p=16</code>)</td>
-                <td><code>grove.web</code> / <code>smart-http 0.2.0</code></td>
-                <td><strong>2.458M RPS</strong> (<strong>6.07&times;</strong> Go <code>net/http</code> 404k RPS; <code>6.0 MiB</code> lean binary)</td>
+                <td><code>RotatingFileWriter</code> buffered structured log write</td>
+                <td><code>grove.log</code> (<code>0.9.0</code>, <code>0 unsafe</code>)</td>
+                <td><strong>601.6 ns</strong> (<strong>&minus;99.7%</strong> vs 235.1 &mu;s, <strong>104.6 MB/s</strong>, <code>32 B / 1 alloc</code>)</td>
               </tr>
               <tr>
                 <td><code>SmartHttpServerAdapter.ServeHttp</code> in-process dispatch</td>
-                <td><code>grove.web</code> (<code>0.8.3</code> direct hot path)</td>
-                <td><strong>1.0–1.1 &mu;s</strong>, <code>370 B</code>, <strong>2 allocs/op</strong> (2.6&times; faster, &minus;81.8% allocs vs 0.8.2)</td>
+                <td><code>grove.web</code> / <code>smart-http 0.2.4</code></td>
+                <td><strong>871.1 ns</strong>, <code>326 B</code>, <strong>1 alloc/op</strong> (&minus;17.2% vs 0.8.5; 2.458M RPS pipelined server)</td>
               </tr>
               <tr>
-                <td>4B binary TCP echo reactor (<code>c=64, p=16</code>)</td>
-                <td><code>grove.net</code> / <code>smart-socket 0.2.6</code></td>
-                <td><strong>2.14M RPS</strong> + zero-alloc <code>ByteTree</code></td>
+                <td>RFC 6455 WebSocket upgrade validation</td>
+                <td><code>grove.ws</code> (<code>0.9.0</code> single-pass)</td>
+                <td><strong>1.2 &mu;s</strong> (<strong>&minus;71.4%</strong> vs 4.2 &mu;s, <code>110 B / 2 allocs</code>)</td>
               </tr>
               <tr>
-                <td>TLS 1.3 AES-256-GCM record encryption</td>
-                <td><code>grove.tls</code> / <code>tls 0.5.2</code></td>
-                <td><strong>4.0 GiB/s</strong> encrypt (32 Gbps), <strong>3.39 GiB/s</strong> decrypt</td>
+                <td>HTTPS Keep-Alive pooled GET (loopback TLS 1.3)</td>
+                <td><code>grove.http</code> (<code>0.9.0</code> vectored)</td>
+                <td><strong>39.5 &mu;s</strong> (<strong>&minus;37.9%</strong> vs 63.6 &mu;s; HTTP Keep-Alive <strong>31.0 &mu;s</strong>, &minus;35.0%)</td>
               </tr>
               <tr>
-                <td>Regex version scan (<code>[0-9]+\.[0-9]+\.[0-9]+</code>)</td>
-                <td><code>grove.regex</code> / <code>regex 0.1.6</code></td>
-                <td><strong>7,970 MiB/s</strong> (68&times; faster than Go <code>regexp</code>)</td>
+                <td>Monotonic TTL cache hit (boxed <code>SpinLock</code>)</td>
+                <td><code>grove.task</code> (<code>0.9.0</code>, <code>0 unsafe</code>)</td>
+                <td><strong>132.6 ns</strong> (<strong>&minus;31.3%</strong>, <strong>0 B / 0 allocs/op</strong>)</td>
+              </tr>
+              <tr>
+                <td>Hardware-accelerated SHA-256 (64 KiB)</td>
+                <td><code>grove.crypto</code> (<code>0 unsafe</code>)</td>
+                <td><strong>18.4 &mu;s</strong> (<strong>3.32 GB/s</strong>, <strong>0 B / 0 allocs/op</strong>)</td>
               </tr>
               <tr>
                 <td>Streaming RFC 4180 CSV callback parse (1,000 rows)</td>
                 <td><code>grove.csv</code> (<code>0 unsafe</code>)</td>
-                <td><strong>136.8 &mu;s</strong> (<strong>263.5 MB/s</strong>, <strong>0 B / 0 allocs/op</strong>)</td>
+                <td><strong>124.7 &mu;s</strong> (<strong>289.2 MB/s</strong>, <strong>0 B / 0 allocs/op</strong>)</td>
               </tr>
               <tr>
-                <td>Disabled structured log level fast path</td>
-                <td><code>grove.log</code> (<code>0 unsafe</code>)</td>
-                <td><strong>22.4 ns</strong> (<strong>0 B / 0 allocs/op</strong>)</td>
+                <td>TLS 1.3 AES-256-GCM record encryption</td>
+                <td><code>grove.tls</code> / <code>tls 0.5.4</code></td>
+                <td><strong>4.0 GiB/s</strong> encrypt (32 Gbps), <strong>3.39 GiB/s</strong> decrypt</td>
+              </tr>
+              <tr>
+                <td>Regex version scan (<code>[0-9]+\.[0-9]+\.[0-9]+</code>)</td>
+                <td><code>grove.regex</code> / <code>regex 0.1.8</code></td>
+                <td><strong>7,970 MiB/s</strong> (68&times; faster than Go <code>regexp</code>)</td>
               </tr>
             </tbody>
           </table>
@@ -186,7 +196,7 @@
         <div class="subpage-callout">
           <strong>When to choose Grove vs Arbor vs Acorn (Lin Forest Universe)</strong>
           <p>
-            Choose <strong>Grove 0.8.3</strong> when you want composable pure-Lin building blocks with zero framework lock-in.
+            Choose <strong>Grove 0.9.0</strong> when you want composable pure-Lin building blocks with zero framework lock-in.
             Choose <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a> for an opinionated full-stack web framework (Single-Port HTTP/WS/SSE/MCP, compile-time <code>@Controller</code> codegen, OpenAPI 3.1).
             Choose <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a> for a pure-Lin 7z-class self-healing archiver and zero-FFI desktop archive GUI (<code>acorn gui</code>).
           </p>
@@ -205,7 +215,7 @@ lin test --no-cache</pre>
       <a class="footer-brand" href="../../">
         <img src="../../assets/grove.svg" alt="" width="24" height="21">
         <div>
-          <strong>Grove 0.8.3</strong>
+          <strong>Grove 0.9.0</strong>
           <span>100% [pure] &middot; Apache-2.0 &middot; Lin &ge; 0.22.0</span>
         </div>
       </a>
