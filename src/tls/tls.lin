@@ -5,11 +5,7 @@
 
 import grove.err
 import std.crypto as stdcrypto
-import std.net
-import std.strings
 import std.sync
-import std.time
-import std.tls as stdtls
 
 /// Policy governing TLS client verification and transport hardening.
 pub struct TlsPolicy {
@@ -36,28 +32,6 @@ def TlsPolicy {
 	/// Returns the default TLS policy (verification enabled).
 	pub fun Default() -> TlsPolicy {
 		TlsPolicy{ strict: false; insecureSkipVerify: false }
-	}
-
-	/// Builds a `std.tls.TlsConfig` from this policy after validating invariants.
-	pub fun ToStdClientConfig(self, serverName: String) -> stdtls.Config ! err.GroveError {
-		if self.strict && self.insecureSkipVerify {
-			return .Err(err.GroveError.New(.Tls, "tls.policy", "strict policy forbids insecureSkipVerify"))
-		}
-		let roots: List[stdcrypto.X509Cert] = if self.customRootCasPem.Trim().Len() > 0 {
-			try ParseRootCasPem(self.customRootCasPem)
-		} else {
-			let empty: List[stdcrypto.X509Cert] = []
-			empty
-		}
-		if let .Some(mtls) = self.mtls {
-			_ = try mtls.Validate()
-		}
-		.Ok(stdtls.Config{
-			serverName: serverName
-			alpn: self.alpn
-			customRoots: roots
-			insecureSkipVerify: self.insecureSkipVerify
-		})
 	}
 }
 
@@ -192,18 +166,6 @@ pub struct CertBundle {
 }
 
 def CertBundle {
-	/// Converts this bundle into a `std.tls.TlsServerConfig` with optional ALPN list.
-	pub fun ToServerConfig(self, alpn: List[String]) -> stdtls.ServerConfig ! err.GroveError {
-		if self.certChainDer.Len() == 0 {
-			return .Err(err.GroveError.New(.Tls, "tls.bundle", "certChainDer must not be empty"))
-		}
-		let pk = match stdcrypto.PrivateKey.ParsePkcs8Der(self.privateKeyDer.AsSlice()) {
-			.Ok(k) => k
-			.Err(e) => return .Err(err.GroveError.New(.Tls, "tls.bundle", "invalid privateKeyDer: " + e.message))
-		}
-		.Ok(stdtls.ServerConfig{ certChainDer: self.certChainDer; privateKey: .Some(pk); alpn: alpn })
-	}
-
 	/// Best-effort zeroization of the private key bytes held in this bundle.
 	pub fun Zeroize(var self) {
 		stdcrypto.Zeroize(self.privateKeyDer.AsSlice())
@@ -213,14 +175,6 @@ def CertBundle {
 /// Pluggable certificate resolution interface (for hot-reload stores, ACME, or TLCP dual-cert).
 pub trait CertProvider {
 	fun ResolveCert(self, serverName: String) -> CertBundle ! err.GroveError
-}
-
-/// Pluggable TLS transport connector/acceptor interface for zero-coupling extensions
-/// (such as `tlcp`, `acme`, `pqc`, or standard `std.tls`).
-@When(BuildTarget.HAS_NET)
-pub trait TlsTransport {
-	fun Connect(self, tcp: net.TcpStream, serverName: String) -> stdtls.Stream[net.TcpStream] ! err.GroveError
-	fun Accept(self, tcp: net.TcpStream) -> stdtls.Stream[net.TcpStream] ! err.GroveError
 }
 
 struct ExpiringHook {
@@ -348,7 +302,7 @@ struct TicketCacheState {
 
 /// Bounded LRU cache for TLS session tickets.
 pub struct SessionTicketCache {
-	state: Mutex[TicketCacheState]
+	state: sync.RwLock[TicketCacheState]
 }
 
 def SessionTicketCache {
@@ -356,13 +310,13 @@ def SessionTicketCache {
 	pub fun New(capacity: I64) -> SessionTicketCache {
 		let cap = if capacity < 1 { 1 } else { capacity }
 		SessionTicketCache{
-			state: Mutex[TicketCacheState].New(TicketCacheState{ cap: cap; entries: [] })
+			state: sync.RwLock[TicketCacheState].New(TicketCacheState{ cap: cap; entries: [] })
 		}
 	}
 
 	/// Stores `ticket` under `key`, evicting the least recently used entry when full.
 	pub fun Put(self, key: String, ticket: List[U8]) {
-		self.state.With { st =>
+		self.state.WithWrite { st =>
 			let copy = List[U8].WithCapacity(ticket.Len())
 			copy.AppendAll(ticket)
 			let next: List[TicketEntry] = []
@@ -393,44 +347,47 @@ def SessionTicketCache {
 
 	/// Retrieves `ticket` for `key` and marks it most recently used.
 	pub fun Get(self, key: String) -> ?List[U8] {
-		self.state.With { st =>
-			var found: I64 = -1
-			var i: I64 = 0
-			for i < (*st).entries.Len() {
-				if (*st).entries[i].key == key {
-					found = i
-					break
-				}
-				i += 1
-			}
-			if found < 0 {
-				return .None
-			}
-			let entry = (*st).entries[found]
-			let next: List[TicketEntry] = []
-			var j: I64 = 0
-			for j < (*st).entries.Len() {
-				if j != found {
-					next.Push((*st).entries[j])
-				}
-				j += 1
-			}
-			next.Push(entry)
-			(*st).entries = next
-			let out = List[U8].WithCapacity(entry.ticket.Len())
-			out.AppendAll(entry.ticket)
-			.Some(out)
+		var g = self.state.Write()
+		defer {
+			g.Close()
 		}
+		let st = g.Get()
+		var found: I64 = -1
+		var i: I64 = 0
+		for i < (*st).entries.Len() {
+			if (*st).entries[i].key == key {
+				found = i
+				break
+			}
+			i += 1
+		}
+		if found < 0 {
+			return .None
+		}
+		let entry = (*st).entries[found]
+		let next: List[TicketEntry] = []
+		var j: I64 = 0
+		for j < (*st).entries.Len() {
+			if j != found {
+				next.Push((*st).entries[j])
+			}
+			j += 1
+		}
+		next.Push(entry)
+		(*st).entries = next
+		let out = List[U8].WithCapacity(entry.ticket.Len())
+		out.AppendAll(entry.ticket)
+		.Some(out)
 	}
 
 	/// Returns the number of cached tickets.
 	pub fun Len(self) -> I64 {
-		self.state.With(st => (*st).entries.Len())
+		self.state.WithRead(st => (*st).entries.Len())
 	}
 
 	/// Clears and zeroizes all cached session tickets.
 	pub fun Clear(self) {
-		self.state.With { st =>
+		self.state.WithWrite { st =>
 			var i: I64 = 0
 			for i < (*st).entries.Len() {
 				let e = (*st).entries[i]
