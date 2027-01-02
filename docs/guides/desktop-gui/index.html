@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Desktop GUI &amp; Hybrid WebView Guide · Grove __GROVE_VERSION__ for Lin Lang</title>
+  <meta name="description" content="Practical guide to building native desktop UIs with Grove __GROVE_VERSION__ (Lin Programming Language) planned 0.10.0 gui feature (gui + gui-kit) alongside explicit Layer-4 FFI boundaries (window, wgpu, dialogs, a11y-bridge).">
+  <link rel="canonical" href="https://lin-community.github.io/grove/guides/desktop-gui/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/guides/desktop-gui/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/guides/desktop-gui/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Grove · Lin Programming Language">
+  <meta property="og:title" content="Desktop GUI &amp; Hybrid WebView Guide · Grove __GROVE_VERSION__">
+  <meta property="og:description" content="Pure-Lin gui + gui-kit layout and 100k-row virtual tables paired cleanly with external Layer-4 window, wgpu, dialogs, and a11y-bridge crates.">
+  <meta property="og:url" content="https://lin-community.github.io/grove/guides/desktop-gui/">
+  <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Desktop GUI &amp; Hybrid WebView Guide · Grove __GROVE_VERSION__">
+  <meta name="twitter:description" content="Pure-Lin desktop UI guide with honest Layer-4 FFI and Wayland/Win32/a11y disclosures.">
+  <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Desktop GUI and Hybrid WebView Guide with Grove __GROVE_VERSION__",
+    "description": "Guide to Grove's planned 0.10.0 gui feature (gui + gui-kit) and explicit Layer-4 OS bridge boundaries in the Lin Programming Language.",
+    "url": "https://lin-community.github.io/grove/guides/desktop-gui/",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "Grove",
+      "softwareVersion": "__GROVE_VERSION__",
+      "programmingLanguage": "Lin",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "codeRepository": "https://github.com/lin-community/grove",
+      "url": "https://lin-community.github.io/grove/"
+    }
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/grove.svg">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img class="brand-logo" src="../../assets/grove.svg" width="32" height="28" alt="">
+        <span class="brand-word">Grove</span>
+        <span class="brand-ver">v__GROVE_VERSION__</span>
+      </a>
+      <nav class="main-nav" aria-label="Primary">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/electron-tauri-gpui/">vs Electron/Tauri/GPUI</a>
+        <a href="../../api/">API Docs</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="subpage-main">
+    <div class="container">
+      <article class="subpage-article">
+        <div class="subpage-crumb">
+          <a href="../../">Grove</a>
+          <span>/</span>
+          <span>Guides</span>
+        </div>
+        <h1>Desktop GUI &amp; Hybrid WebView Guide</h1>
+        <p class="subpage-lead">
+          Keep Grove itself <strong>100% <code>[pure]</code></strong> (zero FFI, zero <code>unsafe</code>) by composing the planned <code>0.10.0</code> opt-in <code>gui</code> feature (<code>gui</code> + <code>gui-kit</code>) for scene layout and widgets, while isolating OS windowing, GPU, dialogs, and screen-reader hooks inside external Layer-4 crates.
+        </p>
+
+        <h2>1. Pure-Lin Core vs External Layer-4 FFI Boundary</h2>
+        <div class="subpage-table-wrap">
+          <table class="subpage-table">
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Packages</th>
+                <th>Classification</th>
+                <th>Responsibility</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Grove <code>gui</code> (0.10.0 planned)</strong></td>
+                <td><code>gui</code>, <code>gui-kit</code></td>
+                <td><code>[pure]</code> (0 FFI, 0 <code>unsafe</code>)</td>
+                <td>GPUI 6-primitive <code>Scene</code>, software SDF renderer, WGSL encoder, 42-token <code>DesignTheme</code>, <code>UniformList</code> (100k rows ~3.1 &mu;s/frame), 24 desktop widgets incl. <code>VirtualTable</code> (100k rows in 126.9 &mu;s).</td>
+              </tr>
+              <tr>
+                <td><strong>Hybrid WebView Shell</strong></td>
+                <td><code>grove.webview</code> (shipped)</td>
+                <td><code>[pure]</code> (0 FFI, 0 <code>unsafe</code>)</td>
+                <td>Fail-closed capability grants, launch token, guarded SSE, and binary IPC (<code>BenchWebViewInvokeDispatch</code>: 2.1 &mu;s, 0 B / 0 allocs).</td>
+              </tr>
+              <tr>
+                <td><strong>External L4 OS Bridges</strong></td>
+                <td><code>window</code>, <code>wgpu</code>, <code>dialogs</code>, <code>a11y-bridge</code></td>
+                <td><code>[ffi]</code> (add explicitly in app)</td>
+                <td>Native OS windows, GPU submission, file dialogs/tray icons, and screen-reader session probes. Each ships a deterministic offline mock backend for CI.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2>2. Declare Dependencies in <code>lin.toml</code></h2>
+        <p>
+          Grove never pulls <code>[ffi]</code> crates transitively. Enable the planned <code>0.10.0</code> <code>gui</code> gate for pure-Lin UI logic, and add external Layer-4 bridges only in your final desktop executable:
+        </p>
+        <pre class="subpage-pre">[dependencies]
+# Planned Grove 0.10.0 single-word opt-in feature (100% [pure])
+grove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["gui", "config", "crypto"] }
+
+# External Layer-4 [ffi] crates (explicitly opted into by your desktop app binary)
+window = { pkg = "lin-community/window", version = "0.1.8" }
+wgpu = { pkg = "lin-community/wgpu", version = "0.2.6" }
+dialogs = { pkg = "lin-community/dialogs", version = "0.1.11" }
+a11y_bridge = { pkg = "lin-community/a11y-bridge", version = "0.1.1" }</pre>
+
+        <h2>3. Headless Testing &amp; Deterministic Golden Frames</h2>
+        <p>
+          Because <code>gui</code> and <code>gui-kit</code> expose the <code>UiSurface</code> DIP trait and <code>GoldenSurface</code> (FNV-64 &amp; SHA-256 RGBA8888 hashes), and every Layer-4 bridge exposes a mock backend (<code>Window.OpenMock</code>, <code>MockDialogBackend</code>, <code>OfflineMockBackend</code>), full UI regression suites run headless in CI without a display server:
+        </p>
+        <pre class="subpage-pre">import window
+
+pub fun OpenHeadlessShell() -> window.Window ! window.WindowError {
+	// Use Window.OpenMock(cfg) in CI; swap to Window.Open(cfg) for native OS windows
+	let cfg = window.WindowConfig{
+		title: "Grove Desktop"
+		width: 1280
+		height: 720
+	}
+	window.Window.OpenMock(cfg)
+}</pre>
+
+        <div class="subpage-callout">
+          <strong>Honest Platform Disclosures (Appendix H)</strong>
+          <p>
+            <code>window</code> macOS is primary; Windows (Win32 + GDI/WGL) and Linux Wayland (<code>libwayland-client.so.0</code>) are currently marked <strong>Experimental</strong> (Wayland software RGBA presentation, clipboard, and IME fail closed with <code>.UnsupportedPlatform</code>; X11 fallback is recommended). Live macOS VoiceOver, Windows UIA, and Linux AT-SPI2 D-Bus screen-reader protocols remain tracked under Appendix H.
+          </p>
+        </div>
+
+        <p>
+          Next: read the honest <a href="../../vs/electron-tauri-gpui/">Grove vs Electron vs Tauri vs GPUI</a> comparison, explore <a href="../../guides/http-tls-cli/">HTTP/TLS/CLI</a>, or return to the <a href="../../#builder">interactive Feature Composer</a>.
+        </p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="footer-brand" href="../../">
+        <img src="../../assets/grove.svg" alt="" width="24" height="21">
+        <div>
+          <strong>Grove __GROVE_VERSION__</strong>
+          <span>100% [pure] &middot; Apache-2.0 &middot; Lin &ge; 0.22.0</span>
+        </div>
+      </a>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../vs/electron-tauri-gpui/">vs Electron/Tauri/GPUI</a>
+        <a href="../../vs/go-stdlib-rust-crates/">vs Go &amp; Rust</a>
+        <a href="../../api/">API Docs</a>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a>
+        <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a>
+        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">Lin Language</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

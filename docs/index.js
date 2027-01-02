@@ -6,15 +6,15 @@
 
   const I18N = {
     en: {
-      "meta.title": "Grove 0.9.0 · Pure-Lin Standard Extension Kit for Lin Programming Language",
-      "meta.desc": "Grove 0.9.0 for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
+      "meta.title": "Grove __GROVE_VERSION__ · Pure-Lin Standard Extension Kit for Lin Programming Language",
+      "meta.desc": "Grove __GROVE_VERSION__ for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
       "nav.skip": "Skip to content",
       "nav.builder": "Features",
       "nav.showcase": "Crown Jewels",
       "nav.modules": "Modules",
       "nav.benchmarks": "Benchmarks",
       "nav.api": "API Docs",
-      "hero.release": "v0.9.0 · 100% [pure] · 0 FFI · 0 unsafe",
+      "hero.release": "v__GROVE_VERSION__ · 100% [pure] · 0 FFI · 0 unsafe",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "Pure-Lin batteries-included standard extension kit.",
       "hero.lead": "32 modular packages with zero-dependency core builds (--features \"\"), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
@@ -36,22 +36,26 @@
       "builder.step1": "1. Choose a Preset Profile",
       "builder.step2": "2. Toggle Modular Feature Chips",
       "builder.cmdTitle": "Verify with lin check & lin test",
+      "builder.starterTitle": "Starter Code (src/main.lin)",
       "builder.summaryTitle": "Active Capabilities & Guarantees",
-      "preset.tag.default": "Everyday Web & CLI",
       "preset.tag.minimal": "0 External Deps",
-      "preset.tag.netsec": "Transport & Security",
+      "preset.tag.webbackend": "HTTP / DB / Security",
+      "preset.tag.desktopgui": "0.10.0 Planned",
+      "preset.tag.hybridwebview": "Tauri-style Shell",
       "preset.tag.full": "All Pure-Lin",
-      "preset.default": "http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto",
-      "preset.minimal": "--features \"\": 12 zero-dependency core modules (err, limits, log, fs, id, csv, task, html, tmpl, validate, testing, tls policy)",
-      "preset.netsec": "smart_http + net (smart-socket) + tls-native (TLS 1.3/PQC) + gm (SM2/TLCP) + quic (HTTP/3) + auth + crypto",
-      "preset.full": "All 23 feature gates & 32 pure-Lin modules including ops observability, compress-extra, and zero-CDN render",
+      "preset.minimal": "features = []: 12 zero-dependency pure-Lin core modules (err, limits, log, fs, id, csv, task, html, tmpl, validate, testing, tls policy)",
+      "preset.webbackend": "smart_http + tls-native + auth + config + ops + planned 0.10.0 db & security (pki, hpke, pqc)",
+      "preset.desktopgui": "Planned 0.10.0 gui (gui + gui-kit, [pure]) + config + crypto; opt into L4 window/wgpu/dialogs/a11y-bridge explicitly",
+      "preset.hybridwebview": "webview + web + crypto + config + cli + planned 0.10.0 stdio for fail-closed IPC desktop shells",
+      "preset.full": "All shipped gates + 6 planned 0.10.0 opt-in features (gui, stdio, codec, db, security, flow) — still 100% [pure] & 0 FFI",
       "grp.web": "Core Web & Network",
       "grp.sec": "Security & Compliance",
       "grp.data": "Data, Ops & Render",
-      "summary.count": "{m} modules · {f} features",
+      "grp.next": "Planned 0.10.0 Opt-In Features (rolling)",
+      "summary.count": "{m} modules · {f} features · {d} feat-deps",
       "summary.note.minimal": "Zero-dependency core mode: 0 external registry dependencies, 100% [pure], ideal for tiny CLIs, embedded tools, and --bare checks.",
-      "summary.note.full": "Full pure-Lin kit enabled: all 32 modules including smart-socket, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3, Auth, Ops, extra codecs, and zero-CDN Render — still 0 FFI.",
-      "summary.note.normal": "Inactive feature modules compile to 0 bytes. Every enabled package is verified [pure] with zero native C dependencies.",
+      "summary.note.full": "Full pure-Lin kit enabled: shipped 32 modules + 6 planned 0.10.0 gates (gui, stdio, codec, db, security, flow) — still 0 FFI.",
+      "summary.note.normal": "Inactive feature modules compile to 0 bytes. Gates tagged 0.10 are rolling/planned for Grove 0.10.0; all remain 100% [pure].",
       "showcase.eyebrow": "Core Competitiveness",
       "showcase.title": "Pure-Lin Crown Jewels & Clean Boundaries",
       "showcase.sub": "Zero C toolchains, zero unsafe FFI glue, and zero hidden transitive bloat. Every high-throughput transport, cryptographic standard, and observability engine ships in pure Lin.",
@@ -63,7 +67,7 @@
       "jewel.5.desc": "SIMD linear-time regex 0.1.8 (7,970 MiB/s), ShardedCache 0.2.5 (6.67M ops/s), MemoryBackpressureGuard + @Align(64) OpsAlignedCounter, and 601.6 ns buffered rotating logs.",
       "jewel.6.desc": "Zstd 0.2.9 (9.38% beating C libzstd, 444 MiB/s dec), LZ4 0.1.7 (1,031 MiB/s), Brotli 0.1.7 (252 MiB/s), SHA-256 3.32 GB/s (0 B/0a), plus NEON BLAKE3 0.1.8 & JWT 0.4.5.",
       "interop.title": "RFC & Reference-Implementation Interop Verified",
-      "interop.pill": "v0.9.0 Lin 0.22.0 GA · 0 FFI · 0 unsafe",
+      "interop.pill": "v__GROVE_VERSION__ Lin 0.22.0 GA · 0 FFI · 0 unsafe",
       "arch.title": "Layered Acyclic Architecture",
       "arch.sub": "Import from the exact layer your project needs — inactive features compile to 0 bytes.",
       "arch.pill": "0 circular imports",
@@ -94,14 +98,14 @@
       "modules.searchPlaceholder": "Search 32 modules or APIs",
       "modules.empty": "No modules match your current filters.",
       "modules.clear": "Clear filters",
-      "cat.all": "All (32)",
+      "cat.all": "All",
       "cat.any": "All categories",
-      "cat.web": "Web & Net",
-      "cat.sec": "Security & Compliance",
-      "cat.data": "Data & Storage",
-      "cat.ops": "Ops & App",
-      "cat.render": "Render & Media",
-      "cat.core": "Core & Testing",
+      "cat.core": "Core",
+      "cat.web": "Web/Net",
+      "cat.sec": "Security",
+      "cat.data": "Data",
+      "cat.gui": "GUI",
+      "cat.flow": "CLI/Flow",
       "bench.eyebrow": "Verified Performance",
       "bench.title": "Native Throughput & Zero-Alloc Hot Paths",
       "bench.sub": "Measured in pure Lin 0.22.0 GA (--opt speed) on Apple Silicon (macOS ARM64) with zero C FFI overhead. Run lin bench locally on any module.",
@@ -124,14 +128,18 @@
       "res.api.title": "Offline API Reference",
       "res.api.desc": "Source-generated HTML documentation covering every public type, trait, and function across all 32 modules.",
       "res.api.open": "Browse API Docs",
-      "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v0.9.0 feature flags, module signatures, and idioms.",
+      "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v__GROVE_VERSION__ feature flags, module signatures, and idioms.",
       "res.ai.open": "Open file",
       "res.ai.copy": "Copy URL",
       "res.eco.title": "Lin Ecosystem & Showcases",
       "res.eco.desc": "Real-world applications, scaffolding tools, and archived Lin artwork built around Grove.",
       "footer.copy": "100% [pure] · 0 unsafe · Apache-2.0 · Lin >= 0.22.0",
       "footer.vs": "vs Go & Rust",
+      "footer.vsDesktop": "vs Electron/Tauri/GPUI",
       "footer.guide": "HTTP/TLS/CLI Guide",
+      "footer.guideGui": "Desktop GUI Guide",
+      "footer.guideWebSec": "Web/DB/Security Guide",
+      "footer.guideFlow": "STDIO/CLI/Flow Guide",
       "footer.packages": "Lin Packages",
       "footer.lin": "Lin Language",
       "common.copy": "Copy",
@@ -141,7 +149,7 @@
       "toast.copyFail": "Select and copy manually"
     },
     zh: {
-      "meta.title": "Grove 0.9.0 · 面向 Lin 编程语言的纯 Lin 全能标准扩展套件",
+      "meta.title": "Grove __GROVE_VERSION__ · 面向 Lin 编程语言的纯 Lin 全能标准扩展套件",
       "meta.desc": "面向 Lin 编程语言（Lin Lang）的 100% 纯 Lin（[pure]，零 FFI，0 unsafe）标准扩展套件：32 个模块化子包、零外部依赖核心（--features \"\"）、Lin 0.22.0 GA 锁定依赖、SmartHttpServerAdapter 871.1 ns（1 alloc）、RotatingFileWriter 601.6 ns（104.6 MB/s）、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
       "nav.skip": "跳转到正文",
       "nav.builder": "特性配置器",
@@ -149,7 +157,7 @@
       "nav.modules": "全部模块",
       "nav.benchmarks": "性能基准",
       "nav.api": "API 文档",
-      "hero.release": "v0.9.0 · 100% [pure] · 零 FFI · 0 unsafe",
+      "hero.release": "v__GROVE_VERSION__ · 100% [pure] · 零 FFI · 0 unsafe",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "纯 Lin 打造的全能标准扩展套件。",
       "hero.lead": "32 个纯 Lin 模块开箱即用：支持 --features \"\" 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及纯 Lin 高性能网络、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
@@ -171,22 +179,26 @@
       "builder.step1": "1. 选择预设场景",
       "builder.step2": "2. 按需勾选模块特性",
       "builder.cmdTitle": "lin check 与 lin test 校验命令",
+      "builder.starterTitle": "示例启动代码 (src/main.lin)",
       "builder.summaryTitle": "已启用能力与纯净保障",
-      "preset.tag.default": "日常 Web 与 CLI",
       "preset.tag.minimal": "零外部依赖",
-      "preset.tag.netsec": "高性能网络与安全",
+      "preset.tag.webbackend": "HTTP / DB / 安全",
+      "preset.tag.desktopgui": "0.10.0 规划中",
+      "preset.tag.hybridwebview": "Tauri 风格壳",
       "preset.tag.full": "纯 Lin 全家桶",
-      "preset.default": "http、web、smart_http、ws、webview、cli、config、archive、datetime、decimal、kv、cron、regex、schema、crypto",
-      "preset.minimal": "--features \"\"：仅启用 12 个零外部依赖核心模块（err、limits、log、fs、id、csv、task、html、tmpl、validate、testing、tls 策略）",
-      "preset.netsec": "smart_http + net（smart-socket）+ tls-native（TLS 1.3/PQC）+ gm（国密/TLCP）+ quic（HTTP/3）+ auth + crypto",
-      "preset.full": "启用全部 23 个特性开关与 32 个纯 Lin 模块，涵盖 ops 可观测、compress-extra 扩展压缩与零 CDN render 渲染",
+      "preset.minimal": "features = []：12 个零外部依赖纯 Lin 核心模块（err、limits、log、fs、id、csv、task、html、tmpl、validate、testing、tls 策略）",
+      "preset.webbackend": "smart_http + tls-native + auth + config + ops + 规划中 0.10.0 db 与 security（pki、hpke、pqc）",
+      "preset.desktopgui": "规划中 0.10.0 gui（gui + gui-kit，[pure]）+ config + crypto；L4 window/wgpu/dialogs/a11y-bridge 按需显式引入",
+      "preset.hybridwebview": "webview + web + crypto + config + cli + 规划中 0.10.0 stdio，默认 Fail-Closed IPC 桌面壳",
+      "preset.full": "全部已发布开关 + 6 项 0.10.0 规划特性（gui、stdio、codec、db、security、flow），依旧 100% [pure] 与 0 FFI",
       "grp.web": "核心 Web 与高性能网络",
       "grp.sec": "密码安全与国密合规",
       "grp.data": "数据存储、运维与渲染",
-      "summary.count": "{m} 个模块 · {f} 项特性",
+      "grp.next": "规划中 0.10.0 按需扩展特性（滚动交付）",
+      "summary.count": "{m} 个模块 · {f} 项特性 · {d} 项开关依赖",
       "summary.note.minimal": "零外部依赖核心模式：0 个外部包依赖、100% [pure]，适合极简 CLI、嵌入式工具与 --bare 零警告检查。",
-      "summary.note.full": "纯 Lin 全家桶已启用：32 个模块覆盖 smart-socket、TLS 1.3 + PQC、国密 TLCP、QUIC/HTTP/3、Auth、Ops、扩展压缩与零 CDN 渲染——依旧 0 FFI。",
-      "summary.note.normal": "未启用的特性模块编译为 0 字节；所有传递依赖均通过 [pure] 纯 Lin 认证，无需 C 工具链。",
+      "summary.note.full": "纯 Lin 全家桶已启用：已发布 32 模块 + 6 项 0.10.0 规划特性（gui、stdio、codec、db、security、flow）——依旧 0 FFI。",
+      "summary.note.normal": "未启用特性编译为 0 字节；标注 0.10 的特性属于 Grove 0.10.0 滚动规划项，全部保持 100% [pure]。",
       "showcase.eyebrow": "核心竞争力",
       "showcase.title": "纯 Lin 皇冠明珠与清晰生态边界",
       "showcase.sub": "无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。",
@@ -198,7 +210,7 @@
       "jewel.5.desc": "SIMD 线性正则 regex 0.1.8（7,970 MiB/s）、分片缓存 ShardedCache 0.2.5（6.67M ops/s）、MemoryBackpressureGuard + @Align(64) 计数器与 601.6 ns 缓冲轮转日志。",
       "jewel.6.desc": "Zstd 0.2.9（9.38% 压缩率超越 C libzstd，444 MiB/s 解压）、LZ4 0.1.7（1,031 MiB/s）、Brotli 0.1.7（252 MiB/s）、SHA-256 3.32 GB/s（0 B/0a），叠加 NEON BLAKE3 0.1.8 与 JWT 0.4.5。",
       "interop.title": "RFC 协议向量与官方参考实现互操作验证",
-      "interop.pill": "v0.9.0 Lin 0.22.0 GA · 零 FFI · 0 unsafe",
+      "interop.pill": "v__GROVE_VERSION__ Lin 0.22.0 GA · 零 FFI · 0 unsafe",
       "arch.title": "清晰无环的分层架构",
       "arch.sub": "按项目需求精准引入对应层级——未勾选特性零字节编译。",
       "arch.pill": "0 循环依赖",
@@ -229,14 +241,14 @@
       "modules.searchPlaceholder": "搜索 32 个模块或 API 符号",
       "modules.empty": "没有匹配当前筛选条件的模块。",
       "modules.clear": "清空筛选",
-      "cat.all": "全部 (32)",
+      "cat.all": "全部",
       "cat.any": "全部分类",
-      "cat.web": "Web 与网络",
-      "cat.sec": "安全与国密",
-      "cat.data": "数据与存储",
-      "cat.ops": "运维与应用",
-      "cat.render": "渲染与媒体",
-      "cat.core": "核心与测试",
+      "cat.core": "Core 核心",
+      "cat.web": "Web/Net",
+      "cat.sec": "Security 安全",
+      "cat.data": "Data 数据",
+      "cat.gui": "GUI 界面",
+      "cat.flow": "CLI/Flow",
       "bench.eyebrow": "实测性能基准",
       "bench.title": "原生高吞吐与零分配热路径",
       "bench.sub": "在 Apple Silicon（macOS ARM64）上基于官方 Lin 0.22.0 GA（--opt speed）纯 Lin 零 FFI 实测；可在任意模块本地运行 lin bench 复现。",
@@ -259,14 +271,18 @@
       "res.api.title": "离线 API 参考手册",
       "res.api.desc": "由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 32 个模块的公开类型、Trait 与函数签名。",
       "res.api.open": "浏览 API 文档",
-      "res.ai.desc": "将 Grove v0.9.0 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
+      "res.ai.desc": "将 Grove v__GROVE_VERSION__ 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
       "res.ai.open": "打开文件",
       "res.ai.copy": "复制链接",
       "res.eco.title": "Lin 生态实战项目",
       "res.eco.desc": "探索基于 Grove 构建的框架、真实应用、脚手架工具与归档 Lin 矢量插画源码。",
       "footer.copy": "100% [pure] · 0 unsafe · Apache-2.0 · Lin >= 0.22.0",
       "footer.vs": "对比 Go 与 Rust",
+      "footer.vsDesktop": "对比 Electron/Tauri/GPUI",
       "footer.guide": "HTTP/TLS/CLI 实战",
+      "footer.guideGui": "桌面 GUI 指南",
+      "footer.guideWebSec": "Web/DB/安全指南",
+      "footer.guideFlow": "STDIO/CLI/Flow 指南",
       "footer.packages": "Lin 包索引",
       "footer.lin": "Lin 语言",
       "common.copy": "复制",
@@ -379,7 +395,7 @@ fun RunCore() -> Unit ! grove.GroveError {
     }
   };
 
-  // Feature model aligned 1:1 with grove v0.9.0 [features]
+  // Feature model aligned with shipped grove [features] + planned 0.10.0 clean single-word gates
   const FEATURE_GROUPS = [
     {
       id: "grp.web",
@@ -418,26 +434,39 @@ fun RunCore() -> Unit ! grove.GroveError {
         { id: "ops", subEn: "Prom/OTel/Cache", subZh: "可观测与容错", implies: [], isNew: true },
         { id: "render", subEn: "MD/SVG/Chart/UI", subZh: "MD/SVG/图表/UI", implies: [], isNew: true }
       ]
+    },
+    {
+      id: "grp.next",
+      items: [
+        { id: "gui", subEn: "gui + gui-kit [pure]", subZh: "gui + gui-kit 纯 Lin", implies: [], planned: true },
+        { id: "stdio", subEn: "stdio + console", subZh: "结构化终端 I/O", implies: [], planned: true },
+        { id: "codec", subEn: "extra codecs", subZh: "扩展编解码", implies: [], planned: true },
+        { id: "db", subEn: "SQL & storage", subZh: "数据库与存储", implies: [], planned: true },
+        { id: "security", subEn: "pki + hpke + pqc", subZh: "PKI/HPKE/抗量子", implies: [], planned: true },
+        { id: "flow", subEn: "dag/cep/diff/rope", subZh: "工作流/CEP/差分/绳索", implies: [], planned: true }
+      ]
     }
   ];
 
   const ALL_FEATURES = FEATURE_GROUPS.flatMap(g => g.items);
   const FEATURE_MAP = Object.fromEntries(ALL_FEATURES.map(f => [f.id, f]));
 
-  const DEFAULT_FEATURES = [
-    "http", "web", "smart_http", "ws", "webview",
-    "cli", "config", "archive", "datetime", "decimal",
-    "kv", "cron", "regex", "schema", "crypto"
+  const WEB_BACKEND_FEATURES = [
+    "smart_http", "tls-native", "auth", "config", "ops", "db", "security"
   ];
-  const NET_SEC_FEATURES = [
-    "smart_http", "net", "tls-native", "gm", "quic", "auth", "crypto"
+  const DESKTOP_GUI_FEATURES = [
+    "gui", "config", "crypto"
+  ];
+  const HYBRID_WEBVIEW_FEATURES = [
+    "webview", "web", "crypto", "config", "cli", "stdio"
   ];
   const FULL_FEATURES = ALL_FEATURES.map(f => f.id);
 
   const PRESETS = {
-    default: DEFAULT_FEATURES,
     minimal: [],
-    "net-sec": NET_SEC_FEATURES,
+    "web-backend": WEB_BACKEND_FEATURES,
+    "desktop-gui": DESKTOP_GUI_FEATURES,
+    "hybrid-webview": HYBRID_WEBVIEW_FEATURES,
     full: FULL_FEATURES
   };
 
@@ -448,7 +477,7 @@ fun RunCore() -> Unit ! grove.GroveError {
     { id: "quic", cat: "cat.web", gate: "quic", isNew: true, en: "Pure-Lin RFC 9001 QUIC v1 transport (quic 0.1.2), HTTP/3 framing, multiplexed streams, and batch UDP packet I/O.", zh: "纯 Lin RFC 9001 QUIC v1 传输（quic 0.1.2）、HTTP/3 帧编码、多路复用流与批量 UDP 收发。", kw: "quic http3 h3 udp stream 0-rtt transport rfc9001 传输" },
     { id: "http", cat: "cat.web", gate: "http", en: "HTTP/1.1 & HTTPS client with pooled keep-alive reuse, streaming bodies, and typed JSON decoding.", zh: "HTTP/1.1 与 HTTPS 客户端，支持长连接池复用、流式请求体与 JSON 解析。", kw: "http https client keep-alive pool json request response 客户端" },
     { id: "ws", cat: "cat.web", gate: "ws", en: "Fail-closed RFC 6455 WebSocket client and Hijack server upgrade with broadcast pre-encoding.", zh: "默认 Fail-Closed 的 RFC 6455 WebSocket 客户端、服务端升级与广播帧预编码。", kw: "ws wss websocket frame broadcast hijack 长连接" },
-    { id: "webview", cat: "cat.web", gate: "webview", en: "Pure-Lin desktop WebView shell core: fail-closed capabilities, launch token, guarded SSE, and binary IPC.", zh: "纯 Lin 桌面 WebView 宿主核心：零信任能力授权、启动令牌、鉴权 SSE 与二进制 IPC。", kw: "webview desktop tauri ipc bridge capability token 桌面 桥接" },
+    { id: "webview", cat: "cat.gui", gate: "webview", en: "Pure-Lin desktop WebView shell core: fail-closed capabilities, launch token, guarded SSE, and binary IPC.", zh: "纯 Lin 桌面 WebView 宿主核心：零信任能力授权、启动令牌、鉴权 SSE 与二进制 IPC。", kw: "webview desktop tauri ipc bridge capability token 桌面 桥接" },
 
     { id: "tls", cat: "cat.sec", gate: "core / tls-native", en: "TLS policy, SPKI pinning, cert hot-reload, plus pure-Lin TLS 1.3 (tls 0.5.2, 4.0 GiB/s AES-GCM), mTLS, ECDSA P-256 & PQC X25519MLKEM768.", zh: "TLS 策略、SPKI 固定与证书热重载；开启 tls-native 可获纯 Lin TLS 1.3（tls 0.5.2，4.0 GiB/s AES-GCM）、mTLS 与抗量子 X25519MLKEM768。", kw: "tls mtls pqc mlkem768 x25519 ecdsa aes-gcm pinning spki x509 证书 抗量子" },
     { id: "gm", cat: "cat.sec", gate: "gm", isNew: true, en: "Pure-Lin Chinese commercial cryptography (gm 0.3.3: SM2/SM3, 9.06× SM4-CBC/GCM) and GM/T 0024 dual-certificate TLCP 1.1 transport.", zh: "100% 纯 Lin 国密套件（gm 0.3.3：SM2 / SM3 / SM4-CBC 提速 9.06×）与 GM/T 0024 双证书 TLCP 1.1 传输握手。", kw: "gm sm2 sm3 sm4 tlcp compliance 国密 合规 双证书" },
@@ -464,18 +493,18 @@ fun RunCore() -> Unit ! grove.GroveError {
     { id: "datetime", cat: "cat.data", gate: "datetime", en: "RFC 3339 dates, durations, UTC offsets, and embedded IANA tzdb timezone & DST overlap resolution.", zh: "RFC 3339 日期解析、时差计算与内嵌 IANA tzdb 时区及夏令时重叠解析。", kw: "datetime date time tzdb iana timezone dst rfc3339 日期 时区" },
     { id: "csv", cat: "cat.data", gate: "core (0 deps)", en: "Strict RFC 4180 CSV/TSV streaming parser, header record mapping, and injection-safe encoder.", zh: "严格 RFC 4180 CSV/TSV 流式解析、表头映射与安全编码。", kw: "csv tsv rfc4180 parse encode 表格" },
 
-    { id: "ops", cat: "cat.ops", gate: "ops", isNew: true, en: "Circuit breaker/retry, LRU/TinyLFU Cache & ShardedCache (6.67M ops/s, 6.81×), Prometheus metrics, OpenTelemetry tracing, and LIN_MEMLIMIT governance.", zh: "生产级熔断与重试、LRU/TinyLFU 与分片并发 ShardedCache（6.67M ops/s，6.81×）、Prometheus 指标、OpenTelemetry 追踪与 LIN_MEMLIMIT 治理。", kw: "ops resilience circuitbreaker retry cache shardedcache prometheus otel tracing observability memlimit memorylimit 可观测 监控 熔断 内存上限" },
-    { id: "log", cat: "cat.ops", gate: "core (0 deps)", en: "Zero-alloc disabled-level fast path structured logger for pretty terminal, strict NDJSON, and rotating files.", zh: "未启用级别零分配快路径的结构化日志，支持终端 Pretty、严格 NDJSON 与文件轮转。", kw: "log logger ndjson pretty rotate structured 日志" },
-    { id: "cli", cat: "cat.ops", gate: "cli", en: "Flags, subcommands, interactive prompts, bordered panels, tables, and progress bars with NO_COLOR support.", zh: "命令行参数与子命令解析，支持边框面板、表格、进度条与 NO_COLOR 规范。", kw: "cli terminal args flags table progress prompt 命令行" },
-    { id: "fs", cat: "cat.ops", gate: "core (0 deps)", en: "Atomic rename writes, symlink-loop-safe WalkDir/CopyDir, linear DP GlobMatch, and scoped temp dirs.", zh: "原子重命名写入、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。", kw: "fs file atomic walkdir copydir glob tempdir 文件" },
-    { id: "task", cat: "cat.ops", gate: "core (0 deps)", en: "Bounded MapConcurrent pool, backoff retry, monotonic TTL/LRU cache, rate limiter, circuit breaker, and semaphore.", zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存、令牌桶限流、熔断器与信号量。", kw: "task concurrent retry cache ratelimiter semaphore 并发 限流" },
-    { id: "cron", cat: "cat.ops", gate: "cron", en: "Precompiled 5/6-field cron parser, next-run planner, and explicit-whitelist task scheduler.", zh: "预编译 5/6 段 Cron 解析、触发时间预测与显式白名单定时任务调度。", kw: "cron schedule timer job 定时 调度" },
+    { id: "ops", cat: "cat.flow", gate: "ops", isNew: true, en: "Circuit breaker/retry, LRU/TinyLFU Cache & ShardedCache (6.67M ops/s, 6.81×), Prometheus metrics, OpenTelemetry tracing, and LIN_MEMLIMIT governance.", zh: "生产级熔断与重试、LRU/TinyLFU 与分片并发 ShardedCache（6.67M ops/s，6.81×）、Prometheus 指标、OpenTelemetry 追踪与 LIN_MEMLIMIT 治理。", kw: "ops resilience circuitbreaker retry cache shardedcache prometheus otel tracing observability memlimit memorylimit 可观测 监控 熔断 内存上限" },
+    { id: "log", cat: "cat.core", gate: "core (0 deps)", en: "Zero-alloc disabled-level fast path structured logger for pretty terminal, strict NDJSON, and rotating files.", zh: "未启用级别零分配快路径的结构化日志，支持终端 Pretty、严格 NDJSON 与文件轮转。", kw: "log logger ndjson pretty rotate structured 日志" },
+    { id: "cli", cat: "cat.flow", gate: "cli", en: "Flags, subcommands, interactive prompts, bordered panels, tables, and progress bars with NO_COLOR support.", zh: "命令行参数与子命令解析，支持边框面板、表格、进度条与 NO_COLOR 规范。", kw: "cli terminal args flags table progress prompt 命令行" },
+    { id: "fs", cat: "cat.core", gate: "core (0 deps)", en: "Atomic rename writes, symlink-loop-safe WalkDir/CopyDir, linear DP GlobMatch, and scoped temp dirs.", zh: "原子重命名写入、防符号链接环遍历/拷贝、无 ReDoS Glob 匹配与临时目录。", kw: "fs file atomic walkdir copydir glob tempdir 文件" },
+    { id: "task", cat: "cat.flow", gate: "core (0 deps)", en: "Bounded MapConcurrent pool, backoff retry, monotonic TTL/LRU cache, rate limiter, circuit breaker, and semaphore.", zh: "有界并发池、退避重试、单调时钟 TTL/LRU 缓存、令牌桶限流、熔断器与信号量。", kw: "task concurrent retry cache ratelimiter semaphore 并发 限流" },
+    { id: "cron", cat: "cat.flow", gate: "cron", en: "Precompiled 5/6-field cron parser, next-run planner, and explicit-whitelist task scheduler.", zh: "预编译 5/6 段 Cron 解析、触发时间预测与显式白名单定时任务调度。", kw: "cron schedule timer job 定时 调度" },
 
-    { id: "render", cat: "cat.render", gate: "render", isNew: true, en: "Zero-CDN pure-Lin rendering suite: Markdown, syntax highlighting, SVG primitives, charts, and Loom UI components.", zh: "零 CDN 纯 Lin 渲染套件：Markdown、代码语法高亮、SVG 图形、数据图表与 Loom UI 组件。", kw: "render markdown highlight svg chart loom ui zero-cdn 渲染 图表" },
-    { id: "html", cat: "cat.render", gate: "core (0 deps)", en: "Fault-tolerant HTML5 tokenizer, arena DOM tree, CSS selector querying, and entity escaping.", zh: "容错 HTML5 词法与 Arena DOM 解析，支持 CSS 选择器查询与实体转义。", kw: "html dom css selector parse escape 网页 解析" },
-    { id: "tmpl", cat: "cat.render", gate: "core (0 deps)", en: "Compiled HTML templates with loops, conditionals, filters, and context-aware auto-escaping.", zh: "预编译 HTML 模板引擎，支持循环、条件、过滤器与自动转义。", kw: "tmpl template render escape filter 模板" },
-    { id: "regex", cat: "cat.render", gate: "regex", en: "SIMD-accelerated linear-time Thompson NFA regex 0.1.6 (7,970 MiB/s, 1,853× speedup, 68× faster than Go regexp) with safety budgets.", zh: "SIMD 加速线性时间 Thompson NFA 正则 regex 0.1.6（7,970 MiB/s，提速 1,853×，超越 Go regexp 68×），内置安全预算。", kw: "regex regexp nfa simd pattern email url uuid 正则" },
-    { id: "validate", cat: "cat.render", gate: "core (0 deps)", en: "Email/URL/IP validation, safe filename sanitization, naming-case conversion, and secret masking.", zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感字段脱敏。", kw: "validate email url ip sanitize slug mask 校验 脱敏" },
+    { id: "render", cat: "cat.gui", gate: "render", isNew: true, en: "Zero-CDN pure-Lin rendering suite: Markdown, syntax highlighting, SVG primitives, charts, and Loom UI components.", zh: "零 CDN 纯 Lin 渲染套件：Markdown、代码语法高亮、SVG 图形、数据图表与 Loom UI 组件。", kw: "render markdown highlight svg chart loom ui zero-cdn 渲染 图表" },
+    { id: "html", cat: "cat.gui", gate: "core (0 deps)", en: "Fault-tolerant HTML5 tokenizer, arena DOM tree, CSS selector querying, and entity escaping.", zh: "容错 HTML5 词法与 Arena DOM 解析，支持 CSS 选择器查询与实体转义。", kw: "html dom css selector parse escape 网页 解析" },
+    { id: "tmpl", cat: "cat.gui", gate: "core (0 deps)", en: "Compiled HTML templates with loops, conditionals, filters, and context-aware auto-escaping.", zh: "预编译 HTML 模板引擎，支持循环、条件、过滤器与自动转义。", kw: "tmpl template render escape filter 模板" },
+    { id: "regex", cat: "cat.data", gate: "regex", en: "SIMD-accelerated linear-time Thompson NFA regex 0.1.6 (7,970 MiB/s, 1,853× speedup, 68× faster than Go regexp) with safety budgets.", zh: "SIMD 加速线性时间 Thompson NFA 正则 regex 0.1.6（7,970 MiB/s，提速 1,853×，超越 Go regexp 68×），内置安全预算。", kw: "regex regexp nfa simd pattern email url uuid 正则" },
+    { id: "validate", cat: "cat.core", gate: "core (0 deps)", en: "Email/URL/IP validation, safe filename sanitization, naming-case conversion, and secret masking.", zh: "邮箱/URL/IP 校验、安全文件名清洗、命名风格转换与敏感字段脱敏。", kw: "validate email url ip sanitize slug mask 校验 脱敏" },
 
     { id: "err", cat: "cat.core", gate: "core (0 deps)", en: "Unified GroveError type with structured error kinds, operation context, and diagnostic formatting.", zh: "统一 GroveError 错误模型，携带结构化错误类型、操作上下文与诊断输出。", kw: "err error kind context wrap 错误" },
     { id: "limits", cat: "cat.core", gate: "core (0 deps)", en: "Centralized byte, header, nesting-depth, timeout, and redirect safety budgets for untrusted input.", zh: "针对外部不可信输入的字节、请求头、嵌套深度、超时与重定向安全预算上限。", kw: "limits safety budget cap bounded reader 安全 上限" },
@@ -544,8 +573,10 @@ fun RunCore() -> Unit ! grove.GroveError {
   const resetBuilderBtn = document.getElementById("resetBuilderBtn");
   const tomlOutput = document.getElementById("tomlOutput").querySelector("code");
   const checkCmdOutput = document.getElementById("checkCmdOutput").querySelector("code");
+  const starterOutput = document.getElementById("starterOutput").querySelector("code");
   const copyTomlBtn = document.getElementById("copyTomlBtn");
   const copyCmdBtn = document.getElementById("copyCmdBtn");
+  const copyStarterBtn = document.getElementById("copyStarterBtn");
   const summaryCount = document.getElementById("summaryCount");
   const summaryPills = document.getElementById("summaryPills");
   const summaryNote = document.getElementById("summaryNote");
@@ -592,12 +623,13 @@ fun RunCore() -> Unit ! grove.GroveError {
   if (qLang === "zh" || qLang === "en") lang = qLang;
 
   let activeHeroTab = "quickstart";
-  let selectedFeatures = new Set(DEFAULT_FEATURES);
+  let selectedFeatures = new Set(WEB_BACKEND_FEATURES);
   let activeCategory = "cat.all";
   let toastTimer = null;
   let lastTomlRaw = "";
   let lastCmdRaw = "";
-  const categories = ["cat.all", ...new Set(MODULES.map(m => m.cat))];
+  let lastStarterRaw = "";
+  const categories = ["cat.all", "cat.core", "cat.web", "cat.sec", "cat.data", "cat.gui", "cat.flow"];
 
   function t(key) {
     return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
@@ -761,7 +793,7 @@ fun RunCore() -> Unit ! grove.GroveError {
         const isImplied = !isExplicit && implied.has(it.id);
         const cls = isExplicit ? "feat-chip active" : isImplied ? "feat-chip implied" : "feat-chip";
         const sub = lang === "zh" ? it.subZh : it.subEn;
-        const badge = it.isNew ? '<span class="chip-new">0.8</span>' : "";
+        const badge = it.planned ? '<span class="chip-new">0.10</span>' : it.isNew ? '<span class="chip-new">0.8</span>' : "";
         return `<button type="button" class="${cls}" data-feat="${it.id}" aria-pressed="${isExplicit || isImplied}">` +
           `<span>${it.id}</span><span class="chip-sub">${escapeHtml(sub)}</span>${badge}</button>`;
       }).join("");
@@ -777,22 +809,31 @@ fun RunCore() -> Unit ! grove.GroveError {
     let toml = "";
     let cmd = "";
 
-    if (activePreset === "default") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.9.0" }\n# default: 15 features (http, web, smart_http, ws, webview, cli, config, archive, datetime, decimal, kv, cron, regex, schema, crypto)`;
-      cmd = `$ lin check --deny-warnings\n$ lin test --no-cache`;
-    } else if (activePreset === "minimal") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }\n# 0 external dependencies · 12 pure-Lin core modules`;
+    if (activePreset === "minimal") {
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = [] }\n# 0 external dependencies · 12 pure-Lin core modules`;
       cmd = `$ lin check --deny-warnings --features ""\n$ lin test --no-cache --features ""`;
+      lastStarterRaw = `import grove.log\nimport grove.fs\n\npub fun Main() -> I64 {\n\t_ = fs.WriteTextAtomic("ok.txt", "ready\\n")\n\t0\n}`;
     } else if (activePreset === "full") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["full"] }\n# All 32 pure-Lin modules · 100% [pure] · 0 FFI · 0 unsafe`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["full"] }\n# Shipped 32 + 6 planned 0.10.0 gates (gui, stdio, codec, db, security, flow)`;
       cmd = `$ lin check --deny-warnings --features full\n$ lin test --no-cache --features full`;
+      lastStarterRaw = `import grove\nimport grove.web\n\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\t_ = app.ServeGraceful()\n\t0\n}`;
     } else {
       const featArr = explicitSorted.map(f => `"${f}"`).join(", ");
       const cliList = explicitSorted.join(",");
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [${featArr}] }`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = [${featArr}] }`;
       if (implied.size > 0) {
         const impliedList = ALL_FEATURES.map(f => f.id).filter(id => implied.has(id)).join(", ");
         toml += `\n# auto-enables transitive features: ${impliedList}`;
+      }
+      if (activePreset === "desktop-gui") {
+        toml += `\n# L4 OS bridges (explicit, optional [ffi] in app binary):\n# window = { pkg = "lin-community/window", version = "0.1.8" }\n# wgpu = { pkg = "lin-community/wgpu", version = "0.2.6" }`;
+        lastStarterRaw = `// Pure-Lin UI via planned 0.10.0 gui (gui + gui-kit)\n// Headless CI test via Window.OpenMock(cfg)\nimport window\n\npub fun OpenHeadless() -> window.Window ! window.WindowError {\n\twindow.Window.OpenMock(window.WindowConfig{ title: "Grove"; width: 1280; height: 720 })\n}`;
+      } else if (activePreset === "hybrid-webview") {
+        lastStarterRaw = `import grove.webview\nimport grove.web\n\n// Fail-closed desktop WebView shell core (2.1 us IPC dispatch)\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\t_ = app.ServeGraceful()\n\t0\n}`;
+      } else if (activePreset === "web-backend") {
+        lastStarterRaw = `import grove.web\nimport grove.auth\n\n// Pair smart_http + tls-native + planned 0.10.0 db & security (pki/hpke/pqc)\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\tapp.Get("/health", (ctx: ^web.Context) => { ctx.Text(200, "ok"); .Ok(.()) })\n\t_ = app.ServeGraceful()\n\t0\n}`;
+      } else {
+        lastStarterRaw = `import grove\n\npub fun Main() -> I64 {\n\tPrintln("grove " + grove.Version())\n\t0\n}`;
       }
       if (cliList.length <= 26) {
         cmd = `$ lin check --deny-warnings --features "${cliList}"\n$ lin test --no-cache --features "${cliList}"`;
@@ -805,6 +846,7 @@ fun RunCore() -> Unit ! grove.GroveError {
     lastCmdRaw = cmd.replace(/^\$\s/gm, "");
     tomlOutput.innerHTML = highlightToml(toml);
     checkCmdOutput.innerHTML = highlightShell(cmd);
+    starterOutput.innerHTML = highlightLin(lastStarterRaw);
 
     // Active capabilities summary
     const coreModules = 12;
@@ -818,7 +860,8 @@ fun RunCore() -> Unit ! grove.GroveError {
     const totalMods = coreModules + extraModules.size;
     summaryCount.textContent = t("summary.count")
       .replace("{m}", String(totalMods))
-      .replace("{f}", String(sorted.length));
+      .replace("{f}", String(sorted.length))
+      .replace("{d}", String(sorted.length));
 
     const pills = [
       `<span class="cap-pill pure">100% [pure] · 0 FFI</span>`,
@@ -833,6 +876,12 @@ fun RunCore() -> Unit ! grove.GroveError {
     if (sorted.includes("ops")) pills.push(`<span class="cap-pill">Prom + OTel + Cache</span>`);
     if (sorted.includes("compress-extra")) pills.push(`<span class="cap-pill">Zstd + Brotli + LZ4</span>`);
     if (sorted.includes("render")) pills.push(`<span class="cap-pill">MD + SVG + Chart + Loom</span>`);
+    if (sorted.includes("gui")) pills.push(`<span class="cap-pill">gui + gui-kit (0.10)</span>`);
+    if (sorted.includes("stdio")) pills.push(`<span class="cap-pill">stdio (0.10)</span>`);
+    if (sorted.includes("codec")) pills.push(`<span class="cap-pill">codec (0.10)</span>`);
+    if (sorted.includes("db")) pills.push(`<span class="cap-pill">db (0.10)</span>`);
+    if (sorted.includes("security")) pills.push(`<span class="cap-pill">pki/hpke/pqc (0.10)</span>`);
+    if (sorted.includes("flow")) pills.push(`<span class="cap-pill">dag/cep/diff/rope (0.10)</span>`);
     if (sorted.length === 0) pills.push(`<span class="cap-pill">0 External Deps</span>`);
 
     summaryPills.innerHTML = pills.join("");
@@ -1000,12 +1049,13 @@ fun RunCore() -> Unit ! grove.GroveError {
   });
 
   resetBuilderBtn.addEventListener("click", () => {
-    selectedFeatures = new Set(DEFAULT_FEATURES);
+    selectedFeatures = new Set(WEB_BACKEND_FEATURES);
     renderBuilder();
   });
 
   copyTomlBtn.addEventListener("click", () => copyToClipboard(lastTomlRaw, copyTomlBtn));
   copyCmdBtn.addEventListener("click", () => copyToClipboard(lastCmdRaw, copyCmdBtn));
+  copyStarterBtn.addEventListener("click", () => copyToClipboard(lastStarterRaw, copyStarterBtn));
 
   document.querySelectorAll("[data-copy]").forEach(btn => {
     btn.addEventListener("click", () => copyToClipboard(btn.dataset.copy, btn));

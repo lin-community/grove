@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Grove vs Electron vs Tauri vs GPUI · Desktop Architecture for Lin Programming Language</title>
+  <meta name="description" content="Honest technical comparison of Grove __GROVE_VERSION__ (Lin Programming Language) pure-Lin gui/gui-kit/webview desktop stack against Electron, Tauri, and GPUI, including real Win32/Wayland/GPU/a11y Appendix H limits.">
+  <link rel="canonical" href="https://lin-community.github.io/grove/vs/electron-tauri-gpui/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/vs/electron-tauri-gpui/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/vs/electron-tauri-gpui/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Grove · Lin Programming Language">
+  <meta property="og:title" content="Grove vs Electron vs Tauri vs GPUI — Honest Desktop Comparison">
+  <meta property="og:description" content="Compare Grove's pure-Lin gui/webview core and external Layer-4 FFI bridges against Electron, Tauri, and GPUI with real verified metrics and platform disclosures.">
+  <meta property="og:url" content="https://lin-community.github.io/grove/vs/electron-tauri-gpui/">
+  <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Grove vs Electron vs Tauri vs GPUI">
+  <meta name="twitter:description" content="Honest desktop stack comparison with verified README benchmarks and Appendix H limits.">
+  <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Grove vs Electron vs Tauri vs GPUI — Honest Desktop Comparison",
+    "description": "Honest comparison of Grove's pure-Lin desktop stack (gui, gui-kit, webview) and external Layer-4 bridges against Electron, Tauri, and GPUI.",
+    "url": "https://lin-community.github.io/grove/vs/electron-tauri-gpui/",
+    "about": {
+      "@type": "SoftwareApplication",
+      "name": "Grove",
+      "softwareVersion": "__GROVE_VERSION__",
+      "programmingLanguage": "Lin",
+      "license": "https://www.apache.org/licenses/LICENSE-2.0",
+      "codeRepository": "https://github.com/lin-community/grove",
+      "url": "https://lin-community.github.io/grove/"
+    }
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/grove.svg">
+  <script>
+    (() => {
+      const root = document.documentElement;
+      let theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try {
+        const saved = localStorage.getItem("lin-doc-theme");
+        if (saved === "light" || saved === "dark") theme = saved;
+      } catch {}
+      root.dataset.theme = theme;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img class="brand-logo" src="../../assets/grove.svg" width="32" height="28" alt="">
+        <span class="brand-word">Grove</span>
+        <span class="brand-ver">v__GROVE_VERSION__</span>
+      </a>
+      <nav class="main-nav" aria-label="Primary">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../guides/desktop-gui/">Desktop Guide</a>
+        <a href="../../api/">API Docs</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="subpage-main">
+    <div class="container">
+      <article class="subpage-article">
+        <div class="subpage-crumb">
+          <a href="../../">Grove</a>
+          <span>/</span>
+          <span>Comparison</span>
+        </div>
+        <h1>Grove vs Electron vs Tauri vs GPUI</h1>
+        <p class="subpage-lead">
+          Grove __GROVE_VERSION__ offers two clean desktop paths for the <strong>Lin Programming Language</strong>: a <strong>pure-Lin WebView shell core</strong> (<code>grove.webview</code>, similar in spirit to Tauri) and a <strong>pure-Lin GPUI-paradigm Direct UI stack</strong> (planned <code>0.10.0</code> <code>gui</code> feature: <code>gui</code> + <code>gui-kit</code>) paired with optional external Layer-4 OS bridges.
+        </p>
+
+        <h2>Side-by-Side Architecture Matrix</h2>
+        <div class="subpage-table-wrap">
+          <table class="subpage-table">
+            <thead>
+              <tr>
+                <th>Dimension</th>
+                <th>Grove (<code>gui</code> / <code>webview</code>)</th>
+                <th>Electron</th>
+                <th>Tauri</th>
+                <th>GPUI (Rust)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Rendering Model</strong></td>
+                <td>Direct UI 6-primitive <code>Scene</code> (software SDF + WGSL encoder) <em>or</em> fail-closed WebView IPC shell</td>
+                <td>Bundled Chromium + Node.js</td>
+                <td>OS WebView + Rust backend</td>
+                <td>GPU-accelerated native Direct UI (Metal/Vulkan/DirectX)</td>
+              </tr>
+              <tr>
+                <td><strong>Core FFI Purity</strong></td>
+                <td><strong>100% <code>[pure]</code></strong> in <code>gui</code>, <code>gui-kit</code>, and <code>webview</code>; OS <code>[ffi]</code> isolated in external L4 crates</td>
+                <td>Full C++/V8/Chromium stack</td>
+                <td>Rust + native WebView C bindings</td>
+                <td>Rust + Metal/DirectX/Wayland/X11 bindings</td>
+              </tr>
+              <tr>
+                <td><strong>Verified Local Metrics</strong></td>
+                <td><code>UniformList</code> 100k rows ~<strong>3.1 &mu;s/frame</strong>; <code>VirtualTable</code> 100k rows <strong>126.9 &mu;s</strong>; <code>WebViewInvokeDispatch</code> <strong>2.1 &mu;s</strong> (0 B / 0 allocs)</td>
+                <td>No apples-to-apples claim (ships full browser runtime)</td>
+                <td>Compact OS-WebView binaries; mature JS ecosystem</td>
+                <td>Production-proven in Zed on macOS/Linux/Windows</td>
+              </tr>
+              <tr>
+                <td><strong>OS Maturity</strong></td>
+                <td>macOS primary; Windows Win32 &amp; Linux Wayland <strong>Experimental</strong> (see Appendix H below)</td>
+                <td>Tier-1 across macOS, Windows, Linux</td>
+                <td>Tier-1 desktop + mobile support</td>
+                <td>Mature macOS/Linux; active Windows support</td>
+              </tr>
+              <tr>
+                <td><strong>Accessibility (A11y)</strong></td>
+                <td><code>a11y-bridge</code> provides validated atomic tree + <code>OfflineMockBackend</code>; live OS screen-reader protocols pending</td>
+                <td>Chromium built-in accessibility</td>
+                <td>OS WebView accessibility</td>
+                <td>OS accessibility integration</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="subpage-callout">
+          <strong>Honest Platform &amp; Appendix H Disclosures</strong>
+          <ul>
+            <li><strong>Linux Wayland (<code>window</code>)</strong>: connects/probes <code>libwayland-client.so.0</code>, while software RGBA presentation, clipboard, and IME currently fail closed with <code>.UnsupportedPlatform</code>. Use the X11 (<code>libX11.so.6</code>) fallback on Linux desktops.</li>
+            <li><strong>Windows Win32 (<code>window</code>)</strong>: Win32 + GDI <code>StretchDIBits</code> / optional WGL backend is marked <strong>Experimental</strong> pending real Windows desktop smoke verification.</li>
+            <li><strong>GPU &amp; Screen Readers</strong>: live Vulkan/DX12/Metal hardware stress testing across diverse GPUs and full native <strong>VoiceOver / UIA / AT-SPI2</strong> screen-reader protocol wiring remain tracked under <strong>Appendix H</strong>.</li>
+            <li><strong>Ecosystem Size</strong>: Electron and Tauri have vastly larger third-party web UI plugin marketplaces. Choose Grove when you value auditable pure-Lin cores, deterministic headless testing (<code>GoldenSurface</code>), and single-language tooling.</li>
+          </ul>
+        </div>
+
+        <p>
+          Next: follow the <a href="../../guides/desktop-gui/">Desktop GUI &amp; Hybrid WebView Guide</a> or compare backend/CLI libraries in <a href="../../vs/go-stdlib-rust-crates/">Grove vs Go stdlib vs Rust crates</a>.
+        </p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="footer-brand" href="../../">
+        <img src="../../assets/grove.svg" alt="" width="24" height="21">
+        <div>
+          <strong>Grove __GROVE_VERSION__</strong>
+          <span>100% [pure] &middot; Apache-2.0 &middot; Lin &ge; 0.22.0</span>
+        </div>
+      </a>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="../../">Home</a>
+        <a href="../../zh/">中文</a>
+        <a href="../../guides/desktop-gui/">Desktop Guide</a>
+        <a href="../../vs/go-stdlib-rust-crates/">vs Go &amp; Rust</a>
+        <a href="../../api/">API Docs</a>
+        <a href="../../llms.txt">llms.txt</a>
+        <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a>
+        <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a>
+        <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">Lin Language</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>
