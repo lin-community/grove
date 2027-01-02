@@ -1,0 +1,181 @@
+//! Threaded lock, worker-pool `MapConcurrent`, and channel-backed `SemaphoreBackend`
+//! for `grove.task` (`HAS_THREADS` targets).
+
+@file:When(BuildTarget.HAS_THREADS)
+
+import core.sync as coresync
+import grove.err
+import std.time
+
+struct TaskLockGuard {
+	mu: ^coresync.SpinLock
+}
+
+def TaskLockGuard {
+	@Inline
+	fun Unlock(var self) {
+		(*self.mu).Unlock()
+	}
+}
+
+struct TaskLock {
+	mu: ^coresync.SpinLock
+}
+
+def TaskLock {
+	fun New() -> TaskLock {
+		TaskLock{ mu: box coresync.SpinLock.New() }
+	}
+
+	@Inline
+	fun Acquire(self) -> TaskLockGuard {
+		(*self.mu).Lock()
+		TaskLockGuard{ mu: self.mu }
+	}
+}
+
+fun TaskSleepMs(ms: I64) {
+	if ms > 0 {
+		time.SleepMillis(ms)
+	}
+}
+
+struct MapSlotState[R] {
+	results: List[?R]
+	firstErr: ?err.GroveError
+}
+
+/// Applies `fn` across `items` using a fixed worker pool of size `min(concurrency, items.Len())`,
+/// returning results in the exact input order.
+///
+/// If any item returns an error, the first recorded error is returned after all workers join.
+/// Uses a heap-boxed slot table protected by a zero-allocation `core.sync.SpinLock` (`TaskLock`).
+pub fun MapConcurrent[T, R](
+	items: List[T],
+	concurrency: I64,
+	fn: (T) -> R ! err.GroveError,
+) -> List[R] ! err.GroveError {
+	if concurrency < 1 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.map_concurrent", "concurrency must be >= 1"))
+	}
+	let total = items.Len()
+	if total == 0 {
+		let empty: List[R] = []
+		return .Ok(empty)
+	}
+	let workers = if concurrency < total {
+		concurrency
+	} else {
+		total
+	}
+	let results: List[?R] = List[?R].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		results.Push(.None)
+		i += 1
+	}
+	let state: ^MapSlotState[R] = box MapSlotState[R]{ results: results; firstErr: .None }
+	let lock = TaskLock.New()
+	var jobs: Channel[I64] = Channel[I64].New(total)
+	i = 0
+	for i < total {
+		_ = jobs.TrySend(i)
+		i += 1
+	}
+	jobs.Close()
+
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < workers {
+		let t = spawn {
+			var keepGoing = true
+			for keepGoing {
+				match <-jobs {
+					.Some(idx) => {
+						var g0 = lock.Acquire()
+						let alreadyFailed = (*state).firstErr != .None
+						g0.Unlock()
+						if alreadyFailed {
+							continue
+						}
+						match fn(items[idx]) {
+							.Ok(val) => {
+								var g1 = lock.Acquire()
+								(*state).results.Set(idx, .Some(val))
+								g1.Unlock()
+							}
+							.Err(e) => {
+								var g2 = lock.Acquire()
+								if (*state).firstErr == .None {
+									(*state).firstErr = .Some(e)
+								}
+								g2.Unlock()
+							}
+						}
+					}
+					.None => {
+						keepGoing = false
+					}
+				}
+			}
+			true
+		}
+		tasks.Push(t)
+		w += 1
+	}
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		_ = tasks[ti].Join()
+		ti += 1
+	}
+
+	match (*state).firstErr {
+		.Some(e) => return .Err(e)
+		.None => {}
+	}
+	let out: List[R] = List[R].WithCapacity(total)
+	i = 0
+	for i < total {
+		match (*state).results[i] {
+			.Some(v) => out.Push(v)
+			.None => return .Err(err.GroveError.New(.Internal, "task.map_concurrent", "missing worker result slot"))
+		}
+		i += 1
+	}
+	.Ok(out)
+}
+
+struct SemaphoreBackend {
+	ch: Channel[Bool]
+}
+
+def SemaphoreBackend {
+	fun New(permits: I64) -> SemaphoreBackend {
+		let ch: Channel[Bool] = Channel[Bool].New(permits)
+		var i: I64 = 0
+		for i < permits {
+			_ = ch.TrySend(true)
+			i += 1
+		}
+		SemaphoreBackend{ ch: ch }
+	}
+
+	fun Acquire(self) {
+		let ch = self.ch
+		_ = <-ch
+	}
+
+	fun TryAcquire(self) -> Bool {
+		let ch = self.ch
+		match ch.TryRecv() {
+			.Ok(_) => true
+			.Empty => false
+			.Closed => false
+		}
+	}
+
+	fun Release(self) {
+		let ch = self.ch
+		_ = ch.TrySend(true)
+	}
+}

@@ -18,58 +18,6 @@ enum WebViewWakeResult {
 	Closed
 }
 
-@When(BuildTarget.HAS_THREADS)
-struct WebViewWake {
-	ch: Channel[Unit]
-}
-
-@When(BuildTarget.HAS_THREADS)
-def WebViewWake {
-	fun New() -> WebViewWake {
-		WebViewWake{ ch: Channel[Unit].New(1) }
-	}
-
-	fun Signal(self) {
-		let ch = self.ch
-		_ = ch.TrySend(.())
-	}
-
-	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
-		let ch = self.ch
-		match ch.RecvTimeoutMs(timeoutMs) {
-			.Ok(_) => .Signaled
-			.Empty => .Timeout
-			.Closed => .Closed
-		}
-	}
-
-	fun Close(self) {
-		var ch = self.ch
-		ch.Close()
-	}
-}
-
-@When(!BuildTarget.HAS_THREADS)
-struct WebViewWake {
-	dummy: Bool
-}
-
-@When(!BuildTarget.HAS_THREADS)
-def WebViewWake {
-	fun New() -> WebViewWake {
-		WebViewWake{ dummy: false }
-	}
-
-	fun Signal(self) {}
-
-	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
-		_ = timeoutMs
-		.Closed
-	}
-
-	fun Close(self) {}
-}
-
 struct WebViewSseSub {
 	id: I64
 	windowId: String

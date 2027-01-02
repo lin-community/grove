@@ -1,0 +1,55 @@
+//! Threaded synchronization and SSE wakeup primitives for `grove.webview` (`HAS_THREADS`).
+
+@file:When(BuildTarget.Feature("webview") && BuildTarget.HAS_THREADS)
+
+struct WebViewLock {
+	mu: Mutex[Bool]
+}
+
+def WebViewLock {
+	fun New() -> WebViewLock {
+		WebViewLock{ mu: Mutex[Bool].New(false) }
+	}
+
+	@Inline
+	fun Run(self, f: () -> Unit) {
+		self.mu.With { _ =>
+			f()
+			.()
+		}
+	}
+
+	@Inline
+	fun With[R](self, f: () -> R) -> R {
+		self.mu.With { _ => f() }
+	}
+}
+
+struct WebViewWake {
+	ch: Channel[Unit]
+}
+
+def WebViewWake {
+	fun New() -> WebViewWake {
+		WebViewWake{ ch: Channel[Unit].New(1) }
+	}
+
+	fun Signal(self) {
+		let ch = self.ch
+		_ = ch.TrySend(.())
+	}
+
+	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
+		let ch = self.ch
+		match ch.RecvTimeoutMs(timeoutMs) {
+			.Ok(_) => .Signaled
+			.Empty => .Timeout
+			.Closed => .Closed
+		}
+	}
+
+	fun Close(self) {
+		var ch = self.ch
+		ch.Close()
+	}
+}

@@ -1,0 +1,93 @@
+//! Single-threaded lock, sequential `MapConcurrent`, and counting `SemaphoreBackend`
+//! fallback for `grove.task` (`!HAS_THREADS` / `wasm32-wasi` targets).
+
+@file:When(!BuildTarget.HAS_THREADS)
+
+import grove.err
+
+struct TaskLockGuard {
+	dummy: Bool
+}
+
+def TaskLockGuard {
+	fun Unlock(var self) {
+		_ = self.dummy
+	}
+}
+
+struct TaskLock {
+	dummy: Bool
+}
+
+def TaskLock {
+	fun New() -> TaskLock {
+		TaskLock{ dummy: false }
+	}
+
+	fun Acquire(self) -> TaskLockGuard {
+		TaskLockGuard{ dummy: self.dummy }
+	}
+}
+
+fun TaskSleepMs(ms: I64) {
+	_ = ms
+}
+
+/// Applies `fn` sequentially across `items` on `!HAS_THREADS` targets, preserving
+/// exact input order and fail-fast error semantics.
+pub fun MapConcurrent[T, R](
+	items: List[T],
+	concurrency: I64,
+	fn: (T) -> R ! err.GroveError,
+) -> List[R] ! err.GroveError {
+	if concurrency < 1 {
+		return .Err(err.GroveError.New(.InvalidConfig, "task.map_concurrent", "concurrency must be >= 1"))
+	}
+	let total = items.Len()
+	let out: List[R] = List[R].WithCapacity(total)
+	var i: I64 = 0
+	for i < total {
+		let v = try fn(items[i])
+		out.Push(v)
+		i += 1
+	}
+	.Ok(out)
+}
+
+struct SemaphoreState {
+	available: I64
+	permits: I64
+}
+
+struct SemaphoreBackend {
+	state: ^SemaphoreState
+}
+
+def SemaphoreBackend {
+	fun New(permits: I64) -> SemaphoreBackend {
+		SemaphoreBackend{ state: box SemaphoreState{ available: permits; permits: permits } }
+	}
+
+	fun Acquire(self) {
+		let st = self.state
+		if st.available > 0 {
+			st.available = st.available - 1
+		}
+	}
+
+	fun TryAcquire(self) -> Bool {
+		let st = self.state
+		if st.available > 0 {
+			st.available = st.available - 1
+			return true
+		}
+		false
+	}
+
+	fun Release(self) {
+		let st = self.state
+		if st.available < st.permits {
+			st.available = st.available + 1
+		}
+	}
+}

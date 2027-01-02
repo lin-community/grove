@@ -110,55 +110,6 @@ pub trait WindowController {
 	fun SetFullscreen(self, enabled: Bool) -> Unit ! err.GroveError
 }
 
-@When(BuildTarget.HAS_THREADS)
-struct WebViewLock {
-	mu: Mutex[Bool]
-}
-
-@When(BuildTarget.HAS_THREADS)
-def WebViewLock {
-	fun New() -> WebViewLock {
-		WebViewLock{ mu: Mutex[Bool].New(false) }
-	}
-
-	@Inline
-	fun Run(self, f: () -> Unit) {
-		self.mu.With { _ =>
-			f()
-			.()
-		}
-	}
-
-	@Inline
-	fun With[R](self, f: () -> R) -> R {
-		self.mu.With { _ => f() }
-	}
-}
-
-@When(!BuildTarget.HAS_THREADS)
-struct WebViewLock {
-	dummy: Bool
-}
-
-@When(!BuildTarget.HAS_THREADS)
-def WebViewLock {
-	fun New() -> WebViewLock {
-		WebViewLock{ dummy: false }
-	}
-
-	@Inline
-	fun Run(self, f: () -> Unit) {
-		_ = self.dummy
-		f()
-	}
-
-	@Inline
-	fun With[R](self, f: () -> R) -> R {
-		_ = self.dummy
-		f()
-	}
-}
-
 struct WebViewCommandEntry {
 	handler: CommandHandler
 	requiredCaps: List[Capability]

@@ -1,0 +1,22 @@
+//! Single-threaded shutdown completion fallback for [`ShutdownController`] (`!HAS_THREADS` / `wasm32-wasi`).
+
+@file:When(!BuildTarget.HAS_THREADS)
+
+struct ShutdownDoneSignal {
+	dummy: Bool
+}
+
+def ShutdownDoneSignal {
+	fun New() -> ShutdownDoneSignal {
+		ShutdownDoneSignal{ dummy: false }
+	}
+
+	fun Notify(self) {}
+
+	fun Wait(self) {}
+
+	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
+		_ = timeoutMs
+		ctrl.IsTriggered()
+	}
+}

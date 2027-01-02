@@ -10,7 +10,6 @@
 //! prevents subsequent hooks from running.
 
 import grove.err
-import std.time
 
 /// Reason a [`ShutdownController`] transitioned into the triggered state.
 pub enum ShutdownReason {
@@ -76,102 +75,6 @@ struct ShutdownState {
 	triggered: Bool
 	reason: ?ShutdownReason
 	hooks: List[() -> Unit]
-}
-
-@When(BuildTarget.HAS_THREADS)
-struct ShutdownDoneSignal {
-	ch: Channel[Bool]
-}
-
-@When(BuildTarget.HAS_THREADS)
-def ShutdownDoneSignal {
-	fun New() -> ShutdownDoneSignal {
-		ShutdownDoneSignal{ ch: Channel[Bool].New(0) }
-	}
-
-	fun Notify(self) {
-		var ch = self.ch
-		ch.Close()
-	}
-
-	fun Wait(self) {
-		let ch = self.ch
-		_ = <-ch
-	}
-
-	fun IsClosed(self) -> Bool {
-		match self.ch.TryRecv() {
-			.Closed => true
-			_ => false
-		}
-	}
-
-	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
-		_ = ctrl
-		if self.IsClosed() {
-			return true
-		}
-		if timeoutMs <= 0 {
-			return false
-		}
-		let doneCh = self.ch
-		let timerCh = Channel[Unit].New(1)
-		let cancelCh = Channel[Unit].New(0)
-		let ms = timeoutMs
-		_ = spawn {
-			var remaining = ms
-			var canceled = false
-			for remaining > 0 && !canceled {
-				let step = if remaining > 20 { 20 } else { remaining }
-				time.SleepMillis(step)
-				remaining -= step
-				match cancelCh.TryRecv() {
-					.Ok(_) => {
-						canceled = true
-					}
-					.Closed => {
-						canceled = true
-					}
-					.Empty => {}
-				}
-			}
-			if !canceled {
-				_ = timerCh.TrySend(.())
-			}
-			true
-		}
-		var woken = false
-		select {
-			<-doneCh {
-				woken = true
-			}
-			<-timerCh {}
-		}
-		var c = cancelCh
-		c.Close()
-		woken || self.IsClosed()
-	}
-}
-
-@When(!BuildTarget.HAS_THREADS)
-struct ShutdownDoneSignal {
-	dummy: Bool
-}
-
-@When(!BuildTarget.HAS_THREADS)
-def ShutdownDoneSignal {
-	fun New() -> ShutdownDoneSignal {
-		ShutdownDoneSignal{ dummy: false }
-	}
-
-	fun Notify(self) {}
-
-	fun Wait(self) {}
-
-	fun WaitTimeout(self, ctrl: ShutdownController, timeoutMs: I64) -> Bool {
-		_ = timeoutMs
-		ctrl.IsTriggered()
-	}
 }
 
 /// Active OS signal watcher handle returned by [`ShutdownController.WatchOsSignals`].

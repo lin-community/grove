@@ -1,0 +1,62 @@
+//! Single-threaded synchronization and SSE wakeup fallback for `grove.webview` (`!HAS_THREADS` / `wasm32-wasi`).
+
+@file:When(BuildTarget.Feature("webview") && !BuildTarget.HAS_THREADS)
+
+struct WebViewLock {
+	dummy: Bool
+}
+
+def WebViewLock {
+	fun New() -> WebViewLock {
+		WebViewLock{ dummy: false }
+	}
+
+	@Inline
+	fun Run(self, f: () -> Unit) {
+		_ = self.dummy
+		f()
+	}
+
+	@Inline
+	fun With[R](self, f: () -> R) -> R {
+		_ = self.dummy
+		f()
+	}
+}
+
+struct WebViewWakeStState {
+	signaled: Bool
+	closed: Bool
+}
+
+struct WebViewWake {
+	state: ^WebViewWakeStState
+}
+
+def WebViewWake {
+	fun New() -> WebViewWake {
+		WebViewWake{ state: box WebViewWakeStState{ signaled: false; closed: false } }
+	}
+
+	fun Signal(self) {
+		if !(*self.state).closed {
+			(*self.state).signaled = true
+		}
+	}
+
+	fun WaitMs(self, timeoutMs: I64) -> WebViewWakeResult {
+		_ = timeoutMs
+		if (*self.state).closed {
+			return .Closed
+		}
+		if (*self.state).signaled {
+			(*self.state).signaled = false
+			return .Signaled
+		}
+		.Timeout
+	}
+
+	fun Close(self) {
+		(*self.state).closed = true
+	}
+}
