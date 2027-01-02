@@ -1,0 +1,129 @@
+//! Security & malformed-frame chaos tests for `grove.ws` (§2.2):
+//! upgrade validation smuggling/CSRF/bad-key rejection + live oversize frame & invalid UTF-8 fail-closed.
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("ws"))
+
+import dep_ws as wscore
+import std.encoding
+import std.http
+import std.io
+import std.net
+import std.testing
+import std.time
+
+@Test
+fun TestWsUpgradeSecurityAndMalformedFrameFailClosed(t: ^testing.Test) {
+	// 1. Upgrade validation must reject missing/bad keys, wrong version, and disallowed Origin.
+	let goodHeaders: Map[String, String] = [
+		"Upgrade": "websocket",
+		"Connection": "Upgrade",
+		"Sec-WebSocket-Version": "13",
+		"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+		"Origin": "https://app.example.com",
+		"Sec-WebSocket-Protocol": "chat, v2",
+	]
+	let reqOk = http.Request{
+		method: "GET"
+		path: "/ws"
+		headers: goodHeaders
+		body: ""
+	}
+	let subproto = t.AssertOk(ValidateUpgradeRequest(reqOk, UpgradeOptions{ allowedOrigins: ["https://app.example.com"]; subprotocols: ["chat"] }))
+	t.Equal(subproto, "chat")
+
+	let badOriginReq = http.Request{
+		method: "GET"
+		path: "/ws"
+		headers: [
+			"Upgrade": "websocket",
+			"Connection": "Upgrade",
+			"Sec-WebSocket-Version": "13",
+			"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+			"Origin": "https://evil.invalid",
+		]
+		body: ""
+	}
+	match ValidateUpgradeRequest(badOriginReq, UpgradeOptions{ allowedOrigins: ["https://app.example.com"] }) {
+		.Ok(_) => t.Fail("disallowed Origin must be rejected")
+		.Err(_) => {}
+	}
+
+	let badVerReq = http.Request{
+		method: "GET"
+		path: "/ws"
+		headers: [
+			"Upgrade": "websocket",
+			"Connection": "Upgrade",
+			"Sec-WebSocket-Version": "8",
+			"Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+		]
+		body: ""
+	}
+	match ValidateUpgradeRequest(badVerReq, UpgradeOptions{ allowMissingOrigin: true }) {
+		.Ok(_) => t.Fail("unsupported Sec-WebSocket-Version must be rejected")
+		.Err(_) => {}
+	}
+
+	// 2. Live loopback invalid-UTF-8 text frame fail-closed test over raw TCP upgrade.
+	let bindAddr = net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)
+	let listener = t.AssertOk(net.TcpListener.Listen(bindAddr))
+	let port = t.AssertOk(listener.LocalAddr()).port as I64
+
+	let serverTask = spawn {
+		var ln = listener
+		match ln.Accept() {
+			.Ok(tcp0) => {
+				var tcp = tcp0
+				tcp.SetReadTimeout(time.Duration.FromMillis(2000))
+				let buf = List[U8].WithCapacity(512)
+				for buf.Len() < 2048 {
+					match tcp.Read(buf, 512) {
+						.Ok(n) => {
+							if n == 0 {
+								break
+							}
+							if String.FromBytes(buf.AsSlice()).Contains("\r\n\r\n") {
+								break
+							}
+						}
+						.Err(_) => break
+					}
+				}
+				let reqStr = String.FromBytes(buf.AsSlice())
+				var key = ""
+				for line in reqStr.Split("\r\n") {
+					if line.StartsWith("Sec-WebSocket-Key:") {
+						key = line.Slice(18, line.Len()).Trim()
+					}
+				}
+				let sha = wscore.Sha1Bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+				let accept = encoding.Base64Encode(sha.AsSlice())
+				let hand = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+					accept + "\r\n\r\n"
+				_ = io.WriteAll[net.TcpStream](var tcp, hand.Bytes())
+				// Send a FIN text frame with invalid UTF-8 bytes (0xFF 0xFE) -> client must fail closed!
+				let badUtf8Frame: List[U8] = [0x81u8, 0x02u8, 0xFFu8, 0xFEu8]
+				_ = io.WriteAll[net.TcpStream](var tcp, badUtf8Frame.AsSlice())
+				time.SleepMillis(30)
+				tcp.Close()
+			}
+			.Err(_) => {}
+		}
+		ln.Close()
+	}
+
+	var conn = t.AssertOk(Dial("ws://127.0.0.1:" + port.ToString() + "/ws", DialOptions{
+		limits: WsLimits{
+			maxMessageBytes: 1024
+			maxFrameBytes: 512
+			readTimeoutMs: 2000
+			writeTimeoutMs: 2000
+		}
+	}))
+	match conn.Recv() {
+		.Ok(_) => t.Fail("invalid UTF-8 WebSocket text frame must fail closed")
+		.Err(_) => {}
+	}
+	conn.Shutdown()
+	serverTask.Join()
+}

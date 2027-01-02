@@ -84,25 +84,32 @@ fun HasCrlfOrNul(s: String) -> Bool {
 	false
 }
 
-fun AsciiLowerWs(s: String) -> String {
-	let sb = StringBuilder.WithCapacity(s.Len())
+fun AsciiEqFoldWs(a: String, b: String) -> Bool {
+	let n = a.Len()
+	if n != b.Len() {
+		return false
+	}
 	var i: I64 = 0
-	for i < s.Len() {
-		let b = s.ByteAt(i)
-		if b >= b'A' && b <= b'Z' {
-			sb.AppendByte(b + 32u8)
-		} else {
-			sb.AppendByte(b)
+	for i < n {
+		var ca = a.ByteAt(i)
+		var cb = b.ByteAt(i)
+		if ca >= b'A' && ca <= b'Z' {
+			ca += 32u8
+		}
+		if cb >= b'A' && cb <= b'Z' {
+			cb += 32u8
+		}
+		if ca != cb {
+			return false
 		}
 		i += 1
 	}
-	sb.Build()
+	true
 }
 
 fun HeaderGetCI(headers: Map[String, String], name: String) -> ?String {
-	let target = AsciiLowerWs(name)
 	for k, v in headers {
-		if AsciiLowerWs(k) == target {
+		if AsciiEqFoldWs(k, name) {
 			return .Some(v)
 		}
 	}
@@ -134,19 +141,58 @@ fun MapWsError(op: String, e: wscore.WsError) -> err.GroveError {
 /// Validates an incoming HTTP upgrade request against `opts` (Fail-Closed).
 ///
 /// Returns the negotiated subprotocol (or `""` when none), `.Err(.Http)` on
-/// missing/disallowed `Origin`, or `.Err(.InvalidInput)` on CR/LF/NUL injection.
+/// missing/disallowed `Origin` or invalid RFC 6455 version/key, or
+/// `.Err(.InvalidInput)` on CR/LF/NUL injection.
 pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> String ! err.GroveError {
 	try opts.limits.Validate()
 	try ValidateSubprotocols(opts.subprotocols, "ws.upgrade")
 	if opts.allowedOrigins.Len() == 0 && !opts.allowMissingOrigin {
 		return .Err(err.GroveError.New(.Http, "ws.upgrade", "no allowedOrigins configured (fail-closed)"))
 	}
+	var wsVersion: ?String = .None
+	var wsKey: ?String = .None
+	var originVal: ?String = .None
+	var protoVal: ?String = .None
 	for k, v in req.headers {
 		if HasCrlfOrNul(k) || HasCrlfOrNul(v) {
 			return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in upgrade header"))
 		}
+		let kl = k.Len()
+		if kl == 6 && AsciiEqFoldWs(k, "Origin") {
+			if originVal == .None {
+				originVal = .Some(v)
+			}
+		} else if kl == 21 && AsciiEqFoldWs(k, "Sec-WebSocket-Version") {
+			if wsVersion == .None {
+				wsVersion = .Some(v)
+			}
+		} else if kl == 17 && AsciiEqFoldWs(k, "Sec-WebSocket-Key") {
+			if wsKey == .None {
+				wsKey = .Some(v)
+			}
+		} else if kl == 22 && AsciiEqFoldWs(k, "Sec-WebSocket-Protocol") {
+			if protoVal == .None {
+				protoVal = .Some(v)
+			}
+		}
 	}
-	match HeaderGetCI(req.headers, "Origin") {
+	match wsVersion {
+		.Some(ver) => {
+			if ver.Trim() != "13" {
+				return .Err(err.GroveError.New(.Http, "ws.upgrade", "unsupported Sec-WebSocket-Version: " + ver))
+			}
+		}
+		.None => return .Err(err.GroveError.New(.Http, "ws.upgrade", "missing Sec-WebSocket-Version header"))
+	}
+	match wsKey {
+		.Some(key) => {
+			if key.Trim().Len() == 0 {
+				return .Err(err.GroveError.New(.Http, "ws.upgrade", "empty Sec-WebSocket-Key header"))
+			}
+		}
+		.None => return .Err(err.GroveError.New(.Http, "ws.upgrade", "missing Sec-WebSocket-Key header"))
+	}
+	match originVal {
 		.None => {
 			if !opts.allowMissingOrigin {
 				return .Err(err.GroveError.New(.Http, "ws.upgrade", "missing Origin header rejected"))
@@ -156,13 +202,13 @@ pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> Strin
 			if opts.allowedOrigins.Len() == 0 {
 				return .Err(err.GroveError.New(.Http, "ws.upgrade", "Origin not allowed (empty allowlist)"))
 			}
-			let norm = AsciiLowerWs(origin.Trim())
+			let trimmedOrigin = origin.Trim()
 			var ok = false
 			for allowed in opts.allowedOrigins {
 				if HasCrlfOrNul(allowed) {
 					return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in allowedOrigins"))
 				}
-				if norm == AsciiLowerWs(allowed.Trim()) {
+				if AsciiEqFoldWs(trimmedOrigin, allowed.Trim()) {
 					ok = true
 					break
 				}
@@ -173,25 +219,19 @@ pub fun ValidateUpgradeRequest(req: http.Request, opts: UpgradeOptions) -> Strin
 		}
 	}
 	var negotiated = ""
-	match HeaderGetCI(req.headers, "Sec-WebSocket-Protocol") {
-		.Some(clientProtoHdr) => {
-			if HasCrlfOrNul(clientProtoHdr) {
-				return .Err(err.GroveError.New(.InvalidInput, "ws.upgrade", "CRLF/NUL rejected in Sec-WebSocket-Protocol"))
-			}
-			let clientProtos = clientProtoHdr.Split(",")
-			for srvProto in opts.subprotocols {
-				for cp in clientProtos {
-					if cp.Trim() == srvProto {
-						negotiated = srvProto
-						break
-					}
-				}
-				if negotiated.Len() > 0 {
+	if let .Some(clientProtoHdr) = protoVal {
+		let clientProtos = clientProtoHdr.Split(",")
+		for srvProto in opts.subprotocols {
+			for cp in clientProtos {
+				if cp.Trim() == srvProto {
+					negotiated = srvProto
 					break
 				}
 			}
+			if negotiated.Len() > 0 {
+				break
+			}
 		}
-		.None => {}
 	}
 	.Ok(negotiated)
 }

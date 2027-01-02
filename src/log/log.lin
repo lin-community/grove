@@ -161,30 +161,23 @@ def LogOptions {
 	}
 }
 
-/// Conditional write lock: a channel semaphore on threaded targets, no-op on single-threaded ones.
+/// Cooperative native `Mutex` write lock on threaded targets, no-op on single-threaded targets.
 @When(BuildTarget.HAS_THREADS)
 struct WriteLock {
-	ch: Channel[Bool]
+	mu: Mutex[Bool]
 }
 
 @When(BuildTarget.HAS_THREADS)
 def WriteLock {
 	fun New() -> WriteLock {
-		let ch: Channel[Bool] = Channel[Bool].New(1)
-		_ = ch.TrySend(true)
-		WriteLock{ ch: ch }
+		WriteLock{ mu: Mutex[Bool].New(false) }
 	}
 
-	fun Lock(self) {
-		let ch = self.ch
-		_ = <-ch
-	}
-
-	fun Unlock(self) {
-		let ch = self.ch
-		match ch <- true {
-			.Ok(_) => .()
-			.Err(_) => .()
+	@Inline
+	fun Run(self, f: () -> Unit) {
+		self.mu.With { _ =>
+			f()
+			.()
 		}
 	}
 }
@@ -200,12 +193,10 @@ def WriteLock {
 		WriteLock{ single: true }
 	}
 
-	fun Lock(self) {
+	@Inline
+	fun Run(self, f: () -> Unit) {
 		_ = self.single
-	}
-
-	fun Unlock(self) {
-		_ = self.single
+		f()
 	}
 }
 
@@ -455,13 +446,7 @@ def Logger {
 		}
 		let capped = CapRecord(full, self.options.maxRecordBytes, self.colorEnabled && self.options.format == .Pretty)
 		let writer = self.writer
-		self.lock.Lock()
-		let writeResult = recover { WriteRecordToDynWriter(writer, capped.Bytes()) }
-		self.lock.Unlock()
-		match writeResult {
-			.Ok(_) => .()
-			.Err(msg) => panic msg
-		}
+		self.lock.Run { => WriteRecordToDynWriter(writer, capped.Bytes()) }
 	}
 }
 

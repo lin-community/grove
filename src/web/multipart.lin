@@ -446,7 +446,7 @@ fun ParseMultipartBody(body: Slice[U8], contentType: String, opts: MultipartOpti
 		let partLen = partEnd - bodyStart
 		if disp.hasFilename {
 			if !MpSafeFilename(disp.filename) {
-				return .Err(MpError(.InvalidInput, "web.multipart", "unsafe multipart filename"))
+				return .Err(MpError(.InvalidInput, "web.multipart", "invalid multipart filename"))
 			}
 			if partLen > opts.maxFileBytes {
 				return .Err(MpError(.LimitExceeded, "web.multipart", "multipart file exceeds maxFileBytes"))

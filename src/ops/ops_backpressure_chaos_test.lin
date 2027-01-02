@@ -1,0 +1,75 @@
+//! Memory soft-cap backpressure (`LIN_MEMLIMIT`), `@Align(64)` counter concurrency,
+//! Prometheus exposition, and resilience overload tests for `grove.ops` (§2.2).
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("ops"))
+
+import std.testing
+
+@Test
+fun TestOpsMemoryBackpressureThresholdsPrometheusAndConcurrentCounters(t: ^testing.Test) {
+	// 1. Deterministic Normal / Elevated / Critical shedding transitions.
+	let guard = t.AssertOk(MemoryBackpressureGuard.New(MemoryBackpressureConfig{
+		softLimitBytes: 100_000_000
+		highWaterPercent: 80
+		shedPercent: 90
+		assistGcOnElevated: false
+	}))
+	t.Equal(t.AssertOk(guard.CheckSample(50_000_000, 100_000_000)), .Normal)
+	t.Equal(t.AssertOk(guard.CheckSample(82_000_000, 100_000_000)), .Elevated)
+	match guard.CheckSample(92_000_000, 100_000_000) {
+		.Ok(_) => t.Fail("critical memory pressure must shed load")
+		.Err(e) => t.Equal(e.kind, .LimitExceeded)
+	}
+
+	// Invalid threshold config must fail closed.
+	match MemoryBackpressureGuard.New(MemoryBackpressureConfig{ highWaterPercent: 90; shedPercent: 85 }) {
+		.Ok(_) => t.Fail("shedPercent <= highWaterPercent must fail closed")
+		.Err(e) => t.Equal(e.kind, .InvalidConfig)
+	}
+
+	// 2. Live runtime admission check + Prometheus metrics export.
+	let liveGuard = t.AssertOk(MemoryBackpressureGuard.New(MemoryBackpressureConfig{
+		softLimitBytes: 16 * 1024 * 1024 * 1024
+		highWaterPercent: 85
+		shedPercent: 95
+		assistGcOnElevated: true
+	}))
+	t.Equal(t.AssertOk(liveGuard.CheckAdmission()), .Normal)
+	let reg = NewMetricsRegistry()
+	t.AssertOk(liveGuard.ExportToRegistry(reg))
+	let text = RenderMetrics(reg)
+	t.Assert(text.Contains("grove_memory_live_bytes"))
+	t.Assert(text.Contains("grove_backpressure_admitted_total"))
+	t.Assert(text.Contains("grove_backpressure_shed_total"))
+
+	// 3. Concurrent `@Align(64)` OpsAlignedCounter & backpressure admission stress under `--race`.
+	let counter = box OpsAlignedCounter.New()
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 6 {
+		let wid = w
+		let tk = spawn {
+			var i: I64 = 0
+			for i < 100 {
+				_ = (*counter).Inc()
+				if (wid + i) % 5 == 0 {
+					_ = guard.CheckSample(95_000_000, 100_000_000)
+				} else {
+					_ = guard.CheckSample(40_000_000, 100_000_000)
+				}
+				i += 1
+			}
+			true
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		t.Assert(tasks[ti].Join())
+		ti += 1
+	}
+	t.Equal((*counter).Load(), 600)
+	let snap = guard.Stats()
+	t.Equal(snap.admitted + snap.shed, 603)
+}

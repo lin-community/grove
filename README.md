@@ -6,7 +6,7 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 面向 Lin 的纯 Lin 一站式高层开发套件：结构化日志、带 Keep-Alive 连接池的 HTTP/HTTPS 客户端、安全 Web 框架、统一配置加载、CLI 工具箱、图像处理与文字渲染、日期时间、HTML DOM/选择器、模板引擎、富诊断测试断言/夹具、高层密码学原语与安全归档工具，共享统一的错误模型与保守的安全上限。
 
-> Status: `0.8.3` — **32 modules / 38 optional direct pure-Lin deps / `0 unsafe` across all 32 modules** (`17` default-tier + `21` opt-in v0.8.x: `err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`, plus opt-in `net`, `gm`, `quic`, `auth`, `ops`, `render`). Forest-universe companion to **[`arbor`](https://lin-community.github.io/arbor/)** ([GitHub](https://github.com/lin-community/arbor) — opinionated full-stack Lin web framework, `0.4.3`) and **[`acorn`](https://lin-community.github.io/acorn/)** ([GitHub](https://github.com/lin-community/acorn) — pure-Lin 7z-class self-healing archiver & zero-FFI desktop GUI `acorn gui`, `0.1.1`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.8.3` upgrades all 26 remaining stale dependencies to latest LIVE `Lin 0.22.0-rc.1` releases (including `smart-http 0.2.0` `2.458M RPS` `6.07×` Go / `6.0 MiB` lean `default = []` binary, `smart-socket 0.2.6` `2.14M RPS`, `bytes 0.3.8`, `regex 0.1.6`, `blake3 0.1.4`, `argon2 0.1.5`, `quic 0.1.2`, `otel 0.2.3`, `prometheus 0.2.3`, `resilience 0.1.5`, `svg 0.1.3`, `chart 0.2.2`, `highlight 0.2.2`, `loom-ui 0.1.2`, `ws 0.5.4`, `kv 0.2.5`, `url 0.2.3`, `tar 0.2.3`, `toml 0.2.3`, `yaml 0.2.3`, `decimal 0.2.3`, `cron 0.1.4`, `tzdb 0.1.3`, `json-schema 0.1.5`, `table 0.1.9`, `progress 0.1.10`), eliminates ALL remaining non-test `unsafe` (`9 -> 0 unsafe` via safe `core.simd.U8x16.LoadSlice` and `Mutex[DefaultLoggerCell]`), rewrites `SmartHttpServerAdapter.ServeHttp` for direct zero-copy dispatch (`2.6 -> 1.0 us`, `1.2 KB/11 allocs -> 370 B/2 allocs`, lazy header views, zero-copy `SendFileRange` for verified static files), and enforces `<= 600` LOC across every non-test `.lin` file (`0` breaking changes, `0` warnings across `--bare`, `--features ""`, default, `--features full`, and cross-targets).
+> Status: `0.9.0` — **32 modules / 38 optional direct pure-Lin deps / `0 unsafe` across all 32 modules** (`17` default-tier + `21` opt-in: `err`, `limits`, `http`, `config`, `cli`, `datetime`, `html`, `tmpl`, `testing`, `crypto`, `archive`, `log`, `web`, `fs`, `id`, `csv`, `task`, `webview`, `validate`, `regex`, `ws`, `tls`, `decimal`, `kv`, `cron`, `schema`, plus opt-in `net`, `gm`, `quic`, `auth`, `ops`, `render`). Forest-universe companion to **[`arbor`](https://lin-community.github.io/arbor/)** ([GitHub](https://github.com/lin-community/arbor) — opinionated full-stack Lin web framework) and **[`acorn`](https://lin-community.github.io/acorn/)** ([GitHub](https://github.com/lin-community/acorn) — pure-Lin 7z-class self-healing archiver & zero-FFI desktop GUI `acorn gui`). Pure Lin: no FFI, no `curl`/`stty` subprocesses, no `std.ffi`/`@Extern`/`@Link` in non-test source. Release `0.9.0` upgrades 48 locked dependencies to latest `Lin 0.22.0` GA releases (`smart-http 0.2.4`, `smart-socket 0.2.9`, `quic 0.1.6`, `jwt 0.4.5`, `blake3 0.1.8`, `tls 0.5.4`, `zstd-pure 0.2.9`, `gm 0.3.6`, etc.), eliminates ALL `Channel[Bool](1)` pseudo-locks across `log`/`task`/`webview`/`id` in favor of native `Mutex`, `std.sync.RwLock`, and `core.sync.SpinLock`, batches `RotatingFileWriter` through `std.io.BufWriter` (`235.1 us -> 601.6 ns`, `-99.7%`, `104.6 MB/s`), optimizes `grove.http` chunked decoding + `WriteAllVectored` (`-35%` to `-37.9%` Keep-Alive GET), `grove.web` `SmartHttpServerAdapter.ServeHttp` (`871.1 ns`, `326 B / 1 alloc`, `-17.2%`) + zero-intermediate-Map `Context.JsonObject`, `grove.ws` single-pass RFC 6455 upgrade validation (`-71.4%`, `1.2 us / 2 allocs`), adds `grove.ops` `MemoryBackpressureGuard` + `@Align(64) OpsAlignedCounter` (`LIN_MEMLIMIT` + Prometheus), and adds 6 production chaos & fault-injection suites (`web`, `http`, `kv`, `ws`, `tls`, `ops`) verified under sustained `--opt speed`, `--race`, and `--ubsan` runs (`0` breaking changes, `0` unsafe, `<= 600` LOC across every non-test `.lin` file).
 
 ## Migration (`0.4.x` → `0.5.0`)
 
@@ -21,13 +21,13 @@ Four vertical modules were extracted so `grove` stays lean (`28/19 → 26/16`). 
 
 ## Installation & Native `[features]`
 
-Requires Lin `>=0.22.0-rc.1`. Grove is a 100% pure-Lin package: every transitive dependency is pure Lin (`"pure": true`, zero FFI) and all 38 direct dependencies are marked `optional = true` under `[features]`.
+Requires Lin `>=0.22.0`. Grove is a 100% pure-Lin package: every transitive dependency is pure Lin (`"pure": true`, zero FFI) and all 38 direct dependencies are marked `optional = true` under `[features]`.
 
 - **Batteries-included slim default** (omitting `features` enables `[features].default` = the 15 classic domain features; keeps builds fast & lightweight):
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.8.0"
+"lin-community/grove" = ">=0.9.0"
 ```
 
 - **Full pure-Lin suite or modular opt-in via native Lin `[features]`** (in Lin, passing explicit `features = [...]` replaces `"default"` — do **not** write `default-features = false`):
@@ -35,15 +35,15 @@ Requires Lin `>=0.22.0-rc.1`. Grove is a 100% pure-Lin package: every transitive
 ```toml
 [dependencies]
 # Zero-external-dependency core (err, limits, fs, id, html, tmpl, csv, validate, testing, task, tls, log, datetime civil/RFC3339):
-grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }
+grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }
 
-# Everything (default + all 8 opt-in v0.8.0 pure-Lin core features):
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }
+# Everything (default + all 8 opt-in pure-Lin core features):
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["full"] }
 
 # Or pick only the domain features you need (additive union across edges):
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["http", "tls-native", "auth", "ops"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["web", "net", "quic", "render"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["gm", "compress-extra"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["http", "tls-native", "auth", "ops"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["web", "net", "quic", "render"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["gm", "compress-extra"] }
 ```
 
 **Default features (15)**: `http` (`bytes`, `gzip`, `url`), `web` (`router`, `url`, `gzip`, `ws`, `datetime`), `smart_http` (`web`, `dep_smart_http` opt-in `SmartHttpServerAdapter`), `webview` (`web`, `crypto`), `ws`, `cli` (`progress`, `table`), `config` (`toml`, `yaml`), `archive` (`gzip`, `tar`), `datetime` (`tzdb` IANA zones), `decimal`, `kv`, `cron`, `regex`, `schema`, `crypto` (`bytes`).
@@ -412,7 +412,7 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 ## Development Gates
 
 ```bash
-lin --version   # requires >= 0.22.0-rc.1
+lin --version   # requires >= 0.22.0
 lin fetch --features full .
 lin fmt --check src examples
 lin check --bare --deny-warnings .
@@ -430,20 +430,20 @@ All **32 modules** pass `lin fmt --check`, `lin check --deny-warnings` (native +
 
 ## Performance Baselines
 
-### `grove@0.8.3` Highlights (`Lin 0.22.0-rc.1 --opt speed --samples 5 --time 200ms`, Apple Silicon `aarch64-macos`, `0 unsafe`)
+### `grove@0.9.0` Highlights (`Lin 0.22.0 --opt speed --samples 3 --time 100ms`, Apple Silicon `aarch64-macos`, `0 unsafe`)
 
-| Benchmark | `0.8.2` / Prior | `0.8.3` Median | Throughput | B/op | allocs/op | Notes |
-| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `src.web.BenchGroveSmartHttpAdapterServeHttp` | 2.6 us (`1.2 KB / 11a`) | **1.0 us** | - | **370 B** | **2** | **2.60× faster**, **-81.8% allocs** (direct dispatch, zero `TestRequest`/`Map`) |
-| `src.web.BenchWebDispatchJsonRoute` | 9.2 us (`0.21.3`) | **2.4 us** | - | 1.2 KB | 11 | **3.83×** vs `Lin 0.21.3` |
-| `src.web.BenchWebDispatchParamRoute` | 21.5 us (`0.21.3`) | **3.6 us** | - | 2.3 KB | 19 | **5.97×** vs `Lin 0.21.3` |
-| `src.web.BenchWebMiddlewareChain` | 23.4 us (`0.21.3`) | **5.5 us** | - | 2.3 KB | 28 | **4.25×** vs `Lin 0.21.3` |
-| `src.web.BenchWebStaticFileServe` | 24.4 us (`0.21.3`) | **15.4 us** | **31.7 MB/s** | 2.0 KB | 13 | `SmartHttpServerAdapter` uses zero-copy `SendFileRange` |
-| `src.csv.BenchCsvParseEach1kRows` | 204.8 us (`267 B / 6a`) | **136.8 us** | **263.5 MB/s** | **0 B** | **0** | `0 unsafe` safe SIMD `U8x16.LoadSlice` |
-| `src.html.BenchHtmlParseDocument` | 711.9 us (`0.21.3`) | **191.1 us** | **20.9 MB/s** | 147.2 KB | 757 | **3.73×**, `0 unsafe` safe SIMD `U8x16.LoadSlice` |
-| `src.log.BenchLogDisabledLevelFastPath` | 23.4 ns | **22.4 ns** | - | **0 B** | **0** | `0 unsafe` (`Mutex[DefaultLoggerCell]`) |
-| `src.log.BenchLogJsonStructured` | 2.7 us (`0.21.3`) | **1.5 us** | - | 225 B | 2 | `0 unsafe` |
-| `src.http.BenchHttpsKeepAliveReuseGet` | 91.4 us (`0.21.3`) | **46.9 us** | - | 2.1 KB | 34 | `0 unsafe` safe SIMD `U8x16.LoadSlice` |
+| Benchmark | `0.8.5` (`pre_opt`) | `0.9.0` Median | Delta | Throughput | B/op | allocs/op | Notes |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `src.log.BenchRotatingLogWrite` | 235.1 us (`17a`) | **601.6 ns** | **-99.7%** | **104.6 MB/s** | **32 B** | **1** | `BufWriter` (8 KiB) + `std.sync.RwLock` (0 `Channel[Bool](1)`) |
+| `src.ws.BenchWsValidateUpgradeRequest` | 4.2 us (`19a`) | **1.2 us** | **-71.4%** | - | **110 B** | **2** | Single-pass zero-alloc ASCII-fold + RFC 6455 version/key guard |
+| `src.http.BenchHttpsKeepAliveReuseGet` | 63.6 us | **39.5 us** | **-37.9%** | - | **1.9 KB** | **30** | Zero-alloc `ParseChunkSizeSlice` + `WriteAllVectored` |
+| `src.http.BenchHttpKeepAliveReuseGet` | 47.7 us | **31.0 us** | **-35.0%** | - | 17.6 KB | 30 | Zero-alloc chunked framing + `WriteAllVectored` |
+| `src.task.BenchTaskTtlCacheHit` | 193.0 ns | **132.6 ns** | **-31.3%** | - | **0 B** | **0** | Boxed `core.sync.SpinLock` (0 `Channel[Bool](1)`) |
+| `src.log.BenchLogJsonStructured` | 1.8 us | **1.3 us** | **-28.2%** | - | 259 B | 3 | Native cooperative `Mutex[Bool]` (0 `Channel[Bool](1)`) |
+| `src.schema.BenchSchemaValidateJson` | 8.6 us | **6.7 us** | **-21.7%** | **20.6 MB/s** | 1.9 KB | 15 | Updated `json-schema` + `0.22.0` GA |
+| `src.web.BenchGroveSmartHttpAdapterServeHttp` | 1.05 us (`370 B / 2a`) | **871.1 ns** | **-17.2%** | - | **326 B** | **1** | Zero-alloc `ExecuteWebAppPipelineOnContext` + `@Cold` err paths |
+| `src.crypto.BenchSha256_64KiB` | 20.4 us | **18.4 us** | **-10.0%** | **3.32 GB/s** | **0 B** | **0** | Hardware-accelerated SHA-256 (`0 unsafe`) |
+| `src.csv.BenchCsvParseEach1kRows` | 129.5 us | **124.7 us** | **-3.7%** | **289.2 MB/s** | **0 B** | **0** | Safe SIMD `U8x16.LoadSlice` (`0 unsafe`) |
 
 ### Historical Full-Suite Baseline (`grove@0.6.2`, `Lin 0.21.3`)
 

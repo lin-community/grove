@@ -1,0 +1,224 @@
+//! Runtime memory soft-cap backpressure (`LIN_MEMLIMIT` / `SetMemoryLimit`) and cache-line
+//! padded (`@Align(64)`) hot counters for `grove.ops`.
+
+@file:When(BuildTarget.Feature("ops"))
+
+import core.atomic
+import dep_prometheus as promcore
+import grove.err
+import std.runtime
+
+/// Cache-line aligned (`64B`) atomic counter avoiding false sharing across multi-core workers.
+@Align(64)
+pub struct OpsAlignedCounter {
+	val: atomic.I64
+}
+
+def OpsAlignedCounter {
+	/// Creates a zero-initialized cache-line aligned counter.
+	pub fun New() -> OpsAlignedCounter {
+		OpsAlignedCounter{ val: atomic.I64.New(0) }
+	}
+
+	/// Atomically adds `delta` and returns the previous value.
+	@Inline
+	pub fun Add(var self, delta: I64) -> I64 {
+		self.val.FetchAdd(delta)
+	}
+
+	/// Atomically increments by 1 and returns the previous value.
+	@Inline
+	pub fun Inc(var self) -> I64 {
+		self.val.FetchAdd(1)
+	}
+
+	/// Atomically loads the current counter value.
+	@Inline
+	pub fun Load(self) -> I64 {
+		self.val.Load()
+	}
+}
+
+/// Memory pressure tier evaluated against the active soft memory limit.
+pub enum MemoryPressureLevel {
+	Normal
+	Elevated
+	Critical
+}
+
+def MemoryPressureLevel: Eq, ToString {
+	pub fun Eq(self, other: MemoryPressureLevel) -> Bool {
+		self.ToString() == other.ToString()
+	}
+
+	pub fun ToString(self) -> String {
+		match self {
+			.Normal => "normal"
+			.Elevated => "elevated"
+			.Critical => "critical"
+		}
+	}
+}
+
+/// Configuration for `MemoryBackpressureGuard`.
+pub struct MemoryBackpressureConfig {
+	/// Optional explicit soft limit override in bytes (`<= 0` reads `CurrentMemoryLimit()`).
+	pub softLimitBytes: I64 = 0
+	/// Percentage of soft limit at which pressure enters `.Elevated` (default `85`).
+	pub highWaterPercent: I64 = 85
+	/// Percentage of soft limit at which admission sheds load with `.LimitExceeded` (default `95`).
+	pub shedPercent: I64 = 95
+	/// When `true`, entering `.Elevated` or `.Critical` assists incremental GC via `runtime.GcStep`.
+	pub assistGcOnElevated: Bool = true
+}
+
+/// Point-in-time snapshot returned by `MemoryBackpressureGuard.Stats()`.
+pub struct BackpressureStats {
+	pub admitted: I64
+	pub elevated: I64
+	pub shed: I64
+	pub liveBytes: I64
+	pub limitBytes: I64
+	pub level: MemoryPressureLevel
+}
+
+/// Production overload guard pairing `LIN_MEMLIMIT` / `std.runtime.SetMemoryLimit` with
+/// cache-line padded atomic admission/shedding counters and Prometheus gauge export.
+pub struct MemoryBackpressureGuard {
+	cfg: MemoryBackpressureConfig
+	admitted: ^OpsAlignedCounter
+	elevated: ^OpsAlignedCounter
+	shed: ^OpsAlignedCounter
+}
+
+/// Evaluates `usedBytes` against `limitBytes` using validated `highWaterPercent` and `shedPercent`.
+pub fun EvaluateMemoryPressure(
+	usedBytes: I64,
+	limitBytes: I64,
+	highWaterPercent: I64,
+	shedPercent: I64,
+) -> MemoryPressureLevel {
+	if limitBytes <= 0 || limitBytes >= MEMORY_LIMIT_UNLIMITED || usedBytes <= 0 {
+		return .Normal
+	}
+	let shedThresh = limitBytes / 100 * shedPercent
+	if usedBytes >= shedThresh {
+		return .Critical
+	}
+	let highThresh = limitBytes / 100 * highWaterPercent
+	if usedBytes >= highThresh {
+		return .Elevated
+	}
+	.Normal
+}
+
+def MemoryBackpressureGuard {
+	/// Creates a `MemoryBackpressureGuard` after validating `cfg` thresholds.
+	pub fun New(cfg: MemoryBackpressureConfig) -> MemoryBackpressureGuard ! err.GroveError {
+		if cfg.highWaterPercent <= 0 || cfg.highWaterPercent >= 100 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ops.backpressure", "highWaterPercent must be in 1..99"))
+		}
+		if cfg.shedPercent <= cfg.highWaterPercent || cfg.shedPercent > 100 {
+			return .Err(err.GroveError.New(.InvalidConfig, "ops.backpressure", "shedPercent must be in (highWaterPercent, 100]"))
+		}
+		.Ok(MemoryBackpressureGuard{
+			cfg: cfg
+			admitted: box OpsAlignedCounter.New()
+			elevated: box OpsAlignedCounter.New()
+			shed: box OpsAlignedCounter.New()
+		})
+	}
+
+	/// Creates a guard using default thresholds (`85%` elevated, `95%` shed) against active `LIN_MEMLIMIT`.
+	pub fun Default() -> MemoryBackpressureGuard {
+		MemoryBackpressureGuard{
+			cfg: MemoryBackpressureConfig{}
+			admitted: box OpsAlignedCounter.New()
+			elevated: box OpsAlignedCounter.New()
+			shed: box OpsAlignedCounter.New()
+		}
+	}
+
+	/// Evaluates admission for an explicit `(usedBytes, limitBytes)` observation (deterministic & testable).
+	pub fun CheckSample(self, usedBytes: I64, limitBytes: I64) -> MemoryPressureLevel ! err.GroveError {
+		let level = EvaluateMemoryPressure(usedBytes, limitBytes, self.cfg.highWaterPercent, self.cfg.shedPercent)
+		match level {
+			.Critical => {
+				_ = (*self.shed).Inc()
+				.Err(err.GroveError.New(
+					.LimitExceeded,
+					"ops.backpressure",
+					"memory soft-cap backpressure triggered: live=" + usedBytes.ToString() +
+						"B limit=" + limitBytes.ToString() + "B",
+				))
+			}
+			.Elevated => {
+				_ = (*self.elevated).Inc()
+				_ = (*self.admitted).Inc()
+				.Ok(.Elevated)
+			}
+			.Normal => {
+				_ = (*self.admitted).Inc()
+				.Ok(.Normal)
+			}
+		}
+	}
+
+	/// Evaluates live GC heap usage against `cfg.softLimitBytes` (or active `CurrentMemoryLimit()`),
+	/// optionally assisting incremental GC under `.Elevated` pressure and shedding under `.Critical`.
+	@When(BuildTarget.HAS_GC)
+	pub fun CheckAdmission(self) -> MemoryPressureLevel ! err.GroveError {
+		let limitBytes = if self.cfg.softLimitBytes > 0 {
+			self.cfg.softLimitBytes
+		} else {
+			CurrentMemoryLimit()
+		}
+		let gc = runtime.ReadGcStats()
+		let res = self.CheckSample(gc.liveBytes, limitBytes)
+		if self.cfg.assistGcOnElevated {
+			match res {
+				.Ok(.Elevated) => {
+					_ = runtime.GcStep(65536)
+				}
+				.Err(_) => {
+					_ = runtime.GcStep(131072)
+				}
+				_ => {}
+			}
+		}
+		res
+	}
+
+	/// Returns a lock-free snapshot of admission/shedding counters and current GC memory telemetry.
+	@When(BuildTarget.HAS_GC)
+	pub fun Stats(self) -> BackpressureStats {
+		let limitBytes = if self.cfg.softLimitBytes > 0 {
+			self.cfg.softLimitBytes
+		} else {
+			CurrentMemoryLimit()
+		}
+		let gc = runtime.ReadGcStats()
+		let level = EvaluateMemoryPressure(gc.liveBytes, limitBytes, self.cfg.highWaterPercent, self.cfg.shedPercent)
+		BackpressureStats{
+			admitted: (*self.admitted).Load()
+			elevated: (*self.elevated).Load()
+			shed: (*self.shed).Load()
+			liveBytes: gc.liveBytes
+			limitBytes: limitBytes
+			level: level
+		}
+	}
+
+	/// Exports live memory backpressure gauges into a Prometheus `Registry`.
+	@When(BuildTarget.HAS_GC)
+	pub fun ExportToRegistry(self, reg: promcore.Registry) -> Unit ! err.GroveError {
+		let snap = self.Stats()
+		let gLive = try RegisterGauge(reg, "grove_memory_live_bytes", "Current GC live heap bytes")
+		gLive.Set(snap.liveBytes as F64)
+		let gAdmitted = try RegisterGauge(reg, "grove_backpressure_admitted_total", "Total admitted requests")
+		gAdmitted.Set(snap.admitted as F64)
+		let gShed = try RegisterGauge(reg, "grove_backpressure_shed_total", "Total shed requests under memory cap")
+		gShed.Set(snap.shed as F64)
+		.Ok(.())
+	}
+}

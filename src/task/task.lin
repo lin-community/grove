@@ -4,6 +4,7 @@
 //! backoff `Retry`, monotonic-clock `TtlCache[V]` with bounded capacity eviction, and
 //! a channel-backed counting `Semaphore`.
 
+import core.sync as coresync
 import grove.err
 import std.rand
 import std.time
@@ -17,29 +18,45 @@ pub struct RetryOptions {
 }
 
 @When(BuildTarget.HAS_THREADS)
+struct TaskLockGuard {
+	mu: ^coresync.SpinLock
+}
+
+@When(BuildTarget.HAS_THREADS)
+def TaskLockGuard {
+	@Inline
+	fun Unlock(var self) {
+		(*self.mu).Unlock()
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
 struct TaskLock {
-	ch: Channel[Bool]
+	mu: ^coresync.SpinLock
 }
 
 @When(BuildTarget.HAS_THREADS)
 def TaskLock {
 	fun New() -> TaskLock {
-		let ch: Channel[Bool] = Channel[Bool].New(1)
-		_ = ch.TrySend(true)
-		TaskLock{ ch: ch }
+		TaskLock{ mu: box coresync.SpinLock.New() }
 	}
 
-	fun Lock(self) {
-		let ch = self.ch
-		_ = <-ch
+	@Inline
+	fun Acquire(self) -> TaskLockGuard {
+		(*self.mu).Lock()
+		TaskLockGuard{ mu: self.mu }
 	}
+}
 
-	fun Unlock(self) {
-		let ch = self.ch
-		match ch <- true {
-			.Ok(_) => {}
-			.Err(_) => {}
-		}
+@When(!BuildTarget.HAS_THREADS)
+struct TaskLockGuard {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def TaskLockGuard {
+	fun Unlock(var self) {
+		_ = self.dummy
 	}
 }
 
@@ -54,9 +71,9 @@ def TaskLock {
 		TaskLock{ dummy: false }
 	}
 
-	fun Lock(self) {}
-
-	fun Unlock(self) {}
+	fun Acquire(self) -> TaskLockGuard {
+		TaskLockGuard{ dummy: self.dummy }
+	}
 }
 
 @When(BuildTarget.HAS_THREADS)
@@ -175,7 +192,7 @@ struct MapSlotState[R] {
 ///
 /// If any item returns an error, the first recorded error is returned after all workers join.
 /// Avoids early `return` inside `spawn` closures (`#ISSUE-057` / C2) and uses a heap-boxed
-/// slot table with a sibling `Channel[Bool](1)` lock (C4 / C7).
+/// slot table protected by a zero-allocation `core.sync.SpinLock` (`TaskLock`).
 @When(BuildTarget.HAS_THREADS)
 pub fun MapConcurrent[T, R](
 	items: List[T],
@@ -219,24 +236,24 @@ pub fun MapConcurrent[T, R](
 			for keepGoing {
 				match <-jobs {
 					.Some(idx) => {
-						lock.Lock()
+						var g0 = lock.Acquire()
 						let alreadyFailed = (*state).firstErr != .None
-						lock.Unlock()
+						g0.Unlock()
 						if alreadyFailed {
 							continue
 						}
 						match fn(items[idx]) {
 							.Ok(val) => {
-								lock.Lock()
+								var g1 = lock.Acquire()
 								(*state).results.Set(idx, .Some(val))
-								lock.Unlock()
+								g1.Unlock()
 							}
 							.Err(e) => {
-								lock.Lock()
+								var g2 = lock.Acquire()
 								if (*state).firstErr == .None {
 									(*state).firstErr = .Some(e)
 								}
-								lock.Unlock()
+								g2.Unlock()
 							}
 						}
 					}
@@ -367,9 +384,10 @@ def[V] TtlCache[V] {
 	/// Looks up `key`, returning `.None` if absent or expired.
 	pub fun Get(self, key: String) -> ?V {
 		let now = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
-		let out: ?V = match (*st).entries.Get(key) {
+		match (*st).entries.Get(key) {
 			.Some(e) => {
 				if e.expiresAtNanos <= now {
 					_ = (*st).entries.Delete(key)
@@ -387,14 +405,13 @@ def[V] TtlCache[V] {
 			}
 			.None => .None
 		}
-		self.lock.Unlock()
-		out
 	}
 
 	/// Inserts or updates `key` using the cache's default TTL.
 	pub fun Set(self, key: String, value: V) {
 		let now = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		let expires = TaskAddNanosSaturated(now, (*st).defaultTtlNanos)
 		let isExisting = (*st).entries.Has(key)
@@ -407,7 +424,6 @@ def[V] TtlCache[V] {
 		let nextSeq = (*st).seq + 1
 		(*st).seq = nextSeq
 		(*st).entries.Set(key, CacheEntry[V]{ value: value; expiresAtNanos: expires; lastAccessSeq: nextSeq })
-		self.lock.Unlock()
 	}
 
 	/// Inserts or updates `key` with an explicit `ttlMs`. Non-positive `ttlMs` removes `key`.
@@ -417,7 +433,8 @@ def[V] TtlCache[V] {
 			return
 		}
 		let now = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		let expires = TaskAddNanosSaturated(now, TaskMsToNanosSaturated(ttlMs))
 		let isExisting = (*st).entries.Has(key)
@@ -430,32 +447,28 @@ def[V] TtlCache[V] {
 		let nextSeq = (*st).seq + 1
 		(*st).seq = nextSeq
 		(*st).entries.Set(key, CacheEntry[V]{ value: value; expiresAtNanos: expires; lastAccessSeq: nextSeq })
-		self.lock.Unlock()
 	}
 
 	/// Removes `key`, returning `true` if it existed.
 	pub fun Delete(self, key: String) -> Bool {
-		self.lock.Lock()
-		let existed = (*self.state).entries.Delete(key)
-		self.lock.Unlock()
-		existed
+		var g = self.lock.Acquire()
+		defer g.Unlock()
+		(*self.state).entries.Delete(key)
 	}
 
 	/// Returns the number of currently stored entries (including not-yet-purged expired ones).
 	pub fun Len(self) -> I64 {
-		self.lock.Lock()
-		let n = (*self.state).entries.Len()
-		self.lock.Unlock()
-		n
+		var g = self.lock.Acquire()
+		defer g.Unlock()
+		(*self.state).entries.Len()
 	}
 
 	/// Removes all expired entries and returns the count evicted.
 	pub fun PurgeExpired(self) -> I64 {
 		let now = time.NowNanos()
-		self.lock.Lock()
-		let removed = TaskEvictExpiredLocked(self.state, now)
-		self.lock.Unlock()
-		removed
+		var g = self.lock.Acquire()
+		defer g.Unlock()
+		TaskEvictExpiredLocked(self.state, now)
 	}
 }
 

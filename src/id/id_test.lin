@@ -7,8 +7,6 @@ import std.testing
 fun TestIdUuidV7ConcurrentRace(t: ^testing.Test) {
 	let tasks: List[Task[Bool]] = []
 	let results: List[List[String]] = []
-	let lock = Channel[Bool].New(1)
-	_ = lock.TrySend(true)
 	let collector: Channel[List[String]] = Channel[List[String]].New(8)
 
 	var w: I64 = 0

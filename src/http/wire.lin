@@ -359,7 +359,8 @@ fun ConnClose(conn: ^HttpConn) {
 	}
 }
 
-/// Sends a complete request head followed by the binary body (if any).
+/// Sends a complete request head followed by the binary body (if any), using a single
+/// `WriteAllVectored` gather syscall on plain TCP when a body is present.
 fun SendHttpRequest(
 	conn: ^HttpConn,
 	method: String,
@@ -374,15 +375,20 @@ fun SendHttpRequest(
 	match (*conn).kind {
 		.Plain(tcp) => {
 			var t = tcp
-			let res: Unit ! err.GroveError = match io.WriteAll[net.TcpStream](var t, head.Bytes()) {
-				.Ok(_) => .Ok(.())
-				.Err(e) => .Err(MapNetError("http.send", e.ToString()))
+			let res: Unit ! err.GroveError = if body.Len() > 0 {
+				let bufs: List[Slice[U8]] = [head.Bytes(), body.AsSlice()]
+				match t.WriteAllVectored(bufs.AsSlice()) {
+					.Ok(_) => .Ok(.())
+					.Err(e) => .Err(MapNetError("http.send", e.ToString()))
+				}
+			} else {
+				match io.WriteAll[net.TcpStream](var t, head.Bytes()) {
+					.Ok(_) => .Ok(.())
+					.Err(e) => .Err(MapNetError("http.send", e.ToString()))
+				}
 			}
 			(*conn).kind = .Plain(t)
-			match res {
-				.Ok(_) => .()
-				.Err(e) => return .Err(e)
-			}
+			return res
 		}
 		.Tls(_) => {
 			match ConnWriteString(conn, head) {
@@ -400,21 +406,32 @@ fun SendHttpRequest(
 	.Ok(.())
 }
 
-fun ParseChunkSize(line: String) -> ?I64 {
+/// Zero-allocation RFC 9112 hex chunk-size parser operating directly on `Slice[U8]`.
+fun ParseChunkSizeSlice(line: Slice[U8]) -> ?I64 {
 	var end = line.Len()
-	let semi = line.IndexOf(";") ?? -1
-	if semi >= 0 {
-		end = semi
+	var si: I64 = 0
+	for si < end {
+		if line[si] == b';' {
+			end = si
+			break
+		}
+		si += 1
 	}
-	let trimmed = line.Slice(0, end).Trim()
-	if trimmed.Len() == 0 {
+	var lo: I64 = 0
+	for lo < end && (line[lo] == b' ' || line[lo] == b'\t') {
+		lo += 1
+	}
+	for end > lo && (line[end - 1] == b' ' || line[end - 1] == b'\t') {
+		end -= 1
+	}
+	if lo >= end {
 		return .None
 	}
 	var v: I64 = 0
 	var digits: I64 = 0
-	var i: I64 = 0
-	for i < trimmed.Len() {
-		let b = trimmed.ByteAt(i)
+	var i = lo
+	for i < end {
+		let b = line[i]
 		var d: I64 = -1
 		if b >= b'0' && b <= b'9' {
 			d = (b - b'0') as I64
@@ -439,10 +456,19 @@ fun ParseChunkSize(line: String) -> ?I64 {
 	.Some(v)
 }
 
+fun ParseChunkSize(line: String) -> ?I64 {
+	ParseChunkSizeSlice(line.Bytes())
+}
+
 /// Decodes a complete buffered RFC 9112 chunked body, rejecting oversized or malformed framing.
 pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveError {
 	let crlf: List[U8] = [b'\r', b'\n']
-	let out: List[U8] = []
+	let initCap = if raw.Len() < maxBytes {
+		raw.Len()
+	} else {
+		maxBytes
+	}
+	let out: List[U8] = List[U8].WithCapacity(if initCap > 65536 { 65536 } else { initCap })
 	var pos: I64 = 0
 	for true {
 		let lineEnd = byteutil.FindBytesFrom(raw, crlf, pos)
@@ -452,8 +478,7 @@ pub fun DecodeChunkedBody(raw: List[U8], maxBytes: I64) -> List[U8] ! err.GroveE
 		if lineEnd - pos > CHUNK_SIZE_LINE_MAX {
 			return .Err(err.GroveError.New(.Http, "http.chunked", "chunk size line too long"))
 		}
-		let sizeLine = byteutil.ToStringBytesRange(raw, pos, lineEnd)
-		let size = match ParseChunkSize(sizeLine) {
+		let size = match ParseChunkSizeSlice(raw[pos..lineEnd]) {
 			.Some(n) => n
 			.None => return .Err(err.GroveError.New(.Http, "http.chunked", "invalid chunk size line"))
 		}

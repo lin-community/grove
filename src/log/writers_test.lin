@@ -41,13 +41,6 @@ fun TestRotatingFileWriterConcurrentRotations(t: ^testing.Test) {
 			return
 		}
 	}
-	// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-069 (C19 token gate advances race epoch without serializing).
-	let gate: Channel[I64] = Channel[I64].New(6)
-	var g: I64 = 0
-	for g < 6 {
-		_ = gate.TrySend(g)
-		g += 1
-	}
 	let tasks: List[Task[I64]] = []
 	var wIdx: I64 = 0
 	for wIdx < 6 {
@@ -58,10 +51,6 @@ fun TestRotatingFileWriterConcurrentRotations(t: ^testing.Test) {
 			var okLines: I64 = 0
 			var i: I64 = 0
 			for i < 20 {
-				let tok = match <-gate {
-					.Some(v) => v
-					.None => id
-				}
 				let line = "w" + id.ToString() + "-line-" + i.ToString() + "\n"
 				match h.Write(line.Bytes()) {
 					.Ok(_) => {
@@ -69,7 +58,6 @@ fun TestRotatingFileWriterConcurrentRotations(t: ^testing.Test) {
 					}
 					.Err(_) => {}
 				}
-				_ = gate.TrySend(tok)
 				i += 1
 			}
 			okLines

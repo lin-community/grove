@@ -85,16 +85,16 @@ def RateLimiter {
 			return false
 		}
 		let need = tokens as F64
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		RateRefillLocked(st, nowNs)
-		var ok = false
 		if (*st).tokens >= need {
 			(*st).tokens = (*st).tokens - need
-			ok = true
+			true
+		} else {
+			false
 		}
-		self.lock.Unlock()
-		ok
 	}
 
 	/// Attempts to consume 1 token at explicit monotonic timestamp `nowNs`.
@@ -195,21 +195,21 @@ def CircuitBreaker {
 	/// Returns the current breaker state (advancing `Open -> HalfOpen` when elapsed).
 	pub fun State(self) -> BreakerState {
 		let nowNs = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		BreakerRefreshLocked(st, nowNs)
-		let cur = (*st).state
-		self.lock.Unlock()
-		cur
+		(*st).state
 	}
 
 	/// Returns `true` if a call is currently permitted (acquires the single half-open probe slot).
 	pub fun Allow(self) -> Bool {
 		let nowNs = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		BreakerRefreshLocked(st, nowNs)
-		let allowed = match (*st).state {
+		match (*st).state {
 			.Closed => true
 			.Open => false
 			.HalfOpen => {
@@ -221,24 +221,23 @@ def CircuitBreaker {
 				}
 			}
 		}
-		self.lock.Unlock()
-		allowed
 	}
 
 	/// Records a successful execution (resets failure count and closes a half-open breaker).
 	pub fun RecordSuccess(self) {
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		(*st).consecutiveFailures = 0
 		(*st).halfOpenInFlight = false
 		(*st).state = .Closed
-		self.lock.Unlock()
 	}
 
 	/// Records a failed execution (trips `Closed -> Open` at threshold; re-opens from `HalfOpen`).
 	pub fun RecordFailure(self) {
 		let nowNs = time.NowNanos()
-		self.lock.Lock()
+		var g = self.lock.Acquire()
+		defer g.Unlock()
 		let st = self.state
 		(*st).halfOpenInFlight = false
 		match (*st).state {
@@ -258,7 +257,6 @@ def CircuitBreaker {
 				}
 			}
 		}
-		self.lock.Unlock()
 	}
 
 	/// Runs `f` guarded by this breaker, failing fast with `.LimitExceeded` while open.

@@ -112,28 +112,26 @@ pub trait WindowController {
 
 @When(BuildTarget.HAS_THREADS)
 struct WebViewLock {
-	ch: Channel[Bool]
+	mu: Mutex[Bool]
 }
 
 @When(BuildTarget.HAS_THREADS)
 def WebViewLock {
 	fun New() -> WebViewLock {
-		let ch: Channel[Bool] = Channel[Bool].New(1)
-		_ = ch.TrySend(true)
-		WebViewLock{ ch: ch }
+		WebViewLock{ mu: Mutex[Bool].New(false) }
 	}
 
-	fun Lock(self) {
-		let ch = self.ch
-		_ = <-ch
-	}
-
-	fun Unlock(self) {
-		let ch = self.ch
-		match ch <- true {
-			.Ok(_) => {}
-			.Err(_) => {}
+	@Inline
+	fun Run(self, f: () -> Unit) {
+		self.mu.With { _ =>
+			f()
+			.()
 		}
+	}
+
+	@Inline
+	fun With[R](self, f: () -> R) -> R {
+		self.mu.With { _ => f() }
 	}
 }
 
@@ -148,9 +146,17 @@ def WebViewLock {
 		WebViewLock{ dummy: false }
 	}
 
-	fun Lock(self) {}
+	@Inline
+	fun Run(self, f: () -> Unit) {
+		_ = self.dummy
+		f()
+	}
 
-	fun Unlock(self) {}
+	@Inline
+	fun With[R](self, f: () -> R) -> R {
+		_ = self.dummy
+		f()
+	}
 }
 
 struct WebViewCommandEntry {
@@ -264,26 +270,21 @@ def WebViewApp {
 	/// Updates IPC/SSE/binary resource budgets after validating them.
 	pub fun WithLimits(self, lim: WebViewLimits) -> WebViewApp ! err.GroveError {
 		try WebViewValidateLimits(lim)
-		self.lock.Lock()
-		(*self.state).limits = lim
-		self.lock.Unlock()
+		self.lock.Run { =>
+			(*self.state).limits = lim
+		}
 		.Ok(self)
 	}
 
 	/// Explicitly grants `cap`. Capabilities default to empty (fail-closed).
 	pub fun AllowCapability(self, cap: Capability) -> WebViewApp {
-		self.lock.Lock()
-		(*self.state).caps.Set(CapabilityKey(cap), true)
-		self.lock.Unlock()
+		self.lock.Run { => (*self.state).caps.Set(CapabilityKey(cap), true) }
 		self
 	}
 
 	/// Returns `true` only if `cap` was explicitly allowed.
 	pub fun HasCapability(self, cap: Capability) -> Bool {
-		self.lock.Lock()
-		let ok = (*self.state).caps.GetOr(CapabilityKey(cap), false)
-		self.lock.Unlock()
-		ok
+		self.lock.With(=> (*self.state).caps.GetOr(CapabilityKey(cap), false))
 	}
 
 	/// Registers a named IPC command handler requiring no additional capabilities.
@@ -298,30 +299,30 @@ def WebViewApp {
 		requiredCaps: List[Capability],
 		handler: CommandHandler,
 	) -> WebViewApp ! err.GroveError {
-		self.lock.Lock()
-		let lim = (*self.state).limits
-		if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
-			self.lock.Unlock()
-			return .Err(err.GroveError.New(.InvalidInput, "webview.command", "invalid command name"))
+		let res = self.lock.With[Unit ! err.GroveError] { =>
+			let lim = (*self.state).limits
+			if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
+				return .Err(err.GroveError.New(.InvalidInput, "webview.command", "invalid command name"))
+			}
+			let exists = (*self.state).commands.Has(name)
+			if !exists && (*self.state).commands.Len() >= lim.maxCommands {
+				return .Err(err.GroveError.New(.LimitExceeded, "webview.command", "command count exceeds maxCommands"))
+			}
+			(*self.state).commands.Set(
+				name,
+				WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
+			)
+			.Ok(.())
 		}
-		let exists = (*self.state).commands.Has(name)
-		if !exists && (*self.state).commands.Len() >= lim.maxCommands {
-			self.lock.Unlock()
-			return .Err(err.GroveError.New(.LimitExceeded, "webview.command", "command count exceeds maxCommands"))
-		}
-		(*self.state).commands.Set(
-			name,
-			WebViewCommandEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
-		)
-		self.lock.Unlock()
+		try res
 		.Ok(self)
 	}
 
 	/// Installs a fail-closed HITL approval hook invoked outside the registry lock inside `recover`.
 	pub fun SetApprovalHook(self, hook: ApprovalHook) -> WebViewApp {
-		self.lock.Lock()
-		(*self.state).approvalHook = .Some(hook)
-		self.lock.Unlock()
+		self.lock.Run { =>
+			(*self.state).approvalHook = .Some(hook)
+		}
 		self
 	}
 
@@ -334,9 +335,9 @@ def WebViewApp {
 		if !urlPrefix.StartsWith("/") {
 			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_dir", "urlPrefix must start with '/'"))
 		}
-		self.lock.Lock()
-		(*self.state).staticMounts.Push(WebViewStaticMount{ urlPrefix: urlPrefix; dir: dir })
-		self.lock.Unlock()
+		self.lock.Run { =>
+			(*self.state).staticMounts.Push(WebViewStaticMount{ urlPrefix: urlPrefix; dir: dir })
+		}
 		.Ok(self)
 	}
 
@@ -345,18 +346,15 @@ def WebViewApp {
 		if dir.Len() == 0 || WebViewHasControlOrCrlf(dir) {
 			return .Err(err.GroveError.New(.InvalidConfig, "webview.static_spa", "invalid SPA directory"))
 		}
-		self.lock.Lock()
-		(*self.state).spaDir = dir
-		self.lock.Unlock()
+		self.lock.Run { =>
+			(*self.state).spaDir = dir
+		}
 		.Ok(self)
 	}
 
 	/// Returns the 256-bit CSPRNG launch token required for all IPC invocations.
 	pub fun LaunchToken(self) -> String {
-		self.lock.Lock()
-		let tok = (*self.state).launchToken
-		self.lock.Unlock()
-		tok
+		self.lock.With(=> (*self.state).launchToken)
 	}
 
 	/// Returns the cached idempotent JS bridge script (`window.__lin`, `__v === 2`).
@@ -369,21 +367,23 @@ def WebViewApp {
 		if !WebViewIsValidRequestId(reqId) {
 			return false
 		}
-		self.lock.Lock()
-		let lim = (*self.state).limits
-		let exists = (*self.state).canceledIds.Has(reqId)
-		if !exists && (*self.state).canceledIds.Len() >= lim.maxActiveRequests {
-			self.lock.Unlock()
+		let pair: struct(Bool, ?MockWebViewDriver) = self.lock.With { =>
+			let lim = (*self.state).limits
+			let exists = (*self.state).canceledIds.Has(reqId)
+			if !exists && (*self.state).canceledIds.Len() >= lim.maxActiveRequests {
+				return .(false, .None)
+			}
+			if !exists {
+				(*self.state).canceledIds.Set(reqId, true)
+				_ = (*self.state).canceledIdsCount.FetchAdd(1)
+				_ = (*self.state).canceledRequests.FetchAdd(1)
+			}
+			.(true, (*self.state).traceHook)
+		}
+		if !pair.0 {
 			return false
 		}
-		if !exists {
-			(*self.state).canceledIds.Set(reqId, true)
-			_ = (*self.state).canceledIdsCount.FetchAdd(1)
-			_ = (*self.state).canceledRequests.FetchAdd(1)
-		}
-		let trace = (*self.state).traceHook
-		self.lock.Unlock()
-		if let .Some(drv) = trace {
+		if let .Some(drv) = pair.1 {
 			drv.RecordTrace("cancel", reqId)
 		}
 		true
@@ -394,10 +394,7 @@ def WebViewApp {
 		if (*self.state).canceledIdsCount.Load() == 0 {
 			return false
 		}
-		self.lock.Lock()
-		let c = (*self.state).canceledIds.GetOr(reqId, false)
-		self.lock.Unlock()
-		c
+		self.lock.With(=> (*self.state).canceledIds.GetOr(reqId, false))
 	}
 
 	/// Returns a lock-free atomic snapshot of runtime metrics (`0 B/op`, `0 allocs/op`).
@@ -417,32 +414,39 @@ def WebViewApp {
 		if (*self.state).canceledIdsCount.Load() == 0 || reqId.Len() == 0 {
 			return
 		}
-		self.lock.Lock()
-		if (*self.state).canceledIds.Has(reqId) {
-			_ = (*self.state).canceledIds.Delete(reqId)
-			_ = (*self.state).canceledIdsCount.FetchSub(1)
+		self.lock.Run { =>
+			if (*self.state).canceledIds.Has(reqId) {
+				_ = (*self.state).canceledIds.Delete(reqId)
+				_ = (*self.state).canceledIdsCount.FetchSub(1)
+			}
 		}
-		self.lock.Unlock()
 	}
 
 	/// Validates token, loopback Host/Origin, capability allowlist, approval hook, and payload bounds,
-	/// then dispatches `req` lock-free (P8). Fast path achieves `0 B/op`, `0 allocs/op`.
+	/// then dispatches `req` lock-free (P8).
 	pub fun DispatchInvoke(self, token: String, host: String, origin: String, req: InvokeRequest) -> InvokeResponse {
 		_ = (*self.state).invokeCount.FetchAdd(1)
-		self.lock.Lock()
-		let expectedToken = (*self.state).launchToken
-		let lim = (*self.state).limits
-		let expectedPort = (*self.state).boundPort
-		let maybeEntry = (*self.state).commands.Get(req.command)
-		let hookOpt = (*self.state).approvalHook
-		var capsOk = true
-		if let .Some(entry) = maybeEntry {
-			if entry.requiredCaps.Len() > 0 {
-				capsOk = WebViewCheckCaps((*self.state).caps, entry.requiredCaps)
+		let snap: struct(String, WebViewLimits, I64, ?WebViewCommandEntry, ?ApprovalHook, Bool, ?MockWebViewDriver) = self.lock.With { =>
+			let expectedToken = (*self.state).launchToken
+			let lim = (*self.state).limits
+			let expectedPort = (*self.state).boundPort
+			let maybeEntry = (*self.state).commands.Get(req.command)
+			let hookOpt = (*self.state).approvalHook
+			var capsOk = true
+			if let .Some(entry) = maybeEntry {
+				if entry.requiredCaps.Len() > 0 {
+					capsOk = WebViewCheckCaps((*self.state).caps, entry.requiredCaps)
+				}
 			}
+			.(expectedToken, lim, expectedPort, maybeEntry, hookOpt, capsOk, (*self.state).traceHook)
 		}
-		let trace = (*self.state).traceHook
-		self.lock.Unlock()
+		let expectedToken = snap.0
+		let lim = snap.1
+		let expectedPort = snap.2
+		let maybeEntry = snap.3
+		let hookOpt = snap.4
+		let capsOk = snap.5
+		let trace = snap.6
 
 		if token.Len() == 0 || !crypto.ConstantTimeEqual(token.Bytes(), expectedToken.Bytes()) {
 			_ = (*self.state).invokeErrors.FetchAdd(1)

@@ -53,7 +53,32 @@ jobs:
       - name: Format check
         run: lin fmt --check src examples
 
-      - name: Type check root matrix (bare, zero-dep, default, full)
+      - name: Pure-Lin & File Size Hygiene Check
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import pathlib, re, sys
+          root = pathlib.Path("src")
+          bad = []
+          for p in sorted(root.rglob("*.lin")):
+              txt = p.read_text(encoding="utf-8")
+              lines = txt.splitlines()
+              is_test = p.name.endswith("_test.lin")
+              if not is_test and len(lines) > 600:
+                  bad.append(f"over600: {p} ({len(lines)}L)")
+              if not is_test and re.search(r"\bunsafe\s*\{", txt):
+                  bad.append(f"unsafe: {p}")
+              if not is_test and re.search(r"\bstd\.ffi\b|@Extern\b|@Link\b", txt):
+                  bad.append(f"ffi: {p}")
+          if bad:
+              print("\n".join(bad), file=sys.stderr)
+              sys.exit(1)
+          print("Hygiene OK: 0 unsafe, 0 FFI, all non-test <= 600L")
+          '
+
+      - name: Type check root matrix (bare, zero-dep, default, full, --include-tests)
         shell: bash
         run: |
           set -euo pipefail
@@ -62,12 +87,13 @@ jobs:
           lin check --deny-warnings --include-tests .
           lin check --deny-warnings --include-tests --features full .
 
-      - name: Test root facade (default and full)
+      - name: Test root facade (default, full, and --opt speed)
         shell: bash
         run: |
           set -euo pipefail
           lin test --no-cache -v .
           lin test --no-cache -v --features full .
+          lin test --no-cache --opt speed -v --features full .
 
       - name: Check and test all 32 modules (--features full)
         shell: bash
@@ -96,6 +122,15 @@ jobs:
             fi
           done
 
+      - name: Optimized (--opt speed) chaos & core module tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          for m in web http kv ws tls ops log task webview; do
+            echo "==> opt-speed src/$m"
+            lin test --no-cache --opt speed --features full "src/$m"
+          done
+
       - name: Check examples (default and full)
         shell: bash
         run: |
@@ -105,7 +140,7 @@ jobs:
             lin check --deny-warnings --features full "$ex"
           done
 
-      - name: Race tests (Linux)
+      - name: Race & UBSan tests (Linux)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -114,3 +149,25 @@ jobs:
             echo "==> race src/$m"
             lin test --no-cache --race -v --features full "src/$m"
           done
+          lin test --no-cache --ubsan -v --features full src/ops
+
+  canary-023:
+    name: Canary (Lin 0.23 preview, non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lin 0.23 canary
+        shell: bash
+        run: |
+          LIN_NO_MODIFY_PATH=1 LIN_VERSION="nightly" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+      - name: Verify canary toolchain
+        run: lin --version
+      - name: Fetch and check (--features full --include-tests)
+        run: |
+          lin fetch --features full .
+          lin check --deny-warnings --include-tests --features full .
+      - name: Run core tests on 0.23 canary
+        run: |
+          lin test --no-cache --features full . src/web src/http src/ops src/log src/task

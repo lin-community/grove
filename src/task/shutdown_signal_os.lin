@@ -19,7 +19,7 @@ fun ShutdownReasonFromOsSignal(sig: os.Signal) -> ShutdownReason {
 }
 
 struct SignalGuardImpl {
-	stopCh: Channel[Bool]
+	stopCh: Channel[Unit]
 	stopped: ^atomic.Bool
 	task: Task[Bool]
 }
@@ -50,7 +50,7 @@ fun TaskWatchOsSignals(ctrl: ShutdownController) -> SignalGuardImpl ! err.GroveE
 			return .Err(err.GroveError.New(kind, "task.shutdown.watch_signals", e.ToString()))
 		}
 	}
-	let stopCh: Channel[Bool] = Channel[Bool].New(1)
+	let stopCh: Channel[Unit] = Channel[Unit].New(0)
 	let doneCh = ctrl.Done()
 	let sigCh = sub.ch
 	let stop = stopCh

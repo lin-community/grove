@@ -1,0 +1,88 @@
+//! Concurrent certificate hot-reload and SPKI pinning fail-closed chaos tests for `grove.tls` (§2.2).
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_THREADS)
+
+import std.crypto as stdcrypto
+import std.encoding
+import std.testing
+
+@Test
+fun TestTlsHotReloadCertStoreConcurrentSwapAndPinningFailClosed(t: ^testing.Test) {
+	var bundleA = t.AssertOk(GenerateLocalDevCert(["localhost", "127.0.0.1"], 30))
+	var bundleB = t.AssertOk(GenerateLocalDevCert(["localhost", "::1"], 60))
+	defer {
+		bundleA.Zeroize()
+		bundleB.Zeroize()
+	}
+
+	// 1. SPKI pin verification succeeds for matching pin and fails closed on mismatched pin.
+	t.Assert(bundleA.certChainDer.Len() >= 1)
+	t.Assert(bundleB.certChainDer.Len() >= 1)
+	let certA = t.AssertOk(stdcrypto.X509Cert.ParseDer(bundleA.certChainDer[0].AsSlice()))
+	let certB = t.AssertOk(stdcrypto.X509Cert.ParseDer(bundleB.certChainDer[0].AsSlice()))
+	let pinA = t.AssertOk(CertSpkiSha256(certA))
+	let pinB = t.AssertOk(CertSpkiSha256(certB))
+	let pinStrA = "sha256//" + encoding.Base64Encode(pinA.AsSlice())
+	let pinStrB = "sha256//" + encoding.Base64Encode(pinB.AsSlice())
+	t.AssertOk(VerifyPeerPinning(certA, [pinStrA]))
+	match VerifyPeerPinning(certA, [pinStrB]) {
+		.Ok(_) => t.Fail("mismatched SPKI pin must fail closed")
+		.Err(_) => {}
+	}
+
+	// 2. Concurrent HotReloadCertStore swaps + readers under `--race`.
+	let store = HotReloadCertStore.New()
+	store.SetDefault(bundleA)
+	store.Reload("localhost", bundleA)
+
+	let writer = spawn {
+		var r: I64 = 0
+		for r < 40 {
+			if r % 2 == 0 {
+				store.Reload("localhost", bundleB)
+				store.SetDefault(bundleB)
+			} else {
+				store.Reload("localhost", bundleA)
+				store.SetDefault(bundleA)
+			}
+			r += 1
+		}
+		true
+	}
+
+	let readers: List[Task[Bool]] = []
+	var ri: I64 = 0
+	for ri < 4 {
+		let tk = spawn {
+			var ok = true
+			var k: I64 = 0
+			for k < 50 {
+				match store.ResolveCert("localhost") {
+					.Ok(b) => {
+						if b.certChainDer.Len() == 0 {
+							ok = false
+						}
+					}
+					.Err(_) => {
+						ok = false
+					}
+				}
+				k += 1
+			}
+			ok
+		}
+		readers.Push(tk)
+		ri += 1
+	}
+
+	t.Assert(writer.Join())
+	var j: I64 = 0
+	for j < readers.Len() {
+		t.Assert(readers[j].Join())
+		j += 1
+	}
+	// Ensure leaf cert parses cleanly after final swap.
+	let finalCert = t.AssertOk(store.ResolveCert("localhost"))
+	let parsed = t.AssertOk(stdcrypto.X509Cert.ParseDer(finalCert.certChainDer[0].AsSlice()))
+	t.Assert(parsed.MatchesHostname("localhost"))
+}

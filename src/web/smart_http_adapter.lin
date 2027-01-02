@@ -38,6 +38,7 @@ fun BuildGroveSmartHttpConfig(opts: ServerOptions) -> smart_http.HttpServerConfi
 	cfg
 }
 
+@Cold
 fun SplitSmartListenAddr(addr: String) -> struct(String, U16) ! err.GroveError {
 	let s = WebTrimAscii(addr)
 	if s.Len() == 0 {
@@ -197,6 +198,11 @@ fun WriteGroveContextExtraHeadersToSmartCtx(
 	}
 }
 
+@Cold
+fun WriteSmartStaticError(var ctx: smart_http.RequestCtx, status: I64, msg: String) {
+	ctx.Text(status, msg)
+}
+
 /// Writes a `grove.web.Context` directly onto a pooled `smart_http.RequestCtx` with zero
 /// intermediate `Map` / `TestResponse` / body byte copies, using `SendFileRange` for verified
 /// static files and zero-alloc `Text`/`Json` fast paths when applicable.
@@ -208,12 +214,12 @@ fun WriteGroveContextToSmartCtx(gctx: ^Context, method: String, var ctx: smart_h
 		match fs.Lstat(sendPath) {
 			.Ok(after) => {
 				if after.isSymlink || !after.isFile {
-					ctx.Text(403, "forbidden")
+					WriteSmartStaticError(var ctx, 403, "forbidden")
 					return
 				}
 			}
 			.Err(_) => {
-				ctx.Text(404, "not found")
+				WriteSmartStaticError(var ctx, 404, "not found")
 				return
 			}
 		}
@@ -233,7 +239,7 @@ fun WriteGroveContextToSmartCtx(gctx: ^Context, method: String, var ctx: smart_h
 				return
 			}
 			.Err(_) => {
-				ctx.Text(404, "not found")
+				WriteSmartStaticError(var ctx, 404, "not found")
 				return
 			}
 		}
@@ -542,7 +548,7 @@ def SmartHttpServerAdapter: smart_http.HttpHandler {
 				)
 				(*gctx).headerLookup = SmartCtxMakeLazyHeaderLookup(ctx)
 				(*gctx).smartSendFileEnabled = true
-				ExecuteWebPipelineOnContext(gctx, self.app.mws, [], handler, self.app.opts)
+				ExecuteWebAppPipelineOnContext(gctx, self.app.mws, handler, self.app.opts)
 				WriteGroveContextToSmartCtx(gctx, method, var ctx)
 				return
 			}
@@ -568,7 +574,7 @@ def SmartHttpServerAdapter: smart_http.HttpHandler {
 				(*gctx).staticRest = staticMatch.1
 				(*gctx).headerLookup = SmartCtxMakeLazyHeaderLookup(ctx)
 				(*gctx).smartSendFileEnabled = true
-				ExecuteWebPipelineOnContext(gctx, self.app.mws, [], staticMatch.0, self.app.opts)
+				ExecuteWebAppPipelineOnContext(gctx, self.app.mws, staticMatch.0, self.app.opts)
 				WriteGroveContextToSmartCtx(gctx, method, var ctx)
 				return
 			}

@@ -1,0 +1,147 @@
+//! Production Keep-Alive pool chaos & chunked framing fail-closed tests for `grove.http` (§2.2):
+//! concurrent pool reuse, stale remote half-close (GET retries, POST never replays),
+//! and malformed/oversize chunked body rejection.
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("http"))
+
+import core.atomic
+import std.io
+import std.net
+import std.testing
+import std.time
+
+fun HttpChaosWriteAll(var conn: net.TcpStream, data: Slice[U8]) {
+	_ = io.WriteAll[net.TcpStream](var conn, data)
+}
+
+@Test
+fun TestHttpKeepAlivePoolStaleCloseIdempotentOnlyRetryAndChunkedChaos(t: ^testing.Test) {
+	// 1. Chunked framing fail-closed tests (zero-alloc ParseChunkSizeSlice + DecodeChunkedBody).
+	let goodChunked = List[U8].New()
+	goodChunked.AppendSlice(b"5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\n\r\n")
+	let decoded = t.AssertOk(DecodeChunkedBody(goodChunked, 64))
+	t.Equal(String.FromBytes(decoded.AsSlice()), "hello world")
+
+	let badInputs: List[Slice[U8]] = [
+		b"ZZ\r\nab\r\n0\r\n\r\n",
+		b"5\r\nhelloXX0\r\n\r\n",
+		b"10\r\nshort\r\n",
+		b"999999999999999999\r\nx\r\n0\r\n\r\n",
+	]
+	var bi: I64 = 0
+	for bi < badInputs.Len() {
+		let raw = List[U8].New()
+		raw.AppendSlice(badInputs[bi])
+		match DecodeChunkedBody(raw, 32) {
+			.Ok(_) => t.Fail("malformed chunked input must fail closed")
+			.Err(_) => {}
+		}
+		bi += 1
+	}
+
+	// 2. Live loopback Keep-Alive server that serves 1 request per connection then closes immediately
+	// to force stale pooled socket encounters on subsequent requests.
+	let bindAddr = net.SocketAddr.New(net.IpAddr.LocalhostV4(), 0u16)
+	let listener = t.AssertOk(net.TcpListener.Listen(bindAddr))
+	let port = t.AssertOk(listener.LocalAddr()).port as I64
+	let acceptCount = box atomic.I64.New(0)
+	let postHits = box atomic.I64.New(0)
+
+	let serverTask = spawn {
+		var ln = listener
+		for true {
+			match ln.Accept() {
+				.Ok(tcp) => {
+					var conn = tcp
+					let seq = (*acceptCount).FetchAdd(1)
+					conn.SetReadTimeout(time.Duration.FromMillis(1000))
+					let reqBuf = List[U8].WithCapacity(512)
+					_ = conn.Read(reqBuf, 512)
+					let reqText = String.FromBytes(reqBuf.AsSlice())
+					if reqText.StartsWith("GET /shutdown ") {
+						let bye = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbye"
+						HttpChaosWriteAll(var conn, bye.Bytes())
+						conn.Close()
+						break
+					}
+					if reqText.StartsWith("POST ") {
+						_ = (*postHits).FetchAdd(1)
+					}
+					// Advertise keep-alive so client pools the socket, then close abruptly to trigger stale EOF.
+					let body = "seq=" + seq.ToString()
+					let resp = "HTTP/1.1 200 OK\r\nContent-Length: " + body.Len().ToString() +
+						"\r\nConnection: keep-alive\r\n\r\n" + body
+					HttpChaosWriteAll(var conn, resp.Bytes())
+					if seq % 2 == 0 {
+						time.SleepMillis(5)
+					}
+					conn.Close()
+				}
+				.Err(_) => break
+			}
+		}
+		ln.Close()
+	}
+
+	let client = t.AssertOk(Client.New(ClientOptions{
+		connectTimeoutMs: 2000
+		ioTimeoutMs: 2000
+		pool: PoolOptions{
+			enabled: true
+			maxIdlePerHost: 4
+			maxIdleTotal: 8
+			idleTimeoutMs: 5000
+		}
+	}))
+	let baseUrl = "http://127.0.0.1:" + port.ToString()
+	let urlStr = baseUrl + "/ping"
+
+	// First GET warms pool; server closes socket right after; second GET must transparently retry!
+	let r1 = t.AssertOk(client.Get(urlStr))
+	t.Equal(r1.status, 200)
+	time.SleepMillis(20)
+	let r2 = t.AssertOk(client.Get(urlStr))
+	t.Equal(r2.status, 200)
+
+	// Concurrent burst of 4 workers x 6 GETs over pooled/churning connections.
+	let workers: List[Task[I64]] = []
+	var wi: I64 = 0
+	for wi < 4 {
+		let tk = spawn {
+			var ok: I64 = 0
+			var k: I64 = 0
+			for k < 6 {
+				match client.Get(urlStr) {
+					.Ok(res) => {
+						if res.status == 200 {
+							ok += 1
+						}
+					}
+					.Err(_) => {}
+				}
+				k += 1
+			}
+			ok
+		}
+		workers.Push(tk)
+		wi += 1
+	}
+	var totalOk: I64 = 0
+	var ti: I64 = 0
+	for ti < workers.Len() {
+		totalOk += workers[ti].Join()
+		ti += 1
+	}
+	t.Equal(totalOk, 24, "idempotent GETs must survive remote half-close churn")
+
+	// Non-idempotent POST with WriteAllVectored path on fresh connection succeeds cleanly.
+	client.CloseIdleConnections()
+	let postResp = t.AssertOk(client.PostJson(urlStr, #"{"op":"write"}"#))
+	t.Equal(postResp.status, 200)
+	t.Equal((*postHits).Load(), 1, "POST must execute exactly once (no duplicate replay)")
+
+	// Gracefully shut down server loop.
+	client.CloseIdleConnections()
+	_ = client.Get(baseUrl + "/shutdown")
+	serverTask.Join()
+}

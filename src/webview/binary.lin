@@ -13,22 +13,22 @@ def WebViewApp {
 		requiredCaps: List[Capability],
 		handler: BinaryHandler,
 	) -> WebViewApp ! err.GroveError {
-		self.lock.Lock()
-		let lim = (*self.state).limits
-		if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
-			self.lock.Unlock()
-			return .Err(err.GroveError.New(.InvalidInput, "webview.binary_command", "invalid command name"))
+		let res = self.lock.With[Unit ! err.GroveError] { =>
+			let lim = (*self.state).limits
+			if !WebViewIsValidCommandName(name, lim.maxCommandNameBytes) {
+				return .Err(err.GroveError.New(.InvalidInput, "webview.binary_command", "invalid command name"))
+			}
+			let exists = (*self.state).binaryCommands.Has(name)
+			if !exists && (*self.state).binaryCommands.Len() >= lim.maxCommands {
+				return .Err(err.GroveError.New(.LimitExceeded, "webview.binary_command", "binary command count exceeds maxCommands"))
+			}
+			(*self.state).binaryCommands.Set(
+				name,
+				WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
+			)
+			.Ok(.())
 		}
-		let exists = (*self.state).binaryCommands.Has(name)
-		if !exists && (*self.state).binaryCommands.Len() >= lim.maxCommands {
-			self.lock.Unlock()
-			return .Err(err.GroveError.New(.LimitExceeded, "webview.binary_command", "binary command count exceeds maxCommands"))
-		}
-		(*self.state).binaryCommands.Set(
-			name,
-			WebViewBinaryEntry{ handler: handler; requiredCaps: WebViewCopyCaps(requiredCaps) },
-		)
-		self.lock.Unlock()
+		try res
 		.Ok(self)
 	}
 
@@ -43,20 +43,27 @@ def WebViewApp {
 		payload: Slice[U8],
 	) -> List[U8] ! err.GroveError {
 		_ = (*self.state).invokeCount.FetchAdd(1)
-		self.lock.Lock()
-		let expectedToken = (*self.state).launchToken
-		let lim = (*self.state).limits
-		let expectedPort = (*self.state).boundPort
-		let maybeEntry = (*self.state).binaryCommands.Get(command)
-		let hookOpt = (*self.state).approvalHook
-		var capsOk = true
-		if let .Some(entry) = maybeEntry {
-			if entry.requiredCaps.Len() > 0 {
-				capsOk = WebViewCheckCaps((*self.state).caps, entry.requiredCaps)
+		let snap: struct(String, WebViewLimits, I64, ?WebViewBinaryEntry, ?ApprovalHook, Bool, ?MockWebViewDriver) = self.lock.With { =>
+			let expectedToken = (*self.state).launchToken
+			let lim = (*self.state).limits
+			let expectedPort = (*self.state).boundPort
+			let maybeEntry = (*self.state).binaryCommands.Get(command)
+			let hookOpt = (*self.state).approvalHook
+			var capsOk = true
+			if let .Some(entry) = maybeEntry {
+				if entry.requiredCaps.Len() > 0 {
+					capsOk = WebViewCheckCaps((*self.state).caps, entry.requiredCaps)
+				}
 			}
+			.(expectedToken, lim, expectedPort, maybeEntry, hookOpt, capsOk, (*self.state).traceHook)
 		}
-		let trace = (*self.state).traceHook
-		self.lock.Unlock()
+		let expectedToken = snap.0
+		let lim = snap.1
+		let expectedPort = snap.2
+		let maybeEntry = snap.3
+		let hookOpt = snap.4
+		let capsOk = snap.5
+		let trace = snap.6
 
 		if token.Len() == 0 || !crypto.ConstantTimeEqual(token.Bytes(), expectedToken.Bytes()) {
 			_ = (*self.state).invokeErrors.FetchAdd(1)

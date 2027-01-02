@@ -1,0 +1,143 @@
+//! Production chaos & burst stress suite for `grove.web` + `SmartHttpServerAdapter` (§2.2):
+//! concurrent keep-alive burst, RFC 9112 smuggling/malformed/half-packet injection,
+//! zero-intermediate-Map `JsonObject`, and graceful drain (`inflight == 0`).
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_NET && BuildTarget.HAS_THREADS && BuildTarget.Feature("smart_http"))
+
+import core.atomic
+import std.net
+import std.testing
+import std.time
+
+fun ChaosTcpWriteAll(var tcp: net.TcpStream, data: Slice[U8]) -> Unit ! String {
+	var off: I64 = 0
+	for off < data.Len() {
+		match tcp.Write(data[off..data.Len()]) {
+			.Ok(n) => {
+				if n <= 0 {
+					return .Err("zero tcp write")
+				}
+				off += n
+			}
+			.Err(e) => return .Err(e.message)
+		}
+	}
+	.Ok(.())
+}
+
+fun ChaosTcpReadAllHead(var tcp: net.TcpStream, maxBytes: I64) -> String {
+	tcp.SetReadTimeout(time.Duration.FromMillis(2500))
+	let buf = List[U8].WithCapacity(512)
+	for buf.Len() < maxBytes {
+		match tcp.Read(buf, 1024) {
+			.Ok(n) => {
+				if n == 0 {
+					break
+				}
+				let s = String.FromBytes(buf.AsSlice())
+				if s.Contains("\r\n\r\n") {
+					return s
+				}
+			}
+			.Err(_) => break
+		}
+	}
+	String.FromBytes(buf.AsSlice())
+}
+
+@Test
+fun TestWebSmartHttpBurstSmugglingHalfPacketAndGracefulDrain(t: ^testing.Test) {
+	let inflight = box atomic.I64.New(0)
+	let completed = box atomic.I64.New(0)
+	var app = t.AssertOk(App.NewWith(ServerOptions{ addr: "127.0.0.1:0"; maxBodyBytes: 1024 }))
+	app.Get("/health", (ctx: ^Context) => {
+		_ = (*inflight).FetchAdd(1)
+		ctx.JsonObject(200, [.("status", "ok"), .("tier", "S")])
+		_ = (*completed).FetchAdd(1)
+		_ = (*inflight).FetchSub(1)
+		.Ok(.())
+	})
+	app.Post("/ingest", (ctx: ^Context) => {
+		_ = (*inflight).FetchAdd(1)
+		let body = try ctx.BodyText()
+		ctx.Text(200, "len=" + body.Len().ToString())
+		_ = (*completed).FetchAdd(1)
+		_ = (*inflight).FetchSub(1)
+		.Ok(.())
+	})
+
+	let adapter = app.SmartHttpAdapter()
+	var srv = t.AssertOk(adapter.Start())
+	let port = srv.BoundPort()
+	let addr = t.AssertSome(net.SocketAddr.Parse("127.0.0.1:" + port.ToString()))
+
+	// 1. Inject RFC 9112 smuggling (CL + TE) & conflicting CL -> must fail closed (400).
+	let smugglingPayloads: List[Slice[U8]] = [
+		b"POST /ingest HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+		b"POST /ingest HTTP/1.1\r\nHost: local\r\nContent-Length: 4\r\nContent-Length: 8\r\n\r\nabcd",
+		b"BADREQUEST\r\n\r\n",
+	]
+	var si: I64 = 0
+	for si < smugglingPayloads.Len() {
+		var badCli = t.AssertOk(net.TcpStream.Connect(addr))
+		_ = ChaosTcpWriteAll(var badCli, smugglingPayloads[si])
+		let resp = ChaosTcpReadAllHead(var badCli, 2048)
+		badCli.Close()
+		t.Assert(resp.Contains("400") || resp.Len() == 0, "smuggling/malformed must fail closed")
+		si += 1
+	}
+
+	// 2. Slow half-packet split across two TCP writes must still parse cleanly.
+	var splitCli = t.AssertOk(net.TcpStream.Connect(addr))
+	_ = t.AssertOk(ChaosTcpWriteAll(var splitCli, b"GET /hea"))
+	time.SleepMillis(10)
+	_ = t.AssertOk(ChaosTcpWriteAll(var splitCli, b"lth HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n"))
+	let splitResp = ChaosTcpReadAllHead(var splitCli, 2048)
+	splitCli.Close()
+	t.Assert(splitResp.Contains("200 OK"), "half-packet split request must succeed")
+
+	// 3. Multi-worker concurrent keep-alive burst (6 workers x 25 requests = 150 requests).
+	let workers: I64 = 6
+	let perWorker: I64 = 25
+	let tasks: List[Task[I64]] = []
+	var w: I64 = 0
+	for w < workers {
+		let tk = spawn {
+			var cli = match net.TcpStream.Connect(addr) {
+				.Ok(c) => c
+				.Err(_) => return 0
+			}
+			defer cli.Close()
+			var okCount: I64 = 0
+			var k: I64 = 0
+			for k < perWorker {
+				let req = b"GET /health HTTP/1.1\r\nHost: local\r\nConnection: keep-alive\r\n\r\n"
+				if let .Err(_) = ChaosTcpWriteAll(var cli, req) {
+					break
+				}
+				let head = ChaosTcpReadAllHead(var cli, 4096)
+				if head.Contains("200 OK") {
+					okCount += 1
+				} else {
+					break
+				}
+				k += 1
+			}
+			okCount
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	var totalOk: I64 = 0
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		totalOk += tasks[ti].Join()
+		ti += 1
+	}
+	t.Equal(totalOk, workers * perWorker, "all burst keep-alive requests must succeed after chaos injection")
+
+	// 4. Graceful shutdown drain check: inflight must return cleanly to 0.
+	srv.Shutdown()
+	t.Equal((*inflight).Load(), 0, "graceful drain must leave inflight == 0")
+	t.Assert((*completed).Load() >= workers * perWorker + 1)
+}

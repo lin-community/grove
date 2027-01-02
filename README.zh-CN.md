@@ -6,7 +6,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.8.3` — **32 模块 / 38 可选直接纯 Lin 依赖 / 全部 32 模块 `0 unsafe`**（`17` 默认层 + `21` 按需 `v0.8.x` 扩展：`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`，以及按需特性模块 `net`、`gm`、`quic`、`auth`、`ops`、`render`）。与全栈 Web 框架 **[`arbor`](https://lin-community.github.io/arbor/)**（[GitHub](https://github.com/lin-community/arbor)，`0.4.3`）以及纯 Lin 7z 级自愈压缩归档器与零 FFI 桌面 GUI **[`acorn`](https://lin-community.github.io/acorn/)**（橡果，[GitHub](https://github.com/lin-community/acorn)，`0.1.1`）共筑 Lin 森林宇宙。100% 纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用外部子进程。`0.8.3` 将全部 26 项待更新依赖升至 `Lin 0.22.0-rc.1` 最新 LIVE 版本（含 `smart-http 0.2.0` `2.458M RPS` 超越 Go `6.07×` / `6.0 MiB` `default = []` 精简二进制、`smart-socket 0.2.6` `2.14M RPS`、`bytes 0.3.8`、`regex 0.1.6`、`blake3 0.1.4`、`argon2 0.1.5`、`quic 0.1.2`、`otel 0.2.3`、`prometheus 0.2.3`、`resilience 0.1.5`、`svg 0.1.3`、`chart 0.2.2`、`highlight 0.2.2`、`loom-ui 0.1.2`、`ws 0.5.4`、`kv 0.2.5`、`url 0.2.3`、`tar 0.2.3`、`toml 0.2.3`、`yaml 0.2.3`、`decimal 0.2.3`、`cron 0.1.4`、`tzdb 0.1.3`、`json-schema 0.1.5`、`table 0.1.9`、`progress 0.1.10`），彻底清零全部非测试 `unsafe`（`9 -> 0 unsafe`，改用安全 `core.simd.U8x16.LoadSlice` 与 `Mutex[DefaultLoggerCell]`），重构 `SmartHttpServerAdapter.ServeHttp` 直连热路径（`2.6 -> 1.0 us`、`1.2 KB/11 allocs -> 370 B/2 allocs`、惰性请求头视图与安全静态文件零拷贝 `SendFileRange`），并将全部非测试 `.lin` 文件拆分至 `<= 600` 行（零破坏性变更，原生 / `x86_64-linux` / `x86_64-windows` / `wasm32-wasi --features ""` / `--bare` 全 0 告警）。
+> 状态：`0.9.0` — **32 模块 / 38 可选直接纯 Lin 依赖 / 全部 32 模块 `0 unsafe`**（`17` 默认层 + `21` 按需扩展：`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`，以及按需特性模块 `net`、`gm`、`quic`、`auth`、`ops`、`render`）。与全栈 Web 框架 **[`arbor`](https://lin-community.github.io/arbor/)**（[GitHub](https://github.com/lin-community/arbor)）以及纯 Lin 7z 级自愈压缩归档器与零 FFI 桌面 GUI **[`acorn`](https://lin-community.github.io/acorn/)**（橡果，[GitHub](https://github.com/lin-community/acorn)）共筑 Lin 森林宇宙。100% 纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用外部子进程。`0.9.0` 将 48 项锁定依赖全面升级至 `Lin 0.22.0` GA 最新版本（`smart-http 0.2.4`、`smart-socket 0.2.9`、`quic 0.1.6`、`jwt 0.4.5`、`blake3 0.1.8`、`tls 0.5.4`、`zstd-pure 0.2.9`、`gm 0.3.6` 等），彻底清零全部 `Channel[Bool](1)` 伪锁（改用原生 `Mutex`、`std.sync.RwLock` 与 `core.sync.SpinLock`），为 `RotatingFileWriter` 引入 8 KiB `std.io.BufWriter` 批量缓冲（`235.1 us -> 601.6 ns`，`-99.7%`，`104.6 MB/s`），优化 `grove.http` 零分配分块解析与 `WriteAllVectored`（Keep-Alive GET 提速 `35%–37.9%`）、`grove.web` `SmartHttpServerAdapter.ServeHttp`（`871.1 ns`，`326 B / 1 alloc`，`-17.2%`）与零中间 `Map` 的 `Context.JsonObject`、`grove.ws` 单趟 RFC 6455 升级校验（`-71.4%`，`1.2 us / 2 allocs`），在 `grove.ops` 新增 `MemoryBackpressureGuard` 与 `@Align(64) OpsAlignedCounter`（联动 `LIN_MEMLIMIT` 与 Prometheus 指标），并新增 6 套生产级混沌/容错压力测试（`web`/`http`/`kv`/`ws`/`tls`/`ops`）通过持续 `--opt speed`/`--race`/`--ubsan` 验证（零破坏性变更、全库 `0 unsafe`、所有非测试 `.lin <= 600` 行）。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -21,13 +21,13 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ## 安装与原生 `[features]` 按需裁剪
 
-需要 Lin `>=0.22.0-rc.1`。Grove 为 100% 纯 Lin 包，所有传递依赖均为纯 Lin（`"pure": true`、零 FFI），全部 38 个直接依赖均标记为 `optional = true`。
+需要 Lin `>=0.22.0`。Grove 为 100% 纯 Lin 包，所有传递依赖均为纯 Lin（`"pure": true`、零 FFI），全部 38 个直接依赖均标记为 `optional = true`。
 
 - **轻量默认模式**（省略 `features` 启用 `[features].default` 全部 15 个经典特性，保持构建轻快与向后兼容）：
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.8.0"
+"lin-community/grove" = ">=0.9.0"
 ```
 
 - **全量纯 Lin 套件或按需裁剪模式**（Lin 原生语义：显式声明 `features = [...]` 即替换 `"default"`，**无需也不应写** `default-features = false`）：
@@ -35,15 +35,15 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 ```toml
 [dependencies]
 # 零外部依赖核心（err、limits、fs、id、html、tmpl、csv、validate、testing、task、tls、log、datetime 公历/RFC3339）：
-grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = [] }
+grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }
 
-# 一键全量（default + 全部 8 个 v0.8.0 纯 Lin 核心特性）：
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["full"] }
+# 一键全量（default + 全部 8 个纯 Lin 核心特性）：
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["full"] }
 
 # 或仅启用所需领域特性（多边自动取并集）：
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["http", "tls-native", "auth", "ops"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["web", "net", "quic", "render"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.8.0", features = ["gm", "compress-extra"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["http", "tls-native", "auth", "ops"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["web", "net", "quic", "render"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["gm", "compress-extra"] }
 ```
 
 **默认特性（15）**：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`smart_http`（`web`/`dep_smart_http` 可选 `SmartHttpServerAdapter`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
@@ -412,7 +412,7 @@ lin doc src/<mod> --format md   # mod = err|limits|http|config|cli|datetime|html
 ## 开发门禁
 
 ```bash
-lin --version   # 需要 >= 0.22.0-rc.1
+lin --version   # 需要 >= 0.22.0
 lin fetch --features full .
 lin fmt --check src examples
 lin check --bare --deny-warnings .
@@ -430,20 +430,20 @@ for ex in examples/*.lin; do lin check --deny-warnings --features full "$ex" || 
 
 ## 性能基线
 
-### `grove@0.8.3` 核心实测亮点（官方 `Lin 0.22.0-rc.1 --opt speed --samples 5 --time 200ms`，Apple Silicon `aarch64-macos`，全库 `0 unsafe`）
+### `grove@0.9.0` 核心实测亮点（官方 `Lin 0.22.0 --opt speed --samples 3 --time 100ms`，Apple Silicon `aarch64-macos`，全库 `0 unsafe`）
 
-| 基准 | `0.8.2` / 历史基线 | `0.8.3` 中位数 | 吞吐 | B/op | allocs/op | 说明 |
-| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `src.web.BenchGroveSmartHttpAdapterServeHttp` | 2.6 us（`1.2 KB / 11a`） | **1.0 us** | - | **370 B** | **2** | **提速 2.60×**、**分配减少 81.8%**（直连零拷贝，零 `TestRequest`/`Map`） |
-| `src.web.BenchWebDispatchJsonRoute` | 9.2 us（`0.21.3`） | **2.4 us** | - | 1.2 KB | 11 | 较 `Lin 0.21.3` 提速 **3.83×** |
-| `src.web.BenchWebDispatchParamRoute` | 21.5 us（`0.21.3`） | **3.6 us** | - | 2.3 KB | 19 | 较 `Lin 0.21.3` 提速 **5.97×** |
-| `src.web.BenchWebMiddlewareChain` | 23.4 us（`0.21.3`） | **5.5 us** | - | 2.3 KB | 28 | 较 `Lin 0.21.3` 提速 **4.25×** |
-| `src.web.BenchWebStaticFileServe` | 24.4 us（`0.21.3`） | **15.4 us** | **31.7 MB/s** | 2.0 KB | 13 | `SmartHttpServerAdapter` 静态文件直走零拷贝 `SendFileRange` |
-| `src.csv.BenchCsvParseEach1kRows` | 204.8 us（`267 B / 6a`） | **136.8 us** | **263.5 MB/s** | **0 B** | **0** | `0 unsafe` 安全 SIMD `U8x16.LoadSlice` |
-| `src.html.BenchHtmlParseDocument` | 711.9 us（`0.21.3`） | **191.1 us** | **20.9 MB/s** | 147.2 KB | 757 | 提速 **3.73×**，`0 unsafe` 安全 SIMD `U8x16.LoadSlice` |
-| `src.log.BenchLogDisabledLevelFastPath` | 23.4 ns | **22.4 ns** | - | **0 B** | **0** | `0 unsafe`（`Mutex[DefaultLoggerCell]`） |
-| `src.log.BenchLogJsonStructured` | 2.7 us（`0.21.3`） | **1.5 us** | - | 225 B | 2 | `0 unsafe` |
-| `src.http.BenchHttpsKeepAliveReuseGet` | 91.4 us（`0.21.3`） | **46.9 us** | - | 2.1 KB | 34 | `0 unsafe` 安全 SIMD `U8x16.LoadSlice` |
+| 基准 | `0.8.5`（`pre_opt`） | `0.9.0` 中位数 | 变化 | 吞吐 | B/op | allocs/op | 说明 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `src.log.BenchRotatingLogWrite` | 235.1 us（`17a`） | **601.6 ns** | **-99.7%** | **104.6 MB/s** | **32 B** | **1** | 8 KiB `BufWriter` + `std.sync.RwLock`（0 `Channel[Bool](1)`） |
+| `src.ws.BenchWsValidateUpgradeRequest` | 4.2 us（`19a`） | **1.2 us** | **-71.4%** | - | **110 B** | **2** | 单趟零分配 ASCII 大小写比对 + RFC 6455 版本/密钥校验 |
+| `src.http.BenchHttpsKeepAliveReuseGet` | 63.6 us | **39.5 us** | **-37.9%** | - | **1.9 KB** | **30** | 零分配 `ParseChunkSizeSlice` + `WriteAllVectored` |
+| `src.http.BenchHttpKeepAliveReuseGet` | 47.7 us | **31.0 us** | **-35.0%** | - | 17.6 KB | 30 | 零分配分块帧解析 + `WriteAllVectored` |
+| `src.task.BenchTaskTtlCacheHit` | 193.0 ns | **132.6 ns** | **-31.3%** | - | **0 B** | **0** | 堆装箱 `core.sync.SpinLock`（0 `Channel[Bool](1)`） |
+| `src.log.BenchLogJsonStructured` | 1.8 us | **1.3 us** | **-28.2%** | - | 259 B | 3 | 原生协作式 `Mutex[Bool]`（0 `Channel[Bool](1)`） |
+| `src.schema.BenchSchemaValidateJson` | 8.6 us | **6.7 us** | **-21.7%** | **20.6 MB/s** | 1.9 KB | 15 | 升级 `json-schema` + `0.22.0` GA |
+| `src.web.BenchGroveSmartHttpAdapterServeHttp` | 1.05 us（`370 B / 2a`） | **871.1 ns** | **-17.2%** | - | **326 B** | **1** | 零分配 `ExecuteWebAppPipelineOnContext` + `@Cold` 错误路径 |
+| `src.crypto.BenchSha256_64KiB` | 20.4 us | **18.4 us** | **-10.0%** | **3.32 GB/s** | **0 B** | **0** | 硬件加速 SHA-256（`0 unsafe`） |
+| `src.csv.BenchCsvParseEach1kRows` | 129.5 us | **124.7 us** | **-3.7%** | **289.2 MB/s** | **0 B** | **0** | 安全 SIMD `U8x16.LoadSlice`（`0 unsafe`） |
 
 ### 历史全量基线（`grove@0.6.2`，`Lin 0.21.3`）
 

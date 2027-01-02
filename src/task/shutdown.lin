@@ -86,7 +86,7 @@ struct ShutdownDoneSignal {
 @When(BuildTarget.HAS_THREADS)
 def ShutdownDoneSignal {
 	fun New() -> ShutdownDoneSignal {
-		ShutdownDoneSignal{ ch: Channel[Bool].New(1) }
+		ShutdownDoneSignal{ ch: Channel[Bool].New(0) }
 	}
 
 	fun Notify(self) {
@@ -115,8 +115,8 @@ def ShutdownDoneSignal {
 			return false
 		}
 		let doneCh = self.ch
-		let timerCh = Channel[Bool].New(1)
-		let cancelCh = Channel[Bool].New(1)
+		let timerCh = Channel[Unit].New(1)
+		let cancelCh = Channel[Unit].New(0)
 		let ms = timeoutMs
 		_ = spawn {
 			var remaining = ms
@@ -136,7 +136,7 @@ def ShutdownDoneSignal {
 				}
 			}
 			if !canceled {
-				_ = timerCh.TrySend(true)
+				_ = timerCh.TrySend(.())
 			}
 			true
 		}
@@ -220,12 +220,12 @@ def ShutdownController {
 	/// If shutdown has already been triggered, `hook` is executed immediately outside the
 	/// internal lock. Panics inside `hook` are recovered so sibling hooks still run.
 	pub fun OnShutdown(self, hook: () -> Unit) {
-		self.lock.Lock()
+		var g = self.lock.Acquire()
 		let already = (*self.state).triggered
 		if !already {
 			(*self.state).hooks.Push(hook)
 		}
-		self.lock.Unlock()
+		g.Unlock()
 		if already {
 			_ = recover { hook() }
 		}
@@ -243,9 +243,9 @@ def ShutdownController {
 	/// Idempotent: the first trigger records `reason`, runs all registered hooks once in
 	/// FIFO order strictly outside internal locks, and closes the completion signal.
 	pub fun TriggerWith(self, reason: ShutdownReason) -> Bool {
-		self.lock.Lock()
+		var g = self.lock.Acquire()
 		if (*self.state).triggered {
-			self.lock.Unlock()
+			g.Unlock()
 			return false
 		}
 		(*self.state).triggered = true
@@ -253,7 +253,7 @@ def ShutdownController {
 		let toRun = (*self.state).hooks
 		let empty: List[() -> Unit] = []
 		(*self.state).hooks = empty
-		self.lock.Unlock()
+		g.Unlock()
 
 		var i: I64 = 0
 		for i < toRun.Len() {
@@ -267,18 +267,16 @@ def ShutdownController {
 
 	/// Returns `true` once shutdown has been triggered.
 	pub fun IsTriggered(self) -> Bool {
-		self.lock.Lock()
-		let v = (*self.state).triggered
-		self.lock.Unlock()
-		v
+		var g = self.lock.Acquire()
+		defer g.Unlock()
+		(*self.state).triggered
 	}
 
 	/// Returns the recorded [`ShutdownReason`] once triggered, or `.None` beforehand.
 	pub fun Reason(self) -> ?ShutdownReason {
-		self.lock.Lock()
-		let r = (*self.state).reason
-		self.lock.Unlock()
-		r
+		var g = self.lock.Acquire()
+		defer g.Unlock()
+		(*self.state).reason
 	}
 
 	/// Blocks until shutdown is triggered and all registered shutdown hooks finish, then

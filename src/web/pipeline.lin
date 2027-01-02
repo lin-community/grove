@@ -237,6 +237,32 @@ fun BuildHttpResponse(ctx: ^Context) -> http.Response {
 	}
 }
 
+/// Fast overload for app-level routes with no group middlewares (avoids allocating an empty `List[Middleware]`).
+fun ExecuteWebAppPipelineOnContext(ctx: ^Context, appMws: List[Middleware], target: Handler, opts: ServerOptions) {
+	if appMws.Len() == 0 {
+		let outcome = recover {
+			if ctx.BodyLength() > ctx.EffectiveBodyLimit() {
+				.Err(err.GroveError.New(
+					.LimitExceeded,
+					"web.body",
+					"request body exceeds limit of " + ctx.EffectiveBodyLimit().ToString() + " bytes",
+				))
+			} else {
+				target(ctx)
+			}
+		}
+		match outcome {
+			.Ok(inner) => match inner {
+				.Ok(_) => {}
+				.Err(e) => ApplyErrorToContext(ctx, e, opts.exposeInternalErrors)
+			}
+			.Err(panicMsg) => ApplyPanicToContext(ctx, panicMsg, opts.exposeInternalErrors)
+		}
+		return
+	}
+	ExecuteWebPipelineOnContext(ctx, appMws, appMws[0..0].ToList(), target, opts)
+}
+
 /// Runs `target` with `appMws` and `groupMws` directly on `ctx`, returning `ctx` without router indirection.
 fun ExecuteWebPipelineOnContext(
 	ctx: ^Context,

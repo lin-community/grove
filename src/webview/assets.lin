@@ -46,7 +46,7 @@ fun WebViewNormalizeAssetPath(raw: String) -> String ! err.GroveError {
 		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "asset path must not be empty"))
 	}
 	if WebViewAssetHasUnsafeEncoding(raw) {
-		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "unsafe asset path"))
+		return .Err(err.GroveError.New(.InvalidInput, "webview.assets", "invalid asset path"))
 	}
 	var p = raw
 	if let .Some(q) = p.IndexOf("?") {
@@ -145,14 +145,14 @@ def WebViewApp {
 				etag: etag
 			})
 		}
-		self.lock.Lock()
-		var i: I64 = 0
-		for i < prepared.Len() {
-			let item = prepared[i]
-			(*self.state).embeddedAssets.Set(item.path, item)
-			i += 1
+		self.lock.Run { =>
+			var i: I64 = 0
+			for i < prepared.Len() {
+				let item = prepared[i]
+				(*self.state).embeddedAssets.Set(item.path, item)
+				i += 1
+			}
 		}
-		self.lock.Unlock()
 		.Ok(self)
 	}
 
@@ -167,18 +167,13 @@ def WebViewApp {
 			mime: WebViewMimeForPath(norm)
 			etag: etag
 		}
-		self.lock.Lock()
-		(*self.state).embeddedAssets.Set(norm, asset)
-		self.lock.Unlock()
+		self.lock.Run { => (*self.state).embeddedAssets.Set(norm, asset) }
 		.Ok(self)
 	}
 
 	/// Returns `true` when at least one embedded asset has been mounted.
 	pub fun HasEmbeddedAssets(self) -> Bool {
-		self.lock.Lock()
-		let ok = (*self.state).embeddedAssets.Len() > 0
-		self.lock.Unlock()
-		ok
+		self.lock.With(=> (*self.state).embeddedAssets.Len() > 0)
 	}
 
 	/// Serves an embedded asset with traversal protection, precomputed MIME/ETag (`304`),
@@ -200,14 +195,15 @@ def WebViewApp {
 				body: []
 			}
 		}
-		self.lock.Lock()
-		var maybeAsset = (*self.state).embeddedAssets.Get(norm)
-		if let .None = maybeAsset {
-			if norm == "/" || !WebViewHasExtension(norm) {
-				maybeAsset = (*self.state).embeddedAssets.Get("/index.html")
+		let maybeAsset: ?WebViewEmbeddedAsset = self.lock.With { =>
+			var found = (*self.state).embeddedAssets.Get(norm)
+			if let .None = found {
+				if norm == "/" || !WebViewHasExtension(norm) {
+					found = (*self.state).embeddedAssets.Get("/index.html")
+				}
 			}
+			found
 		}
-		self.lock.Unlock()
 
 		let asset = match maybeAsset {
 			.Some(a) => a

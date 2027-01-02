@@ -248,6 +248,22 @@ def Context {
 		self.respBody = rawJson
 	}
 
+	/// Serializes string key-value `fields` directly via `std.json.Encoder` without allocating
+	/// an intermediate `Map[String, json.Value]` or `json.Value` DOM tree.
+	pub fun JsonObject(var self, code: I64, fields: Slice[struct(String, String)]) {
+		let n = fields.Len()
+		var enc = json.Encoder.WithCapacity(n * 32 + 16)
+		_ = enc.BeginStruct("object", n)
+		var i: I64 = 0
+		for i < n {
+			let pair = fields[i]
+			_ = enc.WriteFieldString(i, pair.0, pair.1)
+			i += 1
+		}
+		_ = enc.EndStruct()
+		self.JsonRaw(code, enc.Finish())
+	}
+
 	/// Writes raw bytes with the given `contentType`.
 	pub fun Bytes(var self, code: I64, contentType: String, data: List[U8]) {
 		if code < WEB_MIN_STATUS || code > WEB_MAX_STATUS {

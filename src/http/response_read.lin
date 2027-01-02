@@ -84,7 +84,12 @@ fun ReadChunkedBody(
 		buf.AppendSlice(initial)
 	}
 	var pos: I64 = 0
-	let out: List[U8] = []
+	let initOutCap = if initial.Len() > 0 && initial.Len() <= maxBytes {
+		initial.Len()
+	} else {
+		1024
+	}
+	let out: List[U8] = List[U8].WithCapacity(initOutCap)
 	for true {
 		var lineEnd: I64 = -1
 		for true {
@@ -107,8 +112,7 @@ fun ReadChunkedBody(
 		if lineEnd - pos > CHUNK_SIZE_LINE_MAX {
 			return .Err(err.GroveError.New(.Http, "http.chunked", "chunk size line too long"))
 		}
-		let sizeLine = byteutil.ToStringBytesRange(buf, pos, lineEnd)
-		let size = match ParseChunkSize(sizeLine) {
+		let size = match ParseChunkSizeSlice(buf[pos..lineEnd]) {
 			.Some(n) => n
 			.None => return .Err(err.GroveError.New(.Http, "http.chunked", "invalid chunk size line"))
 		}
@@ -173,9 +177,15 @@ fun ReadChunkedBody(
 				buf.Clear()
 				pos = 0
 			} else {
-				let rest = byteutil.SliceBytes(buf, pos, buf.Len())
-				buf.Clear()
-				buf.AppendAll(rest)
+				let rem = buf.Len() - pos
+				var ci: I64 = 0
+				for ci < rem {
+					buf[ci] = buf[pos + ci]
+					ci += 1
+				}
+				for buf.Len() > rem {
+					_ = buf.Pop()
+				}
 				pos = 0
 			}
 		}

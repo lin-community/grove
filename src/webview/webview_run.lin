@@ -93,9 +93,7 @@ fun WebViewCheckHttpAuth(selfApp: WebViewApp, ctx: ^web.Context) -> Bool {
 	let host = WebViewHeaderOrEmpty(ctx, "Host")
 	let origin = WebViewHeaderOrEmpty(ctx, "Origin")
 	let expectedToken = selfApp.LaunchToken()
-	selfApp.lock.Lock()
-	let expectedPort = (*selfApp.state).boundPort
-	selfApp.lock.Unlock()
+	let expectedPort = selfApp.lock.With(=> (*selfApp.state).boundPort)
 	if token.Len() == 0 || !crypto.ConstantTimeEqual(token.Bytes(), expectedToken.Bytes()) {
 		return false
 	}
@@ -133,19 +131,21 @@ def WebViewApp {
 	/// On any error during startup, both `driver` and the HTTP server are closed before returning.
 	/// Callers must invoke `RunningWebView.Close()` when done.
 	pub fun StartWith(self, driver: dyn WebViewDriver) -> RunningWebView ! err.GroveError {
-		self.lock.Lock()
-		let opts = (*self.state).opts
-		let lim = (*self.state).limits
-		let mounts: List[WebViewStaticMount] = []
-		var mi: I64 = 0
-		for mi < (*self.state).staticMounts.Len() {
-			mounts.Push((*self.state).staticMounts[mi])
-			mi += 1
+		let snap: struct(WindowOptions, WebViewLimits, List[WebViewStaticMount], String, Bool, String) = self.lock.With { =>
+			let mounts: List[WebViewStaticMount] = []
+			var mi: I64 = 0
+			for mi < (*self.state).staticMounts.Len() {
+				mounts.Push((*self.state).staticMounts[mi])
+				mi += 1
+			}
+			.((*self.state).opts, (*self.state).limits, mounts, (*self.state).spaDir, (*self.state).embeddedAssets.Len() > 0, (*self.state).bridgeScript)
 		}
-		let spaDir = (*self.state).spaDir
-		let hasEmbedded = (*self.state).embeddedAssets.Len() > 0
-		let bridge = (*self.state).bridgeScript
-		self.lock.Unlock()
+		let opts = snap.0
+		let lim = snap.1
+		let mounts = snap.2
+		let spaDir = snap.3
+		let hasEmbedded = snap.4
+		let bridge = snap.5
 
 		let binCap = lim.maxBinaryBodyBytes + 1024
 		let cmdCap = lim.maxCommandBodyBytes + 4096
@@ -330,7 +330,7 @@ def WebViewApp {
 			},
 		)
 
-		mi = 0
+		var mi: I64 = 0
 		for mi < mounts.Len() {
 			try app.Static(mounts[mi].urlPrefix, mounts[mi].dir)
 			mi += 1
@@ -366,9 +366,9 @@ def WebViewApp {
 		(*self.state).closing.Store(false)
 		let srv = try app.Start()
 		let port = WebViewExtractPort(srv.Addr())
-		self.lock.Lock()
-		(*self.state).boundPort = port
-		self.lock.Unlock()
+		self.lock.Run { =>
+			(*self.state).boundPort = port
+		}
 
 		var effOpts = opts
 		effOpts.preloadScript = if opts.preloadScript.Len() > 0 {

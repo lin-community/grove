@@ -1,0 +1,111 @@
+//! Power-loss truncation, CRC32C bit-flip fail-closed, and concurrent compaction chaos tests
+//! for `grove.kv` (§2.2).
+
+@file:When(BuildTarget.IS_TEST && BuildTarget.HAS_FS && BuildTarget.HAS_THREADS && BuildTarget.Feature("kv"))
+
+import std.fs
+import std.testing
+
+@Test
+fun TestKvPowerLossTruncationBitFlipAndConcurrentCompaction(t: ^testing.Test) {
+	let dir = t.TempDir()
+	let dbPath = dir + "/chaos.kv"
+
+	// 1. Seed 40 durable records and close cleanly.
+	let s1 = t.AssertOk(Store.Open(dbPath))
+	var i: I64 = 0
+	for i < 40 {
+		t.AssertOk(s1.PutString("k_" + i.ToString(), "payload_value_" + i.ToString()))
+		i += 1
+	}
+	t.AssertOk(s1.Sync())
+	s1.Close()
+
+	let original = t.AssertOk(fs.ReadBytes(dbPath))
+	t.Assert(original.Len() > 64)
+
+	// 2. Simulate power-loss tail truncation at multiple offsets -> reopen must stay consistent (never panic).
+	let cutOffsets: List[I64] = [1, 5, 17, 48]
+	var ci: I64 = 0
+	for ci < cutOffsets.Len() {
+		let cutPath = dir + "/trunc_" + ci.ToString() + ".kv"
+		let keep = original.Len() - cutOffsets[ci]
+		t.AssertOk(fs.WriteBytes(cutPath, original[0..keep]))
+		match Store.Open(cutPath) {
+			.Ok(reopened) => {
+				// Surviving prefix keys must remain intact and readable.
+				let firstVal = t.AssertOk(reopened.GetString("k_0"))
+				t.Equal(firstVal, .Some("payload_value_0"))
+				reopened.Close()
+			}
+			.Err(_) => {
+				// Fail-closed corruption error is also acceptable; never silent corruption or panic.
+			}
+		}
+		ci += 1
+	}
+
+	// 3. Bit-flip in the middle of the log -> CRC32C check must fail closed or recover uncorrupted prefix.
+	let flipPath = dir + "/flip.kv"
+	let flipped = List[U8].WithCapacity(original.Len())
+	flipped.AppendAll(original)
+	let mid = flipped.Len() / 2
+	flipped.Set(mid, flipped[mid] ^ 0xFFu8)
+	t.AssertOk(fs.WriteBytes(flipPath, flipped.AsSlice()))
+	match Store.Open(flipPath) {
+		.Ok(reopened) => {
+			let n = t.AssertOk(reopened.Len())
+			t.Assert(n < 40, "corrupted mid-file record must not silently pass CRC32C as intact 40 records")
+			reopened.Close()
+		}
+		.Err(_) => {}
+	}
+
+	// 4. Concurrent writers + readers + Compaction under `--race`.
+	let livePath = dir + "/concurrent.kv"
+	let store = t.AssertOk(Store.Open(livePath))
+	let tasks: List[Task[Bool]] = []
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		let st = store
+		let tk = spawn {
+			var ok = true
+			var k: I64 = 0
+			for k < 25 {
+				let key = "w" + wid.ToString() + "_" + k.ToString()
+				let val = "v" + wid.ToString() + "_" + k.ToString()
+				if let .Err(_) = st.PutString(key, val) {
+					ok = false
+				}
+				match st.GetString(key) {
+					.Ok(.Some(got)) => {
+						if got != val {
+							ok = false
+						}
+					}
+					_ => {
+						ok = false
+					}
+				}
+				if k == 12 && wid == 0 {
+					if let .Err(_) = st.Compact() {
+						ok = false
+					}
+				}
+				k += 1
+			}
+			ok
+		}
+		tasks.Push(tk)
+		w += 1
+	}
+	var ti: I64 = 0
+	for ti < tasks.Len() {
+		t.Assert(tasks[ti].Join(), "concurrent kv worker failed")
+		ti += 1
+	}
+	t.AssertOk(store.Compact())
+	t.Equal(t.AssertOk(store.Len()), 100)
+	store.Close()
+}

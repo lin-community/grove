@@ -1,13 +1,17 @@
-//! Additional `grove.log` sinks: multi-sink fan-out and byte-rotated files.
+//! Additional `grove.log` sinks: multi-sink fan-out and byte-rotated buffered files.
 //!
 //! `MultiWriter` writes to every sink and never lets one failing sink block the others.
-//! `RotatingFileWriter` wraps all mutable state in a managed box so `dyn io.Writer`
-//! boxing never loses rotation state, and follows C13 on every platform: `Sync()` →
-//! `Close()` the old handle → rotate backups with `fs.Rename` → reopen a fresh file.
+//! `RotatingFileWriter` protects its buffered file handle with a cooperative `std.sync.RwLock`
+//! on multi-threaded targets (zero `Channel[Bool](1)` pseudo-locks), batches writes through
+//! `std.io.BufWriter` (8 KiB) for high throughput, and follows C13 on every rotation and
+//! close: `Flush()` → `Sync()` → `Close()` → rotate backups with `fs.Rename` → reopen.
 
 import grove.err
 import std.fs
 import std.io
+import std.sync
+
+const ROTATING_BUF_BYTES: I64 = 8192
 
 /// Options for `RotatingFileWriter`.
 pub struct RotatingOptions {
@@ -92,28 +96,29 @@ def MultiWriter: io.Writer {
 
 @When(BuildTarget.HAS_THREADS)
 struct RotatingLock {
-	ch: Channel[Bool]
+	rw: sync.RwLock[Bool]
 }
 
 @When(BuildTarget.HAS_THREADS)
 def RotatingLock {
 	fun New() -> RotatingLock {
-		let ch: Channel[Bool] = Channel[Bool].New(1)
-		_ = ch.TrySend(true)
-		RotatingLock{ ch: ch }
+		RotatingLock{ rw: sync.RwLock[Bool].New(false) }
 	}
 
-	fun Lock(self) {
-		let ch = self.ch
-		_ = <-ch
+	fun Acquire(self) -> sync.RwWriteGuard[Bool] {
+		self.rw.Write()
 	}
+}
 
-	fun Unlock(self) {
-		let ch = self.ch
-		match ch <- true {
-			.Ok(_) => .()
-			.Err(_) => .()
-		}
+@When(!BuildTarget.HAS_THREADS)
+struct RotatingLockGuard {
+	dummy: Bool
+}
+
+@When(!BuildTarget.HAS_THREADS)
+def RotatingLockGuard {
+	fun Unlock(var self) {
+		_ = self.dummy
 	}
 }
 
@@ -128,22 +133,18 @@ def RotatingLock {
 		RotatingLock{ single: true }
 	}
 
-	fun Lock(self) {
-		_ = self.single
-	}
-
-	fun Unlock(self) {
-		_ = self.single
+	fun Acquire(self) -> RotatingLockGuard {
+		RotatingLockGuard{ dummy: self.single }
 	}
 }
 
 struct RotatingState {
-	file: fs.File
+	writer: io.BufWriter[fs.File]
 	currentBytes: I64
 	closed: Bool
 }
 
-/// Byte-threshold rotating file writer with a bounded backup chain and a write lock.
+/// Byte-threshold rotating file writer with `std.io.BufWriter` batching, bounded backups, and a `Mutex` lock.
 pub struct RotatingFileWriter {
 	opts: RotatingOptions
 	state: ^RotatingState
@@ -160,22 +161,33 @@ fun RotatingRemoveIfExists(path: String) -> Unit ! io.IoError {
 
 @When(BuildTarget.HAS_FS)
 fun RotateLocked(state: ^RotatingState, path: String, maxBackups: I64) -> Unit ! io.IoError {
-	// C13: flush, close the old handle before any rename (Windows-safe), rotate, then reopen.
-	var old = (*state).file
+	// C13: flush BufWriter, sync, close the old handle before any rename (Windows-safe), rotate, then reopen.
+	var bw = (*state).writer
+	var old = try bw.IntoInner()
 	try old.Sync()
 	old.Close()
-	(*state).file = old
+	(*state).writer = io.BufWriter[fs.File].WithCapacity(old, ROTATING_BUF_BYTES)
 	if maxBackups <= 0 {
 		try RotatingRemoveIfExists(path)
 	} else {
-		let oldest = path + "." + maxBackups.ToString()
-		try RotatingRemoveIfExists(oldest)
+		let sb = StringBuilder.WithCapacity(path.Len() + 16)
+		sb.Append(path)
+		sb.AppendByte(b'.')
+		sb.AppendI64(maxBackups)
+		try RotatingRemoveIfExists(sb.Build())
 		var i: I64 = maxBackups - 1
 		for i >= 1 {
-			let src = path + "." + i.ToString()
-			let dst = path + "." + (i + 1).ToString()
+			let srcSb = StringBuilder.WithCapacity(path.Len() + 16)
+			srcSb.Append(path)
+			srcSb.AppendByte(b'.')
+			srcSb.AppendI64(i)
+			let src = srcSb.Build()
 			if fs.Exists(src) {
-				try fs.Rename(src, dst)
+				let dstSb = StringBuilder.WithCapacity(path.Len() + 16)
+				dstSb.Append(path)
+				dstSb.AppendByte(b'.')
+				dstSb.AppendI64(i + 1)
+				try fs.Rename(src, dstSb.Build())
 			}
 			i -= 1
 		}
@@ -184,7 +196,7 @@ fun RotateLocked(state: ^RotatingState, path: String, maxBackups: I64) -> Unit !
 		}
 	}
 	let fresh = try fs.File.OpenWith(path, fs.OpenConfig{ append: true; create: true })
-	(*state).file = fresh
+	(*state).writer = io.BufWriter[fs.File].WithCapacity(fresh, ROTATING_BUF_BYTES)
 	(*state).currentBytes = 0
 	.Ok(.())
 }
@@ -202,24 +214,24 @@ fun RotatingWriteLocked(state: ^RotatingState, opts: RotatingOptions, data: Slic
 	if current > 0 && total > opts.maxFileBytes - current {
 		try RotateLocked(state, opts.path, opts.maxBackups)
 	}
-	var file = (*state).file
+	var bw = (*state).writer
 	var pos: I64 = 0
 	for pos < total {
 		let chunk = data[pos..total]
-		match file.Write(chunk) {
+		match bw.Write(chunk) {
 			.Ok(n) => {
 				if n <= 0 {
-					(*state).file = file
+					(*state).writer = bw
 					return .Err(io.IoError.New(.WriteZero, "log.rotating_writer: short write"))
 				}
 				if n > total - pos {
-					(*state).file = file
+					(*state).writer = bw
 					return .Err(io.IoError.New(.Other, "log.rotating_writer: invalid byte count"))
 				}
 				pos += n
 			}
 			.Err(e) => {
-				(*state).file = file
+				(*state).writer = bw
 				if e.kind == .Interrupted {
 					continue
 				}
@@ -227,10 +239,8 @@ fun RotatingWriteLocked(state: ^RotatingState, opts: RotatingOptions, data: Slic
 			}
 		}
 	}
-	// Flush buffered stdio data so readers observe complete writes even before Close.
-	try file.Sync()
-	(*state).file = file
-	(*state).currentBytes = current + total
+	(*state).writer = bw
+	(*state).currentBytes = (*state).currentBytes + total
 	.Ok(total)
 }
 
@@ -273,20 +283,37 @@ def RotatingFileWriter {
 			.Ok(f) => f
 			.Err(e) => return .Err(err.GroveError.New(.Io, "log.rotating_writer.new", e.ToString()))
 		}
-		let state = box RotatingState{ file: file; currentBytes: initialBytes; closed: false }
+		let state = box RotatingState{
+			writer: io.BufWriter[fs.File].WithCapacity(file, ROTATING_BUF_BYTES)
+			currentBytes: initialBytes
+			closed: false
+		}
 		.Ok(RotatingFileWriter{ opts: opts; state: state; lock: RotatingLock.New() })
 	}
 }
 
-def RotatingFileWriter: io.Writer {
+def RotatingFileWriter: io.Writer, io.Flush {
 	/// Appends `data` atomically under the writer lock, rotating before overflow.
 	@When(BuildTarget.HAS_FS)
 	pub fun Write(var self, data: Slice[U8]) -> I64 ! io.IoError {
+		var guard = self.lock.Acquire()
+		defer guard.Unlock()
+		RotatingWriteLocked(self.state, self.opts, data)
+	}
+
+	/// Flushes any buffered bytes to the active log file under the writer lock.
+	@When(BuildTarget.HAS_FS)
+	pub fun Flush(var self) -> Unit ! io.IoError {
+		var guard = self.lock.Acquire()
+		defer guard.Unlock()
 		let state = self.state
-		self.lock.Lock()
-		let result = RotatingWriteLocked(state, self.opts, data)
-		self.lock.Unlock()
-		result
+		if (*state).closed {
+			return .Ok(.())
+		}
+		var bw = (*state).writer
+		let res = bw.Flush()
+		(*state).writer = bw
+		res
 	}
 }
 
@@ -294,18 +321,23 @@ def RotatingFileWriter: Close {
 	/// Flushes, syncs, and closes the active log file (idempotent).
 	@When(BuildTarget.HAS_FS)
 	pub fun Close(var self) {
+		var guard = self.lock.Acquire()
+		defer guard.Unlock()
 		let state = self.state
-		self.lock.Lock()
 		if !(*state).closed {
-			var file = (*state).file
-			match file.Sync() {
-				.Ok(_) => {}
-				.Err(_) => {}
+			var bw = (*state).writer
+			match bw.IntoInner() {
+				.Ok(f) => {
+					var file = f
+					_ = file.Sync()
+					file.Close()
+					(*state).writer = io.BufWriter[fs.File].WithCapacity(file, 1)
+				}
+				.Err(_) => {
+					(*state).writer = bw
+				}
 			}
-			file.Close()
-			(*state).file = file
 			(*state).closed = true
 		}
-		self.lock.Unlock()
 	}
 }
