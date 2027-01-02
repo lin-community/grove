@@ -49,6 +49,12 @@ MODULES = [
     "auth",
     "ops",
     "render",
+    "gui",
+    "stdio",
+    "codec",
+    "db",
+    "security",
+    "flow",
 ]
 
 HOME_URL = "https://lin-community.github.io/grove/"
@@ -263,7 +269,11 @@ def generate_sitemap(site_dir: Path, docs_dir: Path) -> int:
         (HOME_URL, "1.0"),
         (HOME_URL + "zh/", "0.95"),
         (HOME_URL + "vs/go-stdlib-rust-crates/", "0.85"),
+        (HOME_URL + "vs/electron-tauri-gpui/", "0.85"),
         (HOME_URL + "guides/http-tls-cli/", "0.85"),
+        (HOME_URL + "guides/desktop-gui/", "0.85"),
+        (HOME_URL + "guides/web-db-security/", "0.85"),
+        (HOME_URL + "guides/stdio-cli-flow/", "0.85"),
         (HOME_URL + "llms.txt", "0.8"),
         (HOME_URL + "api/", "0.8"),
     ]
@@ -345,7 +355,11 @@ def verify_site(site_dir: Path) -> tuple[int, int]:
         site_dir / "assets" / "og-card.png",
         site_dir / "zh" / "index.html",
         site_dir / "vs" / "go-stdlib-rust-crates" / "index.html",
+        site_dir / "vs" / "electron-tauri-gpui" / "index.html",
         site_dir / "guides" / "http-tls-cli" / "index.html",
+        site_dir / "guides" / "desktop-gui" / "index.html",
+        site_dir / "guides" / "web-db-security" / "index.html",
+        site_dir / "guides" / "stdio-cli-flow" / "index.html",
         site_dir / "llms.txt",
         site_dir / "api" / "index.html",
     ] + [site_dir / "api" / f"grove.{mod}.html" for mod in MODULES]

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Web, DB &amp; Security (PKI / HPKE / PQC) Guide · Grove __GROVE_VERSION__ for Lin Lang</title>
-  <meta name="description" content="Practical pure-Lin guide to combining Grove __GROVE_VERSION__ web services with planned 0.10.0 db and security features (pki X.509/SPIFFE, RFC 9180 HPKE, post-quantum PQC) in the Lin Programming Language.">
+  <meta name="description" content="Practical pure-Lin guide to combining Grove __GROVE_VERSION__ web services with 0.10.0 db and security features (pki X.509/SPIFFE, RFC 9180 HPKE, post-quantum PQC) in the Lin Programming Language.">
   <link rel="canonical" href="https://lin-community.github.io/grove/guides/web-db-security/">
   <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/guides/web-db-security/">
   <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/guides/web-db-security/">
@@ -26,7 +26,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Web, Database, and Security (PKI, HPKE, PQC) Guide with Grove __GROVE_VERSION__",
-    "description": "Zero-FFI pure-Lin guide combining web/smart_http with Grove's planned 0.10.0 db and security (pki, hpke, pqc) features.",
+    "description": "Zero-FFI pure-Lin guide combining web/smart_http with Grove's 0.10.0 db and security (pki, hpke, pqc) features.",
     "url": "https://lin-community.github.io/grove/guides/web-db-security/",
     "about": {
       "@type": "SoftwareApplication",
@@ -81,12 +81,12 @@
         </div>
         <h1>Web, Database &amp; Security (PKI / HPKE / PQC) Guide</h1>
         <p class="subpage-lead">
-          Wire a compact pure-Lin backend with <code>smart_http</code>, planned <code>0.10.0</code> opt-in <code>db</code>, and the unified <code>security</code> gate (<code>pki</code> + <code>hpke</code> + <code>pqc</code>) — zero C toolchain, zero <code>libssl</code>, and zero <code>unsafe</code>.
+          Wire a compact pure-Lin backend with <code>smart_http</code>, <code>0.10.0</code> opt-in <code>db</code>, and the unified <code>security</code> gate (<code>pki</code> + <code>hpke</code> + <code>pqc</code>) — zero C toolchain, zero <code>libssl</code>, and zero <code>unsafe</code>.
         </p>
 
         <h2>1. Feature Configuration (<code>lin.toml</code>)</h2>
         <pre class="subpage-pre">[dependencies]
-# db and security (pki + hpke + pqc) are planned Grove 0.10.0 opt-in [pure] features
+# db and security (pki + hpke + pqc) are Grove 0.10.0 opt-in [pure] features
 grove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["smart_http", "tls-native", "db", "security", "auth", "ops"] }</pre>
         <p>
           Note that <code>security</code> uses a clean single-word gate bundling pure-Lin X.509/SPIFFE PKI, RFC 9180 HPKE, and NIST post-quantum primitives (<code>pqc</code>) — keeping the default footprint lean when you only need everyday web/CLI tools.

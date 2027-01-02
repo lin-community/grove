@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Grove __GROVE_VERSION__ · Pure-Lin Standard Extension Kit for Lin Programming Language</title>
-  <meta name="description" content="Grove __GROVE_VERSION__ for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 32 modular packages, zero-dependency core (--features &quot;&quot;), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.">
+  <meta name="description" content="Grove __GROVE_VERSION__ for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 38 modular packages (65 optional direct deps), zero-dependency core (--features &quot;&quot;), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.">
   <link rel="canonical" href="https://lin-community.github.io/grove/">
   <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/">
   <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/grove/zh/">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Grove · Lin Programming Language">
   <meta property="og:title" content="Grove __GROVE_VERSION__ · Pure-Lin Standard Extension Kit for Lin Lang">
-  <meta property="og:description" content="32 pure-Lin modules (0 FFI, 0 unsafe), zero-dep core (--features &quot;&quot;), Lin 0.22.0 GA, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.">
+  <meta property="og:description" content="38 pure-Lin modules (0 FFI, 0 unsafe), zero-dep core (--features &quot;&quot;), Lin 0.22.0 GA, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.">
   <meta property="og:url" content="https://lin-community.github.io/grove/">
   <meta property="og:image" content="https://lin-community.github.io/grove/assets/og-card.png">
   <meta property="og:image:width" content="1200">
@@ -22,7 +22,7 @@
   <meta property="og:locale:alternate" content="zh_CN">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Grove __GROVE_VERSION__ · Pure-Lin Standard Extension Kit for Lin Programming Language">
-  <meta name="twitter:description" content="32 pure-Lin modules (0 FFI, 0 unsafe), Lin 0.22.0 GA, SmartHttpServerAdapter 871.1 ns, RotatingFileWriter 601.6 ns, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3.">
+  <meta name="twitter:description" content="38 pure-Lin modules (0 FFI, 0 unsafe), Lin 0.22.0 GA, SmartHttpServerAdapter 871.1 ns, RotatingFileWriter 601.6 ns, TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3.">
   <meta name="twitter:image" content="https://lin-community.github.io/grove/assets/og-card.png">
   <script type="application/ld+json">
   {
@@ -37,7 +37,7 @@
     "softwareVersion": "__GROVE_VERSION__",
     "codeRepository": "https://github.com/lin-community/grove",
     "url": "https://lin-community.github.io/grove/",
-    "description": "Pure-Lin ([pure], 0 FFI, 0 unsafe) batteries-included standard extension kit for the Lin Programming Language with 32 modular packages."
+    "description": "Pure-Lin ([pure], 0 FFI, 0 unsafe) batteries-included standard extension kit for the Lin Programming Language with 38 modular packages (65 optional direct deps)."
   }
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/grove.svg">
@@ -145,7 +145,7 @@
           <h1 id="heroTitle" data-i18n="hero.title">Pure-Lin batteries-included standard extension kit.</h1>
 
           <p class="hero-lead" data-i18n="hero.lead">
-            32 modular packages with zero-dependency core builds (--features &quot;&quot;), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.
+            38 modular packages (65 optional direct deps) with zero-dependency core builds (--features &quot;&quot;), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.
           </p>
 
           <div class="hero-actions">
@@ -169,7 +169,7 @@
 
           <div class="kpi-strip" aria-label="Key capabilities">
             <div class="kpi-pill">
-              <strong class="kpi-num kpi-emerald">32</strong>
+              <strong class="kpi-num kpi-emerald">38</strong>
               <span class="kpi-label" data-i18n="kpi.modules">Pure-Lin Modules</span>
             </div>
             <div class="kpi-pill">
@@ -251,12 +251,12 @@
                     <strong>Web Backend</strong>
                     <span class="preset-tag" data-i18n="preset.tag.webbackend">HTTP / DB / Security</span>
                   </div>
-                  <p data-i18n="preset.webbackend">smart_http + tls-native + auth + config + ops + planned 0.10.0 db &amp; security (pki, hpke, pqc)</p>
+                  <p data-i18n="preset.webbackend">smart_http + tls-native + auth + config + ops + opt-in db &amp; security (pki, hpke, pqc)</p>
                 </button>
                 <button type="button" class="preset-card" data-preset="desktop-gui" aria-checked="false" role="radio">
                   <div class="preset-top">
                     <strong>Native Desktop GUI</strong>
-                    <span class="preset-tag" data-i18n="preset.tag.desktopgui">0.10.0 Planned</span>
+                    <span class="preset-tag" data-i18n="preset.tag.desktopgui">0.10.0 Pure-Lin</span>
                   </div>
                   <p data-i18n="preset.desktopgui">Planned 0.10.0 gui (gui + gui-kit, [pure]) + config + crypto; opt into L4 window/wgpu/dialogs/a11y-bridge explicitly</p>
                 </button>
@@ -265,14 +265,14 @@
                     <strong>Hybrid WebView</strong>
                     <span class="preset-tag" data-i18n="preset.tag.hybridwebview">Tauri-style Shell</span>
                   </div>
-                  <p data-i18n="preset.hybridwebview">webview + web + crypto + config + cli + planned 0.10.0 stdio for fail-closed IPC desktop shells</p>
+                  <p data-i18n="preset.hybridwebview">webview + web + crypto + config + cli + stdio for fail-closed IPC desktop shells</p>
                 </button>
                 <button type="button" class="preset-card" data-preset="full" aria-checked="false" role="radio">
                   <div class="preset-top">
                     <strong>Full Pure-Lin</strong>
                     <span class="preset-tag" data-i18n="preset.tag.full">All Pure-Lin</span>
                   </div>
-                  <p data-i18n="preset.full">All shipped gates + 6 planned 0.10.0 opt-in features (gui, stdio, codec, db, security, flow) — still 100% [pure] &amp; 0 FFI</p>
+                  <p data-i18n="preset.full">All 38 pure-Lin modules + 6 0.10.0 opt-in features (gui, stdio, codec, db, security, flow) — still 100% [pure] &amp; 0 FFI</p>
                 </button>
               </div>
             </div>
@@ -552,7 +552,7 @@
         <div class="module-head">
           <div>
             <span class="eyebrow" data-i18n="modules.eyebrow">Complete Modular Index</span>
-            <h2 id="moduleTitle"><span data-i18n="modules.title">Modules</span> <span class="count" id="moduleCount" aria-live="polite" aria-atomic="true">32</span></h2>
+            <h2 id="moduleTitle"><span data-i18n="modules.title">Modules</span> <span class="count" id="moduleCount" aria-live="polite" aria-atomic="true">38</span></h2>
           </div>
           <div class="module-tools">
             <div class="category-picker">
@@ -561,7 +561,7 @@
             </div>
             <div class="search-wrap">
               <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
-              <input id="moduleSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search 32 modules or APIs" aria-label="Search modules or APIs" aria-keyshortcuts="/" aria-controls="modulesGrid">
+              <input id="moduleSearch" type="search" autocomplete="off" spellcheck="false" placeholder="Search 38 modules or APIs" aria-label="Search modules or APIs" aria-keyshortcuts="/" aria-controls="modulesGrid">
               <kbd>/</kbd>
             </div>
           </div>
@@ -632,7 +632,7 @@
 
         <details class="bench-detail">
           <summary>
-            <span data-i18n="bench.details">Expand 32 verified Lin 0.22.0 GA benchmark results (lin bench --opt speed)</span>
+            <span data-i18n="bench.details">Expand 44 verified Lin 0.22.0 GA benchmark results (lin bench --opt speed)</span>
             <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
           </summary>
           <div class="table-wrap" role="region" aria-labelledby="benchTitle" tabindex="0">
@@ -671,7 +671,7 @@
           <article class="resource-card">
             <div class="icon-badge emerald"><svg class="icon"><use href="#i-book"></use></svg></div>
             <h3 data-i18n="res.api.title">Offline API Reference</h3>
-            <p data-i18n="res.api.desc">Source-generated HTML documentation covering every public type, trait, and function across all 32 modules.</p>
+            <p data-i18n="res.api.desc">Source-generated HTML documentation covering every public type, trait, and function across all 38 modules.</p>
             <div class="resource-actions">
               <a class="text-link" href="./api/"><span data-i18n="res.api.open">Browse API Docs</span><svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg></a>
             </div>

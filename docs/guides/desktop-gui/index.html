@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Desktop GUI &amp; Hybrid WebView Guide · Grove __GROVE_VERSION__ for Lin Lang</title>
-  <meta name="description" content="Practical guide to building native desktop UIs with Grove __GROVE_VERSION__ (Lin Programming Language) planned 0.10.0 gui feature (gui + gui-kit) alongside explicit Layer-4 FFI boundaries (window, wgpu, dialogs, a11y-bridge).">
+  <meta name="description" content="Practical guide to building native desktop UIs with Grove __GROVE_VERSION__ (Lin Programming Language) 0.10.0 gui feature (gui + gui-kit) alongside explicit Layer-4 FFI boundaries (window, wgpu, dialogs, a11y-bridge).">
   <link rel="canonical" href="https://lin-community.github.io/grove/guides/desktop-gui/">
   <link rel="alternate" hreflang="en" href="https://lin-community.github.io/grove/guides/desktop-gui/">
   <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/grove/guides/desktop-gui/">
@@ -26,7 +26,7 @@
     "@context": "https://schema.org",
     "@type": "TechArticle",
     "headline": "Desktop GUI and Hybrid WebView Guide with Grove __GROVE_VERSION__",
-    "description": "Guide to Grove's planned 0.10.0 gui feature (gui + gui-kit) and explicit Layer-4 OS bridge boundaries in the Lin Programming Language.",
+    "description": "Guide to Grove's 0.10.0 gui feature (gui + gui-kit) and explicit Layer-4 OS bridge boundaries in the Lin Programming Language.",
     "url": "https://lin-community.github.io/grove/guides/desktop-gui/",
     "about": {
       "@type": "SoftwareApplication",
@@ -81,7 +81,7 @@
         </div>
         <h1>Desktop GUI &amp; Hybrid WebView Guide</h1>
         <p class="subpage-lead">
-          Keep Grove itself <strong>100% <code>[pure]</code></strong> (zero FFI, zero <code>unsafe</code>) by composing the planned <code>0.10.0</code> opt-in <code>gui</code> feature (<code>gui</code> + <code>gui-kit</code>) for scene layout and widgets, while isolating OS windowing, GPU, dialogs, and screen-reader hooks inside external Layer-4 crates.
+          Keep Grove itself <strong>100% <code>[pure]</code></strong> (zero FFI, zero <code>unsafe</code>) by composing the <code>0.10.0</code> opt-in <code>gui</code> feature (<code>gui</code> + <code>gui-kit</code>) for scene layout and widgets, while isolating OS windowing, GPU, dialogs, and screen-reader hooks inside external Layer-4 crates.
         </p>
 
         <h2>1. Pure-Lin Core vs External Layer-4 FFI Boundary</h2>
@@ -97,7 +97,7 @@
             </thead>
             <tbody>
               <tr>
-                <td><strong>Grove <code>gui</code> (0.10.0 planned)</strong></td>
+                <td><strong>Grove <code>gui</code> (0.10.0)</strong></td>
                 <td><code>gui</code>, <code>gui-kit</code></td>
                 <td><code>[pure]</code> (0 FFI, 0 <code>unsafe</code>)</td>
                 <td>GPUI 6-primitive <code>Scene</code>, software SDF renderer, WGSL encoder, 42-token <code>DesignTheme</code>, <code>UniformList</code> (100k rows ~3.1 &mu;s/frame), 24 desktop widgets incl. <code>VirtualTable</code> (100k rows in 126.9 &mu;s).</td>
@@ -120,10 +120,10 @@
 
         <h2>2. Declare Dependencies in <code>lin.toml</code></h2>
         <p>
-          Grove never pulls <code>[ffi]</code> crates transitively. Enable the planned <code>0.10.0</code> <code>gui</code> gate for pure-Lin UI logic, and add external Layer-4 bridges only in your final desktop executable:
+          Grove never pulls <code>[ffi]</code> crates transitively. Enable the <code>0.10.0</code> <code>gui</code> gate for pure-Lin UI logic, and add external Layer-4 bridges only in your final desktop executable:
         </p>
         <pre class="subpage-pre">[dependencies]
-# Planned Grove 0.10.0 single-word opt-in feature (100% [pure])
+# Grove 0.10.0 single-word opt-in feature (100% [pure])
 grove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["gui", "config", "crypto"] }
 
 # External Layer-4 [ffi] crates (explicitly opted into by your desktop app binary)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate grove/llms.txt across the root module and all 32 submodules using `lin doc --format llms`."""
+"""Generate grove/llms.txt across the root module and all 38 submodules using `lin doc --format llms`."""
 
 from __future__ import annotations
 
@@ -44,6 +44,12 @@ MODULES = [
     "auth",
     "ops",
     "render",
+    "gui",
+    "stdio",
+    "codec",
+    "db",
+    "security",
+    "flow",
 ]
 
 

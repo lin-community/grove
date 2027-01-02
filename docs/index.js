@@ -7,7 +7,7 @@
   const I18N = {
     en: {
       "meta.title": "Grove __GROVE_VERSION__ · Pure-Lin Standard Extension Kit for Lin Programming Language",
-      "meta.desc": "Grove __GROVE_VERSION__ for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 32 modular packages, zero-dependency core (--features \"\"), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
+      "meta.desc": "Grove __GROVE_VERSION__ for the Lin Programming Language (Lin Lang): 100% pure-Lin ([pure], 0 FFI, 0 unsafe) standard extension kit with 38 modular packages, 65 optional direct pure-Lin deps, zero-dependency core (--features \"\"), Lin 0.22.0 GA lockfile, SmartHttpServerAdapter 871.1 ns (1 alloc), RotatingFileWriter 601.6 ns (104.6 MB/s), TLS 1.3 + PQC, GM TLCP, QUIC/HTTP/3, GUI, STDIO, Codec, DB, Security, and Flow.",
       "nav.skip": "Skip to content",
       "nav.builder": "Features",
       "nav.showcase": "Crown Jewels",
@@ -17,7 +17,7 @@
       "hero.release": "v__GROVE_VERSION__ · 100% [pure] · 0 FFI · 0 unsafe",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "Pure-Lin batteries-included standard extension kit.",
-      "hero.lead": "32 modular packages with zero-dependency core builds (--features \"\"), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, and pure-Lin transport, TLS 1.3 + PQC, GM TLCP, and QUIC/HTTP/3.",
+      "hero.lead": "38 modular pure-Lin packages (65 optional direct deps) with zero-dependency core builds (--features \"\"), opt-in [features], native SIGINT/SIGTERM graceful shutdown, pub import root facade, GUI, STDIO, Codec, DB, Security (PKI/HPKE/PQC), and Flow.",
       "hero.ctaBuilder": "Configure [features]",
       "hero.ctaApi": "API Docs",
       "kpi.modules": "Pure-Lin Modules",
@@ -40,22 +40,22 @@
       "builder.summaryTitle": "Active Capabilities & Guarantees",
       "preset.tag.minimal": "0 External Deps",
       "preset.tag.webbackend": "HTTP / DB / Security",
-      "preset.tag.desktopgui": "0.10.0 Planned",
+      "preset.tag.desktopgui": "0.10.0 Pure-Lin",
       "preset.tag.hybridwebview": "Tauri-style Shell",
       "preset.tag.full": "All Pure-Lin",
       "preset.minimal": "features = []: 12 zero-dependency pure-Lin core modules (err, limits, log, fs, id, csv, task, html, tmpl, validate, testing, tls policy)",
-      "preset.webbackend": "smart_http + tls-native + auth + config + ops + planned 0.10.0 db & security (pki, hpke, pqc)",
-      "preset.desktopgui": "Planned 0.10.0 gui (gui + gui-kit, [pure]) + config + crypto; opt into L4 window/wgpu/dialogs/a11y-bridge explicitly",
-      "preset.hybridwebview": "webview + web + crypto + config + cli + planned 0.10.0 stdio for fail-closed IPC desktop shells",
-      "preset.full": "All shipped gates + 6 planned 0.10.0 opt-in features (gui, stdio, codec, db, security, flow) — still 100% [pure] & 0 FFI",
+      "preset.webbackend": "smart_http + tls-native + auth + config + ops + opt-in db & security (pki, hpke, pqc)",
+      "preset.desktopgui": "Opt-in gui (gui + gui-kit + font/text/vector/draw2d/image/ime/i18n/input/anim, [pure]) + config + crypto; L4 OS bridges optional",
+      "preset.hybridwebview": "webview + web + crypto + config + cli + stdio for fail-closed IPC desktop shells",
+      "preset.full": "All 38 pure-Lin modules & 65 optional direct deps (incl. gui, stdio, codec, db, security, flow) — still 100% [pure] & 0 FFI",
       "grp.web": "Core Web & Network",
       "grp.sec": "Security & Compliance",
       "grp.data": "Data, Ops & Render",
-      "grp.next": "Planned 0.10.0 Opt-In Features (rolling)",
+      "grp.next": "0.10.0 Domain Opt-In Features",
       "summary.count": "{m} modules · {f} features · {d} feat-deps",
       "summary.note.minimal": "Zero-dependency core mode: 0 external registry dependencies, 100% [pure], ideal for tiny CLIs, embedded tools, and --bare checks.",
-      "summary.note.full": "Full pure-Lin kit enabled: shipped 32 modules + 6 planned 0.10.0 gates (gui, stdio, codec, db, security, flow) — still 0 FFI.",
-      "summary.note.normal": "Inactive feature modules compile to 0 bytes. Gates tagged 0.10 are rolling/planned for Grove 0.10.0; all remain 100% [pure].",
+      "summary.note.full": "Full pure-Lin kit enabled: all 38 modules & 65 optional direct deps (incl. gui, stdio, codec, db, security, flow) — still 0 FFI.",
+      "summary.note.normal": "Inactive feature modules compile to 0 bytes. Every enabled package is verified [pure] with zero native C dependencies.",
       "showcase.eyebrow": "Core Competitiveness",
       "showcase.title": "Pure-Lin Crown Jewels & Clean Boundaries",
       "showcase.sub": "Zero C toolchains, zero unsafe FFI glue, and zero hidden transitive bloat. Every high-throughput transport, cryptographic standard, and observability engine ships in pure Lin.",
@@ -76,7 +76,7 @@
       "arch.l2.title": "v0.8 Opt-In Crown Jewels (+6)",
       "bound.grove.tag": "Standard Extension Kit",
       "bound.grove.desc": "Modular, unopinionated pure-Lin building blocks. Pick individual modules via [features] for CLIs, daemons, proxies, desktop WebView shells, crypto pipelines, or custom HTTP/QUIC servers.",
-      "bound.grove.p1": "32 composable modules with zero-dep --features \"\" core & 0 unsafe",
+      "bound.grove.p1": "38 composable modules (65 optional direct deps) with zero-dep --features \"\" core & 0 unsafe",
       "bound.grove.p2": "Zero framework lock-in — import grove.gm, grove.ops, or grove.net standalone",
       "bound.grove.p3": "100% [pure] verified across every direct & transitive dependency",
       "bound.arbor.tag": "Full-Stack Web Framework",
@@ -95,7 +95,7 @@
       "bound.acorn.link": "GitHub",
       "modules.eyebrow": "Complete Modular Index",
       "modules.title": "Modules",
-      "modules.searchPlaceholder": "Search 32 modules or APIs",
+      "modules.searchPlaceholder": "Search 38 modules or APIs",
       "modules.empty": "No modules match your current filters.",
       "modules.clear": "Clear filters",
       "cat.all": "All",
@@ -117,7 +117,7 @@
       "bench.kpi.tls": "32 Gbps AES-GCM EncryptRecordInto · 3.39 GiB/s decrypt (8.6×)",
       "bench.kpi.regex": "1,853× speedup on [0-9]+\\.[0-9]+\\.[0-9]+ — 68× faster than Go regexp",
       "bench.kpi.csv": "124.7 µs (-3.7%) for 1k rows · 0 B / 0 allocs · safe SIMD U8x16 (0 unsafe)",
-      "bench.details": "Expand 32 verified Lin 0.22.0 GA benchmark results (lin bench --opt speed)",
+      "bench.details": "Expand 44 verified Lin 0.22.0 GA benchmark results (lin bench --opt speed)",
       "bench.colName": "Benchmark",
       "bench.colMod": "Module",
       "bench.colMedian": "Median / Speed",
@@ -126,7 +126,7 @@
       "resources.eyebrow": "Docs & Ecosystem",
       "resources.title": "Built for Humans & Coding Agents",
       "res.api.title": "Offline API Reference",
-      "res.api.desc": "Source-generated HTML documentation covering every public type, trait, and function across all 32 modules.",
+      "res.api.desc": "Source-generated HTML documentation covering every public type, trait, and function across all 38 modules.",
       "res.api.open": "Browse API Docs",
       "res.ai.desc": "Give your AI coding assistant an exact reference for Grove v__GROVE_VERSION__ feature flags, module signatures, and idioms.",
       "res.ai.open": "Open file",
@@ -150,7 +150,7 @@
     },
     zh: {
       "meta.title": "Grove __GROVE_VERSION__ · 面向 Lin 编程语言的纯 Lin 全能标准扩展套件",
-      "meta.desc": "面向 Lin 编程语言（Lin Lang）的 100% 纯 Lin（[pure]，零 FFI，0 unsafe）标准扩展套件：32 个模块化子包、零外部依赖核心（--features \"\"）、Lin 0.22.0 GA 锁定依赖、SmartHttpServerAdapter 871.1 ns（1 alloc）、RotatingFileWriter 601.6 ns（104.6 MB/s）、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
+      "meta.desc": "面向 Lin 编程语言（Lin Lang）的 100% 纯 Lin（[pure]，零 FFI，0 unsafe）标准扩展套件：38 个模块化子包、65 项可选直连纯 Lin 依赖、零外部依赖核心（--features \"\"）、Lin 0.22.0 GA 锁定依赖、SmartHttpServerAdapter 871.1 ns（1 alloc）、RotatingFileWriter 601.6 ns（104.6 MB/s）、TLS 1.3 + PQC、国密 TLCP、QUIC/HTTP/3 与 GUI/STDIO/Codec/DB/Security/Flow。",
       "nav.skip": "跳转到正文",
       "nav.builder": "特性配置器",
       "nav.showcase": "核心竞争力",
@@ -160,7 +160,7 @@
       "hero.release": "v__GROVE_VERSION__ · 100% [pure] · 零 FFI · 0 unsafe",
       "hero.badge": "Lin >= 0.22.0 · Apache-2.0",
       "hero.title": "纯 Lin 打造的全能标准扩展套件。",
-      "hero.lead": "32 个纯 Lin 模块开箱即用：支持 --features \"\" 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及纯 Lin 高性能网络、TLS 1.3 + PQC、国密 TLCP 与 QUIC/HTTP/3。",
+      "hero.lead": "38 个纯 Lin 模块（65 项可选直连依赖）开箱即用：支持 --features \"\" 零外部依赖核心构建、细粒度 [features] 按需裁剪、原生 SIGINT/SIGTERM 优雅停机、pub import 根门面，以及 GUI、STDIO、Codec、DB、Security（PKI/HPKE/PQC）与 Flow。",
       "hero.ctaBuilder": "定制 [features]",
       "hero.ctaApi": "API 文档",
       "kpi.modules": "纯 Lin 模块",
@@ -183,22 +183,22 @@
       "builder.summaryTitle": "已启用能力与纯净保障",
       "preset.tag.minimal": "零外部依赖",
       "preset.tag.webbackend": "HTTP / DB / 安全",
-      "preset.tag.desktopgui": "0.10.0 规划中",
+      "preset.tag.desktopgui": "0.10.0 纯 Lin",
       "preset.tag.hybridwebview": "Tauri 风格壳",
       "preset.tag.full": "纯 Lin 全家桶",
       "preset.minimal": "features = []：12 个零外部依赖纯 Lin 核心模块（err、limits、log、fs、id、csv、task、html、tmpl、validate、testing、tls 策略）",
-      "preset.webbackend": "smart_http + tls-native + auth + config + ops + 规划中 0.10.0 db 与 security（pki、hpke、pqc）",
-      "preset.desktopgui": "规划中 0.10.0 gui（gui + gui-kit，[pure]）+ config + crypto；L4 window/wgpu/dialogs/a11y-bridge 按需显式引入",
-      "preset.hybridwebview": "webview + web + crypto + config + cli + 规划中 0.10.0 stdio，默认 Fail-Closed IPC 桌面壳",
-      "preset.full": "全部已发布开关 + 6 项 0.10.0 规划特性（gui、stdio、codec、db、security、flow），依旧 100% [pure] 与 0 FFI",
+      "preset.webbackend": "smart_http + tls-native + auth + config + ops + 按需 db 与 security（pki、hpke、pqc）",
+      "preset.desktopgui": "按需启用 gui（gui + gui-kit + 字体/文本/矢量/图像/输入法/i18n/动画，[pure]）+ config + crypto；L4 OS 桥接独立引入",
+      "preset.hybridwebview": "webview + web + crypto + config + cli + stdio，默认 Fail-Closed IPC 桌面壳",
+      "preset.full": "全部 38 个纯 Lin 模块与 65 项可选直连依赖（含 gui、stdio、codec、db、security、flow），依旧 100% [pure] 与 0 FFI",
       "grp.web": "核心 Web 与高性能网络",
       "grp.sec": "密码安全与国密合规",
       "grp.data": "数据存储、运维与渲染",
-      "grp.next": "规划中 0.10.0 按需扩展特性（滚动交付）",
+      "grp.next": "0.10.0 按需领域扩展特性",
       "summary.count": "{m} 个模块 · {f} 项特性 · {d} 项开关依赖",
       "summary.note.minimal": "零外部依赖核心模式：0 个外部包依赖、100% [pure]，适合极简 CLI、嵌入式工具与 --bare 零警告检查。",
-      "summary.note.full": "纯 Lin 全家桶已启用：已发布 32 模块 + 6 项 0.10.0 规划特性（gui、stdio、codec、db、security、flow）——依旧 0 FFI。",
-      "summary.note.normal": "未启用特性编译为 0 字节；标注 0.10 的特性属于 Grove 0.10.0 滚动规划项，全部保持 100% [pure]。",
+      "summary.note.full": "纯 Lin 全家桶已启用：全部 38 个模块与 65 项可选直连依赖（含 gui、stdio、codec、db、security、flow）——依旧 0 FFI。",
+      "summary.note.normal": "未启用的特性模块编译为 0 字节；所有传递依赖均通过 [pure] 纯 Lin 认证，无需 C 工具链。",
       "showcase.eyebrow": "核心竞争力",
       "showcase.title": "纯 Lin 皇冠明珠与清晰生态边界",
       "showcase.sub": "无需 C 编译器、零不安全 FFI 粘合层、无隐藏传递膨胀。从底层事件反应堆到国密/抗量子 TLS 与可观测体系全部以纯 Lin 实现。",
@@ -219,7 +219,7 @@
       "arch.l2.title": "v0.8 按需皇冠特性 (+6)",
       "bound.grove.tag": "标准扩展套件",
       "bound.grove.desc": "模块化、无强约束的纯 Lin 积木库。通过 [features] 自由组合模块，适合构建 CLI、守护进程、代理、桌面 WebView 壳、国密管线或自定义 HTTP/QUIC 服务。",
-      "bound.grove.p1": "32 个可组合模块，支持 --features \"\" 零依赖核心与全库 0 unsafe",
+      "bound.grove.p1": "38 个可组合模块（65 项可选直连依赖），支持 --features \"\" 零依赖核心与全库 0 unsafe",
       "bound.grove.p2": "零框架绑定——可单独导入 grove.gm、grove.ops 或 grove.net",
       "bound.grove.p3": "所有直接与传递依赖 100% [pure] 零 FFI 验证",
       "bound.arbor.tag": "全栈 Web 框架",
@@ -238,7 +238,7 @@
       "bound.acorn.link": "GitHub",
       "modules.eyebrow": "完整模块化索引",
       "modules.title": "全部模块",
-      "modules.searchPlaceholder": "搜索 32 个模块或 API 符号",
+      "modules.searchPlaceholder": "搜索 38 个模块或 API 符号",
       "modules.empty": "没有匹配当前筛选条件的模块。",
       "modules.clear": "清空筛选",
       "cat.all": "全部",
@@ -260,7 +260,7 @@
       "bench.kpi.tls": "32 Gbps AES-GCM EncryptRecordInto · 解密 3.39 GiB/s (8.6×)",
       "bench.kpi.regex": "[0-9]+\\.[0-9]+\\.[0-9]+ 提速 1,853× —— 超越 Go regexp 68×",
       "bench.kpi.csv": "1,000 行流式回调 124.7 µs（-3.7%）· 0 B / 0 allocs · 安全 SIMD U8x16",
-      "bench.details": "展开 32 项 Lin 0.22.0 GA 实测基准结果",
+      "bench.details": "展开 44 项 Lin 0.22.0 GA 实测基准结果",
       "bench.colName": "基准项",
       "bench.colMod": "模块",
       "bench.colMedian": "耗时 / 吞吐",
@@ -269,7 +269,7 @@
       "resources.eyebrow": "文档与生态",
       "resources.title": "兼顾开发者与 AI 编程助手",
       "res.api.title": "离线 API 参考手册",
-      "res.api.desc": "由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 32 个模块的公开类型、Trait 与函数签名。",
+      "res.api.desc": "由 lin doc 直接从源码生成的静态 HTML 文档，完整覆盖 38 个模块的公开类型、Trait 与函数签名。",
       "res.api.open": "浏览 API 文档",
       "res.ai.desc": "将 Grove v__GROVE_VERSION__ 的特性开关、模块签名与最佳实践直接提供给你的 AI 编程助手。",
       "res.ai.open": "打开文件",
@@ -395,7 +395,7 @@ fun RunCore() -> Unit ! grove.GroveError {
     }
   };
 
-  // Feature model aligned with shipped grove [features] + planned 0.10.0 clean single-word gates
+  // Feature model aligned 1:1 with grove 0.10.0 [features] (clean single-word domain gates)
   const FEATURE_GROUPS = [
     {
       id: "grp.web",
@@ -438,12 +438,12 @@ fun RunCore() -> Unit ! grove.GroveError {
     {
       id: "grp.next",
       items: [
-        { id: "gui", subEn: "gui + gui-kit [pure]", subZh: "gui + gui-kit 纯 Lin", implies: [], planned: true },
-        { id: "stdio", subEn: "stdio + console", subZh: "结构化终端 I/O", implies: [], planned: true },
-        { id: "codec", subEn: "extra codecs", subZh: "扩展编解码", implies: [], planned: true },
-        { id: "db", subEn: "SQL & storage", subZh: "数据库与存储", implies: [], planned: true },
-        { id: "security", subEn: "pki + hpke + pqc", subZh: "PKI/HPKE/抗量子", implies: [], planned: true },
-        { id: "flow", subEn: "dag/cep/diff/rope", subZh: "工作流/CEP/差分/绳索", implies: [], planned: true }
+        { id: "gui", subEn: "gui + gui-kit [pure]", subZh: "gui + gui-kit 纯 Lin", implies: [], isV010: true },
+        { id: "stdio", subEn: "stdio + console", subZh: "结构化终端 I/O", implies: [], isV010: true },
+        { id: "codec", subEn: "extra codecs", subZh: "扩展编解码", implies: [], isV010: true },
+        { id: "db", subEn: "SQL & storage", subZh: "数据库与存储", implies: [], isV010: true },
+        { id: "security", subEn: "pki + hpke + pqc", subZh: "PKI/HPKE/抗量子", implies: [], isV010: true },
+        { id: "flow", subEn: "dag/cep/diff/rope", subZh: "工作流/CEP/差分/绳索", implies: [], isV010: true }
       ]
     }
   ];
@@ -508,7 +508,14 @@ fun RunCore() -> Unit ! grove.GroveError {
 
     { id: "err", cat: "cat.core", gate: "core (0 deps)", en: "Unified GroveError type with structured error kinds, operation context, and diagnostic formatting.", zh: "统一 GroveError 错误模型，携带结构化错误类型、操作上下文与诊断输出。", kw: "err error kind context wrap 错误" },
     { id: "limits", cat: "cat.core", gate: "core (0 deps)", en: "Centralized byte, header, nesting-depth, timeout, and redirect safety budgets for untrusted input.", zh: "针对外部不可信输入的字节、请求头、嵌套深度、超时与重定向安全预算上限。", kw: "limits safety budget cap bounded reader 安全 上限" },
-    { id: "testing", cat: "cat.core", gate: "core (0 deps)", en: "Rich assertions, snapshot helpers, temp workspaces, and zero-config loopback mock HTTP server.", zh: "丰富断言、快照对比、临时工作区与零配置本机回环 HTTP 测试服务。", kw: "testing assert snapshot mock loopback fixture 测试" }
+    { id: "testing", cat: "cat.core", gate: "core (0 deps)", en: "Rich assertions, snapshot helpers, temp workspaces, and zero-config loopback mock HTTP server.", zh: "丰富断言、快照对比、临时工作区与零配置本机回环 HTTP 测试服务。", kw: "testing assert snapshot mock loopback fixture 测试" },
+
+    { id: "gui", cat: "cat.gui", gate: "gui", isNew: true, en: "Pure-Lin GPUI/gui-kit desktop UI core, CanvasRgba, vector-gpu, font, BiDi text, image, IME, pinyin, i18n, input, and animation (12 optional deps).", zh: "纯 Lin GPUI/gui-kit 桌面核心、CanvasRgba、vector-gpu、字体、BiDi 排版、图像、IME、拼音、i18n、输入与动画（12 项可选依赖）。", kw: "gui gui-kit font text vector draw2d image ime pinyin i18n input anim desktop 桌面 字体 动画" },
+    { id: "stdio", cat: "cat.flow", gate: "stdio", isNew: true, en: "Rust-like Format/FormatInto/Fmt/Fixed/Hex formatting and OOM-bounded ScanBoundedLines streaming terminal I/O.", zh: "Rust 风格 Format/FormatInto/Fmt/Fixed/Hex 格式化与防 OOM 的 ScanBoundedLines 流式终端 I/O。", kw: "stdio format fmt scan line terminal 终端 格式化" },
+    { id: "codec", cat: "cat.data", gate: "codec", isNew: true, en: "Bounded pure-Lin json-tape (RFC 6902 patch), deterministic RFC 8949 CBOR, MessagePack, and Protobuf wire + .proto schema codecs.", zh: "带安全上限的纯 Lin json-tape（RFC 6902 补丁）、确定性 RFC 8949 CBOR、MessagePack 与 Protobuf 编解码。", kw: "codec json-tape cbor msgpack protobuf schema wire 编解码" },
+    { id: "db", cat: "cat.data", gate: "db", isNew: true, en: "Injection-safe sql-builder, db MockDriver/savepoint helpers, and tenant-scoped ORM session primitives.", zh: "防注入 sql-builder、db MockDriver/保存点工具与多租户隔离 ORM 会话原语。", kw: "db sql sql-builder orm pool tx savepoint tenant 数据库" },
+    { id: "security", cat: "cat.sec", gate: "security", isNew: true, en: "Internal X.509/SPIFFE PKI CA, RFC 9180 HPKE streaming envelopes, and FIPS 203/204 PQC (X25519MLKEM768 + ML-DSA-65).", zh: "内部 X.509/SPIFFE PKI CA、RFC 9180 HPKE 流式信封与 FIPS 203/204 抗量子 PQC（X25519MLKEM768 + ML-DSA-65）。", kw: "security pki spiffe x509 hpke pqc mlkem mldsa 抗量子 证书" },
+    { id: "flow", cat: "cat.flow", gate: "flow", isNew: true, en: "Pure-Lin dag-flow workflows, rule-stream edge CEP, linear-space Myers diff, and AVL Piece-Tree text-rope.", zh: "纯 Lin dag-flow 工作流、rule-stream 边缘 CEP、线性空间 Myers diff 与 AVL Piece-Tree text-rope。", kw: "flow dag dag-flow cep rule-stream diff text-rope 工作流 差分" }
   ];
 
   const BENCH_ROWS = [
@@ -543,7 +550,19 @@ fun RunCore() -> Unit ! grove.GroveError {
     { name: "BenchCronScheduleNextN", mod: "cron", median: "2.8 µs", bytes: "128 B", allocs: "2", good: true, en: "Precompiled 5-field cron NextN(10)", zh: "预编译 5 段 Cron 计算未来 10 次触发" },
     { name: "BenchDatetimeResolveLocalDst", mod: "datetime", median: "2.7 µs", bytes: "0 B", allocs: "0", good: true, zero: true, en: "Embedded IANA tzdb DST overlap resolution, zero allocs", zh: "内嵌 IANA tzdb 夏令时重叠解析，零分配" },
     { name: "BenchDecimalCalcAndFormat", mod: "decimal", median: "12.8 µs", bytes: "658 B", allocs: "22", good: false, en: "Parse, multiply, banker's round & money format", zh: "高精度解析、乘加、银行家舍入与货币格式化" },
-    { name: "BenchWebDispatchJsonRoute", mod: "web", median: "2.4 µs", bytes: "1.2 KB", allocs: "11", good: true, en: "Zero-port App.Dispatch JSON route on Lin 0.22.0 GA", zh: "Lin 0.22.0 GA 零端口 App.Dispatch JSON 路由" }
+    { name: "BenchWebDispatchJsonRoute", mod: "web", median: "2.4 µs", bytes: "1.2 KB", allocs: "11", good: true, en: "Zero-port App.Dispatch JSON route on Lin 0.22.0 GA", zh: "Lin 0.22.0 GA 零端口 App.Dispatch JSON 路由" },
+    { name: "BenchStdioFormatAndScan", mod: "stdio", median: "5.8 µs", bytes: "5.1 KB", allocs: "37", good: true, en: "v0.10.0 · 5.1 MB/s Format + ScanBoundedLines", zh: "v0.10.0 · 5.1 MB/s Format + ScanBoundedLines" },
+    { name: "BenchCodecJsonTapeValidate", mod: "codec", median: "546.2 ns", bytes: "0 B", allocs: "0", good: true, zero: true, en: "v0.10.0 · 115.2 MB/s zero-alloc json-tape validate", zh: "v0.10.0 · 115.2 MB/s 零分配 json-tape 校验" },
+    { name: "BenchCodecCborAndMsgpackRoundTrip", mod: "codec", median: "4.9 µs", bytes: "1.3 KB", allocs: "24", good: true, en: "v0.10.0 · RFC 8949 CBOR + MessagePack round-trip", zh: "v0.10.0 · RFC 8949 CBOR + MessagePack 往返" },
+    { name: "BenchCodecProtobufWireRoundTrip", mod: "codec", median: "817.3 ns", bytes: "145 B", allocs: "5", good: true, en: "v0.10.0 · Protobuf wire encode/decode", zh: "v0.10.0 · Protobuf 线协议编解码" },
+    { name: "BenchDbSelectBuildParameterized", mod: "db", median: "2.6 µs", bytes: "1.0 KB", allocs: "11", good: true, en: "v0.10.0 · Parameterized SQL SELECT builder", zh: "v0.10.0 · 参数化 SQL SELECT 构建" },
+    { name: "BenchDbQuoteIdentAndOrmCheck", mod: "db", median: "495.6 ns", bytes: "111 B", allocs: "3", good: true, en: "v0.10.0 · Safe QuoteIdent + tenant ORM check", zh: "v0.10.0 · 安全 QuoteIdent 与租户 ORM 校验" },
+    { name: "BenchSecurityHpkeSealOpen", mod: "security", median: "976.6 µs", bytes: "0 B", allocs: "0", good: true, zero: true, en: "v0.10.0 · RFC 9180 HPKE Seal/Open (0 allocs)", zh: "v0.10.0 · RFC 9180 HPKE 加解密（零分配）" },
+    { name: "BenchSecurityHybridKemEncapsDecaps", mod: "security", median: "1.0 ms", bytes: "16.5 KB", allocs: "43", good: true, en: "v0.10.0 · Hybrid PQC X25519MLKEM768 KEM", zh: "v0.10.0 · 混合抗量子 X25519MLKEM768 KEM" },
+    { name: "BenchFlowDiffLines", mod: "flow", median: "5.0 µs", bytes: "2.9 KB", allocs: "22", good: true, en: "v0.10.0 · 18.1 MB/s linear-space Myers diff", zh: "v0.10.0 · 18.1 MB/s 线性空间 Myers diff" },
+    { name: "BenchFlowTextRopeEditUndo", mod: "flow", median: "2.4 µs", bytes: "1.2 KB", allocs: "14", good: true, en: "v0.10.0 · AVL Piece-Tree text-rope edit & undo", zh: "v0.10.0 · AVL Piece-Tree 绳索编辑与撤销" },
+    { name: "BenchGuiVectorFillTessellate", mod: "gui", median: "5.4 µs", bytes: "1.9 KB", allocs: "35", good: true, en: "v0.10.0 · Pure-Lin vector-gpu fill tessellation", zh: "v0.10.0 · 纯 Lin vector-gpu 路径三角化" },
+    { name: "BenchGuiPinyinAndLocaleNegotiate", mod: "gui", median: "90.8 µs", bytes: "75.3 KB", allocs: "32", good: true, en: "v0.10.0 · Pinyin lookup + i18n locale negotiation", zh: "v0.10.0 · 拼音查询与 i18n 区域协商" }
   ];
 
   const LIN_KEYWORDS = new Set([
@@ -793,7 +812,7 @@ fun RunCore() -> Unit ! grove.GroveError {
         const isImplied = !isExplicit && implied.has(it.id);
         const cls = isExplicit ? "feat-chip active" : isImplied ? "feat-chip implied" : "feat-chip";
         const sub = lang === "zh" ? it.subZh : it.subEn;
-        const badge = it.planned ? '<span class="chip-new">0.10</span>' : it.isNew ? '<span class="chip-new">0.8</span>' : "";
+        const badge = it.isV010 ? '<span class="chip-new">0.10</span>' : it.isNew ? '<span class="chip-new">0.8</span>' : "";
         return `<button type="button" class="${cls}" data-feat="${it.id}" aria-pressed="${isExplicit || isImplied}">` +
           `<span>${it.id}</span><span class="chip-sub">${escapeHtml(sub)}</span>${badge}</button>`;
       }).join("");
@@ -814,7 +833,7 @@ fun RunCore() -> Unit ! grove.GroveError {
       cmd = `$ lin check --deny-warnings --features ""\n$ lin test --no-cache --features ""`;
       lastStarterRaw = `import grove.log\nimport grove.fs\n\npub fun Main() -> I64 {\n\t_ = fs.WriteTextAtomic("ok.txt", "ready\\n")\n\t0\n}`;
     } else if (activePreset === "full") {
-      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["full"] }\n# Shipped 32 + 6 planned 0.10.0 gates (gui, stdio, codec, db, security, flow)`;
+      toml = `[dependencies]\ngrove = { pkg = "lin-community/grove", version = ">=__GROVE_VERSION__", features = ["full"] }\n# All 38 pure-Lin modules · 65 optional direct deps · 0 FFI · 0 unsafe`;
       cmd = `$ lin check --deny-warnings --features full\n$ lin test --no-cache --features full`;
       lastStarterRaw = `import grove\nimport grove.web\n\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\t_ = app.ServeGraceful()\n\t0\n}`;
     } else {
@@ -827,11 +846,11 @@ fun RunCore() -> Unit ! grove.GroveError {
       }
       if (activePreset === "desktop-gui") {
         toml += `\n# L4 OS bridges (explicit, optional [ffi] in app binary):\n# window = { pkg = "lin-community/window", version = "0.1.8" }\n# wgpu = { pkg = "lin-community/wgpu", version = "0.2.6" }`;
-        lastStarterRaw = `// Pure-Lin UI via planned 0.10.0 gui (gui + gui-kit)\n// Headless CI test via Window.OpenMock(cfg)\nimport window\n\npub fun OpenHeadless() -> window.Window ! window.WindowError {\n\twindow.Window.OpenMock(window.WindowConfig{ title: "Grove"; width: 1280; height: 720 })\n}`;
+        lastStarterRaw = `// Pure-Lin UI via Grove 0.10.0 gui (gui + gui-kit + font/text/vector/anim)\n// Headless CI test via Window.OpenMock(cfg)\nimport window\n\npub fun OpenHeadless() -> window.Window ! window.WindowError {\n\twindow.Window.OpenMock(window.WindowConfig{ title: "Grove"; width: 1280; height: 720 })\n}`;
       } else if (activePreset === "hybrid-webview") {
         lastStarterRaw = `import grove.webview\nimport grove.web\n\n// Fail-closed desktop WebView shell core (2.1 us IPC dispatch)\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\t_ = app.ServeGraceful()\n\t0\n}`;
       } else if (activePreset === "web-backend") {
-        lastStarterRaw = `import grove.web\nimport grove.auth\n\n// Pair smart_http + tls-native + planned 0.10.0 db & security (pki/hpke/pqc)\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\tapp.Get("/health", (ctx: ^web.Context) => { ctx.Text(200, "ok"); .Ok(.()) })\n\t_ = app.ServeGraceful()\n\t0\n}`;
+        lastStarterRaw = `import grove.web\nimport grove.auth\n\n// Pair smart_http + tls-native + db + security (pki/hpke/pqc)\npub fun Main() -> I64 {\n\tvar app = web.App.New()\n\tapp.Get("/health", (ctx: ^web.Context) => { ctx.Text(200, "ok"); .Ok(.()) })\n\t_ = app.ServeGraceful()\n\t0\n}`;
       } else {
         lastStarterRaw = `import grove\n\npub fun Main() -> I64 {\n\tPrintln("grove " + grove.Version())\n\t0\n}`;
       }
@@ -930,7 +949,7 @@ fun RunCore() -> Unit ! grove.GroveError {
       if (unmatched.length && !hits.length) continue;
 
       const gateClass = m.isNew ? "mod-gate new08" : "mod-gate";
-      const gateText = m.isNew ? `v0.8 · ${m.gate}` : m.gate;
+      const gateText = m.isNew ? `v0.10 · ${m.gate}` : m.gate;
       const symHtml = hits.length
         ? `<div class="symbols">${hits.map(s =>
             `<a href="${BASE}api/${encodeURIComponent(m.id === s.m ? s.m : "grove." + m.id)}.html#${encodeURIComponent(s.id || s.n)}">${escapeHtml(s.n)}</a>`
