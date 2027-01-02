@@ -6,7 +6,7 @@
 
 Pure-Lin batteries-included standard extension kit for Lin: structured logging, HTTP/HTTPS client with Keep-Alive pooling, a safe web framework, unified configuration, CLI toolkit, image I/O and text rendering, datetime, HTML DOM/selectors, templates, rich test assertions/fixtures, high-level crypto primitives, and safe archive utilities.
 
-> 状态：`0.9.0` — **32 模块 / 38 可选直接纯 Lin 依赖 / 全部 32 模块 `0 unsafe`**（`17` 默认层 + `21` 按需扩展：`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`，以及按需特性模块 `net`、`gm`、`quic`、`auth`、`ops`、`render`）。与全栈 Web 框架 **[`arbor`](https://lin-community.github.io/arbor/)**（[GitHub](https://github.com/lin-community/arbor)）以及纯 Lin 7z 级自愈压缩归档器与零 FFI 桌面 GUI **[`acorn`](https://lin-community.github.io/acorn/)**（橡果，[GitHub](https://github.com/lin-community/acorn)）共筑 Lin 森林宇宙。100% 纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用外部子进程。`0.9.0` 将 48 项锁定依赖全面升级至 `Lin 0.22.0` GA 最新版本（`smart-http 0.2.4`、`smart-socket 0.2.9`、`quic 0.1.6`、`jwt 0.4.5`、`blake3 0.1.8`、`tls 0.5.4`、`zstd-pure 0.2.9`、`gm 0.3.6` 等），彻底清零全部 `Channel[Bool](1)` 伪锁（改用原生 `Mutex`、`std.sync.RwLock` 与 `core.sync.SpinLock`），为 `RotatingFileWriter` 引入 8 KiB `std.io.BufWriter` 批量缓冲（`235.1 us -> 601.6 ns`，`-99.7%`，`104.6 MB/s`），优化 `grove.http` 零分配分块解析与 `WriteAllVectored`（Keep-Alive GET 提速 `35%–37.9%`）、`grove.web` `SmartHttpServerAdapter.ServeHttp`（`871.1 ns`，`326 B / 1 alloc`，`-17.2%`）与零中间 `Map` 的 `Context.JsonObject`、`grove.ws` 单趟 RFC 6455 升级校验（`-71.4%`，`1.2 us / 2 allocs`），在 `grove.ops` 新增 `MemoryBackpressureGuard` 与 `@Align(64) OpsAlignedCounter`（联动 `LIN_MEMLIMIT` 与 Prometheus 指标），并新增 6 套生产级混沌/容错压力测试（`web`/`http`/`kv`/`ws`/`tls`/`ops`）通过持续 `--opt speed`/`--race`/`--ubsan` 验证（零破坏性变更、全库 `0 unsafe`、所有非测试 `.lin <= 600` 行）。
+> 状态：`0.10.0` — **38 模块 / 65 可选直接纯 Lin 依赖 / 全部 38 模块 `0 unsafe` / 4/4 目标含 `wasm32-wasi`**（`17` 默认层 + `21` v0.8.0 按需扩展 + `27` v0.10.0 按需扩展：`err`、`limits`、`http`、`config`、`cli`、`datetime`、`html`、`tmpl`、`testing`、`crypto`、`archive`、`log`、`web`、`fs`、`id`、`csv`、`task`、`webview`、`validate`、`regex`、`ws`、`tls`、`decimal`、`kv`、`cron`、`schema`，以及按需特性模块 `net`、`gm`、`quic`、`auth`、`ops`、`render` 与 v0.10.0 新增 `gui`、`stdio`、`codec`、`db`、`security`、`flow`）。与全栈 Web 框架 **[`arbor`](https://lin-community.github.io/arbor/)**（[GitHub](https://github.com/lin-community/arbor)）以及纯 Lin 7z 级自愈压缩归档器与零 FFI 桌面 GUI **[`acorn`](https://lin-community.github.io/acorn/)**（橡果，[GitHub](https://github.com/lin-community/acorn)）共筑 Lin 森林宇宙。100% 纯 Lin：非测试源码不含 `std.ffi`、`@Extern`、`@Link`，不调用外部子进程。`0.10.0` 新增 6 个 S 级纯 Lin 按需领域模块（`gui`、`stdio`、`codec`、`db`、`security`、`flow`），整合 27 个 S 级纯 Lin 包（零 FFI、零 unsafe、相对 `0.9.0` 零破坏性变更），并将 `webview`/`task`/`tls` 的 `HAS_THREADS`/`HAS_NET` 门控拆分为文件级实现，使全部 **38/38** 模块通过 `wasm32-wasi --features full` 检查，同时将全部 81 项锁定依赖刷新至 `Lin 0.22.0` GA 最新版本（全库 `0 unsafe`、所有非测试 `.lin <= 600` 行）。
 
 ## 迁移对照表（`0.4.x` → `0.5.0`）
 
@@ -21,13 +21,13 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 
 ## 安装与原生 `[features]` 按需裁剪
 
-需要 Lin `>=0.22.0`。Grove 为 100% 纯 Lin 包，所有传递依赖均为纯 Lin（`"pure": true`、零 FFI），全部 38 个直接依赖均标记为 `optional = true`。
+需要 Lin `>=0.22.0`。Grove 为 100% 纯 Lin 包，所有传递依赖均为纯 Lin（`"pure": true`、零 FFI），全部 65 个直接依赖均标记为 `optional = true`。
 
 - **轻量默认模式**（省略 `features` 启用 `[features].default` 全部 15 个经典特性，保持构建轻快与向后兼容）：
 
 ```toml
 [dependencies]
-"lin-community/grove" = ">=0.9.0"
+"lin-community/grove" = ">=0.10.0"
 ```
 
 - **全量纯 Lin 套件或按需裁剪模式**（Lin 原生语义：显式声明 `features = [...]` 即替换 `"default"`，**无需也不应写** `default-features = false`）：
@@ -35,15 +35,14 @@ Pure-Lin batteries-included standard extension kit for Lin: structured logging, 
 ```toml
 [dependencies]
 # 零外部依赖核心（err、limits、fs、id、html、tmpl、csv、validate、testing、task、tls、log、datetime 公历/RFC3339）：
-grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }
+grove = { pkg = "lin-community/grove", version = ">=0.10.0", features = [] }
 
-# 一键全量（default + 全部 8 个纯 Lin 核心特性）：
-# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["full"] }
+# 一键全量（default + 全部 14 个按需纯 Lin 领域特性）：
+# grove = { pkg = "lin-community/grove", version = ">=0.10.0", features = ["full"] }
 
 # 或仅启用所需领域特性（多边自动取并集）：
-# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["http", "tls-native", "auth", "ops"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["web", "net", "quic", "render"] }
-# grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = ["gm", "compress-extra"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.10.0", features = ["http", "tls-native", "auth", "ops", "db", "codec"] }
+# grove = { pkg = "lin-community/grove", version = ">=0.10.0", features = ["gui", "stdio", "flow", "security"] }
 ```
 
 **默认特性（15）**：`http`（`bytes`/`gzip`/`url`）、`web`（`router`/`url`/`gzip`/`ws`/`datetime`）、`smart_http`（`web`/`dep_smart_http` 可选 `SmartHttpServerAdapter`）、`webview`（`web`/`crypto`）、`ws`、`cli`（`progress`/`table`）、`config`（`toml`/`yaml`）、`archive`（`gzip`/`tar`）、`datetime`（`tzdb` IANA 时区）、`decimal`、`kv`、`cron`、`regex`、`schema`、`crypto`（`bytes`）。
@@ -57,7 +56,14 @@ grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }
 - `ops`（`lin-community/resilience`、`lin-community/cache`、`lin-community/prometheus`、`lin-community/otel`）：`grove.ops` 熔断器/重试/舱壁/限流、LRU/TinyLFU 缓存、Prometheus 指标与 OpenTelemetry 链路追踪
 - `compress-extra`（`archive`、`lin-community/zstd-pure`、`lin-community/brotli`、`lin-community/lz4`、`lin-community/zip`）：扩展 `grove.archive` 支持 Zstd、Brotli、LZ4 块/帧与流式 ZIP64
 - `render`（`lin-community/markdown`、`lin-community/highlight`、`lin-community/svg`、`lin-community/chart`、`lin-community/loom-ui`）：`grove.render` 零 CDN Markdown、语法高亮、SVG 净化与光栅化、SVG/PNG 图表与 Loom UI SSR 组件
-- `full`：一键启用 `default` 与全部 8 个 `v0.8.0` 按需特性。
+- **按需 `v0.10.0` 纯 Lin S 级特性（6）**：
+  - `gui`（`gui`、`gui-kit`、`font`、`text`、`vector-gpu`、`draw2d`、`image`、`ime`、`pinyin`、`i18n`、`input`、`anim`）：`grove.gui` 零 unsafe GPUI 组件套件、2D 画布、矢量三角剖分、BiDi 排版、图像编解码、IME/拼音/国际化/输入/缓动动画
+  - `stdio`（`lin-community/stdio`）：`grove.stdio` 格式化输出（`Format`、`FormatInto`、`Fmt`）与有界流式扫描器 `Scanner`
+  - `codec`（`json-tape`、`cbor`、`msgpack`、`protobuf`）：`grove.codec` 零 DOM JSON Tape/Patch、RFC 8949 确定性 CBOR、MessagePack 与 Protobuf 线缆/Schema 解析
+  - `db`（`sql-builder`、`db`、`orm`）：`grove.db` 防注入参数化 SQL 构建器、连接池抽象（含 Track A `MockDriver`）与多租户 `OrmSession`
+  - `security`（`pki`、`hpke`、`pqc`）：`grove.security` 内置 CA 与 SPIFFE X.509-SVID、RFC 9180 HPKE 与 NIST FIPS 203/204 `X25519MLKEM768` + `ML-DSA-65`
+  - `flow`（`dag-flow`、`rule-stream`、`diff`、`text-rope`）：`grove.flow` 检查点 DAG 工作流、流式 CEP 告警规则、Myers/Patience 差异比对与 Piece-Tree `TextRope`
+- `full`：一键启用 `default` 与全部 14 个按需纯 Lin 特性。
 
 > **7 处刻意保留的自包含平行实现**：为保持依赖图极简并统一接入 `grove.err` / `grove.limits` 安全上限，以下 7 处轻量实现内联保留而非引入额外 L3 依赖：`archive/zip.lin`（对比 `lin-community/zip`）、`config/dotenv_parse.lin`（对比 `dotenv`）、`cli/ansi_internal.lin`（对比 `ansi`）、`task/resilience.lin`（对比 `resilience`）、`crypto/auth.lin`（对比 `jwt`）、`csv`（对比 `lin-community/csv`）与 `id`（对比 `uuid`/`ulid`/`snowflake`）。
 
@@ -100,6 +106,12 @@ grove = { pkg = "lin-community/grove", version = ">=0.9.0", features = [] }
 | `grove.auth` | 按需（`auth`）：纯 Lin RFC 9106 Argon2id 密码哈希、RFC 7519/7515 JWT/JWS（`HS256`/`EdDSA`/`ES256`、缓存 `Ed25519Signer`、`ParseJwkSet`、`VerifyJwsWithJwks`、`ExtractBearer`）及 `1,655 MiB/s` NEON BLAKE3 审计链摘要，基于 `argon2` + `jwt`（`0.4.3`）+ `blake3`（`0.1.3`） |
 | `grove.ops` | 按需（`ops`）：纯 Lin 熔断器、指数退避重试、舱壁、按键限流、LRU/TinyLFU `Cache` 与分片并发 `ShardedCache`（`6.67M ops/s`，`6.81×`）、Prometheus 指标、OpenTelemetry W3C 链路追踪与 `std.runtime.SetMemoryLimit` / `LIN_MEMLIMIT` 内存软上限助手，基于 `resilience` + `cache`（`0.2.3`）+ `prometheus` + `otel` |
 | `grove.render` | 按需（`render`）：纯 Lin 零 CDN CommonMark/GFM Markdown、语法高亮（HTML + 24-bit ANSI）、SVG 净化与 PNG 光栅化、SVG/PNG 图表与 Loom UI SSR 组件 |
+| `grove.gui` | 按需（`gui`）：纯 Lin 零 unsafe 无头 GPUI/gui-kit、2D 软件画布 `CanvasRgba`、`vector-gpu` 矢量剖分、字体/BiDi 排版、图像解码、IME、拼音、i18n、输入与缓动动画（12 包） |
+| `grove.stdio` | 按需（`stdio`）：纯 Lin 格式化输出（`Format`、`FormatInto`、`Fmt`、`Fixed`、`Hex`）与有界 `ScanBoundedLines` 流式扫描器 |
+| `grove.codec` | 按需（`codec`）：纯 Lin 零 DOM `json-tape` 校验与 RFC 6902 Patch、RFC 8949 确定性 CBOR、MessagePack 与 Protobuf 线缆/`.proto` Schema 解析 |
+| `grove.db` | 按需（`db`）：纯 Lin 防注入 SQL 构建器（`SelectFrom`、`InsertInto`、`DeleteFrom`、`QuoteIdent`）、`MockDriver`/连接池 `Database` 与多租户 `OrmSession` |
+| `grove.security` | 按需（`security`）：纯 Lin 内置 CA 与 SPIFFE X.509-SVID（`pki`）、RFC 9180 HPKE（`hpke`）及 FIPS 203/204 `X25519MLKEM768` + `ML-DSA-65`（`pqc`） |
+| `grove.flow` | 按需（`flow`）：纯 Lin 检查点 DAG 工作流（`dag-flow`）、流式 CEP 告警规则（`rule-stream`）、Myers/Patience 文本差异（`diff`）与 Piece-Tree `TextRope`（`text-rope`） |
 
 部分 API 受 `BuildTarget` 门控：`grove.http` 与 `grove.web` 需要 `HAS_NET`（`grove.web` 还需要 `HAS_THREADS`）；`grove.config` 文件加载、`grove.kv` 与 `grove.limits.ReadFileBounded` 需要 `HAS_FS`；`grove.config.WithEnv*` 环境变量辅助需要 `HAS_PROCESS`；`grove.log` 全局快捷入口（`SetDefault` 与顶层 `Trace`/`Debug`/`Info`/`Warn`/`Error`）需要 `HAS_PROCESS && HAS_THREADS`（`Logger.NewWithWriter` 在所有目标可用）；`grove.testing.LoopbackServer` 需要 `HAS_NET && HAS_THREADS`。`grove.testing.TempWorkspace` 与 `grove.archive` 文件辅助在运行时直接使用 `std.fs`。
 
@@ -429,6 +441,23 @@ for ex in examples/*.lin; do lin check --deny-warnings --features full "$ex" || 
 全部 **32 个模块** 均通过 `lin fmt --check`、`lin check --deny-warnings`（原生 + `x86_64-linux` + `--bare` + 零依赖 `--features ""`）、`lin test --no-cache` 及并发/IO 模块 `--race` 核验。示例（`01`–`08`）在 `--deny-warnings` 下全部通过类型检查。
 
 ## 性能基线
+
+### `grove@0.10.0` 新增 6 大领域模块实测（官方 `Lin 0.22.0 --opt speed --samples 3 --time 100ms`，Apple Silicon `aarch64-macos`，全库 `0 unsafe`，4/4 目标含 `wasm32-wasi`）
+
+| 基准 | 模块 | 中位数 | 均值 | 吞吐 | B/op | allocs/op |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: |
+| `src.stdio.BenchStdioFormatAndScan` | `grove.stdio` | **5.8 us** | 6.1 us | 5.1 MB/s | 5.1 KB | 37 |
+| `src.codec.BenchCodecJsonTapeValidate` | `grove.codec` | **546.2 ns** | 558.8 ns | **115.2 MB/s** | **0 B** | **0** |
+| `src.codec.BenchCodecCborAndMsgpackRoundTrip` | `grove.codec` | **4.9 us** | 4.9 us | - | 1.3 KB | 24 |
+| `src.codec.BenchCodecProtobufWireRoundTrip` | `grove.codec` | **817.3 ns** | 822.2 ns | - | 145 B | 5 |
+| `src.db.BenchDbSelectBuildParameterized` | `grove.db` | **2.6 us** | 2.7 us | - | 1.0 KB | 11 |
+| `src.db.BenchDbQuoteIdentAndOrmCheck` | `grove.db` | **495.6 ns** | 495.8 ns | - | 111 B | 3 |
+| `src.security.BenchSecurityHpkeSealOpen` | `grove.security` | **976.6 us** | 977.5 us | - | **0 B** | **0** |
+| `src.security.BenchSecurityHybridKemEncapsDecaps` | `grove.security` | **1.0 ms** | 1.0 ms | - | 16.5 KB | 43 |
+| `src.flow.BenchFlowDiffLines` | `grove.flow` | **5.0 us** | 5.4 us | 18.1 MB/s | 2.9 KB | 22 |
+| `src.flow.BenchFlowTextRopeEditUndo` | `grove.flow` | **2.4 us** | 2.4 us | - | 1.2 KB | 14 |
+| `src.gui.BenchGuiVectorFillTessellate` | `grove.gui` | **5.4 us** | 5.7 us | - | 1.9 KB | 35 |
+| `src.gui.BenchGuiPinyinAndLocaleNegotiate` | `grove.gui` | **90.8 us** | 90.8 us | - | 75.3 KB | 32 |
 
 ### `grove@0.9.0` 核心实测亮点（官方 `Lin 0.22.0 --opt speed --samples 3 --time 100ms`，Apple Silicon `aarch64-macos`，全库 `0 unsafe`）
 

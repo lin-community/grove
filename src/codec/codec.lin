@@ -1,0 +1,169 @@
+//! Pure-Lin bounded binary and structured codec helpers backed by `lin-community/json-tape`,
+//! `lin-community/cbor`, `lin-community/msgpack`, and `lin-community/protobuf`
+//! (enabled by the opt-in `codec` feature).
+
+@file:When(BuildTarget.Feature("codec"))
+
+import dep_cbor as cborcore
+import dep_json_tape as jsontape
+import dep_msgpack as mpcore
+import dep_protobuf as pbcore
+import grove.err
+import grove.limits
+
+/// Re-exported `json-tape` types.
+pub alias JsonParseOptions = jsontape.ParseOptions
+pub alias JsonTapeError = jsontape.JsonError
+pub alias JsonTapeKind = jsontape.TapeKind
+pub alias JsonTapeNode = jsontape.TapeNode
+pub alias JsonTapeView = jsontape.TapeView
+
+/// Re-exported `cbor` types.
+pub alias CborDecodeOptions = cborcore.DecodeOptions
+pub alias CborError = cborcore.CborError
+pub alias CborMapEntry = cborcore.CborMapEntry
+pub alias CborValue = cborcore.CborValue
+
+/// Re-exported `msgpack` types.
+pub alias MsgpackError = mpcore.MsgpackError
+pub alias MsgpackValue = mpcore.Value
+
+/// Re-exported `protobuf` types.
+pub alias ProtoFileDescriptor = pbcore.FileDescriptor
+pub alias ProtoReader = pbcore.ProtoReader
+pub alias ProtoWriter = pbcore.ProtoWriter
+
+fun MapJsonTapeError(op: String, e: jsontape.JsonError) -> err.GroveError {
+	let msg = e.ToString()
+	let kind: err.GroveErrorKind = if msg.Contains("depth") || msg.Contains("capacity") || msg.Contains("limit") {
+		.LimitExceeded
+	} else {
+		.Parse
+	}
+	err.GroveError.New(kind, op, msg)
+}
+
+fun MapCborError(op: String, e: cborcore.CborError) -> err.GroveError {
+	let msg = e.ToString()
+	let kind: err.GroveErrorKind = if msg.Contains("depth") || msg.Contains("limit") || msg.Contains("exceed") {
+		.LimitExceeded
+	} else {
+		.Parse
+	}
+	err.GroveError.New(kind, op, msg)
+}
+
+fun MapMsgpackError(op: String, e: mpcore.MsgpackError) -> err.GroveError {
+	err.GroveError.New(.Parse, op, e.ToString())
+}
+
+fun MapProtoParseError(op: String, e: pbcore.ParseError) -> err.GroveError {
+	err.GroveError.New(.Parse, op, e.ToString())
+}
+
+// --- JSON Tape (Zero-DOM Tape Parser & RFC 6902 Patch) ---
+
+/// Validates UTF-8 JSON bytes against `maxDepth` without building a DOM tree.
+pub fun ValidateJson(src: Slice[U8], maxDepth: I64) -> Unit ! err.GroveError {
+	if src.Len() > limits.DEFAULT_MAX_BYTES {
+		return .Err(err.GroveError.New(.LimitExceeded, "codec.validate_json", "JSON input exceeds DEFAULT_MAX_BYTES"))
+	}
+	match jsontape.Validate(src, maxDepth) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapJsonTapeError("codec.validate_json", e))
+	}
+}
+
+/// Parses `src` into a caller-supplied `tapeBuf` with bounded `maxDepth`.
+pub fun ParseJsonTape(
+	src: Slice[U8],
+	tapeBuf: Slice[jsontape.TapeNode],
+	maxDepth: I64,
+) -> jsontape.TapeView ! err.GroveError {
+	let opts = jsontape.ParseOptions.WithMaxDepth(maxDepth)
+	match jsontape.ParseIntoWithOptions(src, tapeBuf, opts) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapJsonTapeError("codec.parse_json_tape", e))
+	}
+}
+
+/// Applies an RFC 6902 JSON Patch document to `doc` and appends compact output JSON to `out`.
+pub fun ApplyJsonPatch(doc: Slice[U8], patchJson: Slice[U8], out: List[U8]) -> Unit ! err.GroveError {
+	match jsontape.ApplyPatch(doc, patchJson, out) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapJsonTapeError("codec.apply_json_patch", e))
+	}
+}
+
+// --- CBOR (RFC 8949) ---
+
+/// Encodes `val` as RFC 8949 CBOR bytes.
+pub fun EncodeCbor(val: cborcore.CborValue) -> List[U8] ! err.GroveError {
+	match cborcore.Encode(val) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err(MapCborError("codec.encode_cbor", e))
+	}
+}
+
+/// Decodes RFC 8949 CBOR bytes using default depth/item/byte safety caps.
+pub fun DecodeCbor(data: Slice[U8]) -> cborcore.CborValue ! err.GroveError {
+	match cborcore.Decode(data) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapCborError("codec.decode_cbor", e))
+	}
+}
+
+/// Decodes RFC 8949 §4.2 deterministic CBOR bytes (rejects non-canonical lengths/unsorted keys).
+pub fun DecodeCborDeterministic(data: Slice[U8]) -> cborcore.CborValue ! err.GroveError {
+	match cborcore.DecodeDeterministic(data) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapCborError("codec.decode_cbor_det", e))
+	}
+}
+
+/// Decodes CBOR bytes with explicit `CborDecodeOptions`.
+pub fun DecodeCborWithOptions(data: Slice[U8], opts: cborcore.DecodeOptions) -> cborcore.CborValue ! err.GroveError {
+	match cborcore.DecodeWithOptions(data, opts) {
+		.Ok(v) => .Ok(v)
+		.Err(e) => .Err(MapCborError("codec.decode_cbor_opts", e))
+	}
+}
+
+// --- MessagePack ---
+
+/// Converts a JSON string directly to MessagePack wire bytes.
+pub fun JsonToMsgpack(jsonText: String) -> List[U8] ! err.GroveError {
+	match mpcore.JsonToMsgpack(jsonText) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err(MapMsgpackError("codec.json_to_msgpack", e))
+	}
+}
+
+/// Converts MessagePack wire bytes back to a JSON string.
+pub fun MsgpackToJson(raw: List[U8]) -> String ! err.GroveError {
+	match mpcore.MsgpackToJson(raw) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapMsgpackError("codec.msgpack_to_json", e))
+	}
+}
+
+// --- Protobuf (Wire Codec + `.proto` Schema Parser) ---
+
+/// Creates a fresh Protobuf binary wire writer.
+pub fun NewProtoWriter() -> pbcore.ProtoWriter {
+	pbcore.ProtoWriter.New()
+}
+
+/// Creates a Protobuf binary wire reader over `data` with bounded recursion depth `maxDepth`.
+pub fun NewProtoReaderBounded(data: Slice[U8], maxDepth: I64) -> pbcore.ProtoReader {
+	let depth = if maxDepth <= 0 { 16 } else { maxDepth }
+	pbcore.ProtoReader.FromSliceWithMaxDepth(data, depth)
+}
+
+/// Parses a `.proto` IDL definition into a validated `ProtoFileDescriptor`.
+pub fun ParseProtoSchema(source: String) -> pbcore.FileDescriptor ! err.GroveError {
+	match pbcore.ParseProto(source) {
+		.Ok(fd) => .Ok(fd)
+		.Err(e) => .Err(MapProtoParseError("codec.parse_proto", e))
+	}
+}

@@ -1,0 +1,29 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("gui"))
+
+import dep_vector_gpu as veccore
+import std.testing
+
+@Bench
+fun BenchGuiVectorFillTessellate(b: ^testing.Bench) {
+	var pb = PathBuilder.New()
+	_ = pb.AddRect(0.0, 0.0, 120.0, 80.0)
+	let path = pb.Build()
+	let opts = veccore.FillOptions.Default()
+	b.Iter { =>
+		let m = match TessellateFill(path, opts) {
+			.Ok(v) => v
+			.Err(_) => panic "gui bench: TessellateFill failed"
+		}
+		b.Keep(m.indices.Len())
+	}
+}
+
+@Bench
+fun BenchGuiPinyinAndLocaleNegotiate(b: ^testing.Bench) {
+	let supported = ["en-US", "zh-CN", "ja-JP"]
+	b.Iter { =>
+		let slug = PinyinSlug("中国北京")
+		let loc = NegotiateLocale("zh-CN,en-US;q=0.8", supported, "en-US")
+		b.Keep(slug.Len() + loc.Len())
+	}
+}

@@ -1,0 +1,95 @@
+@file:When(BuildTarget.Feature("stdio"))
+
+import grove.err
+import std.sync
+import std.testing
+
+@Test
+fun TestStdioFormatAndBoundedScanner(t: ^testing.Test) {
+	let formatted = t.AssertOk(Format("node={} port={:04x} ok={}", [ArgStr("grove-1"), ArgUint(8080u64), ArgBool(true)].AsSlice()))
+	t.Equal(formatted, "node=grove-1 port=1f90 ok=true")
+	t.Equal(Fixed(3.14159, 2), "3.14")
+	t.Equal(Hex(255u64, 4), "00ff")
+
+	let fluent = t.AssertOk(Fmt("id={} score={:.1}").Int(42).Float(99.5).Build())
+	t.Equal(fluent, "id=42 score=99.5")
+
+	let lines = t.AssertOk(ScanBoundedLines("alpha\nbeta\ngamma\n", 64, 8))
+	t.Equal(lines.Len(), 3)
+	t.Equal(lines[0], "alpha")
+	t.Equal(lines[2], "gamma")
+}
+
+@Test
+fun TestStdioChaosMalformedAndBounds(t: ^testing.Test) {
+	// Missing argument & unclosed format brace fail closed
+	let emptyArgs: List[FmtArg] = []
+	match Format("missing {}", emptyArgs.AsSlice()) {
+		.Ok(_) => t.Fail("expected missing arg error")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	match Format("unclosed {:", [ArgInt(1)].AsSlice()) {
+		.Ok(_) => t.Fail("expected malformed format error")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Oversized line rejected fail-closed
+	let bigLine = "0123456789abcdef0123456789abcdef0123456789abcdef\n"
+	match ScanBoundedLines(bigLine, 16, 4) {
+		.Ok(_) => t.Fail("expected TokenTooLong limit rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.LimitExceeded)
+	}
+	// Line-count cap rejected fail-closed
+	match ScanBoundedLines("a\nb\nc\n", 32, 2) {
+		.Ok(_) => t.Fail("expected maxLines rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.LimitExceeded)
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestStdioConcurrentFormatAndScanRace(t: ^testing.Test) {
+	let wg = sync.WaitGroup.New()
+	let failed = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			var i: I64 = 0
+			for i < 32 {
+				let res = Format("w={} i={}", [ArgInt(wid), ArgInt(i)].AsSlice())
+				let scan = ScanBoundedLines("k1=v1\nk2=v2\n", 64, 4)
+				match res {
+					.Ok(_) => {}
+					.Err(_) => {
+						var g = failed.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				match scan {
+					.Ok(ls) => {
+						if ls.Len() != 2 {
+							var g = failed.Write()
+							*g.Get() = *g.Get() + 1
+							g.Close()
+						}
+					}
+					.Err(_) => {
+						var g = failed.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				i += 1
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	let errCnt = failed.WithRead { n => *n }
+	t.Equal(errCnt, 0)
+}

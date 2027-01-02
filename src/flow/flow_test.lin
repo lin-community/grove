@@ -1,0 +1,128 @@
+@file:When(BuildTarget.Feature("flow"))
+
+import dep_dag_flow as dagcore
+import dep_rule_stream as rulecore
+import grove.err
+import std.sync
+import std.testing
+
+@Test
+fun TestFlowDagRuleStreamDiffAndTextRope(t: ^testing.Test) {
+	// 1. DAG workflow build & execution
+	let b = NewDagBuilder("etl")
+	b.AddSimpleNode("extract", [])
+	b.AddSimpleNode("transform", ["extract"])
+	b.AddSimpleNode("load", ["transform"])
+	let g = t.AssertOk(BuildDag(b))
+	let eng = NewDagEngine()
+	let handlers = Map[String, dagcore.NodeHandler].New()
+	handlers.Set("extract", (ctx: dagcore.WorkflowContext, id: String) => {
+		_ = ctx
+		.Ok(id + ":raw")
+	})
+	handlers.Set("transform", (ctx: dagcore.WorkflowContext, id: String) => {
+		let prev = match ctx.GetOutput("extract") {
+			.Some(v) => v
+			.None => ""
+		}
+		.Ok(prev + "->" + id)
+	})
+	handlers.Set("load", (ctx: dagcore.WorkflowContext, id: String) => {
+		let prev = match ctx.GetOutput("transform") {
+			.Some(v) => v
+			.None => ""
+		}
+		.Ok(prev + "->" + id)
+	})
+	let res = t.AssertOk(ExecuteDag(eng, g, "run-1", dagcore.ExecutionConfig{ idempotencyKey: "idem-1" }, handlers))
+	t.Assert(res.succeeded)
+	t.Assert(!res.deduplicated)
+
+	// 2. Streaming CEP rule pipeline
+	let clk = match rulecore.ManualClock.New(1000) {
+		.Ok(c) => c
+		.Err(e) => {
+			t.Fail("ManualClock failed: " + e.ToString())
+			return
+		}
+	}
+	let pipe = t.AssertOk(NewRulePipeline(rulecore.RuleLimits.Default(), clk))
+	let ev = rulecore.TelemetryEvent.New("dev-1", "cpu", 82.5, 1000)
+	let proc = match pipe.Ingest(ev) {
+		.Ok(p) => p
+		.Err(e) => {
+			t.Fail("Ingest failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(proc.passedDeadband)
+
+	// 3. Diff
+	let dr = t.AssertOk(DiffLines("a\nb\nc\n", "a\nB\nc\nd\n"))
+	t.Assert(dr.ops.Len() >= 3)
+
+	// 4. TextRope edit + undo/redo
+	var rope = t.AssertOk(NewTextRope("hello world"))
+	_ = match rope.Insert(5, " grove") {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("Insert failed: " + e.ToString())
+	}
+	t.Equal(rope.ToString(), "hello grove world")
+	_ = rope.Undo()
+	t.Equal(rope.ToString(), "hello world")
+}
+
+@Test
+fun TestFlowChaosDagCycleAndUtf8RopeBoundary(t: ^testing.Test) {
+	// Cyclic DAG rejected fail-closed
+	let b = NewDagBuilder("cycle")
+	b.AddSimpleNode("a", ["b"])
+	b.AddSimpleNode("b", ["a"])
+	match BuildDag(b) {
+		.Ok(_) => t.Fail("expected cyclic DAG rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Out-of-bounds rope insert rejected fail-closed
+	var rope = t.AssertOk(NewTextRope("abc"))
+	match rope.Insert(999, "x") {
+		.Ok(_) => t.Fail("expected out-of-bounds rope insert rejection")
+		.Err(_) => {}
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestFlowConcurrentDiffAndRopeRace(t: ^testing.Test) {
+	let wg = sync.WaitGroup.New()
+	let errs = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			var i: I64 = 0
+			for i < 16 {
+				if let .Err(_) = DiffLines("line1\nline2\n", "line1\nline" + wid.ToString() + "\n") {
+					var g = errs.Write()
+					*g.Get() = *g.Get() + 1
+					g.Close()
+				}
+				if let .Ok(r) = NewTextRope("grove-flow-" + i.ToString()) {
+					var mutR = r
+					if let .Err(_) = mutR.Insert(5, "-ok") {
+						var g = errs.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				i += 1
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	t.Equal(errs.WithRead { n => *n }, 0)
+}

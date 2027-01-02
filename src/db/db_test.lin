@@ -1,0 +1,101 @@
+@file:When(BuildTarget.Feature("db"))
+
+import dep_db as dbcore
+import dep_sql_builder as sqlb
+import grove.err
+import std.sync
+import std.testing
+
+@Test
+fun TestDbSqlBuilderMockDriverAndOrm(t: ^testing.Test) {
+	let q = t.AssertOk(BuildSelect(
+		SelectFrom("users")
+			.Columns(["id", "email"])
+			.WhereEqText("status", "active")
+			.OrderByAsc("id")
+			.Limit(25),
+		.Postgres,
+	))
+	t.Assert(q.sql.Contains(#""users""#))
+	t.Assert(q.sql.Contains("$1"))
+	t.Equal(q.params.Len(), 1)
+
+	let quoted = t.AssertOk(QuoteIdent(.Postgres, "audit_events"))
+	t.Equal(quoted, #""audit_events""#)
+
+	let drv = NewMockDriver(.Postgres)
+	let database = drv.Database()
+	let sess = t.AssertOk(NewTenantOrmSession(database, "tenant_id", 7))
+	_ = sess
+	t.AssertOk(CheckOrmIdent("users.email"))
+	t.AssertOk(ValidateSavepointName("sp_order_1"))
+}
+
+@Test
+fun TestDbChaosSqlInjectionAndBareDeleteRefused(t: ^testing.Test) {
+	// SQL injection in identifier rejected fail-closed
+	match QuoteIdent(.Postgres, "users; DROP TABLE users;--") {
+		.Ok(_) => t.Fail("expected SQL injection identifier rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Bare DELETE without WHERE rejected fail-closed
+	match BuildDelete(DeleteFrom("users"), .Postgres) {
+		.Ok(_) => t.Fail("expected bare DELETE without WHERE to be rejected")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Bad ORM identifier rejected fail-closed
+	match CheckOrmIdent("bad;col") {
+		.Ok(_) => t.Fail("expected ORM injection identifier rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Bad savepoint name rejected fail-closed
+	match ValidateSavepointName("sp;DROP") {
+		.Ok(_) => t.Fail("expected invalid savepoint rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestDbConcurrentSqlBuildAndMockQueryRace(t: ^testing.Test) {
+	let wg = sync.WaitGroup.New()
+	let errs = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			var i: I64 = 0
+			for i < 24 {
+				let res = BuildSelect(
+					SelectFrom("orders")
+						.Columns(["id", "total"])
+						.WhereEqInt("tenant_id", wid)
+						.Limit(10),
+					.Postgres,
+				)
+				match res {
+					.Ok(b) => {
+						if b.params.Len() != 1 {
+							var g = errs.Write()
+							*g.Get() = *g.Get() + 1
+							g.Close()
+						}
+					}
+					.Err(_) => {
+						var g = errs.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				i += 1
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	t.Equal(errs.WithRead { n => *n }, 0)
+}

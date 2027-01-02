@@ -1,4 +1,4 @@
-//! Grove — Pure-Lin batteries-included high-level toolkit (32 modules).
+//! Grove — Pure-Lin batteries-included high-level toolkit (38 modules).
 //!
 //! Root facade re-exports stable, zero-dependency core primitives via Lin `0.22`
 //! same-package `pub import` so callers can `import grove` directly without violating
@@ -37,9 +37,15 @@
 //! - `import grove.auth` (`auth` feature: Argon2id passwords, JWT/JWS, BLAKE3 audit digests)
 //! - `import grove.ops` (`ops` feature: circuit-breaker/retry, LRU cache, Prometheus, OTel)
 //! - `import grove.render` (`render` feature: Markdown, syntax highlight, SVG, charts, Loom UI)
+//! - `import grove.gui` (`gui` feature: GPUI/gui-kit, 2D canvas, vector tessellation, font/text, image, IME/pinyin/i18n/input/anim)
+//! - `import grove.stdio` (`stdio` feature: formatted I/O & bounded streaming scanner)
+//! - `import grove.codec` (`codec` feature: json-tape, RFC 8949 CBOR, MessagePack, Protobuf)
+//! - `import grove.db` (`db` feature: parameterized SQL builder, database pool, lightweight ORM)
+//! - `import grove.security` (`security` feature: PKI/X.509/SPIFFE, RFC 9180 HPKE, FIPS 203/204 PQC)
+//! - `import grove.flow` (`flow` feature: DAG workflows, streaming CEP rules, Myers diff, piece-tree text rope)
 
-/// Package version aligned with `lin.toml` (`grove 0.9.0`).
-pub const VERSION: String = "0.9.0"
+/// Package version aligned with `lin.toml` (`grove 0.10.0`).
+pub const VERSION: String = "0.10.0"
 
 pub fun Version() -> String {
 	VERSION

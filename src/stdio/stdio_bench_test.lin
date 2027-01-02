@@ -1,0 +1,20 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("stdio"))
+
+import std.testing
+
+@Bench
+fun BenchStdioFormatAndScan(b: ^testing.Bench) {
+	let payload = "alpha=1\nbeta=2\ngamma=3\ndelta=4\n"
+	b.SetBytes(payload.Bytes().Len())
+	b.Iter { =>
+		let s = match Format("req={} status={} ms={:.2}", [ArgStr("r-99"), ArgInt(200), ArgFloat(1.25)].AsSlice()) {
+			.Ok(v) => v
+			.Err(_) => panic "stdio bench: Format failed"
+		}
+		let lines = match ScanBoundedLines(payload, 128, 16) {
+			.Ok(v) => v
+			.Err(_) => panic "stdio bench: ScanBoundedLines failed"
+		}
+		b.Keep(s.Len() + lines.Len())
+	}
+}

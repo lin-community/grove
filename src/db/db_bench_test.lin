@@ -1,0 +1,35 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("db"))
+
+import std.testing
+
+@Bench
+fun BenchDbSelectBuildParameterized(b: ^testing.Bench) {
+	b.Iter { =>
+		let built = match BuildSelect(
+			SelectFrom("orders")
+				.Columns(["id", "tenant_id", "amount"])
+				.WhereEqInt("tenant_id", 42)
+				.OrderByDesc("id")
+				.Limit(50),
+			.Postgres,
+		) {
+			.Ok(q) => q
+			.Err(_) => panic "db bench: BuildSelect failed"
+		}
+		b.Keep(built.sql.Len() + built.params.Len())
+	}
+}
+
+@Bench
+fun BenchDbQuoteIdentAndOrmCheck(b: ^testing.Bench) {
+	b.Iter { =>
+		let q = match QuoteIdent(.Postgres, "orders.tenant_id") {
+			.Ok(s) => s
+			.Err(_) => panic "db bench: QuoteIdent failed"
+		}
+		match CheckOrmIdent("orders.tenant_id") {
+			.Ok(_) => b.Keep(q.Len())
+			.Err(_) => panic "db bench: CheckOrmIdent failed"
+		}
+	}
+}

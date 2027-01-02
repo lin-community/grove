@@ -1,6 +1,6 @@
-# grove 0.8.3 — AI Reference (llms.txt)
+# grove 0.10.0 — AI Reference (llms.txt)
 
-> Pure-Lin batteries-included standard extension kit (32 modules, 38 optional direct deps, zero FFI). Generated from source by `lin doc --format llms`.
+> Pure-Lin batteries-included standard extension kit (38 modules, 65 optional direct deps, zero FFI). Generated from source by `lin doc --format llms`.
 
 ## Migration (0.4.x -> 0.5.0)
 
@@ -9,7 +9,7 @@
 - `grove.xml` -> `lin-community/xml`
 - `grove.gm` -> `lin-community/gm`
 
-# Lin Programming Language — LLM Reference (lin 0.22.0-rc.1)
+# Lin Programming Language — LLM Reference (lin 0.22.0)
 
 > Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
 
@@ -25,9 +25,9 @@
 - **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
 
 ## Module `grove` [Requires: `HAS_GC`]
-Grove — Pure-Lin batteries-included high-level toolkit (32 modules).
-- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.8.3`).
-- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.8.3`).
+Grove — Pure-Lin batteries-included high-level toolkit (38 modules).
+- `pub const VERSION: String` — Package version aligned with `lin.toml` (`grove 0.10.0`).
+- `pub fun Version() -> String` — Package version aligned with `lin.toml` (`grove 0.10.0`).
 - `pub import grove.err { GroveError }`
 - `pub import grove.err { GroveErrorKind }`
 - `pub import grove.id { IsValidUlid }`
@@ -592,9 +592,10 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub struct MultiWriter { /* private fields */ }` — Fan-out writer that synchronously mirrors every write to all configured sinks.
 - `pub fun MultiWriter.New(writers: List[dyn io.Writer]) -> MultiWriter` — Creates a fan-out writer over `writers` (list order is preserved).
 - `pub fun MultiWriter.Write(var self, data: Slice[U8]) -> Result[I64,io.IoError]` — Writes `data` to every sink; a failing sink is recorded but never blocks later sinks.
-- `pub struct RotatingFileWriter { /* private fields */ }` — Byte-threshold rotating file writer with a bounded backup chain and a write lock.
+- `pub struct RotatingFileWriter { /* private fields */ }` — Byte-threshold rotating file writer with `std.io.BufWriter` batching, bounded backups, and a `Mutex` lock.
 - `pub fun RotatingFileWriter.New(opts: RotatingOptions) -> Result[RotatingFileWriter,err.GroveError]` — Opens (or creates) the rotating log file described by `opts`.
 - `pub fun RotatingFileWriter.Write(var self, data: Slice[U8]) -> Result[I64,io.IoError]` — Appends `data` atomically under the writer lock, rotating before overflow.
+- `pub fun RotatingFileWriter.Flush(var self) -> Result[Unit,io.IoError]` — Flushes any buffered bytes to the active log file under the writer lock.
 - `pub fun RotatingFileWriter.Close(var self)` — Flushes, syncs, and closes the active log file (idempotent).
 
 ## Module `grove.web` [Requires: `HAS_NET`]
@@ -628,6 +629,7 @@ Non-blocking bounded ring-buffer writer and strict trace correlation fields (`gr
 - `pub fun Context.Html(var self, code: I64, html: String)` — Writes an HTML response (`text/html; charset=utf-8`).
 - `pub fun Context.Json(var self, code: I64, val: json.Value)` — Serializes `val` with strict `std.json` and writes a JSON response (`application/json`).
 - `pub fun Context.JsonRaw(var self, code: I64, rawJson: String)` — Writes pre-serialized JSON text with a JSON content type.
+- `pub fun Context.JsonObject(var self, code: I64, fields: Slice[AnonPos(String,String)])` — Serializes string key-value `fields` directly via `std.json.Encoder` without allocating
 - `pub fun Context.Bytes(var self, code: I64, contentType: String, data: List[U8])` — Writes raw bytes with the given `contentType`.
 - `pub fun Context.Redirect(var self, code: I64, location: String) -> Result[Unit,err.GroveError]` — Sends a redirect (`code` must be in `300..399`) with a validated `Location` header.
 - `pub fun Context.NoContent(var self)` — Writes an empty `204 No Content` response.
@@ -759,8 +761,9 @@ Strict RFC 4180 CSV / TSV parser and encoder for `grove.csv` (pure Sans-IO).
 - `pub fun Encode(rows: List[List[String]]) -> Result[String,err.GroveError]` — Encodes `rows` as RFC 4180 CSV with default options (comma delimiter, LF line endings).
 - `pub fun EncodeWith(rows: List[List[String]], opts: CsvOptions) -> Result[String,err.GroveError]` — Encodes `rows` using explicit `opts`.
 
-## Module `grove.task` [Requires: `HAS_PROCESS`]
-Zero-dependency resilience primitives for `grove.task`:
+## Module `grove.task` [Requires: `HAS_THREADS`]
+Threaded lock, worker-pool `MapConcurrent`, and channel-backed `SemaphoreBackend`
+- `pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: Func(T)->Result[R,err.GroveError]) -> Result[List[R],err.GroveError]` — Applies `fn` across `items` using a fixed worker pool of size `min(concurrency, items.Len())`,
 - `pub struct RateLimiter { /* private fields */ }` — Thread-safe token-bucket rate limiter backed by monotonic `time.NowNanos()`.
 - `pub fun RateLimiter.New(ratePerSec: F64, burst: I64) -> Result[RateLimiter,err.GroveError]` — Creates a token-bucket limiter allowing `ratePerSec` (`> 0`, finite) tokens/s
 - `pub fun RateLimiter.NewAt(ratePerSec: F64, burst: I64, startNs: I64) -> Result[RateLimiter,err.GroveError]` — Creates a token-bucket limiter seeded at `startNs` for deterministic tests.
@@ -799,7 +802,6 @@ Zero-dependency resilience primitives for `grove.task`:
 - `pub fun ShutdownController.Done(self) -> Channel[Bool]` — Returns a channel that is closed once shutdown triggers (usable inside `select`).
 - `pub struct RetryOptions { pub maxAttempts: I64 pub baseDelayMs: I64 pub maxDelayMs: I64 pub jitterRatio: F64 }` — Configuration for exponential backoff retry in `Retry`.
 - `pub fun Retry[T](opts: RetryOptions, fn: Func()->Result[T,err.GroveError]) -> Result[T,err.GroveError]` — Executes `fn` up to `opts.maxAttempts` times with bounded exponential backoff and jitter.
-- `pub fun MapConcurrent[T, R](items: List[T], concurrency: I64, fn: Func(T)->Result[R,err.GroveError]) -> Result[List[R],err.GroveError]` [HAS_THREADS] — Applies `fn` across `items` using a fixed worker pool of size `min(concurrency, items.Len())`,
 - `pub struct TtlCache[V] { /* private fields */ }` — Thread-safe bounded in-memory TTL/LRU cache backed by monotonic `time.NowNanos()`.
 - `pub fun TtlCache.New(maxEntries: I64, defaultTtlMs: I64) -> Result[TtlCache[V],err.GroveError]` — Creates a new TTL/LRU cache capped at `maxEntries` (`> 0`) with `defaultTtlMs` (`> 0`).
 - `pub fun TtlCache.Get(self, key: String) -> Option[V]` — Looks up `key`, returning `.None` if absent or expired.
@@ -808,13 +810,13 @@ Zero-dependency resilience primitives for `grove.task`:
 - `pub fun TtlCache.Delete(self, key: String) -> Bool` — Removes `key`, returning `true` if it existed.
 - `pub fun TtlCache.Len(self) -> I64` — Returns the number of currently stored entries (including not-yet-purged expired ones).
 - `pub fun TtlCache.PurgeExpired(self) -> I64` — Removes all expired entries and returns the count evicted.
-- `pub struct Semaphore { /* private fields */ }` — Counting semaphore backed by a buffered `Channel[Bool]` (with single-threaded fallback on `!HAS_THREADS`).
+- `pub struct Semaphore { /* private fields */ }` — Counting semaphore backed by a buffered `Channel[Bool]` on `HAS_THREADS` targets
 - `pub fun Semaphore.New(permits: I64) -> Result[Semaphore,err.GroveError]` — Creates a semaphore initialized with `permits` (`>= 1`) available slots.
 - `pub fun Semaphore.Acquire(self)` — Blocks until a permit is acquired.
 - `pub fun Semaphore.TryAcquire(self) -> Bool` — Attempts to acquire a permit without blocking.
 - `pub fun Semaphore.Release(self)` — Releases a permit back to the semaphore (never blocks if already full).
 
-## Module `grove.webview` [Requires: `HAS_NET`]
+## Module `grove.webview` [Requires: `HAS_THREADS`]
 Embedded single-file frontend asset table with mount-time MIME/ETag precomputation,
 - `pub struct WebViewAssetResponse { pub status: I64 pub contentType: String pub etag: String pub contentRange: String pub acceptRanges: String pub body: List[U8] }` — Response computed for an embedded asset request (usable both by HTTP server and unit tests).
 - `pub fun WebViewApp.MountEmbeddedAssets(self, files: Map[String,List[U8]]) -> Result[WebViewApp,err.GroveError]` — Mounts owned embedded frontend assets (precomputes normalized path, MIME, and weak ETag).
@@ -939,7 +941,7 @@ Safe, bounded single-connection WebSocket facade backed by `lin-community/ws` (`
 - `pub fun WsConn.Headers(self) -> Map[String,String]` — Returns the negotiated HTTP upgrade headers.
 - `pub fun WsConn.IsClosed(self) -> Bool` — Returns whether this connection has been closed.
 
-## Module `grove.tls`
+## Module `grove.tls` [Requires: `HAS_NET`]
 X.509 SPKI pinning, PEM helpers, DER builders, and local dev cert generation for `grove.tls`.
 - `pub fun CertSpkiSha256(cert: stdcrypto.X509Cert) -> Result[Array[U8,32],err.GroveError]` — Computes the raw SHA-256 hash of `cert`'s SubjectPublicKeyInfo DER bytes.
 - `pub fun VerifyPeerPinning(cert: stdcrypto.X509Cert, pins: List[String]) -> Result[Unit,err.GroveError]` — Verifies that `cert`'s SubjectPublicKeyInfo SHA-256 matches at least one entry in `pins`
@@ -956,7 +958,7 @@ X.509 SPKI pinning, PEM helpers, DER builders, and local dev cert generation for
 - `pub alias TlsErrorKind = nativetls.TlsErrorKind`
 - `pub alias TlsServerCertificate = nativetls.TlsServerCertificate`
 - `pub alias TlsServerConfig = nativetls.TlsServerConfig`
-- `pub alias TlsStream = nativetls.TlsStream` [HAS_NET]
+- `pub alias TlsStream = nativetls.TlsStream`
 - `pub alias X25519MlKem768KeyPair = nativetls.X25519MlKem768KeyPair`
 - `pub alias X25519MlKem768ServerResult = nativetls.X25519MlKem768ServerResult`
 - `pub fun NativeClientConfig(serverName: String, enablePostQuantum: Bool) -> nativetls.TlsClientConfig` — Builds a pure-Lin TLS 1.3 client config with configurable `X25519MLKEM768` post-quantum hybrid KEM.
@@ -977,22 +979,22 @@ X.509 SPKI pinning, PEM helpers, DER builders, and local dev cert generation for
 - `pub fun MlKem768Encaps(ek: List[U8]) -> Result[nativetls.MlKemEncapsResult,err.GroveError]` — Encapsulates a shared secret under a FIPS 203 ML-KEM-768 encapsulation key.
 - `pub fun MlKem768Decaps(dk: List[U8], ct: List[U8]) -> Result[List[U8],err.GroveError]` — Decapsulates a FIPS 203 ML-KEM-768 ciphertext using `dk`.
 - `pub fun TlsPolicy.ToNativeClientConfig(self, serverName: String, enablePostQuantum: Bool) -> Result[nativetls.TlsClientConfig,err.GroveError]` — Converts this `TlsPolicy` into a pure-Lin `lin-community/tls` `TlsClientConfig`
-- `pub fun NativeConnect(host: String, port: I64, cfg: nativetls.TlsClientConfig) -> Result[nativetls.TlsStream,err.GroveError]` [HAS_NET] — Dials a remote TCP endpoint and completes a pure-Lin RFC 8446 TLS 1.3 handshake.
-- `pub fun NativeHandshake(tcp: net.TcpStream, serverName: String, cfg: nativetls.TlsClientConfig) -> Result[nativetls.TlsStream,err.GroveError]` [HAS_NET] — Upgrades an existing `net.TcpStream` to a pure-Lin TLS 1.3 client stream.
-- `pub fun NativeAccept(tcp: net.TcpStream, cfg: nativetls.TlsServerConfig) -> Result[nativetls.TlsStream,err.GroveError]` [HAS_NET] — Accepts an incoming `net.TcpStream` as a pure-Lin TLS 1.3 server stream.
+- `pub fun NativeConnect(host: String, port: I64, cfg: nativetls.TlsClientConfig) -> Result[nativetls.TlsStream,err.GroveError]` — Dials a remote TCP endpoint and completes a pure-Lin RFC 8446 TLS 1.3 handshake.
+- `pub fun NativeHandshake(tcp: net.TcpStream, serverName: String, cfg: nativetls.TlsClientConfig) -> Result[nativetls.TlsStream,err.GroveError]` — Upgrades an existing `net.TcpStream` to a pure-Lin TLS 1.3 client stream.
+- `pub fun NativeAccept(tcp: net.TcpStream, cfg: nativetls.TlsServerConfig) -> Result[nativetls.TlsStream,err.GroveError]` — Accepts an incoming `net.TcpStream` as a pure-Lin TLS 1.3 server stream.
+- `pub fun TlsPolicy.ToStdClientConfig(self, serverName: String) -> Result[stdtls.Config,err.GroveError]` — Builds a `std.tls.TlsConfig` from this policy after validating invariants.
+- `pub fun CertBundle.ToServerConfig(self, alpn: List[String]) -> Result[stdtls.ServerConfig,err.GroveError]` — Converts this bundle into a `std.tls.TlsServerConfig` with optional ALPN list.
+- `pub trait TlsTransport { fun Connect(self, tcp: net.TcpStream, serverName: String) -> Result[stdtls.Stream[net.TcpStream],err.GroveError] fun Accept(self, tcp: net.TcpStream) -> Result[stdtls.Stream[net.TcpStream],err.GroveError] }` — Pluggable TLS transport connector/acceptor interface for zero-coupling extensions
 - `pub struct TlsPolicy { pub strict: Bool pub insecureSkipVerify: Bool pub customRootCasPem: String pub pinnedSpkiSha256: List[String] pub alpn: List[String] pub mtls: Option[MtlsOptions] }` — Policy governing TLS client verification and transport hardening.
 - `pub fun TlsPolicy.Strict() -> TlsPolicy` — Returns a strict TLS policy (verification required, insecure bypass forbidden).
 - `pub fun TlsPolicy.Default() -> TlsPolicy` — Returns the default TLS policy (verification enabled).
-- `pub fun TlsPolicy.ToStdClientConfig(self, serverName: String) -> Result[stdtls.Config,err.GroveError]` — Builds a `std.tls.TlsConfig` from this policy after validating invariants.
 - `pub struct MtlsOptions { pub clientCertPem: String pub clientKeyPem: String pub pinnedSpkiSha256: List[String] pub allowedSanPatterns: List[String] }` — Mutual TLS (mTLS) client/peer options with private key parsing delegated to `std.crypto`.
 - `pub fun MtlsOptions.ParseClientPrivateKey(self) -> Result[stdcrypto.PrivateKey,err.GroveError]` — Parses `self.clientKeyPem` via `std.crypto.PrivateKey.ParsePem`.
 - `pub fun MtlsOptions.Validate(self) -> Result[Unit,err.GroveError]` — Validates that cert and key PEMs are well-formed when provided.
 - `pub fun MtlsOptions.VerifyPeer(self, cert: stdcrypto.X509Cert, nowUnix: I64) -> Result[Unit,err.GroveError]` — Verifies a peer certificate against `allowedSanPatterns` (when non-empty) and `pinnedSpkiSha256`.
 - `pub struct CertBundle { pub certChainDer: List[List[U8]] pub privateKeyDer: List[U8] pub notAfterUnix: I64 }` — DER-encoded certificate chain, PKCS#8 private key DER, and leaf expiration timestamp.
-- `pub fun CertBundle.ToServerConfig(self, alpn: List[String]) -> Result[stdtls.ServerConfig,err.GroveError]` — Converts this bundle into a `std.tls.TlsServerConfig` with optional ALPN list.
 - `pub fun CertBundle.Zeroize(var self)` — Best-effort zeroization of the private key bytes held in this bundle.
 - `pub trait CertProvider { fun ResolveCert(self, serverName: String) -> Result[CertBundle,err.GroveError] }` — Pluggable certificate resolution interface (for hot-reload stores, ACME, or TLCP dual-cert).
-- `pub trait TlsTransport { fun Connect(self, tcp: net.TcpStream, serverName: String) -> Result[stdtls.Stream[net.TcpStream],err.GroveError] fun Accept(self, tcp: net.TcpStream) -> Result[stdtls.Stream[net.TcpStream],err.GroveError] }` — Pluggable TLS transport connector/acceptor interface for zero-coupling extensions
 - `pub struct HotReloadCertStore { /* private fields */ }` — Concurrency-safe hot-reloading certificate store with P8 lock-free expiry callbacks.
 - `pub fun HotReloadCertStore.New() -> HotReloadCertStore` — Creates an empty certificate store.
 - `pub fun HotReloadCertStore.SetDefault(self, bundle: CertBundle)` — Atomically sets the default certificate bundle.
@@ -1265,7 +1267,25 @@ Pure-Lin authentication, password hashing, JWT/JWS signing/verification, and BLA
 - `pub fun AuditChainDigest(prevHex: String, eventPayload: String) -> String` — Computes a tamper-evident BLAKE3 audit-log chain hash linking `prevHex` and `eventPayload`.
 
 ## Module `grove.ops`
-Pure-Lin production operations primitives backed by `lin-community/resilience`,
+Runtime memory soft-cap backpressure (`LIN_MEMLIMIT` / `SetMemoryLimit`) and cache-line
+- `pub struct OpsAlignedCounter { /* private fields */ }` — Cache-line aligned (`64B`) atomic counter avoiding false sharing across multi-core workers.
+- `pub fun OpsAlignedCounter.New() -> OpsAlignedCounter` — Creates a zero-initialized cache-line aligned counter.
+- `pub fun OpsAlignedCounter.Add(var self, delta: I64) -> I64` — Atomically adds `delta` and returns the previous value.
+- `pub fun OpsAlignedCounter.Inc(var self) -> I64` — Atomically increments by 1 and returns the previous value.
+- `pub fun OpsAlignedCounter.Load(self) -> I64` — Atomically loads the current counter value.
+- `pub enum MemoryPressureLevel { Normal Elevated Critical }` — Memory pressure tier evaluated against the active soft memory limit.
+- `pub fun MemoryPressureLevel.Eq(self, other: MemoryPressureLevel) -> Bool`
+- `pub fun MemoryPressureLevel.ToString(self) -> String`
+- `pub struct MemoryBackpressureConfig { pub softLimitBytes: I64 pub highWaterPercent: I64 pub shedPercent: I64 pub assistGcOnElevated: Bool }` — Configuration for `MemoryBackpressureGuard`.
+- `pub struct BackpressureStats { pub admitted: I64 pub elevated: I64 pub shed: I64 pub liveBytes: I64 pub limitBytes: I64 pub level: MemoryPressureLevel }` — Point-in-time snapshot returned by `MemoryBackpressureGuard.Stats()`.
+- `pub struct MemoryBackpressureGuard { /* private fields */ }` — Production overload guard pairing `LIN_MEMLIMIT` / `std.runtime.SetMemoryLimit` with
+- `pub fun EvaluateMemoryPressure(usedBytes: I64, limitBytes: I64, highWaterPercent: I64, shedPercent: I64) -> MemoryPressureLevel` — Evaluates `usedBytes` against `limitBytes` using validated `highWaterPercent` and `shedPercent`.
+- `pub fun MemoryBackpressureGuard.New(cfg: MemoryBackpressureConfig) -> Result[MemoryBackpressureGuard,err.GroveError]` — Creates a `MemoryBackpressureGuard` after validating `cfg` thresholds.
+- `pub fun MemoryBackpressureGuard.Default() -> MemoryBackpressureGuard` — Creates a guard using default thresholds (`85%` elevated, `95%` shed) against active `LIN_MEMLIMIT`.
+- `pub fun MemoryBackpressureGuard.CheckSample(self, usedBytes: I64, limitBytes: I64) -> Result[MemoryPressureLevel,err.GroveError]` — Evaluates admission for an explicit `(usedBytes, limitBytes)` observation (deterministic & testable).
+- `pub fun MemoryBackpressureGuard.CheckAdmission(self) -> Result[MemoryPressureLevel,err.GroveError]` — Evaluates live GC heap usage against `cfg.softLimitBytes` (or active `CurrentMemoryLimit()`),
+- `pub fun MemoryBackpressureGuard.Stats(self) -> BackpressureStats` — Returns a lock-free snapshot of admission/shedding counters and current GC memory telemetry.
+- `pub fun MemoryBackpressureGuard.ExportToRegistry(self, reg: promcore.Registry) -> Result[Unit,err.GroveError]` — Exports live memory backpressure gauges into a Prometheus `Registry`.
 - `pub alias BackoffKind = rescore.BackoffKind` — Re-exported resilience types.
 - `pub alias BreakerOptions = rescore.BreakerOptions` — Re-exported resilience types.
 - `pub alias BreakerState = rescore.BreakerState` — Re-exported resilience types.
@@ -1411,3 +1431,232 @@ Pure-Lin zero-CDN rendering helpers backed by `lin-community/markdown`,
 - `pub fun UiDataTable(props: loomcore.DataTableProps) -> loomcore.VNode` — Builds a `DataTable` SSR widget `VNode`.
 - `pub fun UiBadge(text: String, tone: loomcore.BadgeTone) -> loomcore.VNode` — Builds a semantic status `Badge` `VNode`.
 - `pub fun UiButton(props: loomcore.ButtonProps) -> loomcore.VNode` — Builds an accessible `Button` `VNode`.
+
+---
+
+# Module `grove.gui` (`--features gui`)
+
+## Module `grove`
+Pure-Lin headless GUI, GPUI widget kit, 2D software canvas, vector tessellation,
+- `pub alias CommandPalette = kitcore.CommandPalette` — Re-exported GPUI & `gui-kit` types.
+- `pub alias CommandPaletteItem = kitcore.CommandPaletteItem` — Re-exported GPUI & `gui-kit` types.
+- `pub alias DataTableView = kitcore.DataTableView` — Re-exported GPUI & `gui-kit` types.
+- `pub alias DrawList = guicore.DrawList` — Re-exported GPUI & `gui-kit` types.
+- `pub alias FocusNavController = kitcore.FocusNavController`
+- `pub alias GoldenSurface = kitcore.GoldenSurface`
+- `pub alias UiContext = guicore.UiContext`
+- `pub alias BidiBaseDir = textcore.BaseDir` — Re-exported 2D raster, vector, font, text, and image types.
+- `pub alias BidiResult = textcore.BidiResult` — Re-exported 2D raster, vector, font, text, and image types.
+- `pub alias CanvasRgba = draw2dcore.CanvasRgba` [HAS_GC] — Re-exported 2D raster, vector, font, text, and image types.
+- `pub alias Font = fontcore.Font`
+- `pub alias Image = imagecore.Image`
+- `pub alias ImageColor = imagecore.Color`
+- `pub alias ImageFormat = imagecore.ImageFormat`
+- `pub alias PathBuilder = veccore.PathBuilder`
+- `pub alias TriangleMesh = veccore.TriangleMesh`
+- `pub alias VectorFillOptions = veccore.FillOptions`
+- `pub alias VectorPath = veccore.Path`
+- `pub alias Easing = animcore.Easing` — Re-exported IME, Pinyin, i18n, input, and animation types.
+- `pub alias I18nCatalog = i18ncore.Catalog` — Re-exported IME, Pinyin, i18n, input, and animation types.
+- `pub alias ImeEngine = imecore.ImeEngine` — Re-exported IME, Pinyin, i18n, input, and animation types.
+- `pub alias InputState = inputcore.InputState` — Re-exported IME, Pinyin, i18n, input, and animation types.
+- `pub alias PinyinStyle = pinyincore.PinyinStyle`
+- `pub alias Tween = animcore.Tween`
+- `pub alias TweenMode = animcore.TweenMode`
+- `pub fun NewUiContext(width: F64, height: F64) -> guicore.UiContext` — Creates a new headless `UiContext` for viewport `(width, height)`.
+- `pub fun NewCanvasRgba(width: I64, height: I64, fill: U32) -> Result[draw2dcore.CanvasRgba,err.GroveError]` [HAS_GC] — Creates a new `CanvasRgba` filled with RGBA color `fill`.
+- `pub fun NewGoldenSurface(width: I64, height: I64, clearColor: guicore.Color) -> Result[kitcore.GoldenSurface,err.GroveError]` — Creates an offline `GoldenSurface` for deterministic GUI frame verification.
+- `pub fun TessellateFill(path: veccore.Path, opts: veccore.FillOptions) -> Result[veccore.TriangleMesh,err.GroveError]` — Tessellates a validated `VectorPath` into an indexed GPU-ready triangle mesh.
+- `pub fun ClassifyScript(cp: U32) -> fontcore.ScriptHint` — Classifies Unicode script hint for codepoint `cp`.
+- `pub fun ResolveTextBidi(text: String, baseDir: textcore.BaseDir) -> Result[textcore.BidiResult,err.GroveError]` — Resolves Unicode Bidirectional Algorithm runs for `text`.
+- `pub fun DetectImageFormat(data: List[U8]) -> imagecore.ImageFormat` — Detects the binary image container format from header bytes.
+- `pub fun DecodeImage(data: List[U8]) -> Result[imagecore.Image,err.GroveError]` — Decodes a PNG/JPEG/BMP/GIF/WebP image from memory fail-closed.
+- `pub fun NewImeEngine() -> imecore.ImeEngine` — Creates a fresh headless `ImeEngine`.
+- `pub fun PinyinSlug(text: String) -> String` — Converts Hanzi text into a Pinyin slug (`"zhong-guo"`).
+- `pub fun NegotiateLocale(acceptLanguage: String, supportedTags: List[String], defaultLocale: String) -> String` — Negotiates the best supported locale from an HTTP `Accept-Language` header.
+- `pub fun NewInputState() -> ^inputcore.InputState` — Creates a fresh `InputState` tracker backed by a new `InputMap`.
+- `pub fun ApplyEasing(e: animcore.Easing, t: F64) -> F64` — Evaluates an easing curve `e` at progress `t` (`NaN`/out-of-range clamped cleanly).
+- `pub fun NewTween(from: F64, to: F64, durationMs: F64, easing: animcore.Easing, mode: animcore.TweenMode) -> Result[animcore.Tween,err.GroveError]` — Creates a validated `Tween` interpolating `[from, to]` over `durationMs`.
+
+---
+
+# Module `grove.stdio` (`--features stdio`)
+
+## Module `grove`
+Pure-Lin formatted I/O and bounded streaming scanner helpers backed by
+- `pub alias FmtArg = stdiocore.FmtArg` — Re-exported `stdio` types.
+- `pub alias Formatter = stdiocore.Formatter` — Re-exported `stdio` types.
+- `pub alias MemoryReader = stdiocore.MemoryReader` — Re-exported `stdio` types.
+- `pub alias Scanner = stdiocore.Scanner` — Re-exported `stdio` types.
+- `pub alias StdioError = stdiocore.Error`
+- `pub alias StdioErrorKind = stdiocore.ErrorKind`
+- `pub const MAX_FORMAT_WIDTH: I64` — Hard format bounds re-exported from `stdio`.
+- `pub const MAX_FORMAT_PRECISION: I64` — Hard format bounds re-exported from `stdio`.
+- `pub const MAX_FORMAT_OUTPUT: I64` — Hard format bounds re-exported from `stdio`.
+- `pub fun ArgStr(v: String) -> stdiocore.FmtArg` — Argument constructors for `Format` / `FormatInto`.
+- `pub fun ArgInt(v: I64) -> stdiocore.FmtArg`
+- `pub fun ArgUint(v: U64) -> stdiocore.FmtArg`
+- `pub fun ArgFloat(v: F64) -> stdiocore.FmtArg`
+- `pub fun ArgBool(v: Bool) -> stdiocore.FmtArg`
+- `pub fun ArgChar(v: Char) -> stdiocore.FmtArg`
+- `pub fun Format(tmpl: String, args: Slice[stdiocore.FmtArg]) -> Result[String,err.GroveError]` — Formats `tmpl` with `args` using `stdio.Format`, mapping errors to `GroveError`.
+- `pub fun FormatInto[W](var w: W, tmpl: String, args: List[stdiocore.FmtArg]) -> Result[Unit,err.GroveError]` — Formats `tmpl` with `args` directly into `w` without intermediate output string allocation.
+- `pub fun Fmt(tmpl: String) -> stdiocore.Formatter` — Creates a fluent `Formatter` bound to `tmpl`.
+- `pub fun Fixed(v: F64, precision: I64) -> String` — Formats `v` with fixed decimal precision.
+- `pub fun Hex(v: U64, width: I64) -> String` — Formats `v` as lowercase hexadecimal zero-padded to `width`.
+- `pub fun ScanBoundedLines(input: String, maxLineBytes: I64, maxLines: I64) -> Result[List[String],err.GroveError]` — Scans UTF-8 lines from `input` while enforcing `maxLineBytes` and `maxLines` bounds.
+
+---
+
+# Module `grove.codec` (`--features codec`)
+
+## Module `grove`
+Pure-Lin bounded binary and structured codec helpers backed by `lin-community/json-tape`,
+- `pub alias JsonParseOptions = jsontape.ParseOptions` — Re-exported `json-tape` types.
+- `pub alias JsonTapeError = jsontape.JsonError` — Re-exported `json-tape` types.
+- `pub alias JsonTapeKind = jsontape.TapeKind` — Re-exported `json-tape` types.
+- `pub alias JsonTapeNode = jsontape.TapeNode` — Re-exported `json-tape` types.
+- `pub alias JsonTapeView = jsontape.TapeView`
+- `pub alias CborDecodeOptions = cborcore.DecodeOptions` — Re-exported `cbor` types.
+- `pub alias CborError = cborcore.CborError` — Re-exported `cbor` types.
+- `pub alias CborMapEntry = cborcore.CborMapEntry` — Re-exported `cbor` types.
+- `pub alias CborValue = cborcore.CborValue` — Re-exported `cbor` types.
+- `pub alias MsgpackError = mpcore.MsgpackError` — Re-exported `msgpack` types.
+- `pub alias MsgpackValue = mpcore.Value` — Re-exported `msgpack` types.
+- `pub alias ProtoFileDescriptor = pbcore.FileDescriptor` — Re-exported `protobuf` types.
+- `pub alias ProtoReader = pbcore.ProtoReader` — Re-exported `protobuf` types.
+- `pub alias ProtoWriter = pbcore.ProtoWriter` — Re-exported `protobuf` types.
+- `pub fun ValidateJson(src: Slice[U8], maxDepth: I64) -> Result[Unit,err.GroveError]` — Validates UTF-8 JSON bytes against `maxDepth` without building a DOM tree.
+- `pub fun ParseJsonTape(src: Slice[U8], tapeBuf: Slice[jsontape.TapeNode], maxDepth: I64) -> Result[jsontape.TapeView,err.GroveError]` — Parses `src` into a caller-supplied `tapeBuf` with bounded `maxDepth`.
+- `pub fun ApplyJsonPatch(doc: Slice[U8], patchJson: Slice[U8], out: List[U8]) -> Result[Unit,err.GroveError]` — Applies an RFC 6902 JSON Patch document to `doc` and appends compact output JSON to `out`.
+- `pub fun EncodeCbor(val: cborcore.CborValue) -> Result[List[U8],err.GroveError]` — Encodes `val` as RFC 8949 CBOR bytes.
+- `pub fun DecodeCbor(data: Slice[U8]) -> Result[cborcore.CborValue,err.GroveError]` — Decodes RFC 8949 CBOR bytes using default depth/item/byte safety caps.
+- `pub fun DecodeCborDeterministic(data: Slice[U8]) -> Result[cborcore.CborValue,err.GroveError]` — Decodes RFC 8949 §4.2 deterministic CBOR bytes (rejects non-canonical lengths/unsorted keys).
+- `pub fun DecodeCborWithOptions(data: Slice[U8], opts: cborcore.DecodeOptions) -> Result[cborcore.CborValue,err.GroveError]` — Decodes CBOR bytes with explicit `CborDecodeOptions`.
+- `pub fun JsonToMsgpack(jsonText: String) -> Result[List[U8],err.GroveError]` — Converts a JSON string directly to MessagePack wire bytes.
+- `pub fun MsgpackToJson(raw: List[U8]) -> Result[String,err.GroveError]` — Converts MessagePack wire bytes back to a JSON string.
+- `pub fun NewProtoWriter() -> pbcore.ProtoWriter` — Creates a fresh Protobuf binary wire writer.
+- `pub fun NewProtoReaderBounded(data: Slice[U8], maxDepth: I64) -> pbcore.ProtoReader` — Creates a Protobuf binary wire reader over `data` with bounded recursion depth `maxDepth`.
+- `pub fun ParseProtoSchema(source: String) -> Result[pbcore.FileDescriptor,err.GroveError]` — Parses a `.proto` IDL definition into a validated `ProtoFileDescriptor`.
+
+---
+
+# Module `grove.db` (`--features db`)
+
+## Module `grove`
+Pure-Lin safe SQL query builder, pooled database abstraction, and lightweight ORM helpers
+- `pub alias BuiltSql = sqlb.BuiltSql` — Re-exported `sql-builder` types.
+- `pub alias DeleteBuilder = sqlb.DeleteBuilder` — Re-exported `sql-builder` types.
+- `pub alias InsertBuilder = sqlb.InsertBuilder` — Re-exported `sql-builder` types.
+- `pub alias SelectBuilder = sqlb.SelectBuilder` — Re-exported `sql-builder` types.
+- `pub alias SqlCond = sqlb.Cond`
+- `pub alias SqlDialect = sqlb.Dialect`
+- `pub alias SqlLimits = sqlb.SqlLimits`
+- `pub alias SqlParam = sqlb.SqlParam`
+- `pub alias UpdateBuilder = sqlb.UpdateBuilder`
+- `pub alias ConnectionPool = dbcore.ConnectionPool` — Re-exported `db` types.
+- `pub alias Database = dbcore.Database` — Re-exported `db` types.
+- `pub alias DbDialect = dbcore.DbDialect` — Re-exported `db` types.
+- `pub alias DbError = dbcore.DbError` — Re-exported `db` types.
+- `pub alias DbValue = dbcore.DbValue`
+- `pub alias MockDriver = dbcore.MockDriver`
+- `pub alias PoolConfig = dbcore.PoolConfig`
+- `pub alias PoolStats = dbcore.PoolStats`
+- `pub alias Tx = dbcore.Tx`
+- `pub alias OrmError = ormcore.OrmError` — Re-exported `orm` types.
+- `pub alias OrmLimits = ormcore.OrmLimits` — Re-exported `orm` types.
+- `pub alias OrmSession = ormcore.OrmSession` — Re-exported `orm` types.
+- `pub alias QueryWrapper = ormcore.QueryWrapper` — Re-exported `orm` types.
+- `pub fun QuoteIdent(dialect: sqlb.Dialect, name: String) -> Result[String,err.GroveError]` — Quotes and validates a SQL identifier for `dialect`, rejecting injection characters fail-closed.
+- `pub fun SelectFrom(table: String) -> sqlb.SelectBuilder` — Starts a parameterized `SELECT` builder targeting `table`.
+- `pub fun InsertInto(table: String) -> sqlb.InsertBuilder` — Starts a parameterized `INSERT` builder targeting `table`.
+- `pub fun DeleteFrom(table: String) -> sqlb.DeleteBuilder` — Starts a parameterized `DELETE` builder targeting `table` (requires `Where` unless explicitly unlocked).
+- `pub fun BuildSelect(builder: sqlb.SelectBuilder, dialect: sqlb.Dialect) -> Result[sqlb.BuiltSql,err.GroveError]` — Builds a `SelectBuilder` into parameterized SQL + bound parameters.
+- `pub fun BuildDelete(builder: sqlb.DeleteBuilder, dialect: sqlb.Dialect) -> Result[sqlb.BuiltSql,err.GroveError]` — Builds a `DeleteBuilder` into parameterized SQL + bound parameters (refuses bare `DELETE` without `WHERE`).
+- `pub fun NewMockDriver(dialect: dbcore.DbDialect) -> dbcore.MockDriver` — Creates an offline deterministic `MockDriver` for Track A unit and integration testing.
+- `pub fun ValidateSavepointName(name: String) -> Result[Unit,err.GroveError]` — Validates a SQL savepoint identifier fail-closed.
+- `pub fun NewOrmSession(database: dbcore.Database) -> ormcore.OrmSession` — Creates an `OrmSession` bound to `database`.
+- `pub fun NewTenantOrmSession(database: dbcore.Database, tenantCol: String, tenantId: I64) -> Result[ormcore.OrmSession,err.GroveError]` — Creates a scoped `OrmSession` enforcing integer tenant isolation on `tenantCol`.
+- `pub fun NewQueryWrapper(table: String) -> ormcore.QueryWrapper` — Creates a new `QueryWrapper` targeting `table`.
+- `pub fun CheckOrmIdent(name: String) -> Result[Unit,err.GroveError]` — Validates an ORM column/table identifier fail-closed.
+
+---
+
+# Module `grove.security` (`--features security`)
+
+## Module `grove`
+Pure-Lin PKI/X.509/SPIFFE, RFC 9180 HPKE, and NIST FIPS 203/204 Post-Quantum Cryptography
+- `pub alias CaConfig = pkicore.CaConfig` — Re-exported `pki` types (Internal CA, X.509, CSR, CRL/OCSP, SPIFFE X.509-SVID).
+- `pub alias DistinguishedName = pkicore.DistinguishedName` — Re-exported `pki` types (Internal CA, X.509, CSR, CRL/OCSP, SPIFFE X.509-SVID).
+- `pub alias InternalCa = pkicore.InternalCa` — Re-exported `pki` types (Internal CA, X.509, CSR, CRL/OCSP, SPIFFE X.509-SVID).
+- `pub alias PkiError = pkicore.PkiError` — Re-exported `pki` types (Internal CA, X.509, CSR, CRL/OCSP, SPIFFE X.509-SVID).
+- `pub alias PkiKeyAlgorithm = pkicore.KeyAlgorithm`
+- `pub alias RevocationRegistry = pkicore.RevocationRegistry`
+- `pub alias SpiffeId = pkicore.SpiffeId`
+- `pub alias SpiffeIssuer = pkicore.SpiffeIssuer`
+- `pub alias SpiffeIssuerConfig = pkicore.SpiffeIssuerConfig`
+- `pub alias SpiffeSvid = pkicore.SpiffeSvid`
+- `pub alias VerifyOptions = pkicore.VerifyOptions`
+- `pub alias HpkeAeadId = hpkecore.AeadId` — Re-exported `hpke` types (RFC 9180 X25519 + HKDF-SHA256 + AES-GCM / ChaCha20-Poly1305).
+- `pub alias HpkeCipherSuite = hpkecore.CipherSuite` — Re-exported `hpke` types (RFC 9180 X25519 + HKDF-SHA256 + AES-GCM / ChaCha20-Poly1305).
+- `pub alias HpkeError = hpkecore.HpkeError` — Re-exported `hpke` types (RFC 9180 X25519 + HKDF-SHA256 + AES-GCM / ChaCha20-Poly1305).
+- `pub alias HpkeMode = hpkecore.Mode` — Re-exported `hpke` types (RFC 9180 X25519 + HKDF-SHA256 + AES-GCM / ChaCha20-Poly1305).
+- `pub alias HpkeReceiverContext = hpkecore.ReceiverContext`
+- `pub alias HpkeSealedMessage = hpkecore.SealedMessage`
+- `pub alias HpkeSenderContext = hpkecore.SenderContext`
+- `pub alias MlDsaKeyPair = pqccore.MlDsaKeyPair` — Re-exported `pqc` types (FIPS 203 ML-KEM, X25519MLKEM768 hybrid, FIPS 204 ML-DSA).
+- `pub alias MlDsaParams = pqccore.MlDsaParams` — Re-exported `pqc` types (FIPS 203 ML-KEM, X25519MLKEM768 hybrid, FIPS 204 ML-DSA).
+- `pub alias PqcError = pqccore.PqcError` — Re-exported `pqc` types (FIPS 203 ML-KEM, X25519MLKEM768 hybrid, FIPS 204 ML-DSA).
+- `pub alias X25519MlKem768EncapsResult = pqccore.X25519MlKem768EncapsResult` — Re-exported `pqc` types (FIPS 203 ML-KEM, X25519MLKEM768 hybrid, FIPS 204 ML-DSA).
+- `pub alias X25519MlKem768KeyPair = pqccore.X25519MlKem768KeyPair`
+- `pub fun NewEd25519RootCa(commonName: String, organization: String, notBeforeSec: I64, notAfterSec: I64) -> Result[pkicore.InternalCa,err.GroveError]` — Creates a self-signed Ed25519 Root CA valid over `[notBeforeSec, notAfterSec]`.
+- `pub fun NewSpiffeIssuer(ca: pkicore.InternalCa, trustDomain: String, ttlSec: I64, revocation: Option[pkicore.RevocationRegistry]) -> Result[pkicore.SpiffeIssuer,err.GroveError]` — Creates a short-lived SPIFFE X.509-SVID issuer bound to `ca` and `trustDomain`.
+- `pub fun VerifySpiffeSvid(certDer: Slice[U8], rootsDer: List[List[U8]], trustDomain: String, nowSec: I64, revocation: Option[pkicore.RevocationRegistry]) -> Result[pkicore.SpiffeId,err.GroveError]` — Verifies a leaf SPIFFE X.509-SVID DER certificate chain against `rootsDer` and `trustDomain`.
+- `pub fun DefaultHpkeSuite() -> hpkecore.CipherSuite` — Returns the default `X25519 + HKDF-SHA256 + AES-128-GCM` HPKE cipher suite.
+- `pub fun GenerateHpkeKeyPair() -> Result[hpkecore.KeyPair,err.GroveError]` — Generates a fresh `DHKEM(X25519, HKDF-SHA256)` HPKE key pair using the OS CSPRNG.
+- `pub fun HpkeSealBase(suite: hpkecore.CipherSuite, pkR: Slice[U8], info: Slice[U8], aad: Slice[U8], plaintext: Slice[U8]) -> Result[hpkecore.SealedMessage,err.GroveError]` — Single-shot RFC 9180 Base-mode encryption (`SealBase`).
+- `pub fun HpkeOpenBase(suite: hpkecore.CipherSuite, enc: Slice[U8], skR: Slice[U8], info: Slice[U8], aad: Slice[U8], ciphertext: Slice[U8]) -> Result[List[U8],err.GroveError]` — Single-shot RFC 9180 Base-mode decryption (`OpenBase`).
+- `pub fun HybridKemKeyGen() -> Result[pqccore.X25519MlKem768KeyPair,err.GroveError]` — Generates a hybrid `X25519MLKEM768` post-quantum KEM key pair.
+- `pub fun HybridKemEncaps(ek: List[U8]) -> Result[pqccore.X25519MlKem768EncapsResult,err.GroveError]` — Encapsulates a shared secret to `ek` using `X25519MLKEM768`.
+- `pub fun HybridKemDecaps(dk: List[U8], ct: List[U8]) -> Result[List[U8],err.GroveError]` — Decapsulates ciphertext `ct` with decapsulation key `dk` using `X25519MLKEM768`.
+- `pub fun MlDsa65KeyGen() -> Result[pqccore.MlDsaKeyPair,err.GroveError]` — Generates an ML-DSA-65 (NIST FIPS 204 Level 3) signing key pair.
+- `pub fun MlDsa65Sign(sk: List[U8], msg: List[U8], ctx: List[U8]) -> Result[List[U8],err.GroveError]` — Signs `msg` with context `ctx` using ML-DSA-65.
+- `pub fun MlDsa65Verify(pk: List[U8], msg: List[U8], sig: List[U8], ctx: List[U8]) -> Result[Bool,err.GroveError]` — Verifies an ML-DSA-65 signature over `msg` and context `ctx`.
+
+---
+
+# Module `grove.flow` (`--features flow`)
+
+## Module `grove`
+Pure-Lin DAG workflow execution, streaming CEP alarm rules, Myers/Patience text diffing,
+- `pub alias DagBuilder = dagcore.DagBuilder` — Re-exported `dag-flow` types.
+- `pub alias DagEngine = dagcore.DagEngine` — Re-exported `dag-flow` types.
+- `pub alias DagError = dagcore.DagError` — Re-exported `dag-flow` types.
+- `pub alias DagGraph = dagcore.DagGraph` — Re-exported `dag-flow` types.
+- `pub alias DagNodeSpec = dagcore.NodeSpec`
+- `pub alias DagRunSnapshot = dagcore.RunSnapshot`
+- `pub alias ExecutionConfig = dagcore.ExecutionConfig`
+- `pub alias ExecutionResult = dagcore.ExecutionResult`
+- `pub alias NodeHandler = dagcore.NodeHandler`
+- `pub alias WorkflowContext = dagcore.WorkflowContext`
+- `pub alias AlarmRuleConfig = rulecore.AlarmRuleConfig` — Re-exported `rule-stream` types.
+- `pub alias AlarmState = rulecore.AlarmState` — Re-exported `rule-stream` types.
+- `pub alias ManualClock = rulecore.ManualClock` — Re-exported `rule-stream` types.
+- `pub alias ProcessResult = rulecore.ProcessResult` — Re-exported `rule-stream` types.
+- `pub alias RuleLimits = rulecore.RuleLimits`
+- `pub alias RulePipeline = rulecore.RulePipeline`
+- `pub alias TelemetryEvent = rulecore.TelemetryEvent`
+- `pub alias DiffKind = diffcore.DiffKind` — Re-exported `diff` types.
+- `pub alias DiffOptions = diffcore.Options` — Re-exported `diff` types.
+- `pub alias DiffResult = diffcore.DiffResult` — Re-exported `diff` types.
+- `pub alias EditOp = diffcore.EditOp` — Re-exported `diff` types.
+- `pub alias LineCol = ropecore.LineCol` — Re-exported `text-rope` types.
+- `pub alias TextRope = ropecore.TextRope` — Re-exported `text-rope` types.
+- `pub fun NewDagBuilder(name: String) -> dagcore.DagBuilder` — Creates a new `DagBuilder` for workflow `name`.
+- `pub fun BuildDag(builder: dagcore.DagBuilder) -> Result[dagcore.DagGraph,err.GroveError]` — Validates and compiles a `DagBuilder` (rejecting cycles and missing dependencies fail-closed).
+- `pub fun NewDagEngine() -> dagcore.DagEngine` — Creates a fresh `DagEngine` for deterministic DAG execution and checkpointing.
+- `pub fun ExecuteDag(engine: dagcore.DagEngine, graph: dagcore.DagGraph, runId: String, cfg: dagcore.ExecutionConfig, handlers: Map[String,dagcore.NodeHandler]) -> Result[dagcore.ExecutionResult,err.GroveError]` — Runs `graph` on `engine` with `runId`, `cfg`, and node `handlers`.
+- `pub fun NewRulePipeline(limits: rulecore.RuleLimits, clock: rulecore.ManualClock) -> Result[rulecore.RulePipeline,err.GroveError]` — Creates a deterministic `RulePipeline` driven by `clock` under `limits`.
+- `pub fun DiffLines(oldText: String, newText: String) -> Result[diffcore.DiffResult,err.GroveError]` — Computes line-level diff between `oldText` and `newText`.
+- `pub fun DiffWords(oldText: String, newText: String) -> Result[diffcore.DiffResult,err.GroveError]` — Computes word-level diff between `oldText` and `newText`.
+- `pub fun NewTextRope(initial: String) -> Result[ropecore.TextRope,err.GroveError]` — Creates a `TextRope` initialized with `initial` UTF-8 text.

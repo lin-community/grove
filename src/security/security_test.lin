@@ -1,0 +1,128 @@
+@file:When(BuildTarget.Feature("security"))
+
+import dep_pki as pkicore
+import grove.err
+import std.crypto as stdcrypto
+import std.sync
+import std.testing
+
+@Test
+fun TestSecurityPkiSpiffeHpkeAndPqcRoundTrip(t: ^testing.Test) {
+	let nowSec: I64 = 1767225600
+	let ca = t.AssertOk(NewEd25519RootCa("Grove Security Root", "Grove", nowSec - 60, nowSec + 86400))
+	let rev = pkicore.RevocationRegistry.New()
+	let issuer = t.AssertOk(NewSpiffeIssuer(ca, "grove.internal", 3600, .Some(rev)))
+	let svid = match issuer.IssueSvid("/ns/app/sa/api", nowSec) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("IssueSvid failed: " + e.ToString())
+			return
+		}
+	}
+	let verified = t.AssertOk(VerifySpiffeSvid(svid.certDer.AsSlice(), [ca.CertificateDer()], "grove.internal", nowSec + 10, .Some(rev)))
+	t.Equal(verified.ToUri(), "spiffe://grove.internal/ns/app/sa/api")
+
+	// HPKE RFC 9180 Base seal/open
+	let suite = DefaultHpkeSuite()
+	let rxKp = t.AssertOk(GenerateHpkeKeyPair())
+	let sealed = t.AssertOk(HpkeSealBase(suite, rxKp.publicKey.AsSlice(), "grove-info".Bytes(), "grove-aad".Bytes(), "secret-payload".Bytes()))
+	let opened = t.AssertOk(HpkeOpenBase(
+		suite,
+		sealed.enc.AsSlice(),
+		rxKp.privateKey.AsSlice(),
+		"grove-info".Bytes(),
+		"grove-aad".Bytes(),
+		sealed.ciphertext.AsSlice(),
+	))
+	t.Equal(String.FromBytes(opened.AsSlice()), "secret-payload")
+
+	// PQC Hybrid X25519MLKEM768 + ML-DSA-65
+	let kemKp = t.AssertOk(HybridKemKeyGen())
+	let enc = t.AssertOk(HybridKemEncaps(kemKp.ek))
+	let dec = t.AssertOk(HybridKemDecaps(kemKp.dk, enc.ciphertext))
+	t.Equal(dec.Len(), enc.sharedSecret.Len())
+	t.Assert(stdcrypto.ConstantTimeEq(dec.AsSlice(), enc.sharedSecret.AsSlice()))
+
+	let dsaKp = t.AssertOk(MlDsa65KeyGen())
+	let msg = List[U8].WithCapacity(11)
+	msg.AppendSlice("grove-v0.10".Bytes())
+	let ctx: List[U8] = []
+	let sig = t.AssertOk(MlDsa65Sign(dsaKp.sk, msg, ctx))
+	t.Assert(t.AssertOk(MlDsa65Verify(dsaKp.pk, msg, sig, ctx)))
+}
+
+@Test
+fun TestSecurityChaosExpiredRevokedAndTamperedRejected(t: ^testing.Test) {
+	let nowSec: I64 = 1767225600
+	let ca = t.AssertOk(NewEd25519RootCa("Grove Chaos Root", "Grove", nowSec - 60, nowSec + 86400))
+	let rev = pkicore.RevocationRegistry.New()
+	let issuer = t.AssertOk(NewSpiffeIssuer(ca, "grove.internal", 600, .Some(rev)))
+	let svid = match issuer.IssueSvid("/ns/chaos/sa/w1", nowSec) {
+		.Ok(s) => s
+		.Err(e) => {
+			t.Fail("IssueSvid failed: " + e.ToString())
+			return
+		}
+	}
+	// Expired rejected
+	match VerifySpiffeSvid(svid.certDer.AsSlice(), [ca.CertificateDer()], "grove.internal", nowSec + 7200, .Some(rev)) {
+		.Ok(_) => t.Fail("expected expired SVID rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.Tls)
+	}
+	// Revoked rejected
+	rev.Revoke(svid.serial, nowSec + 5, .KeyCompromise)
+	match VerifySpiffeSvid(svid.certDer.AsSlice(), [ca.CertificateDer()], "grove.internal", nowSec + 10, .Some(rev)) {
+		.Ok(_) => t.Fail("expected revoked SVID rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.Tls)
+	}
+	// HPKE low-order zero public key rejected fail-closed
+	let zeroPk = List[U8].WithCapacity(32)
+	var z: I64 = 0
+	for z < 32 {
+		zeroPk.Push(0u8)
+		z += 1
+	}
+	match HpkeSealBase(DefaultHpkeSuite(), zeroPk.AsSlice(), "i".Bytes(), "a".Bytes(), "pt".Bytes()) {
+		.Ok(_) => t.Fail("expected low-order X25519 pubkey rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestSecurityConcurrentHpkeAndSpiffeRace(t: ^testing.Test) {
+	let nowSec: I64 = 1767225600
+	let ca = t.AssertOk(NewEd25519RootCa("Grove Race Root", "Grove", nowSec - 60, nowSec + 86400))
+	let issuer = t.AssertOk(NewSpiffeIssuer(ca, "grove.internal", 3600, .None))
+	let rootDer = ca.CertificateDer()
+	let wg = sync.WaitGroup.New()
+	let errs = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			let res = issuer.IssueSvid("/ns/race/sa/w" + wid.ToString(), nowSec)
+			match res {
+				.Ok(s) => {
+					if let .Err(_) = VerifySpiffeSvid(s.certDer.AsSlice(), [rootDer], "grove.internal", nowSec + 5, .None) {
+						var g = errs.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				.Err(_) => {
+					var g = errs.Write()
+					*g.Get() = *g.Get() + 1
+					g.Close()
+				}
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	t.Equal(errs.WithRead { n => *n }, 0)
+}

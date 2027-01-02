@@ -1,0 +1,76 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("codec"))
+
+import dep_cbor as cborcore
+import std.testing
+
+@Bench
+fun BenchCodecJsonTapeValidate(b: ^testing.Bench) {
+	let src = #"{"service":"grove","version":"0.10.0","nodes":[1,2,3,4],"ok":true}"#.Bytes()
+	b.SetBytes(src.Len())
+	b.Iter { =>
+		match ValidateJson(src, 16) {
+			.Ok(_) => b.Keep(src.Len())
+			.Err(_) => panic "codec bench: ValidateJson failed"
+		}
+	}
+}
+
+@Bench
+fun BenchCodecCborAndMsgpackRoundTrip(b: ^testing.Bench) {
+	let val = cborcore.CborValue.Map([
+		cborcore.CborMapEntry{ key: .Text("id"); val: .Unsigned(42u64) },
+		cborcore.CborMapEntry{ key: .Text("name"); val: .Text("grove") },
+	])
+	let jsonText = #"{"id":42,"name":"grove"}"#
+	b.Iter { =>
+		let cb = match EncodeCbor(val) {
+			.Ok(v) => v
+			.Err(_) => panic "codec bench: EncodeCbor failed"
+		}
+		let back = match DecodeCborDeterministic(cb.AsSlice()) {
+			.Ok(v) => v
+			.Err(_) => panic "codec bench: DecodeCborDeterministic failed"
+		}
+		let mp = match JsonToMsgpack(jsonText) {
+			.Ok(v) => v
+			.Err(_) => panic "codec bench: JsonToMsgpack failed"
+		}
+		let js = match MsgpackToJson(mp) {
+			.Ok(v) => v
+			.Err(_) => panic "codec bench: MsgpackToJson failed"
+		}
+		b.Keep(cb.Len() + js.Len() + (if cborcore.ValueEquals(val, back) {
+			1
+		} else {
+			0
+		}))
+	}
+}
+
+@Bench
+fun BenchCodecProtobufWireRoundTrip(b: ^testing.Bench) {
+	b.Iter { =>
+		var pw = NewProtoWriter()
+		pw.WriteUInt64Field(1i32, 9999u64)
+		pw.WriteStringField(2i32, "grove-codec")
+		let raw = pw.Bytes()
+		var pr = NewProtoReaderBounded(raw.AsSlice(), 8)
+		_ = match pr.ReadTag() {
+			.Ok(t) => t
+			.Err(_) => panic "codec bench: ReadTag 1 failed"
+		}
+		let v = match pr.ReadVarint() {
+			.Ok(n) => n
+			.Err(_) => panic "codec bench: ReadVarint failed"
+		}
+		_ = match pr.ReadTag() {
+			.Ok(t) => t
+			.Err(_) => panic "codec bench: ReadTag 2 failed"
+		}
+		let s = match pr.ReadString() {
+			.Ok(st) => st
+			.Err(_) => panic "codec bench: ReadString failed"
+		}
+		b.Keep(v as I64 + s.Len())
+	}
+}

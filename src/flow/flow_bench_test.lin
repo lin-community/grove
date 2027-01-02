@@ -1,0 +1,36 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("flow"))
+
+import std.testing
+
+@Bench
+fun BenchFlowDiffLines(b: ^testing.Bench) {
+	let a = "alpha\nbeta\ngamma\ndelta\nepsilon\nzeta\neta\ntheta\n"
+	let c = "alpha\nbeta-2\ngamma\nepsilon\nzeta\neta-2\ntheta\niota\n"
+	b.SetBytes(a.Bytes().Len() + c.Bytes().Len())
+	b.Iter { =>
+		let dr = match DiffLines(a, c) {
+			.Ok(v) => v
+			.Err(_) => panic "flow bench: DiffLines failed"
+		}
+		b.Keep(dr.ops.Len())
+	}
+}
+
+@Bench
+fun BenchFlowTextRopeEditUndo(b: ^testing.Bench) {
+	b.Iter { =>
+		var r = match NewTextRope("The quick brown fox jumps over the lazy dog.") {
+			.Ok(v) => v
+			.Err(_) => panic "flow bench: NewTextRope failed"
+		}
+		match r.Insert(10, "grove ") {
+			.Ok(_) => {}
+			.Err(_) => panic "flow bench: Insert failed"
+		}
+		let undone = match r.Undo() {
+			.Ok(u) => u
+			.Err(_) => panic "flow bench: Undo failed"
+		}
+		b.Keep(r.ToString().Len() + (if undone { 1 } else { 0 }))
+	}
+}

@@ -1,0 +1,46 @@
+@file:When(BuildTarget.IS_TEST && BuildTarget.Feature("security"))
+
+import std.testing
+
+@Bench
+fun BenchSecurityHpkeSealOpen(b: ^testing.Bench) {
+	let suite = DefaultHpkeSuite()
+	let rxKp = match GenerateHpkeKeyPair() {
+		.Ok(k) => k
+		.Err(e) => panic e.ToString()
+	}
+	let info = "grove-sec".Bytes()
+	let aad = "aad".Bytes()
+	let pt = "0123456789abcdef0123456789abcdef".Bytes()
+	b.SetBytes(pt.Len())
+	b.Iter { =>
+		let m = match HpkeSealBase(suite, rxKp.publicKey.AsSlice(), info, aad, pt) {
+			.Ok(v) => v
+			.Err(_) => panic "security bench: HpkeSealBase failed"
+		}
+		let out = match HpkeOpenBase(suite, m.enc.AsSlice(), rxKp.privateKey.AsSlice(), info, aad, m.ciphertext.AsSlice()) {
+			.Ok(v) => v
+			.Err(_) => panic "security bench: HpkeOpenBase failed"
+		}
+		b.Keep(out.Len())
+	}
+}
+
+@Bench
+fun BenchSecurityHybridKemEncapsDecaps(b: ^testing.Bench) {
+	let kp = match HybridKemKeyGen() {
+		.Ok(k) => k
+		.Err(e) => panic e.ToString()
+	}
+	b.Iter { =>
+		let enc = match HybridKemEncaps(kp.ek) {
+			.Ok(v) => v
+			.Err(_) => panic "security bench: HybridKemEncaps failed"
+		}
+		let ss = match HybridKemDecaps(kp.dk, enc.ciphertext) {
+			.Ok(v) => v
+			.Err(_) => panic "security bench: HybridKemDecaps failed"
+		}
+		b.Keep(ss.Len())
+	}
+}

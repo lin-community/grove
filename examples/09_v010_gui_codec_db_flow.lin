@@ -1,0 +1,43 @@
+//! Grove v0.10.0 showcase example exercising the 6 new opt-in pure-Lin feature modules:
+//! `grove.gui`, `grove.stdio`, `grove.codec`, `grove.db`, `grove.security`, and `grove.flow`.
+//!
+//! Check with: `lin check --deny-warnings --features full examples/09_v010_gui_codec_db_flow.lin`
+
+@file:When(BuildTarget.Feature("gui") && BuildTarget.Feature("stdio") && BuildTarget.Feature("codec") &&
+	BuildTarget.Feature("db") && BuildTarget.Feature("security") && BuildTarget.Feature("flow"))
+
+import grove
+import grove.codec
+import grove.db
+import grove.flow
+import grove.gui
+import grove.security
+import grove.stdio
+
+pub fun Main() {
+	let banner = match stdio.Format("grove {} ready", [stdio.ArgStr(grove.Version())].AsSlice()) {
+		.Ok(s) => s
+		.Err(_) => "grove"
+	}
+	Println(banner)
+
+	if let .Ok(q) = db.BuildSelect(db.SelectFrom("tasks").Columns(["id", "title"]).Limit(10), .Postgres) {
+		Println("sql=" + q.sql)
+	}
+
+	if let .Ok(mp) = codec.JsonToMsgpack(#"{"module":"grove.codec","ok":true}"#) {
+		Println("msgpack_bytes=" + mp.Len().ToString())
+	}
+
+	let slug = gui.PinyinSlug("林语言")
+	let locale = gui.NegotiateLocale("zh-CN,en-US;q=0.8", ["en-US", "zh-CN"], "en-US")
+	Println("gui_slug=" + slug + " locale=" + locale)
+
+	if let .Ok(kp) = security.HybridKemKeyGen() {
+		Println("pqc_ek_bytes=" + kp.ek.Len().ToString())
+	}
+
+	if let .Ok(dr) = flow.DiffLines("v0.9.0\n", "v0.10.0\n") {
+		Println("diff_ops=" + dr.ops.Len().ToString())
+	}
+}

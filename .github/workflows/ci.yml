@@ -78,7 +78,7 @@ jobs:
           print("Hygiene OK: 0 unsafe, 0 FFI, all non-test <= 600L")
           '
 
-      - name: Type check root matrix (bare, zero-dep, default, full, --include-tests)
+      - name: Type check root matrix (bare, zero-dep, default, full, --include-tests, 4 targets)
         shell: bash
         run: |
           set -euo pipefail
@@ -86,6 +86,9 @@ jobs:
           lin check --deny-warnings --features "" .
           lin check --deny-warnings --include-tests .
           lin check --deny-warnings --include-tests --features full .
+          lin check --deny-warnings --target x86_64-linux --features full .
+          lin check --deny-warnings --target x86_64-windows --features full .
+          lin check --deny-warnings --target wasm32-wasi --features full .
 
       - name: Test root facade (default, full, and --opt speed)
         shell: bash
@@ -95,13 +98,14 @@ jobs:
           lin test --no-cache -v --features full .
           lin test --no-cache --opt speed -v --features full .
 
-      - name: Check and test all 32 modules (--features full)
+      - name: Check and test all 38 modules (--features full + wasm32-wasi)
         shell: bash
         run: |
           set -euo pipefail
-          for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema net gm quic auth ops render; do
+          for m in err limits http config cli datetime html tmpl testing crypto archive log web fs id csv task webview validate regex ws tls decimal kv cron schema net gm quic auth ops render gui stdio codec db security flow; do
             echo "==> src/$m"
             lin check --deny-warnings --include-tests --features full "src/$m"
+            lin check --deny-warnings --target wasm32-wasi --features full "src/$m"
             tmp=$(mktemp)
             if command -v timeout >/dev/null 2>&1; then
               if ! timeout 120 lin test --no-cache -v --features full "src/$m" 2>&1 | tee "$tmp"; then
@@ -126,7 +130,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in web http kv ws tls ops log task webview; do
+          for m in web http kv ws tls ops log task webview gui stdio codec db security flow; do
             echo "==> opt-speed src/$m"
             lin test --no-cache --opt speed --features full "src/$m"
           done
@@ -145,11 +149,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for m in net tls gm quic auth ops archive render http crypto testing cli log web id task webview ws kv cron schema; do
+          for m in net tls gm quic auth ops archive render http crypto testing cli log web id task webview ws kv cron schema gui stdio codec db security flow; do
             echo "==> race src/$m"
             lin test --no-cache --race -v --features full "src/$m"
           done
-          lin test --no-cache --ubsan -v --features full src/ops
+          for m in ops gui stdio codec db security flow; do
+            echo "==> ubsan src/$m"
+            lin test --no-cache --ubsan -v --features full "src/$m"
+          done
 
   canary-023:
     name: Canary (Lin 0.23 preview, non-blocking)

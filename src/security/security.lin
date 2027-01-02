@@ -1,0 +1,211 @@
+//! Pure-Lin PKI/X.509/SPIFFE, RFC 9180 HPKE, and NIST FIPS 203/204 Post-Quantum Cryptography
+//! helpers backed by `lin-community/pki`, `lin-community/hpke`, and `lin-community/pqc`
+//! (enabled by the opt-in `security` feature; zero FFI, zero `noise`).
+
+@file:When(BuildTarget.Feature("security"))
+
+import dep_hpke as hpkecore
+import dep_pki as pkicore
+import dep_pqc as pqccore
+import grove.err
+
+/// Re-exported `pki` types (Internal CA, X.509, CSR, CRL/OCSP, SPIFFE X.509-SVID).
+pub alias CaConfig = pkicore.CaConfig
+pub alias DistinguishedName = pkicore.DistinguishedName
+pub alias InternalCa = pkicore.InternalCa
+pub alias PkiError = pkicore.PkiError
+pub alias PkiKeyAlgorithm = pkicore.KeyAlgorithm
+pub alias RevocationRegistry = pkicore.RevocationRegistry
+pub alias SpiffeId = pkicore.SpiffeId
+pub alias SpiffeIssuer = pkicore.SpiffeIssuer
+pub alias SpiffeIssuerConfig = pkicore.SpiffeIssuerConfig
+pub alias SpiffeSvid = pkicore.SpiffeSvid
+pub alias VerifyOptions = pkicore.VerifyOptions
+
+/// Re-exported `hpke` types (RFC 9180 X25519 + HKDF-SHA256 + AES-GCM / ChaCha20-Poly1305).
+pub alias HpkeAeadId = hpkecore.AeadId
+pub alias HpkeCipherSuite = hpkecore.CipherSuite
+pub alias HpkeError = hpkecore.HpkeError
+pub alias HpkeMode = hpkecore.Mode
+pub alias HpkeReceiverContext = hpkecore.ReceiverContext
+pub alias HpkeSealedMessage = hpkecore.SealedMessage
+pub alias HpkeSenderContext = hpkecore.SenderContext
+
+/// Re-exported `pqc` types (FIPS 203 ML-KEM, X25519MLKEM768 hybrid, FIPS 204 ML-DSA).
+pub alias MlDsaKeyPair = pqccore.MlDsaKeyPair
+pub alias MlDsaParams = pqccore.MlDsaParams
+pub alias PqcError = pqccore.PqcError
+pub alias X25519MlKem768EncapsResult = pqccore.X25519MlKem768EncapsResult
+pub alias X25519MlKem768KeyPair = pqccore.X25519MlKem768KeyPair
+
+fun MapPkiError(op: String, e: pkicore.PkiError) -> err.GroveError {
+	err.GroveError.New(.Tls, op, e.ToString())
+}
+
+fun MapHpkeError(op: String, e: hpkecore.HpkeError) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, e.ToString())
+}
+
+fun MapPqcError(op: String, e: pqccore.PqcError) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, e.ToString())
+}
+
+// --- Internal CA & SPIFFE X.509-SVID ---
+
+/// Creates a self-signed Ed25519 Root CA valid over `[notBeforeSec, notAfterSec]`.
+pub fun NewEd25519RootCa(
+	commonName: String,
+	organization: String,
+	notBeforeSec: I64,
+	notAfterSec: I64,
+) -> pkicore.InternalCa ! err.GroveError {
+	match pkicore.InternalCa.NewRoot(pkicore.CaConfig{
+		subject: pkicore.DistinguishedName{ commonName: commonName; organization: organization }
+		algorithm: .Ed25519
+		notBeforeSec: notBeforeSec
+		notAfterSec: notAfterSec
+	}) {
+		.Ok(ca) => .Ok(ca)
+		.Err(e) => .Err(MapPkiError("security.new_root_ca", e))
+	}
+}
+
+/// Creates a short-lived SPIFFE X.509-SVID issuer bound to `ca` and `trustDomain`.
+pub fun NewSpiffeIssuer(
+	ca: pkicore.InternalCa,
+	trustDomain: String,
+	ttlSec: I64,
+	revocation: ?pkicore.RevocationRegistry,
+) -> pkicore.SpiffeIssuer ! err.GroveError {
+	let rotateBefore = if ttlSec > 60 { ttlSec / 3 } else { 0 }
+	match pkicore.SpiffeIssuer.New(
+		ca,
+		pkicore.SpiffeIssuerConfig{
+			trustDomain: trustDomain
+			keyAlgorithm: .Ed25519
+			defaultTtlSec: ttlSec
+			rotateBeforeSec: rotateBefore
+		},
+		revocation,
+	) {
+		.Ok(iss) => .Ok(iss)
+		.Err(e) => .Err(MapPkiError("security.new_spiffe_issuer", e))
+	}
+}
+
+/// Verifies a leaf SPIFFE X.509-SVID DER certificate chain against `rootsDer` and `trustDomain`.
+pub fun VerifySpiffeSvid(
+	certDer: Slice[U8],
+	rootsDer: List[List[U8]],
+	trustDomain: String,
+	nowSec: I64,
+	revocation: ?pkicore.RevocationRegistry,
+) -> pkicore.SpiffeId ! err.GroveError {
+	let opts = pkicore.VerifyOptions{
+		nowSec: nowSec
+		expectedSpiffeTrustDomain: trustDomain
+		revocation: revocation
+	}
+	let parsed = match pkicore.VerifyChain(certDer, [], rootsDer, opts) {
+		.Ok(c) => c
+		.Err(e) => return .Err(MapPkiError("security.verify_spiffe", e))
+	}
+	match pkicore.ValidateSpiffeSvidCert(parsed, trustDomain, nowSec) {
+		.Ok(id) => .Ok(id)
+		.Err(e) => .Err(MapPkiError("security.verify_spiffe", e))
+	}
+}
+
+// --- RFC 9180 HPKE ---
+
+/// Returns the default `X25519 + HKDF-SHA256 + AES-128-GCM` HPKE cipher suite.
+pub fun DefaultHpkeSuite() -> hpkecore.CipherSuite {
+	hpkecore.CipherSuite.X25519HkdfSha256Aes128Gcm()
+}
+
+/// Generates a fresh `DHKEM(X25519, HKDF-SHA256)` HPKE key pair using the OS CSPRNG.
+pub fun GenerateHpkeKeyPair() -> hpkecore.KeyPair ! err.GroveError {
+	match hpkecore.GenerateKeyPair() {
+		.Ok(kp) => .Ok(kp)
+		.Err(e) => .Err(MapHpkeError("security.hpke_keygen", e))
+	}
+}
+
+/// Single-shot RFC 9180 Base-mode encryption (`SealBase`).
+pub fun HpkeSealBase(
+	suite: hpkecore.CipherSuite,
+	pkR: Slice[U8],
+	info: Slice[U8],
+	aad: Slice[U8],
+	plaintext: Slice[U8],
+) -> hpkecore.SealedMessage ! err.GroveError {
+	match hpkecore.SealBase(suite, pkR, info, aad, plaintext) {
+		.Ok(m) => .Ok(m)
+		.Err(e) => .Err(MapHpkeError("security.hpke_seal", e))
+	}
+}
+
+/// Single-shot RFC 9180 Base-mode decryption (`OpenBase`).
+pub fun HpkeOpenBase(
+	suite: hpkecore.CipherSuite,
+	enc: Slice[U8],
+	skR: Slice[U8],
+	info: Slice[U8],
+	aad: Slice[U8],
+	ciphertext: Slice[U8],
+) -> List[U8] ! err.GroveError {
+	match hpkecore.OpenBase(suite, enc, skR, info, aad, ciphertext) {
+		.Ok(pt) => .Ok(pt)
+		.Err(e) => .Err(MapHpkeError("security.hpke_open", e))
+	}
+}
+
+// --- NIST FIPS 203/204 Post-Quantum Cryptography ---
+
+/// Generates a hybrid `X25519MLKEM768` post-quantum KEM key pair.
+pub fun HybridKemKeyGen() -> pqccore.X25519MlKem768KeyPair ! err.GroveError {
+	match pqccore.X25519MlKem768KeyGen() {
+		.Ok(kp) => .Ok(kp)
+		.Err(e) => .Err(MapPqcError("security.hybrid_kem_keygen", e))
+	}
+}
+
+/// Encapsulates a shared secret to `ek` using `X25519MLKEM768`.
+pub fun HybridKemEncaps(ek: List[U8]) -> pqccore.X25519MlKem768EncapsResult ! err.GroveError {
+	match pqccore.X25519MlKem768Encaps(ek) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapPqcError("security.hybrid_kem_encaps", e))
+	}
+}
+
+/// Decapsulates ciphertext `ct` with decapsulation key `dk` using `X25519MLKEM768`.
+pub fun HybridKemDecaps(dk: List[U8], ct: List[U8]) -> List[U8] ! err.GroveError {
+	match pqccore.X25519MlKem768Decaps(dk, ct) {
+		.Ok(ss) => .Ok(ss)
+		.Err(e) => .Err(MapPqcError("security.hybrid_kem_decaps", e))
+	}
+}
+
+/// Generates an ML-DSA-65 (NIST FIPS 204 Level 3) signing key pair.
+pub fun MlDsa65KeyGen() -> pqccore.MlDsaKeyPair ! err.GroveError {
+	match pqccore.MlDsaKeyGen(pqccore.MlDsaParams.MlDsa65()) {
+		.Ok(kp) => .Ok(kp)
+		.Err(e) => .Err(MapPqcError("security.mldsa65_keygen", e))
+	}
+}
+
+/// Signs `msg` with context `ctx` using ML-DSA-65.
+pub fun MlDsa65Sign(sk: List[U8], msg: List[U8], ctx: List[U8]) -> List[U8] ! err.GroveError {
+	match pqccore.MlDsaSignDeterministic(pqccore.MlDsaParams.MlDsa65(), sk, msg, ctx) {
+		.Ok(sig) => .Ok(sig)
+		.Err(e) => .Err(MapPqcError("security.mldsa65_sign", e))
+	}
+}
+
+/// Verifies an ML-DSA-65 signature over `msg` and context `ctx`.
+pub fun MlDsa65Verify(pk: List[U8], msg: List[U8], sig: List[U8], ctx: List[U8]) -> Bool ! err.GroveError {
+	match pqccore.MlDsaVerify(pqccore.MlDsaParams.MlDsa65(), pk, msg, sig, ctx) {
+		.Ok(ok) => .Ok(ok)
+		.Err(e) => .Err(MapPqcError("security.mldsa65_verify", e))
+	}
+}

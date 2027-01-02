@@ -1,0 +1,145 @@
+//! Pure-Lin DAG workflow execution, streaming CEP alarm rules, Myers/Patience text diffing,
+//! and piece-tree text rope editing backed by `lin-community/dag-flow`, `lin-community/rule-stream`,
+//! `lin-community/diff`, and `lin-community/text-rope` (enabled by the opt-in `flow` feature).
+
+@file:When(BuildTarget.Feature("flow"))
+
+import dep_dag_flow as dagcore
+import dep_diff as diffcore
+import dep_rule_stream as rulecore
+import dep_text_rope as ropecore
+import grove.err
+
+/// Re-exported `dag-flow` types.
+pub alias DagBuilder = dagcore.DagBuilder
+pub alias DagEngine = dagcore.DagEngine
+pub alias DagError = dagcore.DagError
+pub alias DagGraph = dagcore.DagGraph
+pub alias DagNodeSpec = dagcore.NodeSpec
+pub alias DagRunSnapshot = dagcore.RunSnapshot
+pub alias ExecutionConfig = dagcore.ExecutionConfig
+pub alias ExecutionResult = dagcore.ExecutionResult
+pub alias NodeHandler = dagcore.NodeHandler
+pub alias WorkflowContext = dagcore.WorkflowContext
+
+/// Re-exported `rule-stream` types.
+pub alias AlarmRuleConfig = rulecore.AlarmRuleConfig
+pub alias AlarmState = rulecore.AlarmState
+pub alias ManualClock = rulecore.ManualClock
+pub alias ProcessResult = rulecore.ProcessResult
+pub alias RuleLimits = rulecore.RuleLimits
+pub alias RulePipeline = rulecore.RulePipeline
+pub alias TelemetryEvent = rulecore.TelemetryEvent
+
+/// Re-exported `diff` types.
+pub alias DiffKind = diffcore.DiffKind
+pub alias DiffOptions = diffcore.Options
+pub alias DiffResult = diffcore.DiffResult
+pub alias EditOp = diffcore.EditOp
+
+/// Re-exported `text-rope` types.
+pub alias LineCol = ropecore.LineCol
+pub alias TextRope = ropecore.TextRope
+
+fun MapDagError(op: String, e: dagcore.DagError) -> err.GroveError {
+	err.GroveError.New(.InvalidInput, op, e.ToString())
+}
+
+fun MapRuleError(op: String, e: rulecore.RuleError) -> err.GroveError {
+	let msg = e.ToString()
+	let kind: err.GroveErrorKind = if msg.Contains("limit") || msg.Contains("exceed") || msg.Contains("cap") {
+		.LimitExceeded
+	} else {
+		.InvalidInput
+	}
+	err.GroveError.New(kind, op, msg)
+}
+
+fun MapDiffError(op: String, e: diffcore.DiffError) -> err.GroveError {
+	err.GroveError.New(.LimitExceeded, op, e.ToString())
+}
+
+fun MapRopeError(op: String, e: ropecore.TextRopeError) -> err.GroveError {
+	let msg = e.ToString()
+	let kind: err.GroveErrorKind = if msg.Contains("limit") || msg.Contains("exceed") || msg.Contains("max") {
+		.LimitExceeded
+	} else {
+		.InvalidInput
+	}
+	err.GroveError.New(kind, op, msg)
+}
+
+// --- DAG Workflow ---
+
+/// Creates a new `DagBuilder` for workflow `name`.
+pub fun NewDagBuilder(name: String) -> dagcore.DagBuilder {
+	dagcore.DagBuilder.New(name)
+}
+
+/// Validates and compiles a `DagBuilder` (rejecting cycles and missing dependencies fail-closed).
+pub fun BuildDag(builder: dagcore.DagBuilder) -> dagcore.DagGraph ! err.GroveError {
+	match builder.Build() {
+		.Ok(g) => .Ok(g)
+		.Err(e) => .Err(MapDagError("flow.build_dag", e))
+	}
+}
+
+/// Creates a fresh `DagEngine` for deterministic DAG execution and checkpointing.
+pub fun NewDagEngine() -> dagcore.DagEngine {
+	dagcore.DagEngine.New()
+}
+
+/// Runs `graph` on `engine` with `runId`, `cfg`, and node `handlers`.
+pub fun ExecuteDag(
+	engine: dagcore.DagEngine,
+	graph: dagcore.DagGraph,
+	runId: String,
+	cfg: dagcore.ExecutionConfig,
+	handlers: Map[String, dagcore.NodeHandler],
+) -> dagcore.ExecutionResult ! err.GroveError {
+	match engine.Execute(graph, runId, cfg, handlers) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapDagError("flow.execute_dag", e))
+	}
+}
+
+// --- Streaming CEP Rule Engine ---
+
+/// Creates a deterministic `RulePipeline` driven by `clock` under `limits`.
+pub fun NewRulePipeline(
+	limits: rulecore.RuleLimits,
+	clock: rulecore.ManualClock,
+) -> rulecore.RulePipeline ! err.GroveError {
+	match rulecore.RulePipeline.New(limits, clock) {
+		.Ok(p) => .Ok(p)
+		.Err(e) => .Err(MapRuleError("flow.new_rule_pipeline", e))
+	}
+}
+
+// --- Text Diff ---
+
+/// Computes line-level diff between `oldText` and `newText`.
+pub fun DiffLines(oldText: String, newText: String) -> diffcore.DiffResult ! err.GroveError {
+	match diffcore.DiffLines(oldText, newText) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapDiffError("flow.diff_lines", e))
+	}
+}
+
+/// Computes word-level diff between `oldText` and `newText`.
+pub fun DiffWords(oldText: String, newText: String) -> diffcore.DiffResult ! err.GroveError {
+	match diffcore.DiffWords(oldText, newText) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapDiffError("flow.diff_words", e))
+	}
+}
+
+// --- Piece-Tree Text Rope ---
+
+/// Creates a `TextRope` initialized with `initial` UTF-8 text.
+pub fun NewTextRope(initial: String) -> ropecore.TextRope ! err.GroveError {
+	match ropecore.TextRope.FromString(initial) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(MapRopeError("flow.new_text_rope", e))
+	}
+}

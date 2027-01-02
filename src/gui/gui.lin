@@ -1,0 +1,152 @@
+//! Pure-Lin headless GUI, GPUI widget kit, 2D software canvas, vector tessellation,
+//! font/text BiDi layout, image codec, IME, Pinyin, i18n, input, and animation facade
+//! backed by 12 pure-Lin S-tier crates (enabled by the opt-in `gui` feature; zero FFI, zero unsafe).
+
+@file:When(BuildTarget.Feature("gui"))
+
+import dep_anim as animcore
+import dep_draw2d as draw2dcore
+import dep_font as fontcore
+import dep_gui as guicore
+import dep_gui_kit as kitcore
+import dep_i18n as i18ncore
+import dep_image as imagecore
+import dep_ime as imecore
+import dep_input as inputcore
+import dep_pinyin as pinyincore
+import dep_text as textcore
+import dep_vector_gpu as veccore
+import grove.err
+
+/// Re-exported GPUI & `gui-kit` types.
+pub alias CommandPalette = kitcore.CommandPalette
+pub alias CommandPaletteItem = kitcore.CommandPaletteItem
+pub alias DataTableView = kitcore.DataTableView
+pub alias DrawList = guicore.DrawList
+pub alias FocusNavController = kitcore.FocusNavController
+pub alias GoldenSurface = kitcore.GoldenSurface
+pub alias UiContext = guicore.UiContext
+
+/// Re-exported 2D raster, vector, font, text, and image types.
+pub alias BidiBaseDir = textcore.BaseDir
+pub alias BidiResult = textcore.BidiResult
+@When(BuildTarget.HAS_GC)
+pub alias CanvasRgba = draw2dcore.CanvasRgba
+pub alias Font = fontcore.Font
+pub alias Image = imagecore.Image
+pub alias ImageColor = imagecore.Color
+pub alias ImageFormat = imagecore.ImageFormat
+pub alias PathBuilder = veccore.PathBuilder
+pub alias TriangleMesh = veccore.TriangleMesh
+pub alias VectorFillOptions = veccore.FillOptions
+pub alias VectorPath = veccore.Path
+
+/// Re-exported IME, Pinyin, i18n, input, and animation types.
+pub alias Easing = animcore.Easing
+pub alias I18nCatalog = i18ncore.Catalog
+pub alias ImeEngine = imecore.ImeEngine
+pub alias InputState = inputcore.InputState
+pub alias PinyinStyle = pinyincore.PinyinStyle
+pub alias Tween = animcore.Tween
+pub alias TweenMode = animcore.TweenMode
+
+// --- GPUI & Software Canvas ---
+
+/// Creates a new headless `UiContext` for viewport `(width, height)`.
+pub fun NewUiContext(width: F64, height: F64) -> guicore.UiContext {
+	guicore.UiContext.New(width, height)
+}
+
+/// Creates a new `CanvasRgba` filled with RGBA color `fill`.
+@When(BuildTarget.HAS_GC)
+pub fun NewCanvasRgba(width: I64, height: I64, fill: U32) -> draw2dcore.CanvasRgba ! err.GroveError {
+	if width <= 0 || height <= 0 || width > 16384 || height > 16384 {
+		return .Err(err.GroveError.New(.InvalidInput, "gui.new_canvas", "canvas dimensions must be in 1..16384"))
+	}
+	.Ok(draw2dcore.CanvasRgba.NewFilled(width, height, fill))
+}
+
+/// Creates an offline `GoldenSurface` for deterministic GUI frame verification.
+pub fun NewGoldenSurface(width: I64, height: I64, clearColor: guicore.Color) -> kitcore.GoldenSurface ! err.GroveError {
+	match kitcore.GoldenSurface.New(width, height, clearColor) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(err.GroveError.New(.InvalidInput, "gui.new_golden_surface", e))
+	}
+}
+
+// --- Vector Tessellation, Font/Text BiDi & Image ---
+
+/// Tessellates a validated `VectorPath` into an indexed GPU-ready triangle mesh.
+pub fun TessellateFill(path: veccore.Path, opts: veccore.FillOptions) -> veccore.TriangleMesh ! err.GroveError {
+	match veccore.TessellateFill(path, opts) {
+		.Ok(m) => .Ok(m)
+		.Err(e) => .Err(err.GroveError.New(.InvalidInput, "gui.tessellate_fill", e.ToString()))
+	}
+}
+
+/// Classifies Unicode script hint for codepoint `cp`.
+pub fun ClassifyScript(cp: U32) -> fontcore.ScriptHint {
+	fontcore.ClassifyScript(cp)
+}
+
+/// Resolves Unicode Bidirectional Algorithm runs for `text`.
+pub fun ResolveTextBidi(text: String, baseDir: textcore.BaseDir) -> textcore.BidiResult ! err.GroveError {
+	match textcore.ResolveBidi(text, baseDir) {
+		.Ok(r) => .Ok(r)
+		.Err(e) => .Err(err.GroveError.New(.InvalidInput, "gui.resolve_bidi", e.ToString()))
+	}
+}
+
+/// Detects the binary image container format from header bytes.
+pub fun DetectImageFormat(data: List[U8]) -> imagecore.ImageFormat {
+	imagecore.DetectFormat(data)
+}
+
+/// Decodes a PNG/JPEG/BMP/GIF/WebP image from memory fail-closed.
+pub fun DecodeImage(data: List[U8]) -> imagecore.Image ! err.GroveError {
+	match imagecore.Decode(data) {
+		.Ok(img) => .Ok(img)
+		.Err(e) => .Err(err.GroveError.New(.Parse, "gui.decode_image", e))
+	}
+}
+
+// --- IME, Pinyin, i18n, Input & Animation ---
+
+/// Creates a fresh headless `ImeEngine`.
+pub fun NewImeEngine() -> imecore.ImeEngine {
+	imecore.ImeEngine.New()
+}
+
+/// Converts Hanzi text into a Pinyin slug (`"zhong-guo"`).
+pub fun PinyinSlug(text: String) -> String {
+	pinyincore.ToSlug(text)
+}
+
+/// Negotiates the best supported locale from an HTTP `Accept-Language` header.
+pub fun NegotiateLocale(acceptLanguage: String, supportedTags: List[String], defaultLocale: String) -> String {
+	i18ncore.NegotiateLocale(acceptLanguage, supportedTags, defaultLocale)
+}
+
+/// Creates a fresh `InputState` tracker backed by a new `InputMap`.
+pub fun NewInputState() -> ^inputcore.InputState {
+	inputcore.InputState.New(inputcore.InputMap.New())
+}
+
+/// Evaluates an easing curve `e` at progress `t` (`NaN`/out-of-range clamped cleanly).
+pub fun ApplyEasing(e: animcore.Easing, t: F64) -> F64 {
+	animcore.ApplyEasing(e, t)
+}
+
+/// Creates a validated `Tween` interpolating `[from, to]` over `durationMs`.
+pub fun NewTween(
+	from: F64,
+	to: F64,
+	durationMs: F64,
+	easing: animcore.Easing,
+	mode: animcore.TweenMode,
+) -> animcore.Tween ! err.GroveError {
+	match animcore.Tween.New(from, to, durationMs, easing, mode) {
+		.Ok(tw) => .Ok(tw)
+		.Err(e) => .Err(err.GroveError.New(.InvalidInput, "gui.new_tween", e.ToString()))
+	}
+}

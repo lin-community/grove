@@ -1,0 +1,140 @@
+@file:When(BuildTarget.Feature("codec"))
+
+import dep_cbor as cborcore
+import dep_json_tape as jsontape
+import grove.err
+import std.sync
+import std.testing
+
+@Test
+fun TestCodecRoundTripsAllFourFormats(t: ^testing.Test) {
+	// 1. json-tape parse + RFC 6902 patch
+	let doc = #"{"service":"grove","ver":10}"#.Bytes()
+	t.AssertOk(ValidateJson(doc, 16))
+	let tapeBuf = List[jsontape.TapeNode].WithCapacity(32)
+	var i: I64 = 0
+	for i < 32 {
+		tapeBuf.Push(jsontape.TapeNode.Zero())
+		i += 1
+	}
+	let view = t.AssertOk(ParseJsonTape(doc, tapeBuf.AsSlice(), 16))
+	t.Assert(view.nodeCount >= 5)
+	let patch = #"[{"op":"replace","path":"/ver","value":11}]"#.Bytes()
+	let patched: List[U8] = []
+	t.AssertOk(ApplyJsonPatch(doc, patch, patched))
+	t.Assert(String.FromBytes(patched.AsSlice()).Contains("11"))
+
+	// 2. CBOR deterministic round-trip
+	let cborVal = cborcore.CborValue.Map([
+		cborcore.CborMapEntry{ key: .Text("a"); val: .Unsigned(10u64) },
+		cborcore.CborMapEntry{ key: .Text("b"); val: .Text("ok") },
+	])
+	let cborBytes = t.AssertOk(EncodeCbor(cborVal))
+	let cborBack = t.AssertOk(DecodeCborDeterministic(cborBytes.AsSlice()))
+	t.Assert(cborcore.ValueEquals(cborVal, cborBack))
+
+	// 3. MessagePack JSON round-trip
+	let mpBytes = t.AssertOk(JsonToMsgpack(#"{"k":"v","n":7}"#))
+	let mpJson = t.AssertOk(MsgpackToJson(mpBytes))
+	t.Assert(mpJson.Contains(#""k""#))
+	t.Assert(mpJson.Contains("7"))
+
+	// 4. Protobuf wire round-trip + schema parse
+	var pw = NewProtoWriter()
+	pw.WriteUInt64Field(1i32, 42u64)
+	pw.WriteStringField(2i32, "grove")
+	let pbBytes = pw.Bytes()
+	var pr = NewProtoReaderBounded(pbBytes.AsSlice(), 8)
+	let f1 = t.AssertOk(pr.ReadTag())
+	t.Equal(f1.fieldNumber, 1i32)
+	t.Equal(t.AssertOk(pr.ReadVarint()), 42u64)
+	let f2 = t.AssertOk(pr.ReadTag())
+	t.Equal(f2.fieldNumber, 2i32)
+	t.Equal(t.AssertOk(pr.ReadString()), "grove")
+
+	let fd = t.AssertOk(ParseProtoSchema(#"syntax = "proto3"; message Ping { uint64 id = 1; string msg = 2; }"#))
+	t.Equal(fd.messages.Len(), 1)
+}
+
+@Test
+fun TestCodecChaosDepthAndTruncationGuards(t: ^testing.Test) {
+	// Deeply nested JSON bomb rejected
+	let deepJson = "[[[[[[[[[[1]]]]]]]]]]".Bytes()
+	match ValidateJson(deepJson, 4) {
+		.Ok(_) => t.Fail("expected JSON depth bomb rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.LimitExceeded)
+	}
+	// Truncated CBOR text header claiming 1000 bytes rejected fail-closed
+	let truncCbor = [0x79u8, 0x03u8, 0xE8u8, 0x41u8]
+	match DecodeCbor(truncCbor.AsSlice()) {
+		.Ok(_) => t.Fail("expected truncated CBOR rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.Parse)
+	}
+	// Truncated MessagePack array rejected fail-closed
+	match MsgpackToJson([0xDCu8, 0x00u8, 0x10u8, 0x01u8]) {
+		.Ok(_) => t.Fail("expected truncated MessagePack rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.Parse)
+	}
+	// Truncated Protobuf length-delimited field rejected fail-closed
+	let truncPb = [0x12u8, 0x20u8, 0x61u8, 0x62u8]
+	var pr = NewProtoReaderBounded(truncPb.AsSlice(), 4)
+	_ = t.AssertOk(pr.ReadTag())
+	match pr.ReadString() {
+		.Ok(_) => t.Fail("expected truncated Protobuf string rejection")
+		.Err(_) => {}
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestCodecConcurrentRaceSafety(t: ^testing.Test) {
+	let wg = sync.WaitGroup.New()
+	let errs = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		let wid = w
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			var i: I64 = 0
+			for i < 24 {
+				let cborRes = EncodeCbor(.Unsigned((wid * 100 + i) as U64))
+				let mpRes = JsonToMsgpack(#"{"w":"# + wid.ToString() + #","i":"# + i.ToString() + "}")
+				match cborRes {
+					.Ok(b) => {
+						if let .Err(_) = DecodeCbor(b.AsSlice()) {
+							var g = errs.Write()
+							*g.Get() = *g.Get() + 1
+							g.Close()
+						}
+					}
+					.Err(_) => {
+						var g = errs.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				match mpRes {
+					.Ok(b) => {
+						if let .Err(_) = MsgpackToJson(b) {
+							var g = errs.Write()
+							*g.Get() = *g.Get() + 1
+							g.Close()
+						}
+					}
+					.Err(_) => {
+						var g = errs.Write()
+						*g.Get() = *g.Get() + 1
+						g.Close()
+					}
+				}
+				i += 1
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	t.Equal(errs.WithRead { n => *n }, 0)
+}

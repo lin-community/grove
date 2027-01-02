@@ -1,0 +1,152 @@
+//! Pure-Lin safe SQL query builder, pooled database abstraction, and lightweight ORM helpers
+//! backed by `lin-community/sql-builder`, `lin-community/db`, and `lin-community/orm`
+//! (enabled by the opt-in `db` feature).
+
+@file:When(BuildTarget.Feature("db"))
+
+import dep_db as dbcore
+import dep_orm as ormcore
+import dep_sql_builder as sqlb
+import grove.err
+
+/// Re-exported `sql-builder` types.
+pub alias BuiltSql = sqlb.BuiltSql
+pub alias DeleteBuilder = sqlb.DeleteBuilder
+pub alias InsertBuilder = sqlb.InsertBuilder
+pub alias SelectBuilder = sqlb.SelectBuilder
+pub alias SqlCond = sqlb.Cond
+pub alias SqlDialect = sqlb.Dialect
+pub alias SqlLimits = sqlb.SqlLimits
+pub alias SqlParam = sqlb.SqlParam
+pub alias UpdateBuilder = sqlb.UpdateBuilder
+
+/// Re-exported `db` types.
+pub alias ConnectionPool = dbcore.ConnectionPool
+pub alias Database = dbcore.Database
+pub alias DbDialect = dbcore.DbDialect
+pub alias DbError = dbcore.DbError
+pub alias DbValue = dbcore.DbValue
+pub alias MockDriver = dbcore.MockDriver
+pub alias PoolConfig = dbcore.PoolConfig
+pub alias PoolStats = dbcore.PoolStats
+pub alias Tx = dbcore.Tx
+
+/// Re-exported `orm` types.
+pub alias OrmError = ormcore.OrmError
+pub alias OrmLimits = ormcore.OrmLimits
+pub alias OrmSession = ormcore.OrmSession
+pub alias QueryWrapper = ormcore.QueryWrapper
+
+fun MapSqlBuilderError(op: String, e: sqlb.SqlBuilderError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		_ => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapDbError(op: String, e: dbcore.DbError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.Timeout => .Timeout
+		.NotFound => .NotFound
+		_ => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+fun MapOrmError(op: String, e: ormcore.OrmError) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.LimitExceeded => .LimitExceeded
+		.NotFound => .NotFound
+		_ => .InvalidInput
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+// --- Safe SQL Builder ---
+
+/// Quotes and validates a SQL identifier for `dialect`, rejecting injection characters fail-closed.
+pub fun QuoteIdent(dialect: sqlb.Dialect, name: String) -> String ! err.GroveError {
+	match sqlb.QuoteIdent(dialect, name) {
+		.Ok(q) => .Ok(q)
+		.Err(e) => .Err(MapSqlBuilderError("db.quote_ident", e))
+	}
+}
+
+/// Starts a parameterized `SELECT` builder targeting `table`.
+pub fun SelectFrom(table: String) -> sqlb.SelectBuilder {
+	sqlb.SelectBuilder.New().From(table)
+}
+
+/// Starts a parameterized `INSERT` builder targeting `table`.
+pub fun InsertInto(table: String) -> sqlb.InsertBuilder {
+	sqlb.InsertBuilder.New().Into(table)
+}
+
+/// Starts a parameterized `DELETE` builder targeting `table` (requires `Where` unless explicitly unlocked).
+pub fun DeleteFrom(table: String) -> sqlb.DeleteBuilder {
+	sqlb.DeleteBuilder.New().From(table)
+}
+
+/// Builds a `SelectBuilder` into parameterized SQL + bound parameters.
+pub fun BuildSelect(builder: sqlb.SelectBuilder, dialect: sqlb.Dialect) -> sqlb.BuiltSql ! err.GroveError {
+	match builder.Build(dialect) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err(MapSqlBuilderError("db.build_select", e))
+	}
+}
+
+/// Builds a `DeleteBuilder` into parameterized SQL + bound parameters (refuses bare `DELETE` without `WHERE`).
+pub fun BuildDelete(builder: sqlb.DeleteBuilder, dialect: sqlb.Dialect) -> sqlb.BuiltSql ! err.GroveError {
+	match builder.Build(dialect) {
+		.Ok(b) => .Ok(b)
+		.Err(e) => .Err(MapSqlBuilderError("db.build_delete", e))
+	}
+}
+
+// --- Database & Pool Helpers ---
+
+/// Creates an offline deterministic `MockDriver` for Track A unit and integration testing.
+pub fun NewMockDriver(dialect: dbcore.DbDialect) -> dbcore.MockDriver {
+	dbcore.MockDriver.New(dialect)
+}
+
+/// Validates a SQL savepoint identifier fail-closed.
+pub fun ValidateSavepointName(name: String) -> Unit ! err.GroveError {
+	match dbcore.ValidateSavepointName(name) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapDbError("db.validate_savepoint", e))
+	}
+}
+
+// --- ORM Session & QueryWrapper Helpers ---
+
+/// Creates an `OrmSession` bound to `database`.
+pub fun NewOrmSession(database: dbcore.Database) -> ormcore.OrmSession {
+	ormcore.OrmSession.FromDatabase(database)
+}
+
+/// Creates a scoped `OrmSession` enforcing integer tenant isolation on `tenantCol`.
+pub fun NewTenantOrmSession(
+	database: dbcore.Database,
+	tenantCol: String,
+	tenantId: I64,
+) -> ormcore.OrmSession ! err.GroveError {
+	match ormcore.OrmSession.FromDatabase(database).WithTenantInt(tenantCol, tenantId) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapOrmError("db.tenant_session", e))
+	}
+}
+
+/// Creates a new `QueryWrapper` targeting `table`.
+pub fun NewQueryWrapper(table: String) -> ormcore.QueryWrapper {
+	ormcore.QueryWrapper.New(table)
+}
+
+/// Validates an ORM column/table identifier fail-closed.
+pub fun CheckOrmIdent(name: String) -> Unit ! err.GroveError {
+	match ormcore.CheckIdent(name) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapOrmError("db.check_orm_ident", e))
+	}
+}

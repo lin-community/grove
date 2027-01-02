@@ -5,6 +5,7 @@ import std.testing
 @Test
 fun TestRootFacadeCoreReexports(t: ^testing.Test) {
 	t.Equal(Version(), VERSION)
+	t.Equal(VERSION, "0.10.0")
 
 	// grove.err re-exports
 	let e = GroveError.New(.InvalidInput, "facade.test", "bad input")

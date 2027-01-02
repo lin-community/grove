@@ -1,0 +1,121 @@
+//! Pure-Lin formatted I/O and bounded streaming scanner helpers backed by
+//! `lin-community/stdio` (enabled by the opt-in `stdio` feature).
+
+@file:When(BuildTarget.Feature("stdio"))
+
+import dep_stdio as stdiocore
+import grove.err
+import grove.limits
+import std.io
+
+/// Re-exported `stdio` types.
+pub alias FmtArg = stdiocore.FmtArg
+pub alias Formatter = stdiocore.Formatter
+pub alias MemoryReader = stdiocore.MemoryReader
+pub alias Scanner = stdiocore.Scanner
+pub alias StdioError = stdiocore.Error
+pub alias StdioErrorKind = stdiocore.ErrorKind
+
+/// Hard format bounds re-exported from `stdio`.
+pub const MAX_FORMAT_WIDTH: I64 = stdiocore.MAX_FORMAT_WIDTH
+pub const MAX_FORMAT_PRECISION: I64 = stdiocore.MAX_FORMAT_PRECISION
+pub const MAX_FORMAT_OUTPUT: I64 = stdiocore.MAX_FORMAT_OUTPUT
+
+fun MapStdioError(op: String, e: stdiocore.Error) -> err.GroveError {
+	let kind: err.GroveErrorKind = match e.kind {
+		.InvalidFormat => .InvalidInput
+		.ArgMismatch => .InvalidInput
+		.InvalidValue => .InvalidInput
+		.TokenTooLong => .LimitExceeded
+		.Io => .Io
+		.UnexpectedEof => .Parse
+	}
+	err.GroveError.New(kind, op, e.ToString())
+}
+
+/// Argument constructors for `Format` / `FormatInto`.
+pub fun ArgStr(v: String) -> stdiocore.FmtArg {
+	stdiocore.S(v)
+}
+
+pub fun ArgInt(v: I64) -> stdiocore.FmtArg {
+	stdiocore.I(v)
+}
+
+pub fun ArgUint(v: U64) -> stdiocore.FmtArg {
+	stdiocore.U(v)
+}
+
+pub fun ArgFloat(v: F64) -> stdiocore.FmtArg {
+	stdiocore.F(v)
+}
+
+pub fun ArgBool(v: Bool) -> stdiocore.FmtArg {
+	stdiocore.B(v)
+}
+
+pub fun ArgChar(v: Char) -> stdiocore.FmtArg {
+	stdiocore.C(v)
+}
+
+/// Formats `tmpl` with `args` using `stdio.Format`, mapping errors to `GroveError`.
+pub fun Format(tmpl: String, args: Slice[stdiocore.FmtArg]) -> String ! err.GroveError {
+	match stdiocore.Format(tmpl, args) {
+		.Ok(s) => .Ok(s)
+		.Err(e) => .Err(MapStdioError("stdio.format", e))
+	}
+}
+
+/// Formats `tmpl` with `args` directly into `w` without intermediate output string allocation.
+pub fun FormatInto[W](
+	var w: W,
+	tmpl: String,
+	args: List[stdiocore.FmtArg],
+) -> Unit ! err.GroveError where W: io.Writer {
+	match stdiocore.FormatInto(var w, tmpl, args.AsSlice()) {
+		.Ok(_) => .Ok(.())
+		.Err(e) => .Err(MapStdioError("stdio.format_into", e))
+	}
+}
+
+/// Creates a fluent `Formatter` bound to `tmpl`.
+pub fun Fmt(tmpl: String) -> stdiocore.Formatter {
+	stdiocore.Fmt(tmpl)
+}
+
+/// Formats `v` with fixed decimal precision.
+pub fun Fixed(v: F64, precision: I64) -> String {
+	stdiocore.Fixed(v, precision)
+}
+
+/// Formats `v` as lowercase hexadecimal zero-padded to `width`.
+pub fun Hex(v: U64, width: I64) -> String {
+	stdiocore.Hex(v, width)
+}
+
+/// Scans UTF-8 lines from `input` while enforcing `maxLineBytes` and `maxLines` bounds.
+pub fun ScanBoundedLines(input: String, maxLineBytes: I64, maxLines: I64) -> List[String] ! err.GroveError {
+	if maxLineBytes <= 0 || maxLines <= 0 {
+		return .Err(err.GroveError.New(.InvalidConfig, "stdio.scan_lines", "maxLineBytes and maxLines must be > 0"))
+	}
+	let effectiveMax = if maxLineBytes > limits.DEFAULT_MAX_BYTES {
+		limits.DEFAULT_MAX_BYTES
+	} else {
+		maxLineBytes
+	}
+	var sc = stdiocore.FromString(input).WithMaxTokenBytes(effectiveMax)
+	let out: List[String] = []
+	for true {
+		match sc.NextLine() {
+			.Ok(.Some(line)) => {
+				if out.Len() >= maxLines {
+					return .Err(err.GroveError.New(.LimitExceeded, "stdio.scan_lines", "line count exceeds maxLines"))
+				}
+				out.Push(line)
+			}
+			.Ok(.None) => break
+			.Err(e) => return .Err(MapStdioError("stdio.scan_lines", e))
+		}
+	}
+	.Ok(out)
+}

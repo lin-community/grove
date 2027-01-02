@@ -1,0 +1,96 @@
+@file:When(BuildTarget.Feature("gui"))
+
+import dep_draw2d as draw2dcore
+import dep_gui as guicore
+import dep_vector_gpu as veccore
+import grove.err
+import std.sync
+import std.testing
+
+@Test
+fun TestGuiFacadeEndToEndTwelveCrates(t: ^testing.Test) {
+	// 1. gui + draw2d + gui-kit
+	let ctx = NewUiContext(320.0, 200.0)
+	let dl = ctx.EndFrame()
+	_ = dl
+	let canvas = t.AssertOk(NewCanvasRgba(64, 64, draw2dcore.COLOR_BLACK))
+	t.Equal(canvas.Width(), 64)
+	let surf = t.AssertOk(NewGoldenSurface(64, 48, guicore.Color.Rgba(16u8, 24u8, 32u8, 255u8)))
+	_ = surf
+	let pal = CommandPalette.New([CommandPaletteItem.New("open", "Open File", "File", "Cmd+O")])
+	t.Equal(pal.FilteredItems().Len(), 1)
+
+	// 2. vector-gpu + font + text + image
+	var pb = PathBuilder.New()
+	_ = pb.AddRect(0.0, 0.0, 40.0, 30.0)
+	let mesh = t.AssertOk(TessellateFill(pb.Build(), veccore.FillOptions.Default()))
+	t.Assert(mesh.indices.Len() >= 6)
+	_ = ClassifyScript(0x4E2Du32)
+	let bidi = t.AssertOk(ResolveTextBidi("Hello Grove", .Ltr))
+	t.Assert(bidi.runs.Len() >= 1)
+	_ = DetectImageFormat([0x89u8, 0x50u8, 0x4Eu8, 0x47u8])
+
+	// 3. ime + pinyin + i18n + input + anim
+	var ime = NewImeEngine()
+	_ = ime.UpdatePreedit("nihao", 5, 5)
+	t.Assert(ime.IsComposing())
+	t.Equal(PinyinSlug("中国"), "zhong-guo")
+	t.Equal(NegotiateLocale("zh-CN,en;q=0.8", ["en-US", "zh-CN"], "en-US"), "zh-CN")
+	let inp = NewInputState()
+	_ = inp
+	let tw = t.AssertOk(NewTween(0.0, 100.0, 200.0, .CubicInOut, .Once))
+	t.Assert(tw.SampleAt(100.0) > 40.0)
+	t.Assert(ApplyEasing(.Linear, 0.5) >= 0.49)
+}
+
+@Test
+fun TestGuiChaosInvalidBoundsAndCorruptImage(t: ^testing.Test) {
+	// Oversized canvas rejected fail-closed
+	match NewCanvasRgba(999999, 64, 0u32) {
+		.Ok(_) => t.Fail("expected oversized canvas rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+	// Corrupt image bytes rejected fail-closed
+	match DecodeImage([0x01u8, 0x02u8, 0x03u8, 0x04u8]) {
+		.Ok(_) => t.Fail("expected corrupt image rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.Parse)
+	}
+	// Negative tween duration rejected fail-closed
+	match NewTween(0.0, 1.0, -5.0, .Linear, .Once) {
+		.Ok(_) => t.Fail("expected negative duration tween rejection")
+		.Err(e) => t.Assert(e.kind == err.GroveErrorKind.InvalidInput)
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestGuiConcurrentVectorPinyinAndLocaleRace(t: ^testing.Test) {
+	let wg = sync.WaitGroup.New()
+	let errs = sync.RwLock[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		wg.Add(1)
+		_ = spawn {
+			defer {
+				wg.Done()
+			}
+			var i: I64 = 0
+			for i < 16 {
+				if PinyinSlug("林语言") != "lin-yu-yan" {
+					var g = errs.Write()
+					*g.Get() = *g.Get() + 1
+					g.Close()
+				}
+				if NegotiateLocale("fr-FR,zh-CN;q=0.9", ["en", "zh-CN"], "en") != "zh-CN" {
+					var g = errs.Write()
+					*g.Get() = *g.Get() + 1
+					g.Close()
+				}
+				i += 1
+			}
+		}
+		w += 1
+	}
+	wg.Wait()
+	t.Equal(errs.WithRead { n => *n }, 0)
+}
